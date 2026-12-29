@@ -123,14 +123,43 @@ Implementation references:
 - `b39da09cb934db5d04a65a4cb1f8547c3b365e96` — handler-lifecycle isolation tests.
 - `206fc883e46fc324d8dedd35ffe26460cbe32a8a` — unique run-scoped concurrency group for ingress failover tests.
 
-## Slurm node-registration diagnosis — active
+## Four-runner Slurm compute over secure overlay PASSED — 2026-12-29
 
-The prior successful four-runner Slurm proof remains valid: [run 52462432084](https://github.com/pirateal/MatrixFlow/actions/runs/52462432084) executed checksum-verified CPU work across four hosted runner VMs. A later regression attempt [run 52464302567](https://github.com/pirateal/MatrixFlow/actions/runs/52464302567) failed before benchmark placement: the controller's `sinfo` reported only `worker-01 idle`; worker-02/03/04 never reached IDLE. The controller then marked the benchmark failed and peers shut down. This is a Slurm daemon registration/startup problem under that run, not evidence that the previously qualified TUN routes failed.
+[Hosted diagnostic/benchmark run 52465352418](https://github.com/pirateal/MatrixFlow/actions/runs/52465352418) completed successfully with all six jobs: preflight, controller and four workers.
 
-Diagnostics have been added in commit `2e40d8d3f45772abf0ec797d1cba1ea284062555`:
-- Per worker: hostname, TUN address, route to worker-01, hosts resolution, MUNGE/slurmd systemd state, slurmd journal, listening sockets, and TCP connectivity to controller port 6817.
-- Controller on timeout: full `sinfo`, `scontrol show nodes`, `scontrol ping`, slurmctld status/journal, slurmd journal and listening sockets.
-- Hosted diagnostic retry [run 52465352418](https://github.com/pirateal/MatrixFlow/actions/runs/52465352418) is queued behind current runner activity; no new Slurm pass is claimed yet.
+The diagnostic evidence confirms:
+- All four runners had the expected fixed TUN addresses (`10.239.0.11` through `10.239.0.14`) and valid routes to worker-01.
+- Each worker could establish a TCP connection to worker-01 on Slurm controller port 6817 through the overlay (`TCP_6817_CONNECT_PASS`).
+- Slurm reported all four nodes `IDLE` within the registration window; the controller saw worker-01, worker-02, worker-03 and worker-04.
+- MUNGE and slurmd were active on all workers; slurmd listened on TCP 6818.
+- All four workers reported four logical CPUs.
+- The C++ benchmark ran four independent 3-billion-iteration segments (12 billion iterations total) in serial, one-node/four-task and four-node/four-task modes. All four segment checksums matched in every mode:
+  - Segment 0: `aeb181a2bd0e9c15`
+  - Segment 1: `77dffd6591e2edab`
+  - Segment 2: `44c1945b184d7706`
+  - Segment 3: `5614a2ea377f43d1`
+- All four workers emitted `SLURM_OVERLAY_WORKER_PASS`; worker-01 reported `MATRIXFLOW_SLURM_BENCHMARK_PASS`; the controller received and acknowledged the completion report.
+
+Measured median compute critical paths:
+- Serial one task: 24.170 s.
+- One runner, four tasks: 6.396 s.
+- Four runners, four tasks: 9.161 s.
+
+Measured median `srun` wall times:
+- Serial: 41.879 s.
+- One runner, four tasks: 6.492 s.
+- Four runners, four tasks: 11.642 s.
+
+Thus four runners were 2.638× faster than serial compute, but only 0.698× the speed of one runner with four tasks; full distributed job wall time was about 1.79× slower than the one-node parallel run. The four-node run is a correctness and connectivity success, not yet a performance win over local parallelism. The per-node result also shows one slower task becoming the distributed critical path. Larger work per tile, balanced partitioning and reduced orchestration overhead are required before claiming a speedup over local shared-memory compute.
+
+The registration failure in [run 52464302567](https://github.com/pirateal/MatrixFlow/actions/runs/52464302567) was reproducible only intermittently. The new diagnostic run exposed an ordering hazard: Ubuntu's package installation starts the default slurmd service before the generated cluster configuration is installed, producing an initial DNS-SRV/configuration failure. The later explicit restart uses the right configuration; remote TCP 6817 checks and all four registrations then succeed. It also showed non-fatal PMIx plugin warnings while the pilot is configured with `MpiDefault=none`; the benchmark does not use MPI.
+
+A more deterministic readiness barrier has now been implemented:
+- Commit `1863c90b2c1604477a980d91ca4e56ba93d843b9`: worker-02/03/04 wait for worker-01 to report `controller_ready` before restarting slurmd, instead of racing the controller startup.
+- Commit `272345ed0d198a07750fabbab3b9a39f377288f9`: tests for the readiness-state gate.
+- Commit `91b13aad4cd61b20621f0d0ef7fe5c3c3235be04`: keep only the latest Slurm qualification per branch to avoid runner-capacity starvation.
+- New barrier qualification [run 52467026558](https://github.com/pirateal/MatrixFlow/actions/runs/52467026558) is queued/running; do not claim the barrier fix hosted-passed until this run's six jobs and benchmark checksums are verified.
+
 
 
 ## Recovery qualification PASSED — 2026-12-29 06:02 UTC
