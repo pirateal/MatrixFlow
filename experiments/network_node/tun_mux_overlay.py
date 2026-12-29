@@ -528,13 +528,14 @@ class OverlayController:
         if self.closed:
             return
         self.closed = True
-        self.done.set()
-        # Signal transport shutdown first. Workers can then distinguish the
-        # expected mux EOF from an unexpected TUN-stream failure.
+        # Keep the socketserver handler threads alive while each mux performs
+        # its SHUTDOWN/ACK exchange. Setting done first lets TCPServer close
+        # request sockets underneath the handshake, producing peer-closed EOF.
         with self.lock:
             muxes = list(self.muxes.values())
         for mux in muxes:
             mux.close(graceful=True)
+        self.done.set()
         self.router.close()
         self.server.shutdown()
         self.server.server_close()
