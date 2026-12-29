@@ -22,6 +22,7 @@ from tcp_mux import MuxTunnel
 from overlay_generation import OverlayGenerationFence
 from secure_tls_stream import TLSByteStream, certificate_sha256
 from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
+from ingress_watchdog import read_ready_state
 from reverse_tcp_bridge import (
     accept_websocket,
     connect_websocket_retry,
@@ -368,6 +369,7 @@ class OverlayController:
         self.done = threading.Event()
         self.generation_failed = threading.Event()
         self.generation_failure = None
+        self.generation_failure_workers = set()
         self.closed = False
         self.connection_slots = threading.BoundedSemaphore(8)
         owner = self
@@ -530,7 +532,12 @@ class OverlayController:
                         )
 
     def _on_mux_failure(self, worker, generation, epoch, exc):
-        """Fence a READY generation as soon as any established mux fails."""
+        """Fence a READY generation and count links lost in the same outage."""
+        snapshot = self.generation_fence.snapshot()
+        if (snapshot.generation == generation and snapshot.epoch == epoch and
+                snapshot.state in ("READY", "DEGRADED")):
+            with self.lock:
+                self.generation_failure_workers.add(worker)
         if self.generation_fence.degrade(
                 generation, epoch,
                 f"{worker}: {type(exc).__name__}: {str(exc)[:120]}"):
@@ -612,6 +619,7 @@ class OverlayController:
         # transition if they are descheduled during the drain.
         self.generation_failed = threading.Event()
         self.generation_failure = None
+        self.generation_failure_workers = set()
         next_generation = self.generation_fence.reform()
         print(json.dumps({
             "event": "OVERLAY_GENERATION_REFORMED",
@@ -1201,6 +1209,17 @@ def worker_main(args):
     return 0
 
 
+def _controller_ingress_state(args, after_generation=None):
+    if args.public_url_file:
+        return read_ready_state(
+            args.public_url_file,
+            timeout=args.relay_url_timeout,
+            after_generation=after_generation,
+        )
+    return {"provider": "static", "generation": 0,
+            "status": "ready", "url": args.public_url}
+
+
 def controller_main(args):
     workers = [item.strip() for item in args.workers.split(",") if item.strip()]
     if set(workers) != set(NODE_IPS):
@@ -1211,8 +1230,15 @@ def controller_main(args):
         bind=args.bind, port=args.port
     )
     controller.start()
+    ingress_state = _controller_ingress_state(args)
+    print(json.dumps({
+        "event": "INGRESS_RENDEZVOUS_TARGET_SELECTED",
+        "provider": ingress_state.get("provider"),
+        "ingress_generation": ingress_state.get("generation"),
+        "url": ingress_state["url"],
+    }), flush=True)
     publish_rendezvous(
-        args.public_url, args.github_token, args.repo, args.run_id,
+        ingress_state["url"], args.github_token, args.repo, args.run_id,
         args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha,
         tls_fingerprint=certificate_sha256(args.tls_cert),
         generation=controller.generation_fence.snapshot().generation,
@@ -1289,12 +1315,45 @@ def controller_main(args):
                     raise TimeoutError(
                         f"generation {generation}: no established-session failure before recovery deadline"
                     )
+                if args.relay_failure_window:
+                    time.sleep(args.relay_failure_window)
+                failed_links = set(controller.generation_failure_workers)
+                relay_wide_failure = failed_links.issuperset(set(workers))
+                print(json.dumps({
+                    "event": "OVERLAY_INGRESS_FAILURE_QUORUM",
+                    "failed_workers": sorted(failed_links),
+                    "expected_workers": sorted(workers),
+                    "relay_wide": relay_wide_failure,
+                }), flush=True)
                 failure = controller.generation_failure or {}
                 print("OVERLAY_RECOVERY_DRAIN_START " +
                       json.dumps(failure, sort_keys=True), flush=True)
+                previous_ingress_generation = ingress_state.get("generation", 0)
                 next_generation = controller.drain_and_reform()
+                try:
+                    ingress_state = _controller_ingress_state(
+                        args,
+                        after_generation=(
+                            previous_ingress_generation
+                            if relay_wide_failure and args.public_url_file
+                            else None
+                        ),
+                    )
+                except TimeoutError:
+                    ingress_state = _controller_ingress_state(args)
+                    print(json.dumps({
+                        "event": "OVERLAY_INGRESS_REUSED_AFTER_WIDE_FAILURE",
+                        "provider": ingress_state.get("provider"),
+                        "ingress_generation": ingress_state.get("generation"),
+                    }), flush=True)
+                print(json.dumps({
+                    "event": "OVERLAY_RECOVERY_INGRESS_SELECTED",
+                    "provider": ingress_state.get("provider"),
+                    "ingress_generation": ingress_state.get("generation"),
+                    "url": ingress_state["url"],
+                }), flush=True)
                 publish_rendezvous(
-                    args.public_url, args.github_token, args.repo, args.run_id,
+                    ingress_state["url"], args.github_token, args.repo, args.run_id,
                     args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha,
                     tls_fingerprint=certificate_sha256(args.tls_cert),
                     generation=next_generation.generation,
@@ -1318,7 +1377,11 @@ def main():
     c = sub.add_parser("controller")
     c.add_argument("--bind", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8766)
-    c.add_argument("--public-url", required=True)
+    c.add_argument("--public-url", default=None)
+    c.add_argument("--public-url-file", default=None,
+                    help="atomic JSON state file from ingress_watchdog.py")
+    c.add_argument("--relay-url-timeout", type=float, default=90)
+    c.add_argument("--relay-failure-window", type=float, default=2.0)
     c.add_argument("--tls-cert", required=True,
                     help="ephemeral controller TLS certificate (PEM)")
     c.add_argument("--tls-key", required=True,
@@ -1360,6 +1423,10 @@ def main():
 
     args = parser.parse_args()
     if args.mode == "controller":
+        if not (args.public_url or args.public_url_file):
+            parser.error("controller requires --public-url or --public-url-file")
+        if args.public_url and args.public_url_file:
+            parser.error("controller accepts only one of --public-url or --public-url-file")
         if not all((args.github_token, args.repo, args.run_id, args.branch, args.head_sha)):
             parser.error("controller requires GitHub run identity and token")
         raise SystemExit(controller_main(args))
