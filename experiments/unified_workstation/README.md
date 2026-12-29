@@ -58,17 +58,22 @@ Each agent has a separate workspace. Model tool calls can:
 - write source/text proposals only inside the active role's own workspace;
 - read approved text files from the MatrixFlow repository;
 - inspect safe host and container status;
-- run a bounded 16/32/48/64-square integer matrix reference workload.
+- run a bounded 16/32/48/64-square integer matrix reference workload;
+- test Python drafts inside an offline, read-only Docker sandbox with CPU, memory and process limits.
 
-They cannot execute shell commands, run arbitrary Python, modify the repository, access
-secrets, push to GitHub or merge code. The coder writes proposals in
+They cannot execute host shell commands, run arbitrary Python on the host, modify the
+repository, access secrets, push to GitHub or merge code. The optional Python test tool
+runs only the active agent's own file in a temporary Docker container with no network,
+a read-only workspace mount, 1 CPU, 256 MiB memory and a 32-process limit. The coder writes proposals in
 state/workspaces/coder/; the reviewer can inspect those files and writes its own
 review in state/workspaces/reviewer/. Use Code-server to inspect the artifacts and
 manually promote reviewed changes into the repository.
 
 The four-agent Council action invokes planner, architect, coder and reviewer
-sequentially. Running sequentially avoids loading several large models in RAM/VRAM at
-once. The coordinator and operations roles can be run separately.
+sequentially. It prefers Qwen3 4B for planning/review, Qwen3 8B for architecture and
+Qwen2.5 Coder 3B for implementation when installed; otherwise it falls back to the
+model selected in the dashboard. Running sequentially avoids loading several large
+models in RAM/VRAM at once. The coordinator and operations roles can be run separately.
 
 ## Desktop controls
 
