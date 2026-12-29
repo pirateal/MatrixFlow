@@ -1,7 +1,7 @@
 name: MatrixFlow Swarm Web UI — Verify and Publish
 on:
   push:
-    branches: [matrixflow-ops-ai-control-plane-v1]
+    branches: [matrixflow-swarm-web-clean-v1]
     paths:
       - 'docs/swarm/index.html'
       - '.github/workflows/matrixflow-swarm-ui.yml'
