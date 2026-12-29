@@ -53,6 +53,47 @@ jobs:
           assert parser.parts, "no inline UI script found"
           PY
           node --check /tmp/matrixflow-workstation-ui.js
+      - name: Validate Compose expansion and local dashboard HTTP
+        env:
+          WEBTOP_USER: operator
+          WEBTOP_PASSWORD: ci-only-desktop-password
+          CODE_SERVER_PASSWORD: ci-only-editor-password
+          TZ: UTC
+          PUID: "1000"
+          PGID: "1000"
+          MATRIXFLOW_OLLAMA_BASE_URL: http://127.0.0.1:11434
+        run: |
+          set -euo pipefail
+          docker compose -f experiments/unified_workstation/docker-compose.yml config --quiet
+          cd experiments/unified_workstation
+          python server.py >/tmp/matrixflow-unified-api.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8765/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/healthz | grep -q 'matrixflow-unified-workstation'
+          curl --fail --silent http://127.0.0.1:8765/ | grep -q 'MatrixFlow Unified Workstation'
+          CODE=$(curl --silent --output /tmp/mf-denied.json --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{"action":"shutdown"}' http://127.0.0.1:8765/api/control)
+          test "$CODE" = "403"
+          echo "Compose interpolation, local HTTP and same-origin control guard passed."
+      - name: Execute a real offline agent sandbox smoke test
+        run: |
+          python - <<'PY'
+          import tempfile
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "experiments/unified_workstation")
+          import server
+          with tempfile.TemporaryDirectory() as temp:
+              server.WORKSPACE_ROOT=Path(temp)/"workspaces"
+              server.dispatch_tool("coder","workspace_write",{"path":"smoke.py","content":"print('MATRIXFLOW_SANDBOX_PASS')\n"})
+              result=server.dispatch_tool("coder","workspace_test_python",{"path":"smoke.py"})
+              print(result)
+              assert result["passed"], result
+              assert "MATRIXFLOW_SANDBOX_PASS" in result["stdout"]
+          PY
       - name: Validate Compose boundaries
         run: |
           python - <<'PY'
