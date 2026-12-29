@@ -1,0 +1,119 @@
+name: MatrixFlow Holographic Matrix Memory Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-holographic-memory-lab-v1
+    paths:
+      - "experiments/holographic_memory/**"
+      - ".github/workflows/matrixflow-holographic-memory-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-holographic-memory-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  memory-runner:
+    name: "Holographic memory / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout the experiment and existing runner probe
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/holographic_memory
+            experiments/runner_probe
+
+      - name: Install native compression and RTL simulation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev iverilog
+
+      - name: Record real runner and cache inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/runner_probe/probe.py > inventory-${{ matrix.profile }}.json
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python3 - <<'PY'
+          import json
+          d=json.load(open("inventory-${{ matrix.profile }}.json", encoding="utf-8"))
+          print("CPU:", d.get("cpu", {}).get("processor"))
+          print("Cache entries:", len(d.get("cache", [])))
+          PY
+
+      - name: Compile cache-resident 4D memory experiment
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/holographic_memory/matrixflow_holo_memory.c -lz -o matrixflow_holo_memory
+
+      - name: Run exact payload and associative-recall profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./matrixflow_holo_memory --max-records 512 --page-bytes 4096 --repeats 3 > holo-${{ matrix.profile }}.json
+          python3 -m json.tool holo-${{ matrix.profile }}.json > /dev/null
+          python3 experiments/holographic_memory/validate_report.py holo-${{ matrix.profile }}.json
+          cat holo-${{ matrix.profile }}.json
+
+      - name: Simulate FP4-LUT read-head circuit
+        shell: bash
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -s tb_matrixflow_holo_read_head -o holo-read-head.vvp experiments/holographic_memory/matrixflow_holo_read_head.sv
+          vvp holo-read-head.vvp | tee holo-read-head-results.txt
+
+      - name: Upload runner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-holo-${{ matrix.profile }}
+          path: |
+            holo-${{ matrix.profile }}.json
+            inventory-${{ matrix.profile }}.json
+            holo-read-head-results.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  cross-architecture:
+    name: Cross-architecture logical integrity
+    needs: memory-runner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout validation script
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/holographic_memory
+
+      - name: Download x86-64 and ARM64 evidence
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-holo-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Validate identical logical results
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/holographic_memory/validate_cross_arch.py artifacts/holo-ubuntu-x64.json artifacts/holo-ubuntu-arm64.json
