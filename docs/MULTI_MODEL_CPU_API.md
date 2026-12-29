@@ -35,8 +35,8 @@ These are 15 deterministic mock-tool trials per model (3 repeats x 5 cases), not
 - GET /v1/models — selectable OpenAI-compatible model list with benchmark metadata.
 - GET /admin/model — current model (requires admin bearer token).
 - POST /admin/model — select and load a model (requires admin bearer token).
-- POST /v1/chat/completions — OpenAI-compatible inference. Set model to the selected model. If it differs from the active model, the request switches models only when its Authorization bearer token matches MATRIXFLOW_ADMIN_TOKEN.
-- Existing /ws and /api/chat routes use the active model.
+- POST /v1/chat/completions — OpenAI-compatible inference. Set model to the selected model. All inference endpoints require the MATRIXFLOW_ADMIN_TOKEN bearer token. If the requested model differs from the active model, the request switches models before inference.
+- Existing /ws and /api/chat routes use the active model and also require the bearer token.
 
 ### Select model
 
@@ -52,7 +52,7 @@ These are 15 deterministic mock-tool trials per model (3 repeats x 5 cases), not
       -H "Content-Type: application/json" \
       -d '{"model":"lfm2.5:8b","messages":[{"role":"user","content":"Explain MatrixFlow briefly."}]}'
 
-The bearer token is required for model changes. Do not expose it in browser code, public logs, or committed files. Use it as the API key in the OpenAI client.
+The bearer token is required for all inference and model-management operations. Do not expose it in browser code, public logs, or committed files. Use it as the API key in the OpenAI client.
 
 ## Deploy on GitHub Actions
 
