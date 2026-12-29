@@ -192,6 +192,6 @@ jobs:
           python experiments/reversible_storage/compare_mfvol2_adaptive_tiles.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/adaptive-tile-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/adaptive-tile-report.json
-          python experiments/reversible_storage/compare_matrixflow_lattice_reconstruction.py \\
-            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/lattice-reconstruction-report.json \\
+          python experiments/reversible_storage/compare_matrixflow_lattice_reconstruction.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/lattice-reconstruction-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/lattice-reconstruction-report.json
