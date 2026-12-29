@@ -18,6 +18,28 @@ The Quick Tunnel / reverse-controller approach was already exercised successfull
 
 The proven pattern is: start a loopback-only controller; start `cloudflared`; publish a run-scoped endpoint; have a separate runner resolve and call its public health route with bounded retries; only then start application traffic. Keep the gateway process alive until the remote client has completed its task. Do not infer readiness from the tunnel URL appearing in the log.
 
+## Confirmed upstream Quick Tunnel DNS incident
+
+Cloudflare maintainers acknowledged delayed Quick Tunnel DNS publication in [cloudflared issue #1835](https://github.com/cloudflare/cloudflared/issues/1835) on December 17, 2026. Reports include newly issued hostnames remaining NXDOMAIN while the tunnel itself had registered and connected over QUIC. The issue records measured DNS delays of 4.5–7.5 minutes, a 381-second publication delay, and other hostnames taking more than 10 minutes or roughly 22 minutes. A December 24 retest observed Google DNS-over-HTTPS return an A record while Cloudflare DoH still returned a cached NXDOMAIN. The issue recommends waiting for a DoH answer before presenting the URL and not restarting the tunnel during propagation.
+
+Our exact failure in run #52603918601 matched this incident:
+- `cloudflared` registered a tunnel connection to Cloudflare edge `ord11`.
+- cloudflared's own DNS, QUIC and TCP prechecks all passed.
+- After 120 local HTTPS attempts over about four minutes, the generated `denver-commerce-saturday-coal.trycloudflare.com` name still returned `curl: (6) Could not resolve host`.
+- No HTTP request reached Nginx because the hostname itself did not resolve.
+
+### Corrective implementation
+
+The current live-demo workflow uses one uninterrupted Quick Tunnel and:
+1. Polls Google DNS-over-HTTPS and Cloudflare DNS-over-HTTPS in parallel for the A record, for up to 30 minutes.
+2. Requires both independent resolvers to return a valid IPv4 answer before attempting public health.
+3. Uses `curl --resolve HOST:443:IP` with an address returned by DoH. This keeps the original hostname for TLS SNI and HTTP Host while bypassing a stale NXDOMAIN in the runner's local stub resolver.
+4. Performs the authenticated public `/healthz` check over IPv4.
+5. Publishes the URL and encrypted credential artifact only after these checks pass.
+6. Does not restart `cloudflared` during DNS propagation. A new Quick Tunnel would generate a different hostname and restart the propagation delay.
+
+The 30-minute bound is an operational ceiling, not a guarantee that every Quick Tunnel will resolve within that interval. On timeout, the workflow fails closed and does not publish a URL. For a stable hostname, use the existing-domain named Tunnel in `deployments/cloudflare/README.md`.
+
 ## Desktop launcher defects and corrections
 
 1. **Premature publication.** The original desktop launcher published a hostname before public DNS and the controller's HTTPS health route were verified. The corrected workflow waits for public health success before publishing the URL.
