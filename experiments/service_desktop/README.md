@@ -28,9 +28,11 @@ Stop with `docker compose down`. PostgreSQL data is stored in the named Compose 
 - Authenticated worker heartbeat endpoint.
 - Live/stale worker state and CPU/RAM aggregate inventory.
 - Linux worker inventory daemon for x86-64 and ARM64.
-- Worker daemon is telemetry-only: no remote shell or arbitrary command execution.
+- Durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
+- Built-in SHA-256, CPU-prime, FP4 truth-table and system-inventory tasks.
+- Worker daemon executes only allowlisted built-in tasks; no remote shell or arbitrary command execution.
 
-See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation and security boundaries.
+See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation, distributed jobs and security boundaries.
 
 ## Worker daemon quick start
 
