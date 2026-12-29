@@ -2,6 +2,8 @@
 
 **Status:** experimental storage research. The 8K procedural control is exact; the inverse-fractal image model is intentionally lossy unless paired with its exact residual.
 
+**Latest runner evidence:** [x86-64 + ARM64 results, including model sizes, PSNR and exact residual comparison](../../docs/hardware/MATRIXFLOW_FRACTAL_MODEL_STORAGE_RESULTS_2026-12-30.md) · [GitHub Actions run 52555462580](https://github.com/pirateal/MatrixFlow/actions/runs/52555462580).
+
 This lab tests the idea that image data can sometimes be represented more compactly as a program that reconstructs it, rather than as a pixel array.
 
 ## Why two experiments?
