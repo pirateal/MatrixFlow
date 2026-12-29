@@ -4,6 +4,23 @@
 **Last verified:** 2026-12-29  
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
 
+## Recovery qualification update — 2026-12-29 05:57 UTC
+
+The first recovery qualification after the worker-generation accounting fix, [run 52459231206](https://github.com/pirateal/MatrixFlow/actions/runs/52459231206), failed. Its logs now establish the concrete test-harness defects:
+- Worker-02 and worker-04 timed out reaching worker-01 because worker-01's injected 180-second disconnect delay used a blocking sleep after reporting. During that sleep it stopped pumping inbound TUN packets, so it could not answer peer TCP probes.
+- After the controller degraded generation 1 and reformed generation 2, workers could not complete admission because the previous worker session lifecycle was not cleanly released.
+- Worker-01's generation-2 retry hit `OSError: [Errno 98] Address already in use`: the TCP echo server's serve_forever thread was not explicitly joined before rebinding the same service port.
+- The controller did publish generation 2 with a fresh epoch, but generation 2 did not reach four authenticated workers. Do not count run 52459231206 as a recovery pass.
+
+Fix commit `05153475f1dcbf338e7dee4c94a5566aa121cf91` ("Keep recovery worker forwarding during fault delay"):
+- Replaced the fault-injection sleep with a bounded receive/forward loop that keeps TUN RX active until the deliberate disconnect.
+- Explicitly joins the echo server thread during teardown, and joins the optional Dual-IC server thread as well, before the worker attempts another generation.
+
+New hosted qualification launched from this fix:
+- [Recovery qualification run 52460396535](https://github.com/pirateal/MatrixFlow/actions/runs/52460396535): preflight passed; controller and four workers started. Final result pending.
+- [Standard four-worker overlay run 52460396511](https://github.com/pirateal/MatrixFlow/actions/runs/52460396511): preflight passed; hosted overlay jobs running. Final result pending.
+- [Two-worker bidirectional run 52460396551](https://github.com/pirateal/MatrixFlow/actions/runs/52460396551): preflight passed; hosted jobs running. Final result pending.
+
 ## Current project state
 
 The internal runner network has a validated four-runner IPv4 overlay and a validated two-runner reciprocal service relay. Generation/epoch identity is bound into the secure overlay's initial rendezvous and worker authentication. Established MuxTunnel failures now have a one-shot callback, and the controller fences the matching READY generation to DEGRADED. **Automatic recovery is implemented in the current branch but not yet hosted-validated.** The controller now has a single supervisor path to detect a degraded generation, drain old mux/router state, reform with a fresh generation/epoch, and republish rendezvous. Workers have a bounded generation rejoin loop and the hosted recovery workflow injects a worker disconnect. The required end-to-end hosted result is still pending. The first hosted recovery attempt (run 52457003341) exposed a test-harness race: worker-01's fixed disconnect delay expired while later staggered workers were still probing it, causing worker-02 and worker-04 to time out before all generation-1 reports arrived. The workflow delay has been increased from 70s to 180s in commit b418e3c3be29590cb8346ddc2e253ce92774481e; rerun 52457632057 was queued, then superseded before starting by the controller/worker recovery fix. The updated qualification run for commit `13e7045d8deffa89aeb83a2a70b3401aabfa2d98` is [run 52457722404](https://github.com/pirateal/MatrixFlow/actions/runs/52457722404); it is pending behind the original run's concurrency lock. Companion preflight, two-worker and four-worker workflows for the same commit are running. This is a qualification sequencing correction, not evidence of a production network defect or a recovery pass. The same run also exposed a controller recovery deadlock: controller_main waited for all four reports without observing generation_failed, while workers that encountered the failed peer exited instead of retrying generation rendezvous. Commit `13e7045d8deffa89aeb83a2a70b3401aabfa2d98` changes the controller to watch for failure during report collection and lets worker supervisors retry boundedly after early generation failures. Cloudflare production exposure remains deferred.
