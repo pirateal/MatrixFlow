@@ -84,6 +84,19 @@ jobs:
             --output-dir holo-results --label "${{ matrix.profile }}" --depth 64
           python experiments/volume_holographic_storage/validate_report.py \
             "holo-results/holo-report-${{ matrix.profile }}.json"
+      - name: Test spatial page registration, phase and illumination equalization
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/volume_holographic_storage/test_spatial_holographic_channel.py
+      - name: Run spatial impairment and recovery sweeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/volume_holographic_storage/spatial_holographic_channel.py \
+            --output-dir holo-results --label "${{ matrix.profile }}" --depth 64
+          python experiments/volume_holographic_storage/validate_spatial_report.py \
+            "holo-results/holo-spatial-report-${{ matrix.profile }}.json"
       - name: Upload measured reports
         uses: actions/upload-artifact@v4
         with:
@@ -115,3 +128,6 @@ jobs:
           python experiments/volume_holographic_storage/validate_cross_arch.py \
             artifacts/holo-report-ubuntu-x64.json \
             artifacts/holo-report-ubuntu-arm64.json
+          python experiments/volume_holographic_storage/validate_spatial_cross_arch.py \
+            artifacts/holo-spatial-report-ubuntu-x64.json \
+            artifacts/holo-spatial-report-ubuntu-arm64.json
