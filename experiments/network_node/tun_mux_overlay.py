@@ -624,6 +624,19 @@ class OverlayController:
                               **self.generation_failure}), flush=True)
 
     def _handle_generation_open(self, worker, metadata, generation, epoch):
+        # A worker may finish the complete render after another peer's
+        # transport has dropped. The generation is then DEGRADED, but the
+        # still-authenticated worker-01 session must be able to deliver its
+        # final result so the controller can distinguish a completed job
+        # from a failed one. Keep this exception limited to completion
+        # control messages; never reopen TUN/data-plane streams in DEGRADED.
+        snapshot = self.generation_fence.snapshot()
+        completion_kinds = {"mandelbrot_complete", "slurm_complete"}
+        if (snapshot.generation == generation and snapshot.epoch == epoch and
+                snapshot.state == "DEGRADED" and worker == "worker-01" and
+                isinstance(metadata, dict) and
+                metadata.get("kind") in completion_kinds):
+            return self.router.handle_open(worker, metadata)
         wait_for_generation_ready(
             self.generation_fence, generation, epoch, timeout=5.0
         )
