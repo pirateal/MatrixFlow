@@ -88,7 +88,7 @@ class WorkerPool:
         cost = profile.get("hourly_cost")
         if cost is not None and (isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 <= cost <= 10000):
             raise ValueError("INVALID_HOURLY_COST")
-        return {
+        p = {
             "name": name, "architecture": arch,
             "vendor": str(profile.get("vendor", ""))[:80],
             "cpu_model": str(profile.get("cpu_model", ""))[:160],
@@ -101,11 +101,14 @@ class WorkerPool:
             "max_jobs": integer("max_jobs", 1, 1024),
             "capabilities": profile.get("capabilities", {}),
         }
+        if not isinstance(p["capabilities"], dict):
+            raise ValueError("INVALID_CAPABILITIES")
+        return p
 
     def register(self, actor: dict, profile: dict) -> dict:
-        if actor.get("kind") != "agent" or actor.get("name") != profile.get("name"):
-            raise PermissionError("WORKER_IDENTITY_MISMATCH")
         p = self._validate_profile(profile)
+        if actor.get("kind") != "agent" or actor.get("name") != p["name"]:
+            raise PermissionError("WORKER_IDENTITY_MISMATCH")
         now = time.time()
         state = "standby"
         encoded = json.dumps(p["capabilities"], sort_keys=True, separators=(",", ":"))
@@ -232,7 +235,7 @@ class WorkerPool:
                     continue
                 if item["llc_bytes"] < min_llc_bytes or item["memory_bytes"] < min_memory_bytes:
                     continue
-                if not required.issubset(set(caps.keys())):
+                if not all(caps.get(cap) is True for cap in required):
                     continue
                 score = item["benchmark_score"]
                 if item["network_rtt_ms"] is not None:
@@ -376,7 +379,7 @@ class WorkerPool:
                     continue
             if item["llc_bytes"] < min_llc_bytes or item["memory_bytes"] < min_memory_bytes:
                 continue
-            if not required.issubset(set(caps.keys())):
+            if not all(caps.get(cap) is True for cap in required):
                 continue
             # Cache capacity is the first ordering key; measured workload
             # throughput, latency and cost break ties within a cache tier.
