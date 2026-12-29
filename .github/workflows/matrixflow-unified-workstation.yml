@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: matrixflow-unified-workstation-validation
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   validate:
@@ -33,6 +33,26 @@ jobs:
           python -m py_compile experiments/unified_workstation/server.py experiments/unified_workstation/setup_local.py experiments/unified_workstation/worker_probe.py
           cd experiments/unified_workstation
           python -m unittest -v
+      - name: Syntax-check browser workstation UI
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.active=False; self.parts=[]
+              def handle_starttag(self, tag, attrs):
+                  if tag=="script" and not dict(attrs).get("src"): self.active=True
+              def handle_endtag(self, tag):
+                  if tag=="script": self.active=False
+              def handle_data(self, data):
+                  if self.active: self.parts.append(data)
+          parser=Scripts()
+          parser.feed(Path("experiments/unified_workstation/index.html").read_text())
+          Path("/tmp/matrixflow-workstation-ui.js").write_text("\\n".join(parser.parts))
+          assert parser.parts, "no inline UI script found"
+          PY
+          node --check /tmp/matrixflow-workstation-ui.js
       - name: Validate Compose boundaries
         run: |
           python - <<'PY'
