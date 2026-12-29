@@ -9,6 +9,8 @@ on:
       - ".github/workflows/matrixflow-direct-udp.yml"
       - "experiments/network_node/direct_udp_probe.py"
       - "experiments/network_node/direct_udp_probe_test.py"
+      - "experiments/network_node/direct_quic_transport.py"
+      - "experiments/network_node/direct_quic_transport_test.py"
 permissions:
   contents: read
   issues: write
@@ -35,12 +37,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install standard AEAD dependency
-        run: python -m pip install --disable-pip-version-check cryptography
-      - name: Test authenticated direct-UDP rendezvous packet primitives
+      - name: Install pinned QUIC and cryptography dependencies
+        run: python -m pip install --disable-pip-version-check "aioquic==1.10.0"
+      - name: Test authenticated direct-UDP rendezvous and QUIC transport
         run: |
-          python -m py_compile experiments/network_node/direct_udp_probe.py experiments/network_node/direct_udp_probe_test.py
+          python -m py_compile experiments/network_node/direct_udp_probe.py experiments/network_node/direct_udp_probe_test.py experiments/network_node/direct_quic_transport.py experiments/network_node/direct_quic_transport_test.py
           python experiments/network_node/direct_udp_probe_test.py
+          python experiments/network_node/direct_quic_transport_test.py
       - name: Discover public endpoints and test coordinated direct UDP
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
