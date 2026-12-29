@@ -13,24 +13,9 @@ permissions:
   issues: write
 concurrency:
   group: matrixflow-direct-udp-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
-  rendezvous-key:
-    runs-on: ubuntu-latest
-    outputs:
-      relay_key: ${{ steps.key.outputs.relay_key }}
-    steps:
-      - id: key
-        shell: bash
-        run: |
-          set -euo pipefail
-          # This one-run key is deliberately transferred only through a
-          # dependent job output. Do not print it or mask it: GitHub suppresses
-          # masked values from job outputs, leaving the peer key empty.
-          KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-          echo "relay_key=$KEY" >> "$GITHUB_OUTPUT"
   peer:
-    needs: rendezvous-key
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -59,7 +44,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          MF_RENDEZVOUS_KEY: ${{ needs.rendezvous-key.outputs.relay_key }}
         run: python experiments/network_node/direct_udp_probe.py --worker-id "${{ matrix.worker }}" --duration-seconds 25
       - uses: actions/upload-artifact@v4
         if: always()
