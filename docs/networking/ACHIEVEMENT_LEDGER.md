@@ -82,6 +82,9 @@ This did not break the worker-recovery traffic test, but it invalidated the dist
 - The first ingress-restart attempt [run 52463287073](https://github.com/pirateal/MatrixFlow/actions/runs/52463287073) was cancelled by a subsequent branch update before its relay-drop phase; it is not a relay-failover result.
 - Replacement qualifications [run 52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657) and [run 52464322283](https://github.com/pirateal/MatrixFlow/actions/runs/52464322283) use the corrected handler lifecycle. They are in progress; no Cloudflare ingress process-restart pass is claimed yet.
 
+Handler-lifecycle regression check:
+- [Standard four-worker overlay run 52464265215](https://github.com/pirateal/MatrixFlow/actions/runs/52464265215) passed all six jobs on the handler-lifecycle fix. All four workers authenticated; all 12 directed TCP routes passed with 16,431 bytes and SHA-256 each; the router recorded 648 packets / 428,232 bytes and zero drops.
+
 ## Ingress-process restart qualification — active, not yet passed
 
 The new implementation adds `experiments/network_node/ingress_watchdog.py`, which supervises Cloudflare or Pinggy tunnel processes, parses a changing endpoint, and atomically publishes the latest endpoint plus a tunnel generation in a state file. The controller now optionally consumes that state file and can distinguish a single worker session loss from a relay-wide outage by collecting per-worker MuxTunnel failure callbacks.
