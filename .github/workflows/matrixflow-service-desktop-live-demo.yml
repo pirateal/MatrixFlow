@@ -212,16 +212,6 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      - name: Publish encrypted demo connection details
-        uses: actions/upload-artifact@v4
-        with:
-          name: matrixflow-service-desktop-demo-connection
-          path: |
-            ${{ runner.temp }}/matrixflow-demo/connection.txt
-            ${{ runner.temp }}/matrixflow-demo/password.enc
-          retention-days: 1
-          if-no-files-found: error
-
       - name: Keep the protected demo online
         run: |
           set -euo pipefail
