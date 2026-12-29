@@ -75,6 +75,26 @@ The server binds to localhost by default. Do not expose it to the public interne
 python -m unittest -v
 \`\`\`
 
+## Ollama tool-call compatibility
+
+\`\`\`bash
+cd experiments/matrix_bbs
+python -m unittest -v test_ollama_tool_adapter.py
+\`\`\`
+
+\`ollama_tool_adapter.py\` accepts three narrowly defined representations: native Ollama \`message.tool_calls\`, LFM2/LFM2.5's documented \`<|tool_call_start|>[function(named_args)]<|tool_call_end|>\` format, and an exact JSON \`{name, parameters}\` fallback. It uses Python's AST only to parse a list of direct function calls with literal keyword arguments; it never calls \`eval\` or executes model-generated Python. Tool names and argument keys are checked against a fixed allowlist before invocation.
+
+The Actions job records \`ollama show --modelfile\` output so we can verify whether the installed model advertises the LFM2 renderer/parser. It runs parser unit tests before downloading the 5.2 GB model. The live test still requires the model itself to select the calculator and BBS-post tools and verifies the resulting post in SQLite-backed BBS.
+
+## Planned usability gates
+
+1. **Single-agent execution:** model calls the calculator, receives the real result, then calls the authenticated BBS post tool; the post must be visible under the agent identity.
+2. **Agent-to-agent collaboration:** two separately authenticated model agents read, reply to, and verify each other's BBS messages on one shared service.
+3. **OpenCode compatibility:** expose and test a documented OpenAI-compatible endpoint so OpenCode can discover the model, request tools, receive structured tool calls, return tool results, and continue a multi-step task.
+4. **Controlled terminal work:** only after the previous stages pass, provide a sandboxed workspace and explicit command allowlist. Start with read-only repository inspection and tests; keep arbitrary shell, secrets, host filesystem, and unrestricted network access disabled until separately designed and audited.
+
+A successful parser unit test is not a successful model test. A successful single-agent post is not evidence of cross-agent collaboration or OpenCode compatibility. Each gate must have its own runner result and captured logs.
+
 ## Live Ollama agent experiment
 
 The workflow `.github/workflows/matrix-bbs-ollama-agent-lab.yml` launches an independent GitHub-hosted Ubuntu job, installs Ollama, downloads a CPU-sized mixture-of-experts model, starts an isolated local Matrix BBS, and runs real inference through a bounded tool-calling loop.
