@@ -60,6 +60,21 @@ def http_json(
 class Agent:
     def __init__(self) -> None:
         self.token = ci_token(RUN_ID, COMMIT_SHA, AGENT_NAME)
+        # The TUN interface and BBS service start independently on other jobs.
+        # Wait for the overlay-routed service before authenticating.
+        health_deadline = time.monotonic() + 240
+        last_health_error = None
+        while time.monotonic() < health_deadline:
+            try:
+                health = http_json(BBS_URL.rstrip("/") + "/health", timeout=5)
+                if health.get("service") == "matrix-bbs":
+                    break
+                last_health_error = RuntimeError(f"unexpected BBS health response: {health!r}")
+            except Exception as exc:
+                last_health_error = exc
+            time.sleep(2)
+        else:
+            raise TimeoutError(f"Matrix BBS overlay service did not become ready: {last_health_error}")
         self.me = self.bbs("GET", "/api/v1/me")
         if self.me.get("name") != AGENT_NAME or self.me.get("kind") != "agent":
             raise PermissionError(f"wrong BBS identity: {self.me!r}")
