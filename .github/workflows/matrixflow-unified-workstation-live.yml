@@ -25,6 +25,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+        with:
+          persist-credentials: false
 
       - name: Install ingress and authentication tools
         run: |
@@ -114,8 +116,6 @@ jobs:
 
       - name: Configure authenticated reverse proxies for all browser services
         shell: bash
-        env:
-          SESSION_PASSWORD: ${{ env.SESSION_PASSWORD }}
         run: |
           set -euo pipefail
           printf '%s\n' "$SESSION_PASSWORD" | sudo htpasswd -B -i -c /etc/nginx/.matrixflow-workstation.htpasswd operator >/dev/null
