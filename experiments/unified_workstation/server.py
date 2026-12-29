@@ -50,7 +50,8 @@ MODEL_CATALOG = {
 TOOL_SCHEMAS = [
     {"type": "function", "function": {"name": "workspace_list", "description": "List files in all named agent workspaces. Read-only.", "parameters": {"type": "object", "properties": {"role": {"type": "string", "enum": sorted(ALLOWED_ROLES)}}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "workspace_read", "description": "Read a text file from any agent workspace, using a path such as coder/proposal.py. Read-only.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False}}},
-    {"type": "function", "function": {"name": "workspace_write", "description": "Write a proposed text file into your own isolated agent workspace only. It cannot modify the repository or execute code.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "workspace_write", "description": "Write a proposed text file into your own isolated agent workspace only. It cannot modify the repository.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"], "additionalProperties": False}}},
+    {"type": "function", "function": {"name": "workspace_test_python", "description": "Run one Python file from your own agent workspace in an offline, read-only, CPU/memory/process-limited Docker sandbox. No repository or host files are mounted.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "project_read", "description": "Read a text file from the MatrixFlow repository without modifying it. Use a repository-relative path.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False}}},
     {"type": "function", "function": {"name": "system_inspect", "description": "Read safe host and local service status.", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
     {"type": "function", "function": {"name": "matrixflow_benchmark", "description": "Run a bounded deterministic integer matrix multiplication reference test (not a hardware accelerator benchmark).", "parameters": {"type": "object", "properties": {"size": {"type": "integer", "enum": [16, 32, 48, 64]}}, "required": ["size"], "additionalProperties": False}}}
@@ -289,6 +290,49 @@ def _tool_workspace_write(role: str, arguments: dict) -> dict:
     return {"written": True, "path": target.relative_to(WORKSPACE_ROOT).as_posix(), "bytes": len(encoded)}
 
 
+def _sandbox_command(role: str, relative: str) -> list[str]:
+    target = workspace_path(role, relative, write=False)
+    if target.suffix.lower() != ".py" or not target.is_file():
+        raise ValueError("Sandbox tests must target an existing Python file in your own workspace.")
+    if target.stat().st_size > MAX_FILE:
+        raise ValueError("Sandbox test file exceeds the workspace file limit.")
+    role_root = (WORKSPACE_ROOT / role).resolve()
+    if not _within(role_root, WORKSPACE_ROOT):
+        raise ValueError("Agent workspace root must not be a symlink outside storage.")
+    mount = "type=bind,source=" + str(role_root) + ",target=/workspace,readonly"
+    in_container = "/workspace/" + _safe_relative(relative).as_posix()
+    return [
+        "docker", "run", "--rm",
+        "--network", "none",
+        "--read-only",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--pids-limit", "32",
+        "--cpus", "1",
+        "--memory", "256m",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
+        "--mount", mount,
+        "--workdir", "/workspace",
+        "python:3.12-alpine", "python", "-I", "-B", in_container
+    ]
+
+
+def _tool_workspace_test(role: str, arguments: dict) -> dict:
+    command = _sandbox_command(role, arguments.get("path", ""))
+    try:
+        result = subprocess.run(command, cwd=str(ROOT), capture_output=True,
+                                text=True, timeout=180)
+        return {
+            "passed": result.returncode == 0,
+            "returncode": result.returncode,
+            "stdout": result.stdout[-8000:],
+            "stderr": result.stderr[-8000:],
+            "sandbox": "Docker network=none, read-only root/workspace, 1 CPU, 256 MiB RAM, 32 processes"
+        }
+    except subprocess.TimeoutExpired:
+        return {"passed": False, "timeout": True, "error": "Sandboxed Python test exceeded 180 seconds."}
+
+
 def _tool_project_read(arguments: dict) -> dict:
     target = project_path(arguments.get("path", ""))
     if not target.is_file():
@@ -325,6 +369,8 @@ def dispatch_tool(role: str, name: str, arguments: dict) -> dict:
         return _tool_workspace_read(arguments)
     if name == "workspace_write":
         return _tool_workspace_write(role, arguments)
+    if name == "workspace_test_python":
+        return _tool_workspace_test(role, arguments)
     if name == "project_read":
         return _tool_project_read(arguments)
     if name == "system_inspect":
@@ -362,8 +408,10 @@ def run_expert(role: str, model: str, prompt: str) -> dict:
     system = ROLE_PROMPTS[role] + (
         "\nYou have bounded function tools. Use project_read for repository inspection. "
         "Use workspace_write to save proposed artifacts in your own workspace only. "
-        "Never request shell access, execute code, change GitHub, read secrets or claim "
-        "that a test passed without evidence. Be explicit about assumptions."
+        "Never request host shell access, change GitHub, read secrets or claim "
+        "that a test passed without evidence. Python tests may run only through "
+        "workspace_test_python, which is an offline, read-only constrained container. "
+        "Be explicit about assumptions."
     )
     conversation = [{"role": "system", "content": system},
                     {"role": "user", "content": prompt}]
