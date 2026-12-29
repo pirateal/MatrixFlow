@@ -87,10 +87,29 @@ class MuxTunnel:
             raise ValueError("multiplex DATA frame exceeds limit")
         self._send_packet(struct.pack("!I", len(body)) + body)
 
+    @staticmethod
+    def _wake_stream(state):
+        try:
+            state["wake_write"].send(b"\\x00")
+        except (BlockingIOError, OSError):
+            # A pending wake byte already makes the pump runnable.
+            pass
+
+    @staticmethod
+    def _queue_stream_data(state, item):
+        state["in"].put(item)
+        MuxTunnel._wake_stream(state)
+
     def _new_stream(self, stream_id):
         inbound = queue.Queue(maxsize=64)
+        wake_read, wake_write = socket.socketpair()
+        wake_read.setblocking(False)
+        wake_write.setblocking(False)
         ready = threading.Event()
-        state = {"in": inbound, "ready": ready, "error": None}
+        state = {
+            "in": inbound, "ready": ready, "error": None,
+            "wake_read": wake_read, "wake_write": wake_write,
+        }
         with self._lock:
             self._streams[stream_id] = state
         return state
@@ -152,7 +171,7 @@ class MuxTunnel:
                     with self._lock:
                         state = self._streams.get(sid)
                     if state:
-                        state["in"].put(data)
+                        self._queue_stream_data(state, data)
                     continue
                 msg = json.loads(frame)
                 typ, sid = msg.get("t"), msg.get("id")
@@ -200,6 +219,7 @@ class MuxTunnel:
                             state["in"].put_nowait(None)
                         except queue.Full:
                             pass
+                        self._wake_stream(state)
                         state["ready"].set()
                     return
                 elif typ == "SHUTDOWN_ACK":
@@ -213,7 +233,7 @@ class MuxTunnel:
                     with self._lock:
                         state = self._streams.get(sid)
                     if state:
-                        state["in"].put(None)
+                        self._queue_stream_data(state, None)
                 else:
                     raise ValueError("unknown multiplex frame")
         except (OSError, ValueError, ConnectionError, json.JSONDecodeError) as exc:
@@ -228,6 +248,7 @@ class MuxTunnel:
                     state["in"].put_nowait(None)
                 except queue.Full:
                     pass
+                self._wake_stream(state)
                 state["ready"].set()
                 state["error"] = str(exc)
 
@@ -269,37 +290,53 @@ class MuxTunnel:
                 self._streams.pop(sid, None)
 
     def _pump(self, sid, endpoint, state):
+        wake_read = state["wake_read"]
         try:
             endpoint.setblocking(False)
             local_eof = False
             remote_eof = False
             while not self._closed.is_set() and not (local_eof and remote_eof):
-                readable, _, _ = select.select([endpoint] if not local_eof else [], [], [], 0.02)
-                if readable:
+                readers = [wake_read]
+                if not local_eof:
+                    readers.append(endpoint)
+                readable, _, _ = select.select(readers, [], [])
+                if wake_read in readable:
+                    while True:
+                        try:
+                            if not wake_read.recv(4096):
+                                break
+                        except BlockingIOError:
+                            break
+                if endpoint in readable:
                     data = endpoint.recv(CHUNK)
                     if not data:
                         local_eof = True
                         self._send({"t": "CLOSE", "id": sid})
                     else:
                         self._send_data(sid, data)
-                try:
-                    incoming = state["in"].get_nowait()
-                except queue.Empty:
-                    incoming = ...
-                if incoming is None:
-                    remote_eof = True
+                # Drain queued chunks after one wake rather than polling every
+                # 20 ms, reducing per-chunk latency without busy-waiting.
+                while True:
                     try:
-                        endpoint.shutdown(socket.SHUT_WR)
-                    except OSError:
-                        pass
-                elif incoming is not ...:
-                    endpoint.setblocking(True)
-                    endpoint.sendall(incoming)
-                    endpoint.setblocking(False)
+                        incoming = state["in"].get_nowait()
+                    except queue.Empty:
+                        break
+                    if incoming is None:
+                        remote_eof = True
+                        try:
+                            endpoint.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+                    else:
+                        endpoint.setblocking(True)
+                        endpoint.sendall(incoming)
+                        endpoint.setblocking(False)
         except (OSError, ConnectionError, ValueError) as exc:
             print("MUX_STREAM_ERROR", sid, type(exc).__name__, str(exc)[:200], flush=True)
         finally:
             endpoint.close()
+            wake_read.close()
+            state["wake_write"].close()
             with self._lock:
                 self._streams.pop(sid, None)
 
@@ -311,6 +348,7 @@ class MuxTunnel:
                 state["in"].put_nowait(None)
             except queue.Full:
                 pass
+            self._wake_stream(state)
         try:
             self._send({"t": "CLOSE", "id": sid})
         except (OSError, ConnectionError):
