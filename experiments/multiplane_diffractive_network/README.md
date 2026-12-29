@@ -2,7 +2,7 @@
 
 Three incident scalar complex wavefronts traverse two or three programmable phase masks, with angular-spectrum propagation between masks and to three detector regions. A deterministic SPSA optimizer learns masks to route each input toward its corresponding detector.
 
-The benchmark compares zero-phase baseline and optimized performance, then sweeps 1-, 2-, 3- and 4-bit phase quantization with phase perturbations of 0.02, 0.04, 0.08 and 0.16 radians.
+The benchmark compares zero-phase baseline and optimized performance, then sweeps 1-, 2-, 3- and 4-bit phase quantization with phase perturbations of 0.02, 0.04, 0.08 and 0.16 radians. Each noisy condition uses 24 independent random phase-error realizations and reports mean, standard deviation, and min/max routing accuracy.
 
 Run:
 ```bash
