@@ -446,48 +446,52 @@ def _run_url() -> str:
     )
 
 
-def publish_pointer(provider: str, url: str) -> None:
+def publish_pointer(provider: str, url: str) -> bool:
     content = (
-        "# MatrixFlow Operations Console — verified temporary preview\n\n"
-        f"- Provider: {provider}\n"
-        f"- URL: {url}\n"
-        " - Verification: independent public DNS and external HTTPS returned the actual Operations Console page.\n"
-        f"- GitHub Actions run: {_run_url()}\n"
-        "- Lifetime: only while this hosted runner and tunnel remain alive.\n"
-        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\n"
+        "# MatrixFlow Operations Console — verified temporary preview\\n\\n"
+        f"- Provider: {provider}\\n"
+        f"- URL: {url}\\n"
+        "- Verification: independent public DNS and external HTTPS returned the actual Operations Console page.\\n"
+        f"- GitHub Actions run: {_run_url()}\\n"
+        "- Lifetime: only while this hosted runner and tunnel remain alive.\\n"
+        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\\n"
     )
     try:
         update_preview_pointer(content, "Publish externally verified Operations Console preview")
         print("PUBLISHED_VERIFIED_PREVIEW_POINTER provider=" + provider, flush=True)
     except Exception as exc:
         print("WARNING: could not update preview pointer: " + str(exc)[:240], flush=True)
+        return False
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as summary:
             summary.write(
-                "## Verified MatrixFlow Operations Console preview\n\n"
-                f"- Provider: **{provider}**\n"
-                f"- URL: {url}\n"
-                "- External DNS and HTTPS page-content check: **PASS**\n"
-                "- This URL is temporary and exists only while this runner and tunnel are alive.\n"
+                "## Verified MatrixFlow Operations Console preview\\n\\n"
+                f"- Provider: **{provider}**\\n"
+                f"- URL: {url}\\n"
+                "- External DNS and HTTPS page-content check: **PASS**\\n"
+                "- This URL is temporary and exists only while this runner and tunnel are alive.\\n"
             )
+    return True
 
 
-def withdraw_pointer(reason: str) -> None:
+def withdraw_pointer(reason: str) -> bool:
     content = (
-        "# MatrixFlow Operations Console — live preview status\n\n"
-        "**NO VERIFIED LIVE URL**\n\n"
-        "The previously verified temporary preview is withdrawn because its runner/tunnel is no longer active.\n\n"
-        f"- Reason: {reason}\n"
-        f"- Last qualification run: {_run_url()}\n"
-        "- A new URL will be published only after external DNS and HTTPS page-content checks pass.\n"
+        "# MatrixFlow Operations Console — live preview status\\n\\n"
+        "**NO VERIFIED LIVE URL**\\n\\n"
+        "The previously verified temporary preview is withdrawn because its runner/tunnel is no longer active.\\n\\n"
+        f"- Reason: {reason}\\n"
+        f"- Last qualification run: {_run_url()}\\n"
+        "- A new URL will be published only after external DNS and HTTPS page-content checks pass.\\n"
     )
     try:
         update_preview_pointer(content, "Withdraw inactive Operations Console preview")
         print("WITHDREW_PREVIEW_POINTER reason=" + reason[:160], flush=True)
+        return True
     except Exception as exc:
         print("WARNING: could not withdraw preview pointer: " + str(exc)[:240], flush=True)
+        return False
 
 
 def self_test() -> None:
@@ -652,6 +656,7 @@ def main() -> int:
     candidates: dict[str, str] = {}
     selected: str | None = None
     pointer_published = False
+    withdraw_pointer("A new qualification runner has started; prior URL is not assumed live")
     try:
         # Acquire and qualify every available provider. Successful alternatives
         # remain alive as warm standbys instead of being shut down immediately.
@@ -676,8 +681,7 @@ def main() -> int:
         selected_url = candidates[selected]
         print(f"SELECTED_PROVIDER={selected}", flush=True)
         print(f"VERIFIED_PREVIEW_URL={selected_url}", flush=True)
-        publish_pointer(selected, selected_url)
-        pointer_published = True
+        pointer_published = publish_pointer(selected, selected_url)
 
         failures = 0
         while True:
@@ -711,28 +715,31 @@ def main() -> int:
                     flush=True,
                 )
 
-                replacement = next_warm_standby(
+                def verify_standby(url, provider):
+                    print(
+                        f"VERIFYING_WARM_STANDBY provider={provider} url={url}",
+                        flush=True,
+                    )
+                    return verify_public(url, provider, timeout=60)
+
+                promoted = find_verified_standby(
                     failed_provider,
                     PROVIDER_ORDER,
                     processes,
+                    candidates,
+                    verify_standby,
                 )
-                promoted = None
-                while replacement is not None:
-                    replacement_url = candidates[replacement]
-                    print(
-                        f"VERIFYING_WARM_STANDBY provider={replacement} url={replacement_url}",
-                        flush=True,
-                    )
-                    if verify_public(replacement_url, replacement, timeout=60):
-                        promoted = replacement
-                        break
-                    stop_process(processes.pop(replacement, None))
-                    candidates.pop(replacement, None)
-                    replacement = next_warm_standby(
-                        failed_provider,
-                        PROVIDER_ORDER,
-                        processes,
-                    )
+                if promoted is not None:
+                    # The selected standby has passed fresh DNS and HTTPS
+                    # checks; keep it and retire the remaining redundant links.
+                    for provider in list(processes):
+                        if provider != promoted:
+                            stop_process(processes.pop(provider, None))
+                            candidates.pop(provider, None)
+                else:
+                    for provider in list(processes):
+                        stop_process(processes.pop(provider, None))
+                        candidates.pop(provider, None)
 
                 if promoted is not None:
                     selected = promoted
@@ -741,8 +748,7 @@ def main() -> int:
                         f"INGRESS_PROVIDER_FAILOVER from={failed_provider} to={selected}",
                         flush=True,
                     )
-                    publish_pointer(selected, candidates[selected])
-                    pointer_published = True
+                    pointer_published = publish_pointer(selected, candidates[selected])
                     continue
 
                 # No qualified warm standby remains. Withdraw the stale link,
@@ -761,8 +767,7 @@ def main() -> int:
                         candidates[provider] = result[1]
                         if verify_public(result[1], provider, timeout=60):
                             selected = provider
-                            publish_pointer(selected, result[1])
-                            pointer_published = True
+                            pointer_published = publish_pointer(selected, result[1])
                             failures = 0
                             print(
                                 f"INGRESS_PROVIDER_REACQUIRED provider={selected}",
