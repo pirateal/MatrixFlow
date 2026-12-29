@@ -18,7 +18,7 @@ jobs:
   live-demo:
     name: Temporary protected browser desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - name: Check out MatrixFlow
         uses: actions/checkout@v4
@@ -161,49 +161,115 @@ jobs:
           printf '%s\n' "$URL" > "$RUNNER_TEMP/matrixflow-demo/connection.txt"
           echo "Cloudflare issued a candidate Quick Tunnel hostname; waiting for its DNS record and HTTPS health check before publishing it."
 
-      - name: Wait for Quick Tunnel DNS and verify public IPv4 HTTPS
+      - name: Wait for Quick Tunnel DNS over HTTPS and verify public HTTPS
         run: |
           set -euo pipefail
           URL="$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")"
+          HOST="$(printf '%s' "$URL" | sed 's#^https://##')"
           PASS="$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")"
-          if [ "$URL" != "$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")" ]; then
-            echo "::error::The saved tunnel URL did not round-trip exactly."
-            exit 1
-          fi
+          test "$URL" = "$(cat "$RUNNER_TEMP/matrixflow-demo/connection.txt")"
           case "$URL" in
             https://*.trycloudflare.com) ;;
             *) echo "::error::Unexpected Quick Tunnel URL format."; exit 1 ;;
           esac
+
           READY=false
-          echo "Waiting up to 14 minutes for public IPv4 HTTPS health on the same Quick Tunnel."
-          for attempt in $(seq 1 120); do
+          GOOGLE_JSON="$RUNNER_TEMP/matrixflow-demo/google-doh.json"
+          CLOUDFLARE_JSON="$RUNNER_TEMP/matrixflow-demo/cloudflare-doh.json"
+          echo "Quick Tunnel DNS can lag behind tunnel registration. Keep this one tunnel open and poll two independent DNS-over-HTTPS resolvers for up to 30 minutes."
+          for attempt in $(seq 1 90); do
             if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-demo/cloudflared.pid")" 2>/dev/null; then
-              echo "::error::cloudflared exited before public health verification."
-              tail -n 80 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
+              echo "::error::cloudflared exited before DNS publication."
+              tail -n 100 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
               exit 1
             fi
-            if curl --ipv4 --fail --silent --show-error \
-              --connect-timeout 2 --max-time 5 \
-              -u "operator:$PASS" "$URL/healthz" \
-              -o "$RUNNER_TEMP/matrixflow-demo/public-health.json" \
-              2>"$RUNNER_TEMP/matrixflow-demo/public-health.err"; then
-              READY=true
-              echo "Public IPv4 DNS + HTTPS + authenticated health check passed on attempt $attempt."
-              break
+
+            printf '{}' > "$GOOGLE_JSON"
+            printf '{}' > "$CLOUDFLARE_JSON"
+            curl --fail --silent --show-error --max-time 5 \
+              "https://dns.google/resolve?name=$HOST&type=A" \
+              -o "$GOOGLE_JSON" &
+            GOOGLE_PID=$!
+            curl --fail --silent --show-error --max-time 5 \
+              -H 'accept: application/dns-json' \
+              "https://cloudflare-dns.com/dns-query?name=$HOST&type=A" \
+              -o "$CLOUDFLARE_JSON" &
+            CLOUDFLARE_PID=$!
+            wait "$GOOGLE_PID" || true
+            wait "$CLOUDFLARE_PID" || true
+
+            GOOGLE_IP="$(python3 - "$GOOGLE_JSON" <<'PY'
+          import ipaddress, json, sys
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+              if data.get("Status") == 0:
+                  for answer in data.get("Answer", []):
+                      if answer.get("type") == 1:
+                          try:
+                              print(ipaddress.IPv4Address(answer.get("data", "")))
+                              break
+                          except ipaddress.AddressValueError:
+                              pass
+          except (OSError, ValueError, TypeError):
+              pass
+          PY
+            )"
+            CLOUDFLARE_IP="$(python3 - "$CLOUDFLARE_JSON" <<'PY'
+          import ipaddress, json, sys
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+              if data.get("Status") == 0:
+                  for answer in data.get("Answer", []):
+                      if answer.get("type") == 1:
+                          try:
+                              print(ipaddress.IPv4Address(answer.get("data", "")))
+                              break
+                          except ipaddress.AddressValueError:
+                              pass
+          except (OSError, ValueError, TypeError):
+              pass
+          PY
+            )"
+
+            if [ -n "$GOOGLE_IP" ] && [ -n "$CLOUDFLARE_IP" ]; then
+              echo "DNS_OVER_HTTPS_PASS google=$GOOGLE_IP cloudflare=$CLOUDFLARE_IP attempt=$attempt"
+              # Pin the TCP destination to a DoH-confirmed address while retaining
+              # the real hostname for HTTP Host and TLS SNI. This avoids a stale
+              # NXDOMAIN in the runner's local stub resolver.
+              for EDGE_IP in "$GOOGLE_IP" "$CLOUDFLARE_IP"; do
+                if curl --ipv4 --resolve "$HOST:443:$EDGE_IP" \
+                  --fail --silent --show-error --connect-timeout 3 --max-time 8 \
+                  -u "operator:$PASS" "$URL/healthz" \
+                  -o "$RUNNER_TEMP/matrixflow-demo/public-health.json" \
+                  2>"$RUNNER_TEMP/matrixflow-demo/public-health.err"; then
+                  READY=true
+                  echo "PUBLIC_HTTPS_HEALTH_PASS hostname=$HOST edge_ip=$EDGE_IP"
+                  break
+                fi
+              done
+              if [ "$READY" = true ]; then
+                break
+              fi
+              echo "DoH records exist, but the protected HTTPS health route is not ready yet; keeping the same hostname."
+            else
+              echo "Quick Tunnel hostname is not yet published in both DoH resolvers (attempt $attempt/90)."
             fi
-            echo "Public IPv4 health not ready (attempt $attempt/120); retrying the same hostname."
-            sleep 2
+            sleep 20
           done
+
           if [ "$READY" != true ]; then
-            echo "::error::Public IPv4 HTTPS health did not pass within the retry window. No demo URL will be published."
-            echo "IPv4 DNS lookup:"
-            getent ahostsv4 "\${URL#https://}" || true
+            echo "::error::The Quick Tunnel did not pass dual-resolver DNS-over-HTTPS and protected HTTPS health within the 30-minute window. No URL will be published."
+            echo "Google DoH response:"
+            cat "$GOOGLE_JSON" || true
+            echo "Cloudflare DoH response:"
+            cat "$CLOUDFLARE_JSON" || true
             echo "Last HTTPS error:"
             cat "$RUNNER_TEMP/matrixflow-demo/public-health.err" || true
             echo "cloudflared diagnostics:"
-            tail -n 100 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
+            tail -n 120 "$RUNNER_TEMP/matrixflow-demo/cloudflared.log" || true
             exit 1
           fi
+
           {
             echo "## MatrixFlow Service Desktop — verified live demo"
             echo
@@ -215,11 +281,11 @@ jobs:
             echo
             echo "Use the same password at the MatrixFlow application login."
             echo
-            echo "**Lifetime:** 45 minutes after the external IPv4 HTTPS health check. Cancel this workflow run to shut it down sooner."
+            echo "**Lifetime:** 45 minutes after dual-resolver DNS and protected HTTPS verification. Cancel this workflow run to shut it down sooner."
             echo
             echo "This is an ephemeral demonstration controller with temporary PostgreSQL storage, not the persistent hybrid deployment."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "VERIFIED_LIVE_DEMO_IPV4 $URL"
+          echo "VERIFIED_LIVE_DEMO_DNS_DOH_HTTPS $URL"
 
       - name: Publish encrypted demo connection details
         uses: actions/upload-artifact@v4
