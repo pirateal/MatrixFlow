@@ -34,7 +34,7 @@ See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) 
 
 ## Worker daemon quick start
 
-First enrollment:
+First enrollment (private HTTPS controller origin only; do not use the public Cloudflare Access browser hostname until the worker transport is integrated with MatrixFlow Mux/TUN):
 
 ```bash
 python3 worker/matrixflow_worker.py \
