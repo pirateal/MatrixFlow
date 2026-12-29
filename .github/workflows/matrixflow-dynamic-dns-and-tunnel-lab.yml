@@ -290,6 +290,87 @@ jobs:
           print("GOST_TCP_PAYLOAD_PASS bytes=%d sha256=%s" %
                 (len(actual), hashlib.sha256(actual).hexdigest()))
           PY
+      - name: Qualify GOST Wisper public reverse HTTPS tunnel (informational)
+        id: gost_wisper
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/wisper-origin"
+          printf '%s\n' 'MATRIXFLOW_GOST_WISPER_HEALTH_V1' > "$RUNNER_TEMP/wisper-origin/health"
+          python - "$RUNNER_TEMP/wisper-origin/payload.bin" <<'PY'
+          import pathlib, sys
+          data = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          pathlib.Path(sys.argv[1]).write_bytes(data)
+          PY
+          python -m http.server 8443 --bind 127.0.0.1 --directory "$RUNNER_TEMP/wisper-origin" \
+            > "$RUNNER_TEMP/wisper-origin.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/wisper-origin.pid"
+          for n in $(seq 1 20); do
+            if curl --silent --fail http://127.0.0.1:8443/health | grep -q MATRIXFLOW_GOST_WISPER_HEALTH_V1; then break; fi
+            sleep 1
+          done
+          TUNNEL_ID=$(python -c 'import uuid; print(uuid.uuid4())')
+          "$RUNNER_TEMP/bin/gost" \
+            -L "rtcp://:0/127.0.0.1:8443" \
+            -F "tunnel+wss://wisper.gost.run:443?tunnel.id=$TUNNEL_ID" \
+            > "$RUNNER_TEMP/gost-wisper.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gost-wisper.pid"
+          ENDPOINT=''
+          for n in $(seq 1 60); do
+            ENDPOINT=$(python - "$RUNNER_TEMP/gost-wisper.log" <<'PY'
+          import json, pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          for line in text.splitlines():
+              try:
+                  item = json.loads(line)
+              except Exception:
+                  continue
+              value = item.get("endpoint")
+              if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9]{8,32}", value):
+                  print(value)
+                  break
+          PY
+          )
+            if [ -n "$ENDPOINT" ]; then break; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/gost-wisper.pid")" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ -z "$ENDPOINT" ]; then
+            echo "GOST_WISPER_PUBLIC_UNAVAILABLE: no public endpoint allocated."
+            cat "$RUNNER_TEMP/gost-wisper.log"
+            exit 1
+          fi
+          PUBLIC_URL="https://$ENDPOINT.gost.run"
+          echo "GOST_WISPER_PUBLIC_URL $PUBLIC_URL"
+          PASS=0
+          for n in $(seq 1 45); do
+            : > "$RUNNER_TEMP/wisper-health.body"
+            CODE=$(curl --silent --show-error --location --output "$RUNNER_TEMP/wisper-health.body" \
+              --write-out '%{http_code}' --connect-timeout 8 --max-time 15 "$PUBLIC_URL/health" 2>"$RUNNER_TEMP/wisper-curl.err" || true)
+            if [ "$CODE" = "200" ] && grep -q MATRIXFLOW_GOST_WISPER_HEALTH_V1 "$RUNNER_TEMP/wisper-health.body"; then PASS=1; break; fi
+            echo "GOST_WISPER_CHECK attempt=$n http=$CODE error=$(tr '\n' ' ' < "$RUNNER_TEMP/wisper-curl.err" | cut -c1-160)"
+            sleep 2
+          done
+          test "$PASS" -eq 1
+          curl --fail --silent --show-error --location --connect-timeout 8 --max-time 30 \
+            --output "$RUNNER_TEMP/wisper.payload" \
+            --write-out 'gost Wisper public HTTPS transfer_seconds=%{time_total}\n' \
+            "$PUBLIC_URL/payload.bin"
+          python - "$RUNNER_TEMP/wisper.payload" <<'PY'
+          import hashlib, pathlib, sys
+          expected = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          actual = pathlib.Path(sys.argv[1]).read_bytes()
+          assert actual == expected, "GOST Wisper payload mismatch"
+          print("GOST_WISPER_PUBLIC_HTTPS_PASS bytes=%d sha256=%s" %
+                (len(actual), hashlib.sha256(actual).hexdigest()))
+          PY
+          {
+            echo "## GOST Wisper public reverse tunnel (${{ matrix.arch }})"
+            echo "- A temporary public HTTPS hostname served the expected health marker."
+            echo "- 1 MiB public HTTPS fetch matched SHA-256."
+            echo "- Endpoint is temporary and the test exposes only a harmless static probe."
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Qualify GOST UDP forward
         shell: bash
         run: |
