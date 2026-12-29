@@ -1,0 +1,135 @@
+name: MatrixFlow Multi-Model CPU API
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-multi-model-api
+  cancel-in-progress: true
+
+jobs:
+  multi-model-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_NUM_THREADS: "4"
+      OLLAMA_NUM_CTX: "4096"
+      OLLAMA_MODEL: LiquidAI/lfm2.5-1.2b-instruct
+      MATRIXFLOW_ADMIN_TOKEN: ${{ secrets.MATRIXFLOW_ADMIN_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Require admin token
+        run: |
+          if [ -z "$MATRIXFLOW_ADMIN_TOKEN" ]; then
+            echo "::error::Add repository secret MATRIXFLOW_ADMIN_TOKEN before running this workflow."
+            exit 1
+          fi
+      - name: Inventory runner
+        run: |
+          lscpu
+          free -h
+          df -h /
+          test "$(nproc)" -ge 4
+          grep -E 'MemTotal|MemAvailable' /proc/meminfo
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+      - name: Provision all selectable models to disk
+        run: python3 runner-chat/provision_models.py
+      - name: Install gateway dependencies
+        run: python3 -m pip install --user aiohttp
+      - name: Start multi-model gateway
+        run: |
+          nohup python3 runner-chat/server.py > "$RUNNER_TEMP/matrixflow-gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/matrixflow-gateway.pid"
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:8080/health > "$RUNNER_TEMP/health.json" && break
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/health.json"
+          python3 - <<'PY'
+          import json, os
+          d=json.load(open(os.environ["RUNNER_TEMP"]+"/health.json"))
+          assert d["ok"] and d["loaded"] and d["active_model"]=="LiquidAI/lfm2.5-1.2b-instruct", d
+          assert d["selectable_models"]==9, d
+          PY
+      - name: Verify catalogue, model switching, and OpenAI API
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          base="http://127.0.0.1:8080"
+          token=os.environ["MATRIXFLOW_ADMIN_TOKEN"]
+          def call(path, body=None):
+              data=None if body is None else json.dumps(body).encode()
+              req=urllib.request.Request(base+path,data=data,headers={
+                  "Content-Type":"application/json","Authorization":"Bearer "+token})
+              with urllib.request.urlopen(req,timeout=240) as r: return json.load(r)
+          catalogue=call("/v1/models")["data"]
+          assert len(catalogue)==9, len(catalogue)
+          selected=call("/admin/model",{"model":"lfm2.5:8b"})
+          assert selected["model"]=="lfm2.5:8b" and selected["loaded"], selected
+          result=call("/v1/chat/completions",{"model":"lfm2.5:8b","messages":[{"role":"user","content":"Reply only API_OK"}]})
+          assert result["choices"], result
+          restored=call("/admin/model",{"model":"LiquidAI/lfm2.5-1.2b-instruct"})
+          assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct" and restored["loaded"], restored
+          print("Nine-model catalogue, authenticated switch, MoE inference, and restore passed.")
+          PY
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          for i in $(seq 1 90); do
+            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
+            if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
+            sleep 2
+          done
+          test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+          echo "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
+          {
+            echo "## MatrixFlow multi-model CPU API"
+            echo ""
+            echo "- Base URL: $API_URL/v1"
+            echo "- Models: $API_URL/v1/models"
+            echo "- Health: $API_URL/health"
+            echo "- Model switch: POST $API_URL/admin/model (Bearer token required)"
+            echo "- Nine selectable models; one model loaded in RAM at a time."
+            echo "- Default: LiquidAI/lfm2.5-1.2b-instruct"
+            echo ""
+            echo "Use MATRIXFLOW_ADMIN_TOKEN as the OpenAI client API key. Do not publish it."
+            echo "Temporary public tunnel; use test data only."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Multi-model API tunnel established."
+      - name: Keep API online
+        run: |
+          while true; do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null
+            kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")"
+            sleep 30
+          done
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-multi-model-api-diagnostics
+          path: |
+            ${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/matrixflow-gateway.log
+            ${{ runner.temp }}/cloudflared.log
+            ${{ runner.temp }}/matrixflow-api-url.txt
+          retention-days: 7
