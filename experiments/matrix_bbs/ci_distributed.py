@@ -9,6 +9,8 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -18,6 +20,7 @@ from urllib.request import Request, urlopen
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from bbs import SCHEMA, connect, digest, now  # noqa: E402
+from compute_probe import cache_inventory, cpu_info, memory_bytes, topology  # noqa: E402
 from task_worker import execute, run_once as run_task_once  # noqa: E402
 
 AGENTS = ("AGENT-01", "AGENT-02", "AGENT-03")
@@ -55,18 +58,113 @@ def seed(db: str, run_id: str, sha: str) -> None:
     print(json.dumps({"event": "BBS_CI_DATABASE_SEEDED", "principals": len(principals)}), flush=True)
 
 
-def create_tasks(url: str, run_id: str, sha: str) -> None:
+def runner_profile(url: str, token: str, agent: str, runner: str) -> dict:
+    cpu = cpu_info()
+    topo = topology()
+    caches = cache_inventory()
+    l3_domains = [
+        item for item in caches
+        if item["level"] == 3 and item["type"].lower() in ("unified", "data")
+    ]
+    llc_bytes = sum(item["size_bytes"] for item in l3_domains)
+
+    values = tuple(range(2048))
+    iterations = 256
+    started = time.perf_counter()
+    checksum = 0
+    for _ in range(iterations):
+        checksum += sum(values)
+    elapsed = max(time.perf_counter() - started, 1e-9)
+    benchmark_score = (iterations * len(values)) / elapsed
+
+    rtts = []
+    for _ in range(3):
+        started = time.perf_counter()
+        request(url, token, "GET", "/api/v1/me")
+        rtts.append((time.perf_counter() - started) * 1000.0)
+
+    architecture = platform.machine().lower()
+    architecture = {"amd64": "x86_64", "arm64": "aarch64"}.get(architecture, architecture)
+    return {
+        "name": agent,
+        "architecture": architecture,
+        "vendor": cpu.get("vendor") or "unknown",
+        "cpu_model": cpu.get("model") or "unknown",
+        "llc_bytes": llc_bytes,
+        "memory_bytes": memory_bytes() or 0,
+        "physical_cores": topo.get("physical_cores") or topo.get("logical_cpus") or 0,
+        "benchmark_score": benchmark_score,
+        "network_rtt_ms": statistics.median(rtts),
+        "hourly_cost": 0.0,
+        "max_jobs": 1,
+        "capabilities": {
+            "task_sha256": True,
+            "task_sum_i64": True,
+            "bbs_http_v1": True,
+            "runner_id": runner,
+            "l3_domains": len(l3_domains),
+            "sum_benchmark_checksum": checksum,
+        },
+    }
+
+
+def create_tasks(url: str, run_id: str, sha: str, lease_file: str, timeout: int) -> None:
     token = ci_token(run_id, sha, "HUMAN-ADMIN")
     wait_for_service(url, token, 30)
-    created = []
-    for agent in AGENTS:
-        task = request(
-            url, token, "POST", "/api/v1/tasks",
-            {"project": TASK_PROJECT, "title": f"distributed operation for {agent}",
-             "payload": TASK_PAYLOADS[agent], "assigned_to": agent},
-        )
-        created.append({"id": task["id"], "assigned_to": task["assigned_to"]})
-    print(json.dumps({"event": "BBS_DISTRIBUTED_TASKS_CREATED", "tasks": created}), flush=True)
+    deadline = time.monotonic() + timeout
+    registered = {}
+    while time.monotonic() < deadline:
+        workers = request(url, token, "GET", "/api/v1/workers")["workers"]
+        registered = {item["name"]: item for item in workers if item["state"] != "offline"}
+        if set(AGENTS).issubset(registered):
+            break
+        time.sleep(1)
+    if not set(AGENTS).issubset(registered):
+        raise TimeoutError(f"workers did not register before dispatch: {sorted(registered)}")
+
+    created, leases = [], []
+    try:
+        for index, agent in enumerate(AGENTS, start=1):
+            job_id = f"{TASK_PROJECT}-{index}"
+            dispatch = request(
+                url, token, "POST", "/api/v1/workers/dispatch",
+                {"job_id": job_id, "min_llc_bytes": 0, "min_memory_bytes": 0,
+                 "required_capabilities": ["task_sha256", "task_sum_i64"],
+                 "lease_seconds": 600},
+            )
+            lease = dispatch.get("lease")
+            if not lease:
+                raise RuntimeError(f"no cache-qualified worker available for {job_id}")
+            task = request(
+                url, token, "POST", "/api/v1/tasks",
+                {"project": TASK_PROJECT, "title": f"cache-dispatched operation {index}",
+                 "payload": TASK_PAYLOADS[agent], "assigned_to": lease["worker_name"]},
+            )
+            record = {
+                "task_id": task["id"], "job_id": job_id, "worker_name": lease["worker_name"],
+                "lease_id": lease["lease_id"], "lease_token": lease["lease_token"],
+                "llc_bytes": lease["llc_bytes"], "architecture": lease["architecture"],
+                "benchmark_score": lease["benchmark_score"],
+            }
+            leases.append(record)
+            created.append({"id": task["id"], "assigned_to": task["assigned_to"],
+                            "llc_bytes": lease["llc_bytes"], "architecture": lease["architecture"]})
+        if {item["worker_name"] for item in leases} != set(AGENTS):
+            raise AssertionError("capacity-aware dispatch did not spread jobs across all three workers")
+        destination = Path(lease_file)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(json.dumps(leases, indent=2) + "\n", encoding="utf-8")
+        os.chmod(destination, 0o600)
+    except Exception:
+        for lease in leases:
+            try:
+                request(url, token, "POST",
+                        f"/api/v1/workers/leases/{lease['lease_id']}/release",
+                        {"lease_token": lease["lease_token"]})
+            except Exception:
+                pass
+        raise
+    print(json.dumps({"event": "BBS_CACHE_AWARE_TASKS_DISPATCHED", "tasks": created}), flush=True)
 
 
 def request(url: str, token: str, method: str, path: str, payload=None):
@@ -127,6 +225,12 @@ def agent(args) -> None:
     me = wait_for_service(args.url, token, args.timeout)
     if me["name"] != args.agent or me["kind"] != "agent":
         raise AssertionError(f"identity mismatch: {me}")
+    profile = runner_profile(args.url, token, args.agent, args.runner)
+    registered = request(args.url, token, "POST", "/api/v1/workers/register", profile)
+    print(json.dumps({"event": "BBS_CACHE_PROFILE_REGISTERED", "worker": args.agent,
+                      "architecture": registered["architecture"],
+                      "llc_bytes": registered["llc_bytes"],
+                      "benchmark_score": registered["benchmark_score"]}), flush=True)
     created = request(
         args.url, token, "POST", "/api/v1/posts",
         {"board": "lobby", "body": f"{args.agent} online from {args.runner}; authenticated over MatrixFlow TUN."},
@@ -156,7 +260,8 @@ def agent(args) -> None:
     deadline = time.monotonic() + args.timeout
     submitted = None
     while time.monotonic() < deadline and submitted is None:
-        submitted = run_task_once(args.url, token)
+        request_id = hashlib.sha256(f"{args.run_id}:{args.sha}:{args.agent}".encode()).hexdigest()
+        submitted = run_task_once(args.url, token, request_id=request_id)
         if submitted is None:
             time.sleep(1)
     if submitted is None:
@@ -171,7 +276,7 @@ def agent(args) -> None:
                       "operation": TASK_PAYLOADS[args.agent]["operation"]}), flush=True)
 
 
-def verify(db: str, report: str, run_id: str, sha: str, url: str) -> None:
+def verify(db: str, report: str, run_id: str, sha: str, url: str, lease_file: str) -> None:
     c = connect(db)
     rows = c.execute(
         """SELECT p.id,p.parent_id,p.body,u.name author
@@ -194,6 +299,12 @@ def verify(db: str, report: str, run_id: str, sha: str, url: str) -> None:
     distributed_tasks = [t for t in task_list if t["project"] == TASK_PROJECT]
     if len(distributed_tasks) != len(AGENTS):
         raise AssertionError(f"expected {len(AGENTS)} distributed tasks, found {len(distributed_tasks)}")
+    if {task["assigned_to"] for task in distributed_tasks} != set(AGENTS):
+        raise AssertionError("cache-aware dispatch did not use each registered worker exactly once")
+    leases = json.loads(Path(lease_file).read_text(encoding="utf-8"))
+    lease_by_task = {item["task_id"]: item for item in leases}
+    if set(lease_by_task) != {task["id"] for task in distributed_tasks}:
+        raise AssertionError("worker reservation records do not match dispatched tasks")
     task_verifications = []
     for task in distributed_tasks:
         expected = execute(task["payload"])
@@ -205,20 +316,37 @@ def verify(db: str, report: str, run_id: str, sha: str, url: str) -> None:
         checked = request(url, admin_token, "POST", f"/api/v1/tasks/{task['id']}/verify", {"accepted": True})
         if checked["status"] != "completed":
             raise AssertionError(f"task {task['id']} did not reach completed: {checked}")
+        lease = lease_by_task[task["id"]]
+        if lease["worker_name"] != task["assigned_to"]:
+            raise AssertionError("task assignment does not match reserved worker")
+        released = request(
+            url, admin_token, "POST",
+            f"/api/v1/workers/leases/{lease['lease_id']}/release",
+            {"lease_token": lease["lease_token"]},
+        )
+        if released.get("status") != "released":
+            raise AssertionError(f"worker capacity was not released: {released}")
         task_verifications.append({"id": task["id"], "worker": task["assigned_to"],
                                    "operation": task["payload"]["operation"],
-                                   "status": checked["status"], "result": submitted["output"]})
+                                   "status": checked["status"], "lease_released": True,
+                                   "llc_bytes": lease["llc_bytes"],
+                                   "architecture": lease["architecture"],
+                                   "benchmark_score": lease["benchmark_score"],
+                                   "result": submitted["output"]})
+    Path(lease_file).unlink(missing_ok=True)
     result = {
         "status": "pass",
         "transport": "MatrixFlow authenticated TLS/MuxTunnel IPv4 TUN overlay",
         "server_worker": "worker-01",
-        "agent_workers": {"AGENT-01": "worker-02", "AGENT-02": "worker-03", "AGENT-03": "worker-04"},
+        "agent_workers": {item["worker_name"]: item["job_id"] for item in leases},
         "root_posts": len(roots),
         "threaded_replies": len(replies),
         "durable_posts": len(posts),
         "audit_events": audit_count,
         "remote_tasks_created": len(distributed_tasks),
         "remote_tasks_verified": len(task_verifications),
+        "worker_reservations_released": len(task_verifications),
+        "dispatch_policy": "largest eligible L3 first; measured CPU microbenchmark, RTT, and cost as secondary rank",
         "remote_task_results": task_verifications,
         "posts": posts,
     }
@@ -246,21 +374,24 @@ def main():
     t.add_argument("--url", default="http://127.0.0.1:8787")
     t.add_argument("--run-id", required=True)
     t.add_argument("--sha", required=True)
+    t.add_argument("--lease-file", required=True)
+    t.add_argument("--timeout", type=int, default=240)
     v = sub.add_parser("verify")
     v.add_argument("--db", required=True)
     v.add_argument("--report", required=True)
     v.add_argument("--run-id", required=True)
     v.add_argument("--sha", required=True)
     v.add_argument("--url", default="http://127.0.0.1:8787")
+    v.add_argument("--lease-file", required=True)
     args = parser.parse_args()
     if args.mode == "seed":
         seed(args.db, args.run_id, args.sha)
     elif args.mode == "create-tasks":
-        create_tasks(args.url, args.run_id, args.sha)
+        create_tasks(args.url, args.run_id, args.sha, args.lease_file, args.timeout)
     elif args.mode == "agent":
         agent(args)
     else:
-        verify(args.db, args.report, args.run_id, args.sha, args.url)
+        verify(args.db, args.report, args.run_id, args.sha, args.url, args.lease_file)
 
 
 if __name__ == "__main__":
