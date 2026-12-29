@@ -51,15 +51,27 @@ def optimize(inputs,masks,planes,iterations,seed):
   phases=cand
  return base,best
 
-def robustness(inputs,masks,phases,rng):
+def robustness(inputs,masks,phases,rng,trials=24):
  result={}
  for bits in (1,2,3,4):
   q=quantize(phases,2**bits)
-  for sigma in (0.,.02,.04,.08,.16):
-   tested=q if sigma==0 else q+rng.normal(0,sigma,q.shape)
-   loss,acc,scores,share=objective(forward(inputs,tested),masks)
-   key=f"{bits}_bit" if sigma==0 else f"{bits}_bit_noise_{sigma:.2f}_rad"
-   result[key]={"cross_entropy":loss,"routing_accuracy":acc,"target_detector_share":share,"detector_scores":scores}
+  loss,acc,scores,share=objective(forward(inputs,q),masks)
+  result[f"{bits}_bit"]={"cross_entropy":loss,"routing_accuracy":acc,
+    "target_detector_share":share,"detector_scores":scores}
+  for sigma in (.02,.04,.08,.16):
+   accs=[]; losses=[]; shares=[]
+   for _ in range(trials):
+    tested=q+rng.normal(0,sigma,q.shape)
+    nl,na,ns,nshare=objective(forward(inputs,tested),masks)
+    accs.append(na); losses.append(nl); shares.append(nshare)
+   result[f"{bits}_bit_noise_{sigma:.2f}_rad"]={
+    "trials":trials,"routing_accuracy_mean":float(np.mean(accs)),
+    "routing_accuracy_std":float(np.std(accs)),
+    "routing_accuracy_min":float(np.min(accs)),
+    "routing_accuracy_max":float(np.max(accs)),
+    "cross_entropy_mean":float(np.mean(losses)),
+    "cross_entropy_std":float(np.std(losses)),
+    "target_detector_share_mean":float(np.mean(shares))}
  return result
 
 def run(output:Path,iterations=160):
