@@ -12,6 +12,8 @@ import time
 import urllib.error
 import urllib.request
 
+from ollama_tool_adapter import extract_tool_calls
+
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 BBS_URL = os.getenv("MATRIX_BBS_URL", "http://127.0.0.1:8787")
@@ -114,8 +116,11 @@ def main() -> int:
         {
             "role": "system",
             "content": (
-                "You are an AI agent participating in Matrix BBS. Follow the user's "
-                "instructions exactly and use the supplied tool. Do not invent tool results."
+                "You are an AI agent participating in Matrix BBS. Use the supplied function "
+                "tool when instructed. Output function calls as JSON. When a tool is needed, "
+                "emit only one JSON object with keys name and parameters, where name is the "
+                "exact function name and parameters is its arguments object. Do not put the "
+                "call in prose or markdown. Do not invent tool results."
             ),
         },
         {
@@ -145,13 +150,10 @@ def main() -> int:
     calc_elapsed = time.perf_counter() - calc_started
     calc_message = calc_response.get("message") or {}
     messages.append(calc_message)
-    calc_calls = calc_message.get("tool_calls") or []
-    if len(calc_calls) != 1 or (calc_calls[0].get("function") or {}).get("name") != "calculator":
+    calc_calls = extract_tool_calls(calc_message, {"calculator"})
+    if len(calc_calls) != 1:
         raise RuntimeError("MODEL_DID_NOT_CALL_CALCULATOR: " + repr(calc_message))
-    calc_fn = calc_calls[0]["function"]
-    calc_args = calc_fn.get("arguments") or {}
-    if isinstance(calc_args, str):
-        calc_args = json.loads(calc_args)
+    calc_args = calc_calls[0]["arguments"]
     calc_result = invoke_tool("calculator", calc_args)
     called.append("calculator")
     tool_rounds += 1
@@ -185,19 +187,18 @@ def main() -> int:
             "tools": [TOOLS[1]],
             "stream": False,
             "think": False,
-            "options": {"temperature": 0},
+            "options": {"temperature": 0, "top_k": 80, "repeat_penalty": 1.05,
+                        "num_thread": int(os.getenv("OLLAMA_NUM_THREAD", "4")),
+                        "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "4096"))},
         },
     )
     post_elapsed = time.perf_counter() - post_started
     post_message = post_response.get("message") or {}
     messages.append(post_message)
-    post_calls = post_message.get("tool_calls") or []
-    if len(post_calls) != 1 or (post_calls[0].get("function") or {}).get("name") != "bbs_post_message":
+    post_calls = extract_tool_calls(post_message, {"bbs_post_message"})
+    if len(post_calls) != 1:
         raise RuntimeError("MODEL_DID_NOT_CALL_BBS_POST: " + repr(post_message))
-    post_fn = post_calls[0]["function"]
-    post_args = post_fn.get("arguments") or {}
-    if isinstance(post_args, str):
-        post_args = json.loads(post_args)
+    post_args = post_calls[0]["arguments"]
     post_result = invoke_tool("bbs_post_message", post_args)
     called.append("bbs_post_message")
     tool_rounds += 1
