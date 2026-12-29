@@ -17,6 +17,28 @@ phases, and heartbeat/lease panels.
 - The Linux desktop is deliberately not exposed by this first public dashboard.
   A remote desktop is equivalent to remote shell access and must be protected
   by Cloudflare Access plus its own authentication.
+- The GitHub-hosted preview is a temporary external-edge test, not a stable
+  service identity and not a MatrixFlow-overlay-routed browser session.
+
+## Public preview acceptance gate
+
+The live-preview workflow must not publish a URL until all three external checks
+pass:
+
+1. Cloudflare DNS-over-HTTPS returns an A or AAAA answer for the issued host.
+2. Google Public DNS-over-HTTPS independently returns an A or AAAA answer.
+3. A public HTTPS GET succeeds and returns the expected MatrixFlow Operations
+   Console page marker.
+
+The workflow repeats those checks while the preview is running. A loopback
+HTTP check alone is never sufficient. A URL is temporary and expires when its
+GitHub-hosted runner stops; do not treat the pointer-branch record as proof that
+the runner is still alive. Always inspect the run state and the external checks.
+
+This gate improves validation of temporary ingress. It does not create a stable
+hostname. A stable browser address requires an owner-controlled domain and a
+managed ingress/service-identity design. MatrixFlow's private router cannot
+remove the browser's need for an initial public bootstrap address.
 
 ## Run locally
 
