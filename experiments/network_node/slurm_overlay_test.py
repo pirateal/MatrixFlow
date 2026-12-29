@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Focused parser tests for MatrixFlow's Slurm benchmark output."""
-from slurm_overlay import parsefrom unittest.mock import patch
+from unittest.mock import patch
 
-from slurm_overlay import benchmark_iterations_per_segment
+from slurm_overlay import parse, benchmark_iterations_per_segment
 
 
 serial = """RESULT 0 0000000000000001
