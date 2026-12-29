@@ -55,6 +55,9 @@ class WorkstationSafetyTests(unittest.TestCase):
             cmd=server._control_command("shutdown")
             self.assertEqual(cmd[-3:],["stop","webtop","code-server"])
             self.assertNotIn("sh",cmd)
+            restart=server._control_command("restart")
+            self.assertIn("--force-recreate",restart)
+            self.assertEqual(restart[-2:],["webtop","code-server"])
             server.BUNDLED_OLLAMA=True
             cmd=server._control_command("start")
             self.assertIn("ollama",cmd)
