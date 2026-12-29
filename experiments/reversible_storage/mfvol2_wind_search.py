@@ -45,12 +45,13 @@ def shuffle_i(b):
 def reverse_f(b): return b[::-1]
 def reverse_i(b): return b[::-1]
 def lattice_f(b):
-    o=bytearray(len(b))
+    o=bytearray(len(b)); reconstructed=bytearray()
     for i,x in enumerate(b):
-        left=o[i-1] if i%256 else (o[i-256] if i>=256 else 0)
-        up=o[i-256] if i>=256 else 0
-        ul=o[i-257] if i%256 and i>=257 else up
+        left=reconstructed[i-1] if i%256 else (reconstructed[i-256] if i>=256 else 0)
+        up=reconstructed[i-256] if i>=256 else 0
+        ul=reconstructed[i-257] if i%256 and i>=257 else up
         o[i]=x^((3*left+5*up+7*ul+11)&255)
+        reconstructed.append(x)
     return bytes(o)
 def lattice_i(b):
     o=bytearray()
