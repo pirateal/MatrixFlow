@@ -181,3 +181,18 @@ Pinggy documents that its free browser screening can be bypassed by the `X-Pingg
 - Corrected matcher: accept the allocated `*.app.lhr.life` endpoint and reject the informational `admin.localhost.run` link.
 - Corrected preflight: **PASS** in [run #52559052851](https://github.com/pirateal/MatrixFlow/actions/runs/52559052851). This confirms the static qualifier self-tests, MatrixFlow watchdog tests and local dashboard smoke test all pass at commit `802323e0b19ca17f5be1d02467e5301ed231a2bd`.
 - Public ingress in run #52559052851 is still in progress at the latest observation; no URL is verified until its DNS and HTTPS gates pass.
+
+
+## First verified public Operations Console URL — run #52559052851
+
+- [GitHub Actions run #52559052851](https://github.com/pirateal/MatrixFlow/actions/runs/52559052851)
+- Branch commit under test: `802323e0b19ca17f5be1d02467e5301ed231a2bd`.
+- Preflight: **PASS** — MatrixFlow ingress watchdog unit tests, qualifier self-tests and local dashboard HTTP test passed.
+- Selected provider: **Pinggy HTTP mode**.
+- Published URL: [https://uvnrh-52-250-49-184.free.pinggy.net](https://uvnrh-52-250-49-184.free.pinggy.net).
+- Publication gate: **PASS** — the runner's independent Cloudflare DNS-over-HTTPS and Google Public DNS-over-HTTPS lookups returned usable A/AAAA answers; the external HTTPS GET returned HTTP 200 and the exact Operations Console page marker.
+- Preview pointer: [OPS_CONSOLE_PREVIEW.md](https://github.com/pirateal/MatrixFlow/blob/matrixflow-ops-console-preview-pointer/OPS_CONSOLE_PREVIEW.md) was updated by the qualification process after the checks passed.
+- Keepalive: run remains **IN PROGRESS** and retains the tunnel/runner while periodically rechecking the page. The URL is temporary and expires when this run stops.
+- Scope: static read-only Operations Console only. Browser requests are forwarded by Pinggy SSH HTTP ingress; they are not routed through the MatrixFlow worker overlay. The separate Pinggy WSS + pinned-inner-TLS controller pass remains recorded under run #52555257973.
+
+The ChatGPT-side browsing/container resolver could not independently resolve this generated hostname in its isolated network at the time of this record. This does not change the GitHub runner's positive independent-DoH and external-HTTPS test results; do not claim a second independent client-side verification beyond those logged workflow checks.
