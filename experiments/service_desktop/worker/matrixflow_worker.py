@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""MatrixFlow Service Desktop worker heartbeat daemon (no remote command execution)."""
+import argparse
+import json
+import os
+import platform
+import shutil
+import socket
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+VERSION = "0.2.0"
+
+
+def read_cache_inventory():
+    result = {}
+    root = Path("/sys/devices/system/cpu/cpu0/cache")
+    for index in root.glob("index*") if root.exists() else []:
+        try:
+            level = (index / "level").read_text().strip()
+            kind = (index / "type").read_text().strip()
+            size = (index / "size").read_text().strip()
+            result[f"L{level}_{kind.lower()}"] = size
+        except OSError:
+            continue
+    return result
+
+
+def inventory():
+    architecture = platform.machine().lower()
+    architecture = "aarch64" if architecture in ("aarch64", "arm64") else "x86_64" if architecture in ("x86_64", "amd64") else architecture
+    cpu_count = os.cpu_count() or 1
+    ram_total_mb = 0
+    ram_available_mb = 0
+    try:
+        mem = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, value = line.split(":", 1)
+            mem[key] = int(value.strip().split()[0])
+        ram_total_mb = mem.get("MemTotal", 0) // 1024
+        ram_available_mb = mem.get("MemAvailable", 0) // 1024
+    except (OSError, ValueError):
+        pass
+    disk = shutil.disk_usage("/")
+    try:
+        load = [float(x) for x in Path("/proc/loadavg").read_text().split()[:3]]
+    except (OSError, ValueError):
+        load = []
+    telemetry = {
+        "cpu_count": cpu_count,
+        "load_average": load,
+        "ram_total_mb": ram_total_mb,
+        "ram_available_mb": ram_available_mb,
+        "root_disk_total_mb": disk.total // (1024 * 1024),
+        "root_disk_free_mb": disk.free // (1024 * 1024),
+        "hostname": socket.gethostname()[:128],
+    }
+    capabilities = {
+        "architecture": architecture,
+        "platform": platform.platform()[:256],
+        "processor": platform.processor()[:160],
+        "cpu_count": cpu_count,
+        "cache": read_cache_inventory(),
+        "python_version": platform.python_version(),
+    }
+    return architecture, capabilities, telemetry
+
+
+def request_json(url, payload, credential=None, timeout=15):
+    body = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if credential:
+        headers["Authorization"] = "Bearer " + credential
+    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def ensure_secure_url(url, allow_http_localhost=False):
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    if parsed.scheme != "https" and not (allow_http_localhost and local and parsed.scheme == "http"):
+        raise ValueError("controller URL must use HTTPS (HTTP is allowed only for localhost testing)")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--controller", required=True, help="Controller origin, e.g. https://desktop.example.com")
+    parser.add_argument("--worker-id", required=True)
+    parser.add_argument("--display-name", default=socket.gethostname())
+    parser.add_argument("--enrollment-token", default=os.getenv("MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"))
+    parser.add_argument("--credential-file", default=str(Path.home() / ".config/matrixflow/worker.token"))
+    parser.add_argument("--interval", type=int, default=20)
+    parser.add_argument("--allow-http-localhost", action="store_true")
+    args = parser.parse_args()
+    ensure_secure_url(args.controller, args.allow_http_localhost)
+    if args.interval < 10 or args.interval > 300:
+        parser.error("--interval must be between 10 and 300 seconds")
+
+    base = args.controller.rstrip("/")
+    credential_path = Path(args.credential_file).expanduser()
+    credential = None
+    if credential_path.exists():
+        credential = credential_path.read_text().strip()
+    if not credential:
+        if not args.enrollment_token:
+            parser.error("provide --enrollment-token for first enrollment or an existing credential file")
+        architecture, capabilities, _ = inventory()
+        enrolled = request_json(base + "/api/v1/workers/enroll", {
+            "worker_id": args.worker_id,
+            "display_name": args.display_name,
+            "architecture": architecture,
+            "capabilities": capabilities,
+        }, args.enrollment_token)
+        credential = enrolled["worker_credential"]
+        credential_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(credential_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(credential + "\n")
+        try:
+            os.chmod(credential_path, 0o600)
+        except OSError:
+            pass
+        print("WORKER_ENROLLED", args.worker_id, flush=True)
+
+    delay = args.interval
+    while True:
+        try:
+            _, capabilities, telemetry = inventory()
+            result = request_json(base + "/api/v1/workers/heartbeat", {
+                "capabilities": capabilities,
+                "telemetry": telemetry,
+                "daemon_version": VERSION,
+            }, credential)
+            print("HEARTBEAT_OK", result["worker_id"], telemetry["cpu_count"], telemetry["ram_available_mb"], flush=True)
+            delay = args.interval
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                print("HEARTBEAT_AUTH_REJECTED; re-enrollment required", file=sys.stderr, flush=True)
+                return 2
+            print("HEARTBEAT_HTTP_ERROR", exc.code, flush=True)
+            delay = min(max(args.interval, delay * 2), 300)
+        except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            print("HEARTBEAT_RETRY", type(exc).__name__, str(exc)[:180], flush=True)
+            delay = min(max(args.interval, delay * 2), 300)
+        time.sleep(delay)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
