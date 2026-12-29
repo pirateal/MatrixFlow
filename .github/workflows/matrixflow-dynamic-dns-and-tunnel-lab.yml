@@ -7,6 +7,9 @@ on:
     paths:
       - 'experiments/network_node/dynamic_dns.py'
       - 'experiments/network_node/dynamic_dns_test.py'
+      - 'experiments/network_node/dynamic_dns_agent.py'
+      - 'experiments/network_node/dynamic_dns_agent_test.py'
+      - 'experiments/network_node/systemd/matrixflow-ddns.service'
       - 'experiments/network_node/tunnel_probe_server.py'
       - '.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.yml'
   workflow_dispatch:
@@ -31,9 +34,10 @@ jobs:
           python-version: "3.12"
       - name: Compile and run provider-mocked Dynamic DNS tests
         run: |
-          python -m py_compile experiments/network_node/dynamic_dns.py experiments/network_node/dynamic_dns_test.py experiments/network_node/tunnel_probe_server.py
+          python -m py_compile experiments/network_node/dynamic_dns.py experiments/network_node/dynamic_dns_test.py experiments/network_node/dynamic_dns_agent.py experiments/network_node/dynamic_dns_agent_test.py experiments/network_node/tunnel_probe_server.py
+          systemd-analyze verify experiments/network_node/systemd/matrixflow-ddns.service
           cd experiments/network_node
-          python -m unittest -v dynamic_dns_test
+          python -m unittest -v dynamic_dns_test dynamic_dns_agent_test
           python dynamic_dns.py --provider desec --hostname matrixflow-lab.example.org --ip 8.8.8.8 --dry-run
           # Live public-IP detection only: --dry-run performs no DNS write.
           python dynamic_dns.py --provider desec --hostname matrixflow-lab.example.org --dry-run
@@ -192,6 +196,133 @@ jobs:
         if: always()
         run: |
           for file in "$RUNNER_TEMP"/frps.log "$RUNNER_TEMP"/frpc.log "$RUNNER_TEMP"/chisel-server.log "$RUNNER_TEMP"/chisel-client.log "$RUNNER_TEMP"/probe.log; do
+            echo "--- $file"
+            cat "$file" 2>/dev/null || true
+          done
+
+
+  gost-package-lab:
+    needs: ddns-unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            sha: f4c1255dc892a7014c0ad6e5f1c3573108f7bea4403f04f21873406ab58aa666
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            sha: 4c704c92df6eeea8a3b08d0de4fd3c44343095a20136b3b6cf334f98d2f174ab
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download pinned GOST 3.3.3 and verify SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gost" "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_\${{ matrix.arch }}.tar.gz" -o "$RUNNER_TEMP/gost.tgz"
+          echo "\${{ matrix.sha }}  $RUNNER_TEMP/gost.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gost.tgz" -C "$RUNNER_TEMP/gost"
+          GOST_BIN=$(find "$RUNNER_TEMP/gost" -type f -name gost | head -n1)
+          test -n "$GOST_BIN"
+          install -m 0755 "$GOST_BIN" "$RUNNER_TEMP/bin/gost"
+          "$RUNNER_TEMP/bin/gost" -V
+      - name: Start HTTPS and UDP echo probes
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/probe.key" -out "$RUNNER_TEMP/probe.crt" \
+            -subj "/CN=MatrixFlow GOST lab" \
+            -addext "subjectAltName=IP:127.0.0.1" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign"
+          chmod 600 "$RUNNER_TEMP/probe.key"
+          python experiments/network_node/tunnel_probe_server.py \
+            --host 127.0.0.1 --port 8443 \
+            --cert "$RUNNER_TEMP/probe.crt" --key "$RUNNER_TEMP/probe.key" \
+            > "$RUNNER_TEMP/probe.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/probe.pid"
+          cat > "$RUNNER_TEMP/udp_echo.py" <<'PY'
+          import socket
+          server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          server.bind(("127.0.0.1", 8444))
+          while True:
+              data, address = server.recvfrom(4096)
+              server.sendto(data, address)
+          PY
+          python "$RUNNER_TEMP/udp_echo.py" > "$RUNNER_TEMP/udp-echo.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/udp-echo.pid"
+          for n in $(seq 1 20); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" https://127.0.0.1:8443/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then break; fi
+            sleep 1
+          done
+          curl --fail --cacert "$RUNNER_TEMP/probe.crt" https://127.0.0.1:8443/health
+      - name: Qualify GOST TCP forward
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/bin/gost" -L "tcp://127.0.0.1:19082/127.0.0.1:8443" > "$RUNNER_TEMP/gost-tcp.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gost-tcp.pid"
+          PASS=0
+          for n in $(seq 1 30); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" https://127.0.0.1:19082/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then PASS=1; break; fi
+            sleep 1
+          done
+          test "$PASS" -eq 1
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/probe.crt" \
+            --output "$RUNNER_TEMP/gost.payload" \
+            --write-out 'gost tcp forward transfer_seconds=%{time_total}\n' \
+            https://127.0.0.1:19082/payload.bin
+          python - "$RUNNER_TEMP/gost.payload" <<'PY'
+          import hashlib, pathlib, sys
+          expected = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          actual = pathlib.Path(sys.argv[1]).read_bytes()
+          assert actual == expected, "GOST TCP payload mismatch"
+          print("GOST_TCP_PAYLOAD_PASS bytes=%d sha256=%s" %
+                (len(actual), hashlib.sha256(actual).hexdigest()))
+          PY
+      - name: Qualify GOST UDP forward
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/bin/gost" -L "udp://127.0.0.1:19083/127.0.0.1:8444" > "$RUNNER_TEMP/gost-udp.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gost-udp.pid"
+          python - <<'PY'
+          import hashlib, socket, time
+          sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+          sock.settimeout(3.0)
+          packets = []
+          start = time.monotonic()
+          for index in range(128):
+              payload = index.to_bytes(4, "big") + bytes((index * 17 + j * 3) & 255 for j in range(1196))
+              sock.sendto(payload, ("127.0.0.1", 19083))
+              received, _ = sock.recvfrom(2048)
+              assert received == payload, "GOST UDP datagram mismatch at index %d" % index
+              packets.append(received)
+          elapsed = time.monotonic() - start
+          all_data = b"".join(packets)
+          print("GOST_UDP_PAYLOAD_PASS packets=%d bytes=%d sha256=%s seconds=%.6f" %
+                (len(packets), len(all_data), hashlib.sha256(all_data).hexdigest(), elapsed))
+          PY
+          {
+            echo "## GOST local forwarding lab (\${{ matrix.arch }})"
+            echo "- GOST 3.3.3 checksum verified."
+            echo "- TCP forwarding: 1 MiB pinned-HTTPS response and SHA-256 matched."
+            echo "- UDP forwarding: 128 independently verified datagrams, 153,600 payload bytes."
+            echo "- Scope: same-runner loopback forwarding only; not WAN/NAT traversal, public ingress, or MatrixFlow authorization."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect GOST diagnostics
+        if: always()
+        run: |
+          for file in "$RUNNER_TEMP"/gost-tcp.log "$RUNNER_TEMP"/gost-udp.log "$RUNNER_TEMP"/probe.log "$RUNNER_TEMP"/udp-echo.log; do
             echo "--- $file"
             cat "$file" 2>/dev/null || true
           done
