@@ -197,7 +197,9 @@ class _TileHandler(socketserver.BaseRequestHandler):
             # Mandelbrot byte planes contain repeated runs and are much
             # smaller on the wire when compressed before entering the overlay.
             # Keep the digest over original pixels for end-to-end verification.
+            compression_started = time.perf_counter()
             wire_payload = zlib.compress(payload, level=1)
+            compression_seconds = time.perf_counter() - compression_started
             response = {
                 "status": "ok",
                 "worker_id": self.server.worker_id,
@@ -207,6 +209,7 @@ class _TileHandler(socketserver.BaseRequestHandler):
                 "encoding": "zlib",
                 "sha256": result["sha256"],
                 "compute_seconds": round(result["compute_seconds"], 6),
+                "compression_seconds": round(compression_seconds, 6),
             }
             # Send the response header and compressed tile bytes together.
             header = json.dumps(
@@ -218,8 +221,10 @@ class _TileHandler(socketserver.BaseRequestHandler):
                 "task_id": result["task_id"],
                 "pixels": len(payload),
                 "wire_bytes": len(wire_payload),
+                "compression_ratio": round(len(payload) / max(1, len(wire_payload)), 4),
                 "sha256": result["sha256"],
                 "compute_seconds": response["compute_seconds"],
+                "compression_seconds": response["compression_seconds"],
             }, sort_keys=True), flush=True)
         except Exception as exc:
             try:
@@ -276,8 +281,10 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         payload_at = time.perf_counter()
         if response.get("encoding") != "zlib":
             raise ValueError("tile worker returned an unsupported payload encoding")
+        decompression_started = time.perf_counter()
         decompressor = zlib.decompressobj()
         payload = decompressor.decompress(wire_payload, expected_length + 1)
+        decompression_seconds = time.perf_counter() - decompression_started
         if (len(payload) != expected_length or not decompressor.eof or
                 decompressor.unconsumed_tail or decompressor.unused_data):
             raise ValueError("compressed tile payload has an invalid length or framing")
@@ -295,6 +302,8 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         "compression_ratio": round(len(payload) / max(1, wire_length), 4),
         "sha256": digest,
         "compute_seconds": response["compute_seconds"],
+        "compression_seconds": response.get("compression_seconds", 0.0),
+        "decompression_seconds": round(decompression_seconds, 6),
         "connect_seconds": round(connected_at - connect_started, 6),
         "request_send_seconds": round(sent_at - send_started, 6),
         "response_header_seconds": round(header_at - sent_at, 6),
@@ -356,6 +365,8 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                     "pixels": len(value["payload"]),
                     "sha256": value["sha256"],
                     "compute_seconds": round(value["compute_seconds"], 6),
+                    "compression_seconds": 0.0,
+                    "decompression_seconds": 0.0,
                     "connect_seconds": 0.0,
                     "request_send_seconds": 0.0,
                     "response_header_seconds": 0.0,
