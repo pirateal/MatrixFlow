@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+from functools import lru_cache
 import os
 import platform
 import shutil
@@ -115,6 +116,7 @@ def ensure_secure_url(url, allow_http_localhost=False):
 
 
 
+@lru_cache(maxsize=1)
 def load_fp4_library():
     path = Path(os.getenv("MATRIXFLOW_FP4_LIBRARY", str(Path(__file__).with_name("libmatrixflow_fp4.so"))))
     if not path.is_file():
@@ -142,11 +144,14 @@ def execute_fp4_shard(payload):
         raise ValueError("FP4 shard count must be from 1 to 1048576 without index overflow")
     if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
         raise ValueError("FP4 shard seed must be an unsigned 32-bit integer")
-    if type(repetitions) is not int or not 1 <= repetitions <= 4096:
-        raise ValueError("FP4 shard repetitions must be from 1 to 4096")
+    if type(repetitions) is not int or not 1 <= repetitions <= 64:
+        raise ValueError("FP4 shard repetitions must be from 1 to 64")
     modes = {"lut2": 0, "alu4": 1}
     if mode_name not in modes:
         raise ValueError("FP4 shard mode must be lut2 or alu4")
+    work_units = count * repetitions
+    if work_units > (1_048_576 if mode_name == "lut2" else 4_194_304):
+        raise ValueError("FP4 shard exceeds the mode-specific work budget")
     output_bytes = count * (2 if mode_name == "lut2" else 1)
     output = (ctypes.c_uint8 * output_bytes)()
     elapsed = ctypes.c_double()
