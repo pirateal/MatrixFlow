@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/matrixflow-multi-model-api.yml'
       - 'runner-chat/server.py'
+      - 'runner-chat/tests/**'
       - 'runner-chat/index.html'
       - 'runner-chat/model_registry.json'
       - 'runner-chat/provision_models.py'
@@ -37,6 +38,7 @@ jobs:
         run: |
           python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py
           python3 -m json.tool runner-chat/model_registry.json >/dev/null
+          python3 -m unittest discover -s runner-chat/tests -v
       - name: Inventory runner
         run: |
           lscpu
