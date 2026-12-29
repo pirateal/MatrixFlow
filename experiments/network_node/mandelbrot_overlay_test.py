@@ -62,6 +62,20 @@ def main():
         assert "pixel quota" in str(exc)
     else:
         raise AssertionError("oversized UHD tile was accepted")
+    # 8K UHD (7680x4320) full-width tiles stay under the 256 Ki-pixel quota.
+    uhd8k_tile = {
+        "task_id": "uhd8k-tile", "x0": 0, "y0": 0,
+        "width": 7680, "height": 34,
+        "image_width": 7680, "image_height": 4320, "max_iter": 1,
+    }
+    _validate_task(uhd8k_tile)
+    assert uhd8k_tile["width"] * uhd8k_tile["height"] == 261120
+    try:
+        _validate_task(dict(uhd8k_tile, height=35))
+    except ValueError as exc:
+        assert "pixel quota" in str(exc)
+    else:
+        raise AssertionError("oversized 8K tile was accepted")
     oversized_task = dict(boundary_task, height=257)
     try:
         _validate_task(oversized_task)
