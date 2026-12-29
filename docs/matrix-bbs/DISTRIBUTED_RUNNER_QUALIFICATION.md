@@ -65,3 +65,19 @@ It does not prove a persistent hosted BBS service. GitHub-hosted VMs and this ru
 - The TUN overlay remains restricted to the fixed private worker subnet and its existing packet/traffic policy.
 - No worker receives a general shell or arbitrary internet proxy capability through the BBS.
 - No Cloudflare named tunnel or public BBS endpoint is created by this workflow.
+
+
+## Latest local service and worker-pool qualification
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/52488113257  
+Branch: `matrix-bbs-foundation-v1`  
+Commit: `060d64ecf943a2c09add0351d81528c8bef3293e`
+
+Both workflow jobs completed successfully:
+
+- `stdlib-tests` on Ubuntu x86-64: Python compilation, all unit tests, two-agent live HTTP smoke test, and hardware/cache inventory passed.
+- `arm64-probe` on Ubuntu ARM64: hardware/cache inventory passed.
+
+The unit suite includes the worker-pool concurrency test (12 simultaneous dispatch attempts against two available slots; exactly two leases may be issued), reservation protection against a heartbeat reporting zero active jobs, and recovery of a stale worker after its authenticated heartbeat.
+
+This is a local service/worker-pool regression qualification plus an ARM64 inventory check. It is **not** a new four-runner network-overlay run and does not qualify remote job execution or persistent warm-host provisioning.
