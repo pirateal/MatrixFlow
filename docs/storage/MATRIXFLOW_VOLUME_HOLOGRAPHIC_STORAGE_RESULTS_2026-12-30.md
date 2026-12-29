@@ -124,20 +124,83 @@ The first digital experiment establishes a useful functional baseline:
 
 It does **not** establish optical density, real-medium page capacity, write endurance, retention, optical read speed, physical losslessness, laser safety or a working holographic hard drive.
 
-## 9. Next experiment
+## 9. Spatial impairment and oversampled-page experiment
 
-The next model should make the page channel less ideal before we design an optical bench:
+**Validation:** [GitHub Actions run #52562732684](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684) — x86-64, ARM64 and the cross-architecture comparison all passed.
 
-1. Add 2D translation, rotation and blur/point-spread effects.
-2. Add spatially varying page brightness and phase distortion.
-3. Replace perfectly orthogonal frequency bins with angle/shift-style codebooks and measure their cross-correlation.
-4. Sweep dynamic range and page count to find the point where ECC can no longer sustain exact-page recovery.
-5. Compare a larger soft-decision code (such as LDPC) with the current SECDED baseline.
-6. Only after the digital model has meaningful image-plane impairments should we move to a single static optical coupon and a safe, enclosed SLM/DMD bench.
+This follow-on adds image-plane impairments to each page before its coherent reference carrier is placed in the virtual volume. The page is no longer a bare 64×64 binary bitmap. It uses a 160×160 detector grid with:
+
+- four page-specific 16×16 corner fiducials for geometric registration;
+- 128 distributed, page-specific pilot symbols;
+- 2×2 detector-pixel cells for every pilot and SECDED-coded symbol;
+- a 20-pixel guard around the central pilot/data region;
+- affine illumination and phase gradients, blur, rotation and translation;
+- deterministic detector noise and the same 12-bit real/imaginary volume quantizer.
+
+The read-head searches a bounded angle/translation grid using the corner fiducials. It averages each 2×2 symbol cell, fits low-order phase and illumination planes from the distributed pilots, detects coded bits, applies SECDED and verifies the original page SHA-256.
+
+The 2×2 layout is a deliberate trade: four detector samples per coded symbol consume more page area, but interpolation and small spatial shifts are less likely to turn neighbouring bits into one another. The original one-pixel-per-bit format recovered only 4/16 pages in the first spatial trial. The improved page format recovered 15/16 under the same mild profile. That is a meaningful improvement, but still not perfect lossless storage at this impairment level.
+
+### Mild spatial profile: page-count sweep
+
+| Multiplexed pages | Exact pages | Failed pages | Raw coded-bit errors | Corrected codewords | Uncorrectable codewords |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 1/1 | 0 | 0 | 0 | 0 |
+| 8 | 7/8 | 1 | 77 | 75 | 1 |
+| 16 | 15/16 | 1 | 161 | 155 | 3 |
+| 32 | 27/32 | 5 | 336 | 314 | 11 |
+| 64 | 54/64 | 10 | 650 | 608 | 21 |
+| 65 | 53/65 | 12 | 1,685 | 833 | 248 |
+
+The 65-page case also has one reference-code collision. Thus, the extra failures beyond 64 pages reflect both ordinary spatial/cross-talk degradation and the forced address alias. The 64-page spatial run has no reference-code collision, yet only 54 pages pass the exact SHA check. In this model, the 64-code selector limit is not the same thing as 64 reliably recoverable pages once realistic-ish spatial impairments are introduced.
+
+For the 16-page mild profile, the mean fiducial correlation score was 0.829. The mean absolute rotation correction error was 0.1875 degrees. One page still exceeded the current SECDED correction budget: the reader detected uncorrectable codewords and the page SHA check rejected it. The controller did not silently return bad data.
+
+### Stronger spatial challenge
+
+A 16-page challenge profile increased the phase/illumination gradients and blur/rotation/translation severity, and raised detector noise from 0.25 to 0.45 per complex component:
+
+| Pages | Exact | Failed | Raw errors | Corrected codewords | Uncorrectable codewords |
+|---:|---:|---:|---:|---:|---:|
+| 16 | 5 | 11 | 306 | 272 | 16 |
+
+This is a deliberately harsher synthetic condition, but it shows the current page code and read-head calibration are not enough for robust operation over that impairment range. A stronger code, interleaving, improved registration and soft-decision decoding are appropriate next steps.
+
+### x86-64 and ARM64 agreement
+
+The x86 and ARM reports produced exactly the same spatial logical outcomes:
+- mild page-count sweep exact/fail counts: 1/1, 7/8, 15/16, 27/32, 54/64 and 53/65;
+- identical raw error counts, corrected and uncorrectable codeword counts;
+- identical source/recovered object hashes, page-collision count and page-level outcomes;
+- identical MatrixFlow FP4 controller signatures.
+
+The cross-architecture job passed after comparing both spatial report files. Timing values differ between hosted runner instances and are not used as correctness gates.
+
+### Spatial runner timings
+
+| Pages | x86 write (ms) | x86 read all (ms) | ARM write (ms) | ARM read all (ms) |
+|---:|---:|---:|---:|---:|
+| 1 | 80.79 | 147.01 | 70.69 | 221.63 |
+| 8 | 92.16 | 1,178.17 | 98.31 | 1,746.73 |
+| 16 | 152.89 | 2,369.91 | 144.70 | 3,476.42 |
+| 32 | 197.39 | 4,760.49 | 240.49 | 6,971.49 |
+| 64 | 364.45 | 9,414.30 | 453.44 | 13,850.27 |
+| 65 | 343.19 | 9,489.41 | 433.61 | 14,154.78 |
+
+Each reading includes a 125-candidate fiducial registration search per page plus pilot equalisation, so this is an intentionally expensive reference algorithm, not an optimized read-head implementation. The 160×160×64 complex64 virtual-volume array occupies **13,107,200 bytes** in host memory. It is still a computational surrogate, not a physical medium capacity measurement.
+
+### Interpretation
+
+This experiment moves the digital channel closer to a page-camera read head, but remains an approximation. It applies chosen image-plane transforms to complex pages before adding their abstract frequency-coded volume fields. It does not solve diffraction, Bragg selectivity, refractive-index dynamics, speckle, lens aberration, SLM pixel response or material scatter. The reference-frequency channels remain idealized and the page distortions are synthetic, bounded profiles.
+
+The strongest result is not “we have a holographic hard drive”. It is that a MatrixFlow-controlled 2×2 spatial page format, fiducials, pilot equalisation, SECDED and exact checksums can recover most pages under a controlled spatial distortion model on both CPU architectures—and can identify rather than conceal the pages it cannot recover.
 
 ## Artifacts
 
 - [x86-64 runner report ZIP](https://github.com/pirateal/MatrixFlow/actions/runs/52559744227/artifacts/18161905542)
 - [ARM64 runner report ZIP](https://github.com/pirateal/MatrixFlow/actions/runs/52559744227/artifacts/18161460714)
-- [GitHub Actions run #52559744227](https://github.com/pirateal/MatrixFlow/actions/runs/52559744227)
+- [GitHub Actions run #52559744227 — base channel](https://github.com/pirateal/MatrixFlow/actions/runs/52559744227)
+- [GitHub Actions run #52562732684 — spatial channel / x86 / ARM / cross-arch](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684)
+- [x86 spatial runner report ZIP](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684/artifacts/18162687227)
+- [ARM64 spatial runner report ZIP](https://github.com/pirateal/MatrixFlow/actions/runs/52562732684/artifacts/18162106991)
 - [Architecture proposal](MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_ARCHITECTURE.md)
