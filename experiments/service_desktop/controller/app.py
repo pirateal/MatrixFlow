@@ -7,10 +7,10 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
-from database import Base, get_db, make_engine
+from database import Base, make_engine
 from models import Worker
 
 
@@ -47,12 +47,11 @@ def create_app(
         raise RuntimeError("MATRIXFLOW_WORKER_ENROLLMENT_TOKEN must contain at least 24 characters")
 
     engine = make_engine(database_url)
+    local_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     if create_schema:
         Base.metadata.create_all(engine)
 
     def db_session():
-        from sqlalchemy.orm import sessionmaker
-        local_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
         db = local_session()
         try:
             yield db
@@ -164,4 +163,18 @@ def create_app(
     return app
 
 
-app = create_app()
+def _configured_app():
+    try:
+        return create_app()
+    except RuntimeError as exc:
+        # Keep imports usable for tests and tooling, but fail closed at startup.
+        unconfigured = FastAPI(title="MatrixFlow Service Desktop API (unconfigured)")
+
+        @unconfigured.on_event("startup")
+        async def require_configuration():
+            raise RuntimeError(str(exc))
+
+        return unconfigured
+
+
+app = _configured_app()
