@@ -5,9 +5,12 @@ It does not provision cloud machines or launch arbitrary commands.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 
