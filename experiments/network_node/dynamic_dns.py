@@ -91,36 +91,26 @@ def validate_address(value: str, version: int | None = None) -> str:
 
 
 def detect_public_ip(version: int = 4, fetch: Callable[[str], str] | None = None) -> str:
-    """Require two independent IP-check services to agree before an update."""
+    """Require a 2-of-3 independent IP-checker consensus before an update."""
     if version not in PUBLIC_IP_ENDPOINTS:
         raise DDNSError("IP version must be 4 or 6")
     fetch = fetch or (lambda url: _text_request(url))
-    answers: list[str] = []
+    successful: list[str] = []
     errors: list[str] = []
     for url in PUBLIC_IP_ENDPOINTS[version]:
         try:
-            candidate = validate_address(fetch(url), version)
-            if candidate not in answers:
-                answers.append(candidate)
+            successful.append(validate_address(fetch(url), version))
         except DDNSError as exc:
             errors.append(str(exc))
         except Exception as exc:
             errors.append(type(exc).__name__)
-    if len(answers) == 1:
-        # Require two distinct resolvers, not simply two identical results
-        # from the same endpoint; fetch loop stores unique IPs, track successes.
-        successes = 0
-        for url in PUBLIC_IP_ENDPOINTS[version][:2]:
-            try:
-                validate_address(fetch(url), version)
-                successes += 1
-            except Exception:
-                pass
-        if successes == 2:
-            return answers[0]
-    if len(answers) > 1:
+    counts = {candidate: successful.count(candidate) for candidate in set(successful)}
+    agreed = [candidate for candidate, count in counts.items() if count >= 2]
+    if len(agreed) == 1:
+        return agreed[0]
+    if len(agreed) > 1 or len(set(successful)) > 1:
         raise DDNSError("public IP checkers disagree; refusing DNS update")
-    raise DDNSError("could not obtain a verified public IP: " +
+    raise DDNSError("fewer than two public IP checkers succeeded: " +
                     (errors[0] if errors else "no valid answers"))
 
 
