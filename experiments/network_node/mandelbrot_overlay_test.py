@@ -219,6 +219,9 @@ def main():
         assert native_report["compute_backend"] == "native"
         assert native_report["serial_reference_backend"] == "python"
         assert native_report["image_sha256"] == native_report["reference_sha256"]
+        assert native_report["native_serial_reference_seconds"] > 0
+        assert native_report["native_serial_reference_sha256"] == native_report["image_sha256"]
+        assert native_report["end_to_end_speedup_vs_native_serial"] > 0
         assert native_report["worker_slot_limits"] == {
             "worker-01": 2, "worker-02": 2,
             "worker-03": 2, "worker-04": 2,
@@ -226,6 +229,15 @@ def main():
         assert native_report["batch_size"] == 2
         assert all(tile["tile_count"] == 2
                    for tile in native_report["tiles"].values())
+        assert {
+            worker: [segment["y0"] for segment in tile["row_segments"]]
+            for worker, tile in native_report["tiles"].items()
+        } == {
+            "worker-01": [0, 2048],
+            "worker-02": [512, 2560],
+            "worker-03": [1024, 3072],
+            "worker-04": [1536, 3584],
+        }
         remote_reports = [
             tile for node, tile in native_report["tiles"].items()
             if node != "worker-01"

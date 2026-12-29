@@ -101,8 +101,10 @@ def _validate_task(task):
     return task_id, values
 
 
-def _compute_reference_image(width, height, max_iter):
-    """Compute a full serial reference in quota-bounded horizontal chunks."""
+def _compute_reference_image(width, height, max_iter, backend="python"):
+    """Compute a full serial reference using the selected backend in bounded chunks."""
+    if backend not in ("python", "native"):
+        raise ValueError("reference backend must be python or native")
     if (type(width) is not int or type(height) is not int or
             not 1 <= width <= MAX_IMAGE_DIMENSION or
             not 1 <= height <= MAX_IMAGE_DIMENSION):
@@ -121,6 +123,7 @@ def _compute_reference_image(width, height, max_iter):
             "image_width": width,
             "image_height": height,
             "max_iter": max_iter,
+            "backend": backend,
         })
         pixels.extend(result["payload"])
         compute_seconds += result["compute_seconds"]
@@ -602,21 +605,23 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     worker_rows = image_height // len(nodes)
     tasks = {}
     if scheduler == "static":
-        for index, node in enumerate(nodes):
-            worker_y0 = index * worker_rows
-            worker_y1 = worker_y0 + worker_rows
-            for y0 in range(worker_y0, worker_y1, rows_per_tile):
-                tile_height = min(rows_per_tile, worker_y1 - y0)
-                task_id = "mandelbrot-static-%s-y%d" % (node, y0)
-                tasks[task_id] = {
-                    "node": node,
-                    "task": {
-                        "task_id": task_id, "x0": 0, "y0": y0,
-                        "width": image_width, "height": tile_height,
-                        "image_width": image_width, "image_height": image_height,
-                        "max_iter": max_iter, "backend": compute_backend,
-                    },
-                }
+        # Interleave equal-height row tiles across workers. Mandelbrot iteration
+        # cost varies by vertical region; round-robin placement gives every
+        # runner a representative mixture instead of one contiguous band.
+        static_tile_rows = max(1, min(rows_per_tile, worker_rows))
+        for tile_index, y0 in enumerate(range(0, image_height, static_tile_rows)):
+            node = nodes[tile_index % len(nodes)]
+            tile_height = min(static_tile_rows, image_height - y0)
+            task_id = "mandelbrot-static-%s-y%d" % (node, y0)
+            tasks[task_id] = {
+                "node": node,
+                "task": {
+                    "task_id": task_id, "x0": 0, "y0": y0,
+                    "width": image_width, "height": tile_height,
+                    "image_width": image_width, "image_height": image_height,
+                    "max_iter": max_iter, "backend": compute_backend,
+                },
+            }
     else:
         for y0 in range(0, image_height, rows_per_tile):
             tile_height = min(rows_per_tile, image_height - y0)
@@ -736,9 +741,17 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         worker_payloads[entry["node"]].append(entry)
 
     reference = _compute_reference_image(image_width, image_height, max_iter)
+    native_reference = (
+        _compute_reference_image(image_width, image_height, max_iter, backend="native")
+        if compute_backend == "native" else None
+    )
     image_digest = hashlib.sha256(image).hexdigest()
     if bytes(image) != reference["payload"] or image_digest != reference["sha256"]:
-        raise AssertionError("distributed Mandelbrot image differs from serial reference")
+        raise AssertionError("distributed Mandelbrot image differs from serial Python reference")
+    if native_reference is not None:
+        if (bytes(image) != native_reference["payload"] or
+                image_digest != native_reference["sha256"]):
+            raise AssertionError("native distributed output differs from serial native reference")
 
     image_file = write_grayscale_png(
         image_path, image_width, image_height, image
@@ -794,6 +807,17 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         "serial_reference_seconds": round(reference["compute_seconds"], 6),
         "end_to_end_speedup_vs_serial": round(
             reference["compute_seconds"] / max(distributed_seconds, 1e-9), 3
+        ),
+        "native_serial_reference_seconds": (
+            round(native_reference["compute_seconds"], 6)
+            if native_reference is not None else None
+        ),
+        "end_to_end_speedup_vs_native_serial": (
+            round(native_reference["compute_seconds"] / max(distributed_seconds, 1e-9), 3)
+            if native_reference is not None else None
+        ),
+        "native_serial_reference_sha256": (
+            native_reference["sha256"] if native_reference is not None else None
         ),
         "aggregate_worker_compute_seconds": round(
             sum(item["compute_seconds"] for item in worker_reports.values()), 6
