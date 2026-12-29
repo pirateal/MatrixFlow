@@ -144,6 +144,22 @@ class MuxTunnel:
                     self._send({"t": "PONG", "id": 0, "ts": msg.get("ts")})
                 elif typ == "PONG":
                     continue
+                elif typ == "SHUTDOWN":
+                    if sid != 0:
+                        raise ValueError("invalid transport shutdown frame")
+                    # A peer's explicit shutdown is an orderly end-of-session,
+                    # not a transport failure. Wake stream pumps without
+                    # assigning an error to their open state.
+                    self._closed.set()
+                    with self._lock:
+                        states = list(self._streams.values())
+                    for state in states:
+                        try:
+                            state["in"].put_nowait(None)
+                        except queue.Full:
+                            pass
+                        state["ready"].set()
+                    return
                 elif typ == "CLOSE":
                     with self._lock:
                         state = self._streams.get(sid)
@@ -250,8 +266,20 @@ class MuxTunnel:
         except (OSError, ConnectionError):
             pass
 
-    def close(self):
-        self._closed.set()
+    def close(self, graceful=False):
+        # Serialize GOAWAY with all other frames so no heartbeat or DATA frame
+        # can be written after the shutdown marker.
+        with self._send_lock:
+            if not self._closed.is_set():
+                if graceful:
+                    raw = json.dumps(
+                        {"t": "SHUTDOWN", "id": 0}, separators=(",", ":")
+                    ).encode("utf-8")
+                    try:
+                        self.transport.sendall(struct.pack("!I", len(raw)) + raw)
+                    except OSError:
+                        pass
+                self._closed.set()
         try:
             self.transport.shutdown(socket.SHUT_RDWR)
         except OSError:
