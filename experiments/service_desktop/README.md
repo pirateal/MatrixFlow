@@ -33,7 +33,7 @@ Stop with `docker compose down`. PostgreSQL data is stored in the named Compose 
 - Worker-local Ollama health and installed-model discovery, shown in Service Manager.
 - Worker daemon executes only allowlisted built-in tasks; no remote shell or arbitrary command execution.
 
-See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation, distributed jobs and security boundaries.
+See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation, distributed jobs and security boundaries. See [persistent controller deployment](../../deployments/controller/README.md) for systemd startup and PostgreSQL backups, and [Cloudflare deployment](../../deployments/cloudflare/README.md) for the existing-domain tunnel and Access setup.
 
 ## Worker daemon quick start
 
@@ -56,5 +56,7 @@ python3 worker/matrixflow_worker.py --controller https://YOUR-CONTROLLER-HOST --
 For localhost-only testing, pass `--allow-http-localhost` with `http://127.0.0.1:8080`.
 
 ## Deployment boundary
+
+The persistent controller installer expects the repository at `/opt/MatrixFlow` and creates a root-only environment file at `/etc/matrixflow/service-desktop.env`. It defaults the operator session cookie to secure mode and mounts `/srv/matrixflow/data` for controller-side files. Review the deployment guide before enabling the systemd service.
 
 The local address is not a public service. Before Cloudflare publication, configure the existing domain, Cloudflare Access, origin restrictions, HTTPS, secret injection, backups and external acceptance tests. Do not expose worker enrollment, heartbeat, raw Ollama or arbitrary worker services to the public browser ingress.
