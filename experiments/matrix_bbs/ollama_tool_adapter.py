@@ -100,7 +100,26 @@ def extract_tool_calls(message: dict[str, Any], allowed: set[str] | None = None)
     try:
         payload = json.loads(content)
     except (json.JSONDecodeError, TypeError):
-        return []
+        # LFM2.5 may finish a one-call JSON array after closing the call object
+        # but omit only the outer array delimiter. Repair that one delimiter
+        # only; json.loads and the allowlist still validate the complete value.
+        trimmed = content.rstrip()
+        if trimmed.startswith("[") and trimmed.endswith("}"):
+            try:
+                payload = json.loads(trimmed + "]")
+            except json.JSONDecodeError:
+                return []
+        else:
+            return []
+
+    if isinstance(payload, list):
+        calls = []
+        for item in payload:
+            if not isinstance(item, dict) or "name" not in item:
+                raise ValueError("JSON_TOOL_CALL_ARRAY_ENTRY_INVALID")
+            args = item.get("parameters", item.get("arguments", {}))
+            calls.append(_normalise(item["name"], args, allowed))
+        return calls
 
     if isinstance(payload, dict) and "name" in payload:
         args = payload.get("parameters", payload.get("arguments", {}))
