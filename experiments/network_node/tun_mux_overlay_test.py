@@ -267,7 +267,7 @@ class OverlayPacketRouterTests(unittest.TestCase):
             "image_sha256": digest,
             "reference_sha256": digest,
             "workers": workers,
-            "total_pixels": 1600,
+            "total_pixels": 7680 * 4320,
             "tiles": {
                 node: {"sha256": (str(index) * 64)[:64], "pixels": 400}
                 for index, node in enumerate(workers, start=1)
@@ -284,6 +284,22 @@ class OverlayPacketRouterTests(unittest.TestCase):
         self.assertEqual(
             self.router.mandelbrot_completion["report"]["image_sha256"], digest
         )
+
+    def test_mandelbrot_completion_rejects_pixels_above_8k_square(self):
+        digest = "a" * 64
+        workers = ["worker-01", "worker-02", "worker-03", "worker-04"]
+        report = {
+            "image_sha256": digest,
+            "reference_sha256": digest,
+            "workers": workers,
+            "total_pixels": 8192 * 8192 + 1,
+            "tiles": {node: {"sha256": "c" * 64} for node in workers},
+        }
+        with self.assertRaises(ValueError):
+            self.router.handle_open("worker-01", {
+                "kind": "mandelbrot_complete", "node_id": "worker-01",
+                "status": "done", "detail": "", "report": report,
+            })
 
     def test_mandelbrot_completion_rejects_wrong_worker_or_digest(self):
         with self.assertRaises(PermissionError):
