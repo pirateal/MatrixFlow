@@ -1,0 +1,105 @@
+name: MatrixFlow Cross-Architecture State Handover
+
+on:
+  push:
+    branches: [matrixflow-resource-handover-v1]
+    paths:
+      - ".github/workflows/matrixflow-state-handover.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Create deterministic 16 MiB service state
+        run: |
+          mkdir -p handover
+          python3 - <<'PY'
+          import hashlib, json, platform
+          block = bytes((i * 37 + 11) % 256 for i in range(65536))
+          data = block * 256
+          open("handover/state.bin", "wb").write(data)
+          manifest = {
+              "size_bytes": len(data),
+              "sha256": hashlib.sha256(data).hexdigest(),
+              "source_arch": platform.machine(),
+              "logical_service": "matrixflow-demo-volume",
+              "epoch": 1,
+          }
+          json.dump(manifest, open("handover/manifest.json", "w"), indent=2)
+          print(json.dumps(manifest, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-state-epoch-1
+          path: handover/
+          if-no-files-found: error
+          retention-days: 1
+
+  replica:
+    needs: source
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-state-epoch-1
+          path: handover/
+      - name: Verify replica and prepare ARM successor
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, platform
+          m = json.load(open("handover/manifest.json"))
+          data = open("handover/state.bin", "rb").read()
+          digest = hashlib.sha256(data).hexdigest()
+          assert len(data) == m["size_bytes"], "state length mismatch"
+          assert digest == m["sha256"], "state checksum mismatch"
+          assert platform.machine().lower() in ("aarch64", "arm64"), platform.machine()
+          receipt = {
+              "logical_service": m["logical_service"],
+              "source_epoch": m["epoch"],
+              "promoted_epoch": m["epoch"] + 1,
+              "source_arch": m["source_arch"],
+              "replica_arch": platform.machine(),
+              "size_bytes": len(data),
+              "sha256": digest,
+              "replica_verified": True,
+          }
+          json.dump(receipt, open("handover/replica-receipt.json", "w"), indent=2)
+          print(json.dumps(receipt, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-state-epoch-2-arm
+          path: handover/
+          if-no-files-found: error
+          retention-days: 1
+
+  promote:
+    needs: replica
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-state-epoch-2-arm
+          path: handover/
+      - name: Verify promoted state on replacement x86 worker
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, platform
+          m = json.load(open("handover/manifest.json"))
+          r = json.load(open("handover/replica-receipt.json"))
+          data = open("handover/state.bin", "rb").read()
+          digest = hashlib.sha256(data).hexdigest()
+          assert platform.machine().lower() in ("x86_64", "amd64"), platform.machine()
+          assert r["replica_verified"] is True
+          assert r["promoted_epoch"] == 2
+          assert r["replica_arch"].lower() in ("aarch64", "arm64")
+          assert digest == m["sha256"] == r["sha256"]
+          assert len(data) == 16 * 1024 * 1024
+          print("HANDOVER PASS: x86 -> ARM replica -> x86 promotion")
+          print(f"bytes={len(data)} sha256={digest}")
+          print(f"epoch={r['promoted_epoch']} replica_arch={r['replica_arch']}")
+          PY
