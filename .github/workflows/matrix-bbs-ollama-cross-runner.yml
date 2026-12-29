@@ -138,7 +138,7 @@ jobs:
             --head-sha "$GITHUB_SHA" \
             --issue-number "$ISSUE_NUMBER" \
             --timeout 1800 \
-            --hold-after-report 1800
+            --hold-after-report 300
       - name: Upload controller evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -410,17 +410,20 @@ jobs:
             echo "MATRIXFLOW_REMOTE_AGENT_ROLE_PASSED=$AGENT_ROLE"
           fi
 
-          wait "$OVERLAY_PID"
-          echo "MATRIXFLOW_OVERLAY_WORKER_CLOSED=${{ matrix.node_id }}"
           if [ "${{ matrix.role }}" = "bbs-host" ]; then
             cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
+            # Verify task submissions while the private overlay is still alive.
+            python ollama_task_controller.py verify --wait-seconds 900 \
+              --token-file "$RUNNER_TEMP/admin-token.txt"
             python verify_remote_bbs_thread.py \
               --url "$MATRIXFLOW_BBS_URL" \
               --token-file "$RUNNER_TEMP/agent-01-token.txt"
-            python ollama_task_controller.py verify --token-file "$RUNNER_TEMP/admin-token.txt"
             rm -f "$RUNNER_TEMP/admin-token.txt"
             rm -f "$RUNNER_TEMP/agent-01-token.txt"
           fi
+
+          wait "$OVERLAY_PID"
+          echo "MATRIXFLOW_OVERLAY_WORKER_CLOSED=${{ matrix.node_id }}"
       - name: Upload per-runner evidence
         if: always()
         uses: actions/upload-artifact@v4
