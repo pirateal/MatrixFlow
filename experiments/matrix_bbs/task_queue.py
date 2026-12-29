@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     status TEXT NOT NULL CHECK(status IN
       ('created','assigned','leased','executing','submitted','verified','completed','failed')),
     lease_token_hash TEXT,
+    claim_request_id TEXT,
     lease_expires_at REAL,
     attempts INTEGER NOT NULL DEFAULT 0,
     result_json TEXT,
@@ -36,6 +37,13 @@ class TaskQueue:
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+            if "claim_request_id" not in columns:
+                db.execute("ALTER TABLE tasks ADD COLUMN claim_request_id TEXT")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS tasks_claim_request_idx "
+                "ON tasks(assigned_to,claim_request_id,status)"
+            )
 
     def _connect(self):
         db = sqlite3.connect(self.db_path, timeout=20, isolation_level=None)
@@ -53,6 +61,7 @@ class TaskQueue:
             item.pop("result_json", None)
             item["result"] = None
         item.pop("lease_token_hash", None)
+        item.pop("claim_request_id", None)
         return item
 
     def create(self, actor: dict, project: str, title: str, payload: dict,
@@ -87,14 +96,41 @@ class TaskQueue:
                 rows = db.execute("SELECT * FROM tasks ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             return [self._task(row) for row in reversed(rows)]
 
-    def claim(self, worker: str, lease_seconds: int = 90) -> dict | None:
+    def claim(self, worker: str, lease_seconds: int = 90,
+              request_id: str | None = None) -> dict | None:
         worker = str(worker).strip()
         if not worker or len(worker) > 80:
             raise ValueError("INVALID_WORKER")
+        request_id = str(request_id or secrets.token_urlsafe(24)).strip()
+        if not request_id or len(request_id) > 128:
+            raise ValueError("INVALID_CLAIM_REQUEST_ID")
         lease_seconds = min(max(int(lease_seconds), 15), 600)
         now, token = time.time(), secrets.token_urlsafe(32)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            # A retry with the same request ID recovers the same active lease.
+            # Rotate the lease token so a response lost on the network does not
+            # strand the task or require waiting for lease expiry.
+            recovered = db.execute(
+                """SELECT * FROM tasks
+                   WHERE assigned_to=? AND claim_request_id=?
+                     AND status IN ('leased','executing') AND lease_expires_at>=?
+                   ORDER BY id LIMIT 1""",
+                (worker, request_id, now)
+            ).fetchone()
+            if recovered is not None:
+                db.execute(
+                    """UPDATE tasks SET lease_token_hash=?,lease_expires_at=?,updated_at=?
+                       WHERE id=?""",
+                    (_hash(token), now + lease_seconds, now, recovered["id"])
+                )
+                claimed = self._task(
+                    db.execute("SELECT * FROM tasks WHERE id=?", (recovered["id"],)).fetchone()
+                )
+                db.commit()
+                claimed["lease_token"] = token
+                claimed["claim_recovered"] = True
+                return claimed
             row = db.execute(
                 """SELECT * FROM tasks
                    WHERE
@@ -109,11 +145,12 @@ class TaskQueue:
                 return None
             db.execute(
                 """UPDATE tasks SET status='leased',assigned_to=?,lease_token_hash=?,
-                   lease_expires_at=?,attempts=attempts+1,updated_at=? WHERE id=?""",
-                (worker, _hash(token), now + lease_seconds, now, row["id"]))
+                   claim_request_id=?,lease_expires_at=?,attempts=attempts+1,updated_at=? WHERE id=?""",
+                (worker, _hash(token), request_id, now + lease_seconds, now, row["id"]))
             claimed = self._task(db.execute("SELECT * FROM tasks WHERE id=?", (row["id"],)).fetchone())
             db.commit()
             claimed["lease_token"] = token
+            claimed["claim_recovered"] = False
             return claimed
 
     def _leased(self, db, task_id: int, token: str, worker: str | None = None):
@@ -129,6 +166,13 @@ class TaskQueue:
         if not secrets.compare_digest(row["lease_token_hash"], _hash(token)):
             raise PermissionError("INVALID_LEASE_TOKEN")
         return row
+
+    def get(self, task_id: int) -> dict:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM tasks WHERE id=?", (int(task_id),)).fetchone()
+            if row is None:
+                raise KeyError("TASK_NOT_FOUND")
+            return self._task(row)
 
     def heartbeat(self, task_id: int, token: str, lease_seconds: int = 90,
                   worker: str | None = None) -> dict:
@@ -155,7 +199,7 @@ class TaskQueue:
             self._leased(db, task_id, token, worker)
             now = time.time()
             db.execute("""UPDATE tasks SET status='submitted',result_json=?,lease_token_hash=NULL,
-                          lease_expires_at=NULL,updated_at=? WHERE id=?""", (encoded, now, task_id))
+                          claim_request_id=NULL,lease_expires_at=NULL,updated_at=? WHERE id=?""", (encoded, now, task_id))
             item = self._task(db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())
             db.commit()
             return item
