@@ -19,7 +19,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrix-bbs-cross-runner-\${{ github.ref }}
+  group: matrix-bbs-cross-runner-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -30,7 +30,7 @@ jobs:
       issues: write
       contents: read
     outputs:
-      issue_number: \${{ steps.create.outputs.issue_number }}
+      issue_number: ${{ steps.create.outputs.issue_number }}
     steps:
       - name: Create issue for this workflow run
         id: create
@@ -63,13 +63,13 @@ jobs:
       issues: write
       actions: read
     env:
-      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-      ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
     steps:
       - name: Check out BBS and agent code
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           path: matrixflow
       - name: Check out pinned MatrixFlow network transport
         uses: actions/checkout@v4
@@ -137,12 +137,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-cross-runner-controller-\${{ github.run_id }}
-          path: \${{ runner.temp }}/cloudflared.log
+          name: matrixflow-cross-runner-controller-${{ github.run_id }}
+          path: ${{ runner.temp }}/cloudflared.log
           if-no-files-found: warn
 
   workers:
-    name: \${{ matrix.node_id }} / \${{ matrix.role }}
+    name: ${{ matrix.node_id }} / ${{ matrix.role }}
     needs: rendezvous
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -151,8 +151,8 @@ jobs:
       issues: write
       actions: read
     env:
-      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-      ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: ${{ needs.rendezvous.outputs.issue_number }}
       MATRIXFLOW_BBS_URL: http://10.239.0.11:8787
       OLLAMA_MODEL: lfm2.5:8b
       OLLAMA_NUM_THREAD: "4"
@@ -177,7 +177,7 @@ jobs:
       - name: Check out BBS and agent code
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           path: matrixflow
       - name: Check out pinned MatrixFlow network transport
         uses: actions/checkout@v4
@@ -200,8 +200,8 @@ jobs:
       - name: Capture worker hardware
         shell: bash
         env:
-          MATRIXFLOW_NODE_ID: \${{ matrix.node_id }}
-          MATRIXFLOW_ROLE: \${{ matrix.role }}
+          MATRIXFLOW_NODE_ID: ${{ matrix.node_id }}
+          MATRIXFLOW_ROLE: ${{ matrix.role }}
         run: |
           set -euo pipefail
           lscpu > "$RUNNER_TEMP/worker-lscpu.txt"
@@ -223,7 +223,7 @@ jobs:
         run: |
           set -euo pipefail
           AGENT_NAME="AGENT-01"
-          [ "\${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02"
+          [ "${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02"
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
             -out "$RUNNER_TEMP/agent-private.pem"
           chmod 600 "$RUNNER_TEMP/agent-private.pem"
@@ -255,7 +255,7 @@ jobs:
           test -c /dev/net/tun
           sudo ip tuntap add dev mftun0 mode tun
           sudo ip link set dev mftun0 mtu 1400 up
-          sudo ip address add "\${{ matrix.virtual_ip }}" dev mftun0
+          sudo ip address add "${{ matrix.virtual_ip }}" dev mftun0
       - name: Initialise and start BBS on worker-01 overlay IP
         if: matrix.role == 'bbs-host'
         working-directory: matrixflow/experiments/matrix_bbs
@@ -293,8 +293,8 @@ jobs:
           PYTHON="$(command -v python)"
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
-            --node-id "\${{ matrix.node_id }}" \
-            --virtual-ip "\${{ matrix.virtual_ip }}" \
+            --node-id "${{ matrix.node_id }}" \
+            --virtual-ip "${{ matrix.virtual_ip }}" \
             --device mftun0 --issue-number "$ISSUE_NUMBER" \
             --timeout 420 --test-timeout 60 \
             > "$RUNNER_TEMP/overlay.log" 2>&1 &
@@ -311,7 +311,7 @@ jobs:
           for attempt in $(seq 1 420); do
             if grep -q '"event": "OVERLAY_TCP_REACHABILITY_PASS"' "$RUNNER_TEMP/overlay.log"; then
               READY=1
-              echo "MATRIXFLOW_OVERLAY_PEER_TESTS_PASSED=\${{ matrix.node_id }}"
+              echo "MATRIXFLOW_OVERLAY_PEER_TESTS_PASSED=${{ matrix.node_id }}"
               break
             fi
             if ! kill -0 "$OVERLAY_PID" 2>/dev/null; then
@@ -327,7 +327,7 @@ jobs:
             exit 1
           fi
 
-          if [ "\${{ matrix.role }}" = "bbs-host" ]; then
+          if [ "${{ matrix.role }}" = "bbs-host" ]; then
             cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
             python runner_rendezvous.py wait-keys \
               --issue "$ISSUE_NUMBER" --agents AGENT-01,AGENT-02 \
@@ -344,11 +344,11 @@ jobs:
             echo "MATRIXFLOW_AGENT_CREDENTIALS_ENCRYPTED=true"
           fi
 
-          if [ "\${{ matrix.role }}" = "agent-01" ] || [ "\${{ matrix.role }}" = "agent-02" ]; then
+          if [ "${{ matrix.role }}" = "agent-01" ] || [ "${{ matrix.role }}" = "agent-02" ]; then
             cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
             AGENT_NAME="AGENT-01"
             AGENT_ROLE="owner"
-            [ "\${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
+            [ "${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
             python runner_rendezvous.py wait-token \
               --issue "$ISSUE_NUMBER" --agent "$AGENT_NAME" \
               --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 360
@@ -373,8 +373,8 @@ jobs:
           fi
 
           wait "$OVERLAY_PID"
-          echo "MATRIXFLOW_OVERLAY_WORKER_CLOSED=\${{ matrix.node_id }}"
-          if [ "\${{ matrix.role }}" = "bbs-host" ]; then
+          echo "MATRIXFLOW_OVERLAY_WORKER_CLOSED=${{ matrix.node_id }}"
+          if [ "${{ matrix.role }}" = "bbs-host" ]; then
             cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
             python verify_remote_bbs_thread.py \
               --url "$MATRIXFLOW_BBS_URL" \
@@ -385,14 +385,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-cross-runner-\${{ matrix.node_id }}-\${{ github.run_id }}
+          name: matrixflow-cross-runner-${{ matrix.node_id }}-${{ github.run_id }}
           path: |
-            \${{ runner.temp }}/overlay.log
-            \${{ runner.temp }}/matrix-bbs-server.log
-            \${{ runner.temp }}/remote-agent-probe.log
-            \${{ runner.temp }}/worker-lscpu.txt
-            \${{ runner.temp }}/worker-memory.txt
-            \${{ runner.temp }}/worker-hardware.json
+            ${{ runner.temp }}/overlay.log
+            ${{ runner.temp }}/matrix-bbs-server.log
+            ${{ runner.temp }}/remote-agent-probe.log
+            ${{ runner.temp }}/worker-lscpu.txt
+            ${{ runner.temp }}/worker-memory.txt
+            ${{ runner.temp }}/worker-hardware.json
           if-no-files-found: warn
 
   close-rendezvous:
@@ -407,7 +407,7 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const issueNumber = Number("\${{ needs.rendezvous.outputs.issue_number }}");
+            const issueNumber = Number("${{ needs.rendezvous.outputs.issue_number }}");
             if (!issueNumber) {
               core.info("No rendezvous issue was created.");
               return;
