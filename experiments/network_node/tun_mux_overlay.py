@@ -949,9 +949,26 @@ def _worker_main_once(args):
             node_id, rendezvous["tls_fingerprint"],
             rendezvous["generation"], rendezvous["epoch"], args.timeout
         )
+        fabric_ready_event = threading.Event()
         mandelbrot_start_event = threading.Event()
 
         def worker_stream_open(metadata):
+            expected_ready = {
+                "kind": "fabric_ready",
+                "node_id": node_id,
+                "generation": rendezvous["generation"],
+                "epoch": rendezvous["epoch"],
+            }
+            if metadata == expected_ready:
+                fabric_ready_event.set()
+                mux_end, closed_end = socket.socketpair()
+                closed_end.close()
+                print(json.dumps({
+                    "event": "OVERLAY_FABRIC_READY_RECEIVED",
+                    "worker": node_id,
+                    "generation": rendezvous["generation"],
+                }), flush=True)
+                return mux_end
             if (args.mandelbrot_test and node_id == "worker-01" and
                     metadata == {"kind": "mandelbrot_start", "node_id": "worker-01"}):
                 mandelbrot_start_event.set()
@@ -963,7 +980,7 @@ def _worker_main_once(args):
 
         mux = MuxTunnel(
             ws,
-            on_open=worker_stream_open if args.mandelbrot_test and node_id == "worker-01" else None,
+            on_open=worker_stream_open,
             stream_id_start=2,
         )
         stream = mux.open_stream({
@@ -998,6 +1015,10 @@ def _worker_main_once(args):
 
         def run_tests():
             try:
+                if not fabric_ready_event.wait(args.timeout):
+                    raise TimeoutError(
+                        f"{node_id} did not receive the controller fabric-ready barrier"
+                    )
                 # Staggered starts are used by the hosted qualification to
                 # prove early-finishing workers keep forwarding for late peers.
                 if args.probe_delay:
@@ -1479,6 +1500,22 @@ def controller_main(args):
             if not controller.router.links_ready.wait(args.timeout):
                 raise TimeoutError(f"generation {generation}: TUN links did not become ready")
             print("ALL_FOUR_TUN_LINKS_READY generation=" + str(generation), flush=True)
+            # The controller is the only component that can know the complete
+            # four-link fabric is installed. Send a run/generation-scoped OPEN
+            # over each pinned MuxTunnel; workers must not start peer probes
+            # until their own controller-issued readiness signal arrives.
+            for worker in sorted(NODE_IPS):
+                worker_mux = controller.muxes.get(worker)
+                if worker_mux is None:
+                    raise RuntimeError(f"{worker} MuxTunnel missing after TUN link barrier")
+                ready_stream = worker_mux.open_stream({
+                    "kind": "fabric_ready",
+                    "node_id": worker,
+                    "generation": generation,
+                    "epoch": snapshot.epoch,
+                }, timeout=20)
+                ready_stream.close()
+                print("OVERLAY_FABRIC_READY_BARRIER_SENT " + worker, flush=True)
             # A worker can fail while peer probes are still running. Do not
             # block until the full report timeout in that case: the supervisor
             # must drain the degraded generation so surviving workers can rejoin.
