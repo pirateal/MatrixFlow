@@ -11,9 +11,9 @@ Stage 2 begins the transition from Stage 1 enrollment records to a real outbound
 - Heartbeats update live capability inventory, daemon version and telemetry.
 - Operator inventory distinguishes ENROLLED, ONLINE and STALE workers.
 - A summary endpoint reports online workers and aggregated CPU/RAM inventory.
-- A small Python worker daemon inventories Linux hardware and sends heartbeats.
+- A small Python worker daemon inventories Linux hardware, sends heartbeats and polls for approved jobs.
 - The daemon stores its credential in a user-owned file with mode 0600.
-- The daemon never accepts or executes remote shell commands.
+- The daemon executes only four bounded built-in job types; it never accepts or executes remote shell commands.
 
 ## API additions
 
@@ -69,6 +69,26 @@ python3 matrixflow_worker.py --controller http://127.0.0.1:8080 \
 
 Keep the bootstrap enrollment token out of shell history where possible. Do not publish worker credentials in logs, issue comments or workflow artifacts.
 
+## Durable distributed job queue
+
+The controller also exposes an initial persistent task queue:
+
+- Operator creates and lists jobs through authenticated APIs.
+- Workers claim one job using their per-worker credential.
+- Each claim receives a random, time-limited lease token; only the assigned worker holding that lease can submit a result.
+- Expired leases are reclaimed on the next claim; attempts are bounded and failed jobs are retried up to the configured maximum.
+- Results and errors are stored in PostgreSQL.
+- Payloads and results are limited to 64 KiB.
+
+Initial allowlisted job types implemented in the worker daemon:
+
+- `matrixflow.sha256`: hash a UTF-8 string up to 1 MiB.
+- `matrixflow.cpu_primes`: count primes up to 2,000,000 using a sieve.
+- `matrixflow.fp4_truth_table`: generate all 16 two-input Boolean truth tables.
+- `system.inventory`: return the worker's current hardware inventory.
+
+This is a safe built-in task runner, not arbitrary command execution. It is an initial distributed-processing foundation; it is not yet integrated with the MatrixFlow Mux/TUN transport.
+
 ## Security and limitations
 
 - Production worker connections require HTTPS. The daemon does not disable TLS certificate validation. The temporary heartbeat transport is for private-network qualification only; it is not the final network architecture.
@@ -81,15 +101,16 @@ Keep the bootstrap enrollment token out of shell history where possible. Do not 
 
 ## Stage 2 acceptance gate
 
-1. Controller schema migration adds telemetry, daemon version and hashed worker credential.
+1. Controller schema migrations add worker telemetry, daemon version, hashed worker credentials and durable jobs.
 2. Invalid or missing worker credentials are rejected.
 3. Enrollment returns a unique credential; re-enrollment rotates it.
 4. A valid heartbeat changes state to ONLINE and updates telemetry.
 5. An expired heartbeat becomes STALE in the operator inventory.
 6. Operator-only inventory and metrics endpoints reject anonymous access.
 7. Worker daemon compiles and runs on Ubuntu x86-64 and ARM64.
-8. A real multi-runner qualification demonstrates at least three independent workers reporting distinct hardware and repeated heartbeats.
-9. No remote command execution is exposed in this stage.
+8. Durable jobs can be created, leased, completed, retried and recovered from expired leases.
+9. A real multi-runner qualification demonstrates at least three independent workers reporting distinct hardware and repeated heartbeats and processing jobs.
+10. No remote command execution is exposed in this stage.
 
 ## Next work
 
