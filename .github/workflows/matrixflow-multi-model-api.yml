@@ -30,16 +30,9 @@ jobs:
       OLLAMA_NUM_THREADS: "4"
       OLLAMA_NUM_CTX: "4096"
       OLLAMA_MODEL: LiquidAI/lfm2.5-1.2b-instruct
-      MATRIXFLOW_ADMIN_TOKEN: ${{ secrets.MATRIXFLOW_ADMIN_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Require admin token
-        run: |
-          if [ -z "$MATRIXFLOW_ADMIN_TOKEN" ]; then
-            echo "::error::Add repository secret MATRIXFLOW_ADMIN_TOKEN before running this workflow."
-            exit 1
-          fi
       - name: Validate gateway source and model registry
         run: |
           python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py
@@ -97,11 +90,9 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request
           base="http://127.0.0.1:8080"
-          token=os.environ["MATRIXFLOW_ADMIN_TOKEN"]
           def call(path, body=None):
               data=None if body is None else json.dumps(body).encode()
-              req=urllib.request.Request(base+path,data=data,headers={
-                  "Content-Type":"application/json","Authorization":"Bearer "+token})
+              req=urllib.request.Request(base+path,data=data,headers={"Content-Type":"application/json"})
               with urllib.request.urlopen(req,timeout=240) as r: return json.load(r)
           catalogue=call("/v1/models")["data"]
           assert len(catalogue)==9, len(catalogue)
@@ -111,7 +102,7 @@ jobs:
           assert result["choices"], result
           restored=call("/admin/model",{"model":"LiquidAI/lfm2.5-1.2b-instruct"})
           assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct" and restored["loaded"], restored
-          print("Nine-model catalogue, authenticated switch, MoE inference, and restore passed.")
+          print("Nine-model catalogue, unauthenticated OpenAI model selection, MoE inference, and restore passed.")
           PY
       - name: Start Cloudflare Quick Tunnel
         run: |
@@ -132,14 +123,15 @@ jobs:
             echo "- Base URL: $API_URL/v1"
             echo "- Models: $API_URL/v1/models"
             echo "- Health: $API_URL/health"
-            echo "- Model switch: POST $API_URL/admin/model (Bearer token required)"
+            echo "- Model selection: set the requested model ID in each OpenAI chat-completions request"
             echo "- Nine selectable models; one model loaded in RAM at a time."
             echo "- Default: LiquidAI/lfm2.5-1.2b-instruct"
             echo ""
-            echo "Use MATRIXFLOW_ADMIN_TOKEN as the OpenAI client API key. Do not publish it."
+            echo "No API key required for OpenAI-compatible inference. Public endpoint is rate-limited to 6 requests/minute/IP; anyone with the URL can use it."
             echo "Temporary public tunnel; use test data only."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Multi-model API tunnel established."
+          echo "Multi-model API tunnel established (public unauthenticated inference; rate limited)."
+          curl -fsS "$API_URL/v1/models" >/dev/null
       - name: Keep API online
         run: |
           while true; do
