@@ -92,9 +92,9 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
             "url": "ws://relay.example:37315/mfrpc", "expires": 1100,
             "tls_fingerprint": "a" * 64,
         }
-        with patch.object(bridge, "github_api", side_effect=[run, [_comment(record)]]), \\
-             patch.object(bridge.time, "time", return_value=1000), \\
-             patch.object(bridge.time, "monotonic", side_effect=[0, 0, 10]), \\
+        with patch.object(bridge, "github_api", side_effect=[run, [_comment(record)]]), \
+             patch.object(bridge.time, "time", return_value=1000), \
+             patch.object(bridge.time, "monotonic", side_effect=[0, 0, 10]), \
              patch.object(bridge.time, "sleep"):
             with self.assertRaisesRegex(TimeoutError, "no valid controller rendezvous"):
                 bridge.find_rendezvous(
@@ -102,7 +102,7 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
                     require_tls=True, return_record=True,
                 )
 
-        with patch.object(bridge, "github_api", side_effect=[run, [_comment(record)]]), \\
+        with patch.object(bridge, "github_api", side_effect=[run, [_comment(record)]]), \
              patch.object(bridge.time, "time", return_value=1000):
             result = bridge.find_rendezvous(
                 "token", "owner/repo", 77, 526, timeout=5,
