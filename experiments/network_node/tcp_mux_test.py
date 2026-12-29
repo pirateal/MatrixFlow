@@ -14,8 +14,9 @@ def test_graceful_shutdown():
     import contextlib
     import io
     left, right = socket.socketpair()
-    local = MuxTunnel(left, heartbeat_interval=5)
-    remote = MuxTunnel(right, heartbeat_interval=5)
+    failures = []
+    local = MuxTunnel(left, heartbeat_interval=5, on_failure=failures.append)
+    remote = MuxTunnel(right, heartbeat_interval=5, on_failure=failures.append)
     output = io.StringIO()
     try:
         with contextlib.redirect_stdout(output):
@@ -24,6 +25,7 @@ def test_graceful_shutdown():
             remote._reader.join(timeout=1)
         assert not remote._reader.is_alive(), "peer reader did not exit"
         assert "MUX_READ_ERROR" not in output.getvalue(), output.getvalue()
+        assert not failures, f"graceful shutdown reported failure: {failures}"
         print("TCP_MUX_GRACEFUL_SHUTDOWN_PASS")
     finally:
         local.close()
@@ -31,6 +33,23 @@ def test_graceful_shutdown():
 
 
 test_graceful_shutdown()
+
+
+def test_unexpected_disconnect_callback():
+    left, right = socket.socketpair()
+    failures = []
+    tunnel = MuxTunnel(left, heartbeat_interval=5, on_failure=failures.append)
+    try:
+        right.close()
+        assert tunnel._closed.wait(2), "unexpected EOF did not close mux"
+        assert len(failures) == 1, f"expected one failure callback, got {failures}"
+        assert isinstance(failures[0], (OSError, ConnectionError))
+        print("TCP_MUX_UNEXPECTED_DISCONNECT_CALLBACK_PASS")
+    finally:
+        tunnel.close()
+
+
+test_unexpected_disconnect_callback()
 
 
 
