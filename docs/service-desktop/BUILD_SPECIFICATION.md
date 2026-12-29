@@ -1,6 +1,6 @@
 # MatrixFlow Service Desktop — Build Specification
 
-**Status:** approved product and deployment specification; Stage 1 qualified; Stage 2 worker presence, durable jobs and local service discovery qualified in CI; authenticated Mux/TUN integration and live multi-host qualification remain in progress.  
+**Status:** approved product and deployment specification; Stage 1 qualified; Stage 2 worker presence, durable jobs, native FP4 batch compute, local service discovery and four-session Mux API integration qualified in CI; real multi-host qualification remains in progress.  
 **Branch:** `matrixflow-service-desktop-v1`  
 **Main branch:** no changes; no merge is authorised.
 
