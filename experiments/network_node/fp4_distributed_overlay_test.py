@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Local C-library and persistent-stream tests for distributed FP4 shards."""
+import hashlib
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from fp4_distributed_overlay import FP4Kernel, FP4ShardServer, request_fp4_shard
+
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "experiments" / "cache_circuits" / "fp4_logic_fabric.c"
+
+
+class FP4DistributedOverlayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="matrixflow-fp4-")
+        cls.library_path = Path(cls.temp.name) / "libmatrixflow_fp4.so"
+        subprocess.run([
+            "cc", "-O3", "-std=c11", "-fPIC", "-shared",
+            "-DMATRIXFLOW_FP4_LIBRARY", "-Wno-unused-function",
+            str(SOURCE), "-o", str(cls.library_path),
+        ], check=True)
+        cls.kernel = FP4Kernel(cls.library_path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_disjoint_shards_reassemble_exactly(self):
+        for mode in ("lut2", "alu4"):
+            expected, _ = self.kernel.compute(0, 257, 0x4D465034, 7, mode)
+            left, _ = self.kernel.compute(0, 128, 0x4D465034, 7, mode)
+            right, _ = self.kernel.compute(128, 129, 0x4D465034, 7, mode)
+            self.assertEqual(left + right, expected)
+            self.assertEqual(hashlib.sha256(left + right).hexdigest(),
+                             hashlib.sha256(expected).hexdigest())
+
+    def test_persistent_worker_rpc_returns_verified_payload(self):
+        server = FP4ShardServer(("127.0.0.1", 0), "worker-02", self.library_path)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for mode in ("lut2", "alu4"):
+                expected, _ = self.kernel.compute(0, 257, 0x4D465034, 5, mode)
+                scale = 2 if mode == "lut2" else 1
+                task = {
+                    "task_id": "rpc-" + mode,
+                    "mode": mode,
+                    "start": 32,
+                    "count": 65,
+                    "seed": 0x4D465034,
+                    "repetitions": 5,
+                }
+                result = request_fp4_shard(
+                    "worker-02", task,
+                    lambda timeout: socket.create_connection(server.server_address, timeout),
+                    timeout=10,
+                )
+                begin = task["start"] * scale
+                end = begin + task["count"] * scale
+                self.assertEqual(result["payload"], expected[begin:end])
+                self.assertEqual(result["worker"], "worker-02")
+                self.assertEqual(result["sha256"],
+                                 hashlib.sha256(result["payload"]).hexdigest())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

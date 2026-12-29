@@ -147,6 +147,89 @@ static NOINLINE void scalar_run(const uint8_t *a,const uint8_t *b,const uint8_t 
 static NOINLINE void bitslice_run(tile *t,size_t n){
     for(size_t i=0;i<n;i++)alu_bs(t[i].a,t[i].b,t[i].op0,t[i].op1,t[i].out);
 }
+
+/* Stable index-based input generation lets independent runners compute disjoint
+ * shards without coordinating PRNG state. */
+static uint32_t fp4_sample(uint64_t index, uint32_t seed, uint32_t salt) {
+    uint32_t x = (uint32_t)index ^ (uint32_t)(index >> 32) ^ seed ^ salt;
+    x ^= x >> 16; x *= UINT32_C(0x7feb352d);
+    x ^= x >> 15; x *= UINT32_C(0x846ca68b);
+    x ^= x >> 16;
+    return x;
+}
+
+/* Exported by the shared-library build and used by the authenticated worker
+ * service. mode 0 evaluates all 16 LUT2 descriptors; mode 1 executes the
+ * composed four-bit add/XOR/AND/OR ALU. Output is deterministic by index. */
+int matrixflow_fp4_compute_shard(uint64_t start, size_t count, uint32_t seed,
+                                 unsigned repetitions, unsigned mode,
+                                 uint8_t *output, double *elapsed_seconds) {
+    if (!count || count > 1048576u || repetitions < 1u || repetitions > 4096u ||
+        mode > 1u || !output || !elapsed_seconds ||
+        start > UINT64_MAX - (uint64_t)count) return -1;
+    const size_t tile_count = (count + 63u) / 64u;
+    tile *tiles = (tile *)calloc(tile_count, sizeof(tile));
+    if (!tiles) return -2;
+
+    for (size_t i = 0; i < count; ++i) {
+        const uint64_t index = start + (uint64_t)i;
+        const uint32_t av = fp4_sample(index, seed, UINT32_C(0x243f6a88));
+        const uint32_t bv = fp4_sample(index, seed, UINT32_C(0x85a308d3));
+        const uint32_t ov = fp4_sample(index, seed, UINT32_C(0x13198a2e));
+        const size_t q = i / 64u;
+        const unsigned lane = (unsigned)(i % 64u);
+        const uint64_t bit = UINT64_C(1) << lane;
+        if (mode == 0u) {
+            if (av & 1u) tiles[q].a[0] |= bit;
+            if (bv & 1u) tiles[q].b[0] |= bit;
+        } else {
+            const unsigned a4 = av & 15u, b4 = bv & 15u, op = ov & 3u;
+            for (unsigned k = 0; k < 4; ++k) {
+                if ((a4 >> k) & 1u) tiles[q].a[k] |= bit;
+                if ((b4 >> k) & 1u) tiles[q].b[k] |= bit;
+            }
+            if (op & 1u) tiles[q].op0 |= bit;
+            if (op & 2u) tiles[q].op1 |= bit;
+        }
+    }
+
+    const double started = now_ns();
+    if (mode == 0u) {
+        for (unsigned repeat = 0; repeat < repetitions; ++repeat) {
+            memset(output, 0, count * 2u);
+            for (size_t q = 0; q < tile_count; ++q) {
+                for (unsigned truth = 0; truth < 16; ++truth) {
+                    const uint64_t value = lut2(tiles[q].a[0], tiles[q].b[0],
+                                                (uint8_t)truth);
+                    for (unsigned lane = 0; lane < 64; ++lane) {
+                        const size_t i = q * 64u + lane;
+                        if (i >= count) break;
+                        if ((value >> lane) & 1u) {
+                            if (truth < 8u) output[2u * i] |= (uint8_t)(1u << truth);
+                            else output[2u * i + 1u] |= (uint8_t)(1u << (truth - 8u));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for (unsigned repeat = 0; repeat < repetitions; ++repeat) {
+            bitslice_run(tiles, tile_count);
+            for (size_t i = 0; i < count; ++i) {
+                const size_t q = i / 64u;
+                const unsigned lane = (unsigned)(i % 64u);
+                uint8_t value = 0;
+                for (unsigned k = 0; k < 4; ++k)
+                    value |= (uint8_t)(((tiles[q].out[k] >> lane) & 1u) << k);
+                output[i] = value;
+            }
+        }
+    }
+    *elapsed_seconds = (now_ns() - started) / 1.0e9;
+    free(tiles);
+    return 0;
+}
+
 static void pack(tile *t,size_t nt,const uint8_t *a,const uint8_t *b,const uint8_t *op,size_t n){
     memset(t,0,nt*sizeof(*t));
     for(size_t i=0;i<n;i++){size_t q=i/64u;unsigned lane=(unsigned)(i%64u);uint64_t m=UINT64_C(1)<<lane;
@@ -197,6 +280,7 @@ static int benchmark(unsigned ms,unsigned reps){
         free(a);free(b);free(op);free(os);free(ob);free(t);
     }return 1;
 }
+#ifndef MATRIXFLOW_FP4_LIBRARY
 int main(int argc,char **argv){
     unsigned ms=20,reps=7;
     for(int i=1;i<argc;i++){if(!strcmp(argv[i],"--target-ms")&&i+1<argc)ms=(unsigned)strtoul(argv[++i],0,10);
@@ -210,3 +294,4 @@ int main(int argc,char **argv){
     puts("{\"type\":\"cpu\",\"core\":\"MF4-0\",\"registers\":4,\"data_bits\":4,\"instruction_bits\":16,\"isa\":\"MOVI ADD XOR AND OR JZ JMP HALT\",\"gate_alu_matches_reference\":true,\"status\":\"PASS\"}");
     return benchmark(ms,reps)?0:1;
 }
+#endif /* MATRIXFLOW_FP4_LIBRARY */
