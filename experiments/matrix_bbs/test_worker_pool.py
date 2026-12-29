@@ -64,6 +64,31 @@ class WorkerPoolTest(unittest.TestCase):
         self.assertIsNone(self.pool.select())
         self.assertEqual(self.pool.list()[0]["state"], "offline")
 
+    def test_atomic_reservation_enforces_capacity_and_release(self):
+        actor = {"kind": "agent", "name": "LEASE-NODE"}
+        self.register("LEASE-NODE", "x86_64", 128 * 1024**2, 100, max_jobs=1)
+        admin = {"kind": "human", "role": "admin", "name": "ADMIN"}
+        lease = self.pool.reserve(admin, "LEASE-NODE", "job-1")
+        self.assertEqual(self.pool.get("LEASE-NODE")["active_jobs"], 1)
+        with self.assertRaises(RuntimeError):
+            self.pool.reserve(admin, "LEASE-NODE", "job-2")
+        with self.assertRaises(PermissionError):
+            self.pool.release({"kind": "agent", "name": "OTHER"}, lease["lease_id"], lease["lease_token"])
+        self.pool.renew(actor, lease["lease_id"], lease["lease_token"])
+        self.pool.release(actor, lease["lease_id"], lease["lease_token"])
+        self.assertEqual(self.pool.get("LEASE-NODE")["active_jobs"], 0)
+
+    def test_expired_reservation_returns_capacity(self):
+        self.register("EXPIRY-NODE", "x86_64", 128 * 1024**2, 100, max_jobs=1)
+        admin = {"kind": "human", "role": "admin", "name": "ADMIN"}
+        lease = self.pool.reserve(admin, "EXPIRY-NODE", "job-expire")
+        with self.pool._connect() as db:
+            db.execute("UPDATE worker_leases SET expires_at=? WHERE lease_id=?",
+                       (time.time()-1, lease["lease_id"]))
+        replacement = self.pool.reserve(admin, "EXPIRY-NODE", "job-retry")
+        self.assertNotEqual(replacement["lease_id"], lease["lease_id"])
+        self.assertEqual(self.pool.get("EXPIRY-NODE")["active_jobs"], 1)
+
     def test_invalid_architecture_rejected(self):
         with self.assertRaises(ValueError):
             self.register("BAD", "mips", 64 * 1024**2, 10)
