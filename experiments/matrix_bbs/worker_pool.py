@@ -106,9 +106,12 @@ class WorkerPool:
         return p
 
     def register(self, actor: dict, profile: dict) -> dict:
-        p = self._validate_profile(profile)
-        if actor.get("kind") != "agent" or actor.get("name") != p["name"]:
+        if not isinstance(profile, dict):
+            raise ValueError("PROFILE_MUST_BE_OBJECT")
+        claimed_name = str(profile.get("name", "")).strip()
+        if actor.get("kind") != "agent" or actor.get("name") != claimed_name:
             raise PermissionError("WORKER_IDENTITY_MISMATCH")
+        p = self._validate_profile(profile)
         now = time.time()
         state = "standby"
         encoded = json.dumps(p["capabilities"], sort_keys=True, separators=(",", ":"))
