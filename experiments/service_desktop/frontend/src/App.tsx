@@ -149,6 +149,7 @@ export default function App() {
     await loadWorkers();
     await loadJobs();
     await loadServices();
+    await loadModels();
   }
 
   async function logout() {
