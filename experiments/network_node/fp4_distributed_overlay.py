@@ -22,6 +22,37 @@ _SESSIONS = set()
 _SESSIONS_LOCK = threading.Lock()
 
 
+def _plan_fp4_shards(lanes, workers, slots_per_worker):
+    """Partition work into a fixed shard count, independent of worker count.
+
+    The maximum four-worker cohort defines the partition count. With fewer
+    workers, each worker receives more shards and executes them through the
+    same per-worker slot limit. This keeps scheduler and reassembly task counts
+    matched in 1/2/4-worker comparisons.
+    """
+    if type(lanes) is not int or not 1 <= lanes <= MAX_LANES:
+        raise ValueError("FP4 lane count is outside the bounded lane space")
+    if not isinstance(workers, (list, tuple)) or len(workers) not in (1, 2, 4):
+        raise ValueError("FP4 plan requires 1, 2 or 4 selected workers")
+    if len(set(workers)) != len(workers) or any(
+            not isinstance(worker, str) or not worker for worker in workers):
+        raise ValueError("FP4 worker names must be unique non-empty strings")
+    if type(slots_per_worker) is not int or not 1 <= slots_per_worker <= 4:
+        raise ValueError("slots_per_worker must be in 1..4")
+    shard_total = 4 * slots_per_worker
+    quotient, remainder = divmod(lanes, shard_total)
+    cursor = 0
+    plan = []
+    for shard_index in range(shard_total):
+        count = quotient + (1 if shard_index < remainder else 0)
+        worker = workers[shard_index % len(workers)]
+        plan.append((worker, shard_index, cursor, count))
+        cursor += count
+    if cursor != lanes or any(item[3] <= 0 for item in plan):
+        raise AssertionError("FP4 shard plan does not cover the input exactly")
+    return plan
+
+
 def _recv_line(sock, maximum=8192):
     data = bytearray()
     while len(data) <= maximum:
@@ -318,28 +349,24 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
 
                     for worker_count in worker_counts:
                         selected = nodes[:worker_count]
-                        shard_total = worker_count * slots_per_worker
-                        quotient, remainder = divmod(lanes, shard_total)
+                        shard_plan = _plan_fp4_shards(
+                            lanes, selected, slots_per_worker
+                        )
+                        shard_total = len(shard_plan)
                         assignments = []
-                        cursor = 0
-                        for shard_index in range(shard_total):
-                            count = quotient + (1 if shard_index < remainder else 0)
+                        for worker, shard_index, start, count in shard_plan:
                             task = {
                                 "task_id": "%s-%dB-x%d-w%d-s%d" % (
                                     mode, logical_bytes, requested_scale,
                                     worker_count, shard_index
                                 ),
                                 "mode": mode,
-                                "start": cursor,
+                                "start": start,
                                 "count": count,
                                 "seed": seed,
                                 "repetitions": repetitions,
                             }
-                            worker = selected[shard_index % worker_count]
                             assignments.append((worker, task))
-                            cursor += count
-                        if cursor != lanes:
-                            raise AssertionError("FP4 shard partition does not cover the input")
 
                         started = time.perf_counter()
                         futures = {}

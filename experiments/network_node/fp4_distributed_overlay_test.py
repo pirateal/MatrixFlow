@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from fp4_distributed_overlay import FP4Kernel, FP4ShardServer, request_fp4_shard
+from fp4_distributed_overlay import (FP4Kernel, FP4ShardServer, request_fp4_shard,\n                                     _plan_fp4_shards)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -30,6 +30,26 @@ class FP4DistributedOverlayTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
+
+    def test_shard_count_and_work_ranges_are_worker_count_invariant(self):
+        for worker_count in (1, 2, 4):
+            workers = ["worker-%02d" % (index + 1)
+                       for index in range(worker_count)]
+            plan = _plan_fp4_shards(1003, workers, slots_per_worker=4)
+            self.assertEqual(len(plan), 16)
+            self.assertEqual(sum(item[3] for item in plan), 1003)
+            self.assertEqual(
+                [(item[2], item[2] + item[3]) for item in plan],
+                [(0, 63), (63, 126), (126, 189), (189, 252),
+                 (252, 315), (315, 378), (378, 441), (441, 504),
+                 (504, 567), (567, 630), (630, 693), (693, 756),
+                 (756, 819), (819, 882), (882, 945), (945, 1003)],
+            )
+            per_worker = {
+                worker: sum(1 for item in plan if item[0] == worker)
+                for worker in workers
+            }
+            self.assertEqual(set(per_worker.values()), {16 // worker_count})
 
     def test_disjoint_shards_reassemble_exactly(self):
         for mode in ("lut2", "alu4"):
