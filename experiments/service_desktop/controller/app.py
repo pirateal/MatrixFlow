@@ -364,6 +364,8 @@ def create_app(
     def create_fp4_batch(payload: FP4BatchCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
         if payload.shard_count > payload.total_count:
             raise HTTPException(status_code=422, detail="shard_count cannot exceed total_count")
+        if (payload.total_count + payload.shard_count - 1) // payload.shard_count > 1_048_576:
+            raise HTTPException(status_code=422, detail="each FP4 shard must contain at most 1048576 elements")
         base_count, remainder = divmod(payload.total_count, payload.shard_count)
         work_budget = 1_048_576 if payload.mode == "lut2" else 4_194_304
         if any((base_count + (1 if index < remainder else 0)) * payload.repetitions > work_budget
