@@ -1,0 +1,282 @@
+name: MatrixFlow Dynamic DNS and Tunnel Package Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - 'experiments/network_node/dynamic_dns.py'
+      - 'experiments/network_node/dynamic_dns_test.py'
+      - 'experiments/network_node/tunnel_probe_server.py'
+      - '.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-dynamic-dns-and-tunnel-lab
+  cancel-in-progress: true
+
+jobs:
+  ddns-unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and run provider-mocked Dynamic DNS tests
+        run: |
+          python -m py_compile experiments/network_node/dynamic_dns.py experiments/network_node/dynamic_dns_test.py experiments/network_node/tunnel_probe_server.py
+          cd experiments/network_node
+          python -m unittest -v dynamic_dns_test
+          python dynamic_dns.py --provider desec --hostname matrixflow-lab.example.org --ip 8.8.8.8 --dry-run
+
+  self-hosted-package-lab:
+    needs: ddns-unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            frp_sha: 9fdf16309634dcee8ef9158de71384a923b7d0ddaa9a20bce86bcbab4d79a32e
+            chisel_sha: 7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            frp_sha: c90ec4f6d315ec016f238b30057bf1040346b3d6105ac1e09e4ac350a9cd2efa
+            chisel_sha: 6b820301588e7ba20929d9305a687cd8a960ba6fd087dcdf4c9616d2c995bc6b
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download pinned frp and Chisel releases with SHA-256 verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/frp"
+          curl -fsSL "https://github.com/fatedier/frp/releases/download/v0.73.0/frp_0.73.0_linux_${{ matrix.arch }}.tar.gz" -o "$RUNNER_TEMP/frp.tgz"
+          echo "${{ matrix.frp_sha }}  $RUNNER_TEMP/frp.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/frp.tgz" -C "$RUNNER_TEMP/frp"
+          install -m 0755 "$RUNNER_TEMP/frp/frp_0.73.0_linux_${{ matrix.arch }}/frps" "$RUNNER_TEMP/bin/frps"
+          install -m 0755 "$RUNNER_TEMP/frp/frp_0.73.0_linux_${{ matrix.arch }}/frpc" "$RUNNER_TEMP/bin/frpc"
+          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v1.13.1/chisel_1.13.1_linux_${{ matrix.arch }}.gz" -o "$RUNNER_TEMP/chisel.gz"
+          echo "${{ matrix.chisel_sha }}  $RUNNER_TEMP/chisel.gz" | sha256sum -c -
+          gzip -dc "$RUNNER_TEMP/chisel.gz" > "$RUNNER_TEMP/bin/chisel"
+          chmod 0755 "$RUNNER_TEMP/bin/chisel"
+          "$RUNNER_TEMP/bin/frps" --version
+          "$RUNNER_TEMP/bin/chisel" --version
+      - name: Start pinned HTTPS probe service
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/probe.key" -out "$RUNNER_TEMP/probe.crt" \
+            -subj "/CN=MatrixFlow tunnel lab" \
+            -addext "subjectAltName=IP:127.0.0.1,DNS:bore.pub" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign"
+          chmod 600 "$RUNNER_TEMP/probe.key"
+          python experiments/network_node/tunnel_probe_server.py \
+            --host 127.0.0.1 --port 8443 \
+            --cert "$RUNNER_TEMP/probe.crt" --key "$RUNNER_TEMP/probe.key" \
+            > "$RUNNER_TEMP/probe.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/probe.pid"
+          for n in $(seq 1 30); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              https://127.0.0.1:8443/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then break; fi
+            sleep 1
+          done
+          curl --fail --cacert "$RUNNER_TEMP/probe.crt" https://127.0.0.1:8443/health
+          cat "$RUNNER_TEMP/probe.log"
+      - name: Qualify frp over WebSocket with TLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/frps.toml" <<'TOML'
+          bindAddr = "127.0.0.1"
+          bindPort = 7000
+          auth.method = "token"
+          auth.token = "matrixflow-lab-only-token"
+          TOML
+          cat > "$RUNNER_TEMP/frpc.toml" <<'TOML'
+          serverAddr = "127.0.0.1"
+          serverPort = 7000
+          auth.method = "token"
+          auth.token = "matrixflow-lab-only-token"
+          transport.protocol = "websocket"
+          transport.tls.enable = true
+          [[proxies]]
+          name = "matrixflow-https-probe"
+          type = "tcp"
+          localIP = "127.0.0.1"
+          localPort = 8443
+          remotePort = 19080
+          TOML
+          "$RUNNER_TEMP/bin/frps" -c "$RUNNER_TEMP/frps.toml" > "$RUNNER_TEMP/frps.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/frps.pid"
+          sleep 1
+          "$RUNNER_TEMP/bin/frpc" -c "$RUNNER_TEMP/frpc.toml" > "$RUNNER_TEMP/frpc.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/frpc.pid"
+          PASS=0
+          for n in $(seq 1 45); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              https://127.0.0.1:19080/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then PASS=1; break; fi
+            sleep 1
+          done
+          test "$PASS" -eq 1
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/probe.crt" \
+            --output "$RUNNER_TEMP/frp.payload" \
+            --write-out 'frp websocket/tls transfer_seconds=%{time_total}\n' \
+            https://127.0.0.1:19080/payload.bin
+          python - "$RUNNER_TEMP/frp.payload" <<'PY'
+          import hashlib, pathlib, sys
+          expected = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          actual = pathlib.Path(sys.argv[1]).read_bytes()
+          assert actual == expected, "frp payload mismatch"
+          print("FRP_HTTPS_PAYLOAD_PASS bytes=%d sha256=%s" %
+                (len(actual), hashlib.sha256(actual).hexdigest()))
+          PY
+      - name: Qualify Chisel authenticated reverse tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/bin/chisel" server --host 127.0.0.1 --port 8001 \
+            --reverse --auth matrixflow:lab-only-secret \
+            > "$RUNNER_TEMP/chisel-server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/chisel-server.pid"
+          sleep 1
+          "$RUNNER_TEMP/bin/chisel" client --auth matrixflow:lab-only-secret \
+            http://127.0.0.1:8001 \
+            R:127.0.0.1:19081:127.0.0.1:8443 \
+            > "$RUNNER_TEMP/chisel-client.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/chisel-client.pid"
+          PASS=0
+          for n in $(seq 1 45); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              https://127.0.0.1:19081/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then PASS=1; break; fi
+            sleep 1
+          done
+          test "$PASS" -eq 1
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/probe.crt" \
+            --output "$RUNNER_TEMP/chisel.payload" \
+            --write-out 'chisel ssh/http transfer_seconds=%{time_total}\n' \
+            https://127.0.0.1:19081/payload.bin
+          python - "$RUNNER_TEMP/chisel.payload" <<'PY'
+          import hashlib, pathlib, sys
+          expected = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          actual = pathlib.Path(sys.argv[1]).read_bytes()
+          assert actual == expected, "Chisel payload mismatch"
+          print("CHISEL_HTTPS_PAYLOAD_PASS bytes=%d sha256=%s" %
+                (len(actual), hashlib.sha256(actual).hexdigest()))
+          PY
+          {
+            echo "## Local tunnel package lab (${{ matrix.arch }})"
+            echo "- frp 0.73.0: authenticated token, WebSocket carrier, TLS enabled, 1 MiB HTTPS payload hash matched."
+            echo "- Chisel 1.13.1: authenticated reverse SSH tunnel over HTTP, 1 MiB HTTPS payload hash matched."
+            echo "- Scope: both relay server and client run on this same GitHub runner. This qualifies package operation on the architecture, not WAN/NAT traversal."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect package lab logs
+        if: always()
+        run: |
+          for file in "$RUNNER_TEMP"/frps.log "$RUNNER_TEMP"/frpc.log "$RUNNER_TEMP"/chisel-server.log "$RUNNER_TEMP"/chisel-client.log "$RUNNER_TEMP"/probe.log; do
+            echo "--- $file"
+            cat "$file" 2>/dev/null || true
+          done
+
+  bore-public-relay:
+    needs: ddns-unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install pinned Bore TCP client
+        run: cargo install bore-cli --version 0.6.0 --locked
+      - name: Start end-to-end HTTPS probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/probe.key" -out "$RUNNER_TEMP/probe.crt" \
+            -subj "/CN=bore.pub" \
+            -addext "subjectAltName=DNS:bore.pub" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign"
+          chmod 600 "$RUNNER_TEMP/probe.key"
+          python experiments/network_node/tunnel_probe_server.py \
+            --host 127.0.0.1 --port 8443 \
+            --cert "$RUNNER_TEMP/probe.crt" --key "$RUNNER_TEMP/probe.key" \
+            > "$RUNNER_TEMP/probe.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/probe.pid"
+          for n in $(seq 1 20); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              https://127.0.0.1:8443/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then break; fi
+            sleep 1
+          done
+          curl --fail --cacert "$RUNNER_TEMP/probe.crt" https://127.0.0.1:8443/health
+      - name: Open a Bore public TCP relay and verify browser-style HTTPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          bore local 8443 --to bore.pub > "$RUNNER_TEMP/bore.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/bore.pid"
+          PORT=''
+          for n in $(seq 1 90); do
+            PORT=$(grep -Eo 'bore\.pub:[0-9]+' "$RUNNER_TEMP/bore.log" | tail -n1 | cut -d: -f2 || true)
+            if [ -n "$PORT" ]; then break; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/bore.pid")" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ -z "$PORT" ]; then
+            echo "Bore did not allocate a public port."
+            cat "$RUNNER_TEMP/bore.log"
+            exit 1
+          fi
+          echo "BORE_PUBLIC_ENDPOINT bore.pub:$PORT"
+          PASS=0
+          for n in $(seq 1 30); do
+            if curl --silent --show-error --fail --connect-timeout 5 --max-time 15 \
+              --cacert "$RUNNER_TEMP/probe.crt" \
+              "https://bore.pub:$PORT/health" | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then PASS=1; break; fi
+            sleep 2
+          done
+          test "$PASS" -eq 1
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/probe.crt" \
+            --output "$RUNNER_TEMP/bore.payload" \
+            --write-out 'bore public TCP relay HTTPS transfer_seconds=%{time_total}\n' \
+            "https://bore.pub:$PORT/payload.bin"
+          python - "$RUNNER_TEMP/bore.payload" <<'PY'
+          import hashlib, pathlib, sys
+          expected = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          actual = pathlib.Path(sys.argv[1]).read_bytes()
+          assert actual == expected, "Bore public relay payload mismatch"
+          print("BORE_PUBLIC_HTTPS_PASS bytes=%d sha256=%s" %
+                (len(actual), hashlib.sha256(actual).hexdigest()))
+          PY
+          {
+            echo "## Bore public relay qualification"
+            echo "- Bore CLI: 0.6.0."
+            echo "- Public endpoint: bore.pub:$PORT (ephemeral TCP port)."
+            echo "- The tunnel is raw TCP; test payload is protected by a pinned self-signed HTTPS certificate end-to-end to the runner origin."
+            echo "- This is a real outbound-to-public-relay round trip. It does not provide a stable domain, UDP, or a persistent worker network."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect Bore diagnostics
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/bore.log" 2>/dev/null || true
+          cat "$RUNNER_TEMP/probe.log" 2>/dev/null || true
