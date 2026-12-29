@@ -272,7 +272,7 @@ def test_worker_service_inventory_is_operator_visible_and_stale_safe(client):
     assert client.get("/api/v1/services").status_code == 401
     client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
     data = client.get("/api/v1/services").json()
-    ollama = next(item for item in data["services"] if item["worker_id"] == "worker-ollama")
+    ollama = next(item for item in data["services"] if item["worker_id"] == "worker-ollama" and item["service_id"] == "ollama")
     assert ollama["service_id"] == "ollama"
     assert ollama["state"] == "RUNNING"
     assert ollama["model_count"] == 2
