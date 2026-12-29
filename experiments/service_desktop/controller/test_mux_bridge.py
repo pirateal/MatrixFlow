@@ -160,6 +160,17 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         assert chat.json()["matrixflow_worker_id"] == "worker-mux-integration-2"
         assert chat.json()["choices"][0]["message"]["content"] == "served-by-worker-local-ollama"
 
+        routed_workers = []
+        for _ in range(2):
+            routed = client.post(
+                "/api/v1/ai/chat/completions",
+                headers={"X-CSRF-Token": csrf},
+                json={"model": "lfm2.5:8b", "messages": [{"role": "user", "content": "route me"}]},
+            )
+            assert routed.status_code == 200, routed.text
+            routed_workers.append(routed.json()["matrixflow_worker_id"])
+        assert routed_workers[0] != routed_workers[1]
+
         # Drop one established worker session; the daemon must reconnect with
         # its individual identity while the other three sessions stay live.
         # its individual identity while the other three sessions stay usable.
