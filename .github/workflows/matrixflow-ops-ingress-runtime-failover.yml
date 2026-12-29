@@ -1,0 +1,44 @@
+name: MatrixFlow Operations Console — warm standby regression tests
+
+on:
+  push:
+    branches: [matrixflow-ops-ingress-runtime-failover-v1]
+    paths:
+      - "experiments/ops_console/qualify_public_ingress.py"
+      - ".github/workflows/matrixflow-ops-ingress-runtime-failover.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ops-ingress-runtime-failover-v1
+  cancel-in-progress: true
+
+jobs:
+  warm-standby:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile qualifier and test provider/standby selection logic
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/ops_console/qualify_public_ingress.py
+          python experiments/ops_console/qualify_public_ingress.py --self-test
+      - name: Check local dashboard origin
+        run: |
+          set -euo pipefail
+          test -s experiments/ops_console/index.html
+          python3 -m http.server --directory experiments/ops_console 8080 --bind 127.0.0.1 >/tmp/mf-standby-http.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8080/ -o /tmp/mf-standby-page.html; then break; fi
+            sleep 1
+          done
+          grep -q 'MatrixFlow Operations Console' /tmp/mf-standby-page.html
+          echo "LOCAL_DASHBOARD_HTTP_PASS"
