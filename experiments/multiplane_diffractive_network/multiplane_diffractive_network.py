@@ -11,7 +11,7 @@ def propagate(field,wavelength=532e-9,spacing=8e-6,distance=0.008):
  h=np.exp(2j*np.pi*distance*np.sqrt(np.maximum(q,0))); h[q<0]=0
  return np.fft.ifft2(np.fft.fft2(field)*h)
 
-def make_inputs(n=32,angles=(-8.,-6.,-4.,-2.,-1.,0.,1.,2.,3.,4.,6.,8.)):
+def make_inputs(n=32,angles=range(-8,9)):
  x=(np.arange(n)-n//2)/n; xx,yy=np.meshgrid(x,x,indexing="xy")
  ap=np.exp(-(xx**2+yy**2)/(2*0.19**2))
  return np.asarray([ap*np.exp(1j*2*np.pi*np.sin(np.deg2rad(a))*xx*1.5e6) for a in angles])
@@ -77,14 +77,14 @@ def robustness(inputs,masks,labels,phases,rng,trials=24):
 def run(output:Path,iterations=800):
  start=time.perf_counter()
  inputs=make_inputs()
- heldout=make_inputs(angles=(-7.,-5.,-3.,-0.5,0.5,1.5,3.5,5.,7.))
+ heldout=make_inputs(angles=(-7.5,-6.5,-5.5,-4.5,-3.5,-2.5,-1.5,-0.5,0.5,1.5,2.5,3.5,4.5,5.5,6.5,7.5))
  masks=detector_masks()
- labels=np.asarray([0,0,0,0,1,1,1,1,2,2,2,2])
+ labels=np.asarray([0]*6+[1]*5+[2]*6)
  experiments=[]
  for planes,seed in ((2,20261230),(3,20261231)):
   base,phases=optimize(inputs,masks,labels,planes,iterations,seed)
   trained=objective(forward(inputs,phases),masks,labels)
-  held_labels=np.asarray([0,0,0,1,1,1,2,2,2])
+  held_labels=np.asarray([0]*6+[1]*5+[2]*5)
   held_full=objective(forward(heldout,phases),masks,held_labels)
   held_q3=objective(forward(heldout,quantize(phases,8)),masks,held_labels)
   pack=lambda v:dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),v))
@@ -93,12 +93,12 @@ def run(output:Path,iterations=800):
    "baseline":{"cross_entropy":base[0],"routing_accuracy":base[1],"detector_scores":base[2],"target_detector_share":base[3]},
    "optimized":{"cross_entropy":trained[0],"routing_accuracy":trained[1],"detector_scores":trained[2],"target_detector_share":trained[3]},
    "robustness_sweep":robustness(inputs,masks,labels,phases,np.random.default_rng(seed+1000)),
-   "heldout_intermediate_angles":{"angles_deg":[-7.,-5.,-3.,-0.5,0.5,1.5,3.5,5.,7.],
+   "heldout_intermediate_angles":{"angles_deg":[-7.5,-6.5,-5.5,-4.5,-3.5,-2.5,-1.5,-0.5,0.5,1.5,2.5,3.5,4.5,5.5,6.5,7.5],
     "full_precision":pack(held_full),"3_bit_quantized":pack(held_q3)},
    "optimizer":"deterministic SPSA","best_loss_improved":bool(trained[0]<base[0])})
  report={"schema":"matrixflow-multiplane-diffractive-network-v2",
   "environment":{"machine":platform.machine(),"python":sys.version.split()[0],"numpy":np.__version__},
-  "model":{"grid":[32,32],"input_channels":12,"target_labels":[0,0,0,0,1,1,1,1,2,2,2,2],"heldout_channels":9,"heldout_labels":[0,0,0,1,1,1,2,2,2],"detector_channels":3,"scalar_wave_model":True,
+  "model":{"grid":[32,32],"input_channels":17,"target_labels":[0,0,0,0,0,0,1,1,1,1,1,2,2,2,2,2,2],"heldout_channels":16,"heldout_labels":[0,0,0,0,0,0,1,1,1,1,1,2,2,2,2,2],"detector_channels":3,"scalar_wave_model":True,
    "phase_quantization_bits_tested":[1,2,3,4],"phase_noise_radians_tested":[0.,.02,.04,.08,.16]},
   "experiments":experiments,"elapsed_seconds":time.perf_counter()-start}
  output.mkdir(parents=True,exist_ok=True)
