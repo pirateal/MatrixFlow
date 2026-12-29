@@ -34,9 +34,11 @@ class MuxTunnel:
     """Threaded full-duplex stream multiplexer over one reliable socket."""
 
     def __init__(self, transport, on_open=None, stream_id_start=1,
-                 heartbeat_interval=20.0):
+                 heartbeat_interval=20.0, on_failure=None):
         self.transport = transport
         self.on_open = on_open
+        self.on_failure = on_failure
+        self._failure_notified = threading.Event()
         self._send_lock = threading.Lock()
         self._lock = threading.RLock()
         self._streams = {}
@@ -50,6 +52,16 @@ class MuxTunnel:
         self._reader.start()
         self._heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         self._heartbeat.start()
+
+    def _notify_failure(self, exc):
+        if self.on_failure is None or self._failure_notified.is_set():
+            return
+        self._failure_notified.set()
+        try:
+            self.on_failure(exc)
+        except Exception as callback_error:
+            print("MUX_FAILURE_CALLBACK_ERROR", type(callback_error).__name__,
+                  str(callback_error)[:160], flush=True)
 
     def _send(self, message):
         raw = json.dumps(message, separators=(",", ":")).encode("utf-8")
@@ -96,7 +108,9 @@ class MuxTunnel:
                 return
             try:
                 self._send({"t": "PING", "id": 0, "ts": time.monotonic_ns()})
-            except (OSError, ConnectionError):
+            except (OSError, ConnectionError) as exc:
+                if not self._closing.is_set():
+                    self._notify_failure(exc)
                 self._closed.set()
                 try:
                     self.transport.shutdown(socket.SHUT_RDWR)
@@ -181,6 +195,8 @@ class MuxTunnel:
                 else:
                     raise ValueError("unknown multiplex frame")
         except (OSError, ValueError, ConnectionError, json.JSONDecodeError) as exc:
+            if not self._closing.is_set():
+                self._notify_failure(exc)
             self._closed.set()
             with self._lock:
                 states = list(self._streams.values())
