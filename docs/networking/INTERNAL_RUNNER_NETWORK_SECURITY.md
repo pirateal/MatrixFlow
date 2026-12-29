@@ -281,3 +281,6 @@ A prior Operations Console page was separately confirmed viewable by the operato
 The required architecture is a controller-side HTTP gateway on a separate browser-facing endpoint. It should serve the UI and expose a same-origin API, authenticate the operator, enforce request policy and audit, then open only a configured, generation-bound named Mux service stream to the worker API. Keep `/mfrpc` dedicated to MatrixFlow worker sessions. Do not expose arbitrary host/port proxying or raw Ollama endpoints.
 
 The public HTTP qualification must report DNS answers/errors, curl exit status, HTTP status, redirect target, exact content marker and origin access-log observation. Do not publish a temporary address merely because a tunnel process printed one.
+
+
+The verifier itself has since been improved on the separate Swarm UI branch: [commit 6f01270](https://github.com/pirateal/MatrixFlow/commit/6f01270eb345318176efeb9e1ba81bc6c72ad1af) records DNS lookup, curl exit, HTTP status, redirect, remote IP, response marker and origin logs. The follow-up runner attempt is [run 52567054021](https://github.com/pirateal/MatrixFlow/actions/runs/52567054021); it had reached public-response verification at the time of this update, but no externally verified URL was yet available.
