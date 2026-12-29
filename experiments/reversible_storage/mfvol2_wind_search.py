@@ -11,7 +11,7 @@ import argparse, hashlib, itertools, json, platform, random, zlib
 from pathlib import Path
 from mfvol2_neural_lattice import corpus, sha, TILE
 
-IDS={"delta":1,"xor":2,"shuffle":3,"reverse":4,"lattice":5}
+IDS={"delta":1,"xor":2,"shuffle":3,"reverse":4,"lattice":5,"bitshuffle":6}
 NAMES={v:k for k,v in IDS.items()}
 
 def delta_f(b):
@@ -44,6 +44,25 @@ def shuffle_i(b):
     return bytes(o)
 def reverse_f(b): return b[::-1]
 def reverse_i(b): return b[::-1]
+def bitshuffle_f(b):
+    if len(b)%8: raise ValueError("bitshuffle requires 8-byte groups")
+    groups=len(b)//8; out=bytearray(len(b))
+    for bit in range(8):
+        base=bit*groups
+        for g in range(groups):
+            v=0
+            for j in range(8): v |= ((b[g*8+j]>>bit)&1)<<j
+            out[base+g]=v
+    return bytes(out)
+def bitshuffle_i(b):
+    if len(b)%8: raise ValueError("bitshuffle requires 8-byte groups")
+    groups=len(b)//8; out=bytearray(len(b))
+    for bit in range(8):
+        base=bit*groups
+        for g in range(groups):
+            v=b[base+g]
+            for j in range(8): out[g*8+j] |= ((v>>j)&1)<<bit
+    return bytes(out)
 def lattice_f(b):
     o=bytearray(len(b)); reconstructed=bytearray()
     for i,x in enumerate(b):
@@ -61,8 +80,8 @@ def lattice_i(b):
         ul=o[i-257] if i%256 and i>=257 else up
         o.append(x^((3*left+5*up+7*ul+11)&255))
     return bytes(o)
-FORWARD={"delta":delta_f,"xor":xor_f,"shuffle":shuffle_f,"reverse":reverse_f,"lattice":lattice_f}
-INVERSE={"delta":delta_i,"xor":xor_i,"shuffle":shuffle_i,"reverse":reverse_i,"lattice":lattice_i}
+FORWARD={"delta":delta_f,"xor":xor_f,"shuffle":shuffle_f,"reverse":reverse_f,"lattice":lattice_f,"bitshuffle":bitshuffle_f}
+INVERSE={"delta":delta_i,"xor":xor_i,"shuffle":shuffle_i,"reverse":reverse_i,"lattice":lattice_i,"bitshuffle":bitshuffle_i}
 
 def transform(data, chain):
     for name in chain: data=FORWARD[name](data)
