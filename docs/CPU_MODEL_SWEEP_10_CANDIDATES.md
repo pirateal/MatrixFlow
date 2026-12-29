@@ -4,6 +4,13 @@
 **Initial context:** 4,096 tokens to keep the first comparison consistent and control KV-cache memory.  
 **Purpose:** identify the best practical local agent model by tool-call reliability, end-to-end tool use, token throughput and memory footprint—not by parameter count alone.
 
+## Automated test workflow
+
+- Workflow: [MatrixFlow 10-Model CPU Agent Sweep](../.github/workflows/matrixflow-cpu-10-model-sweep.yml)
+- Current execution: [GitHub Actions run #52509294338](https://github.com/pirateal/MatrixFlow/actions/runs/52509294338)
+- Harness: `runner-chat/model_sweep.py`
+- Outputs: `model-sweep.json`, `model-sweep.md`, and the full runner inventory in the `matrixflow-10-model-cpu-sweep` artifact.
+
 ## Selection principles
 
 1. Prefer models with documented function/tool calling or agent use.
