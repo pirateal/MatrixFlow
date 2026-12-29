@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Authenticated MatrixFlow Mux bridge for worker-to-controller API traffic."""
+import hashlib
+import hmac
+import json
+import secrets
+import socket
+import socketserver
+import ssl
+import struct
+import threading
+
+from sqlalchemy import select
+
+from models import Worker
+from tcp_mux import MuxTunnel
+
+MAX_HANDSHAKE = 8192
+
+
+def _recv_exact(sock, size):
+    chunks = []
+    while size:
+        part = sock.recv(size)
+        if not part:
+            raise ConnectionError("Mux handshake closed")
+        chunks.append(part)
+        size -= len(part)
+    return b"".join(chunks)
+
+
+def _send_json(sock, value):
+    raw = json.dumps(value, separators=(",", ":")).encode("utf-8")
+    if not raw or len(raw) > MAX_HANDSHAKE:
+        raise ValueError("invalid Mux handshake frame")
+    sock.sendall(struct.pack("!I", len(raw)) + raw)
+
+
+def _recv_json(sock):
+    size = struct.unpack("!I", _recv_exact(sock, 4))[0]
+    if size < 2 or size > MAX_HANDSHAKE:
+        raise ValueError("invalid Mux handshake length")
+    return json.loads(_recv_exact(sock, size))
+
+
+def worker_proof(credential, nonce, worker_id):
+    message = b"matrixflow-service-desktop-mux-v1\0" + nonce.encode() + b"\0" + worker_id.encode()
+    return hmac.new(credential.encode(), message, hashlib.sha256).hexdigest()
+
+
+def validate_worker_credential(session_factory, worker_id, credential):
+    if not isinstance(worker_id, str) or not worker_id or len(worker_id) > 96:
+        return False
+    if not isinstance(credential, str) or len(credential) < 32 or len(credential) > 256:
+        return False
+    with session_factory() as db:
+        row = db.get(Worker, worker_id)
+        if row is None or not row.worker_token_hash:
+            return False
+        return hmac.compare_digest(row.worker_token_hash, hashlib.sha256(credential.encode()).hexdigest())
+
+
+class MuxBridgeServer:
+    """TLS listener; worker OPEN requests can reach only the local controller API."""
+
+    def __init__(self, bind, port, certfile, keyfile, session_factory,
+                 api_host="127.0.0.1", api_port=8000):
+        self.session_factory = session_factory
+        self.api_host, self.api_port = api_host, int(api_port)
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.context.load_cert_chain(certfile, keyfile)
+        self.sessions = {}
+        self.lock = threading.RLock()
+        self.bridge = self
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+            block_on_close = False
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self):
+                self.server.bridge.handle_worker(self.request)
+
+        self.server = Server((bind, int(port)), Handler)
+        self.server.bridge = self
+        self.thread = None
+
+    @property
+    def address(self):
+        return self.server.server_address
+
+    def start(self):
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        return self
+
+    def _open_api(self, metadata):
+        if metadata != {"kind": "service_desktop_api", "version": 1}:
+            raise PermissionError("only the controller API stream is permitted")
+        upstream = socket.create_connection((self.api_host, self.api_port), timeout=5)
+        upstream.settimeout(None)
+        return upstream
+
+    def handle_worker(self, raw):
+        tls = None
+        mux = None
+        worker_id = None
+        try:
+            tls = self.context.wrap_socket(raw, server_side=True)
+            tls.settimeout(10)
+            _send_json(tls, {"type": "challenge", "nonce": secrets.token_hex(32)})
+            hello = _recv_json(tls)
+            worker_id = hello.get("worker_id")
+            nonce = hello.get("nonce")
+            proof = hello.get("proof")
+            # Look up the credential hash first; the proof is checked by comparing
+            # candidate credentials only at the daemon. The server accepts a
+            # one-time proof derived from the enrolled credential via DB hash is
+            # not reversible, so use the challenge response endpoint below.
+            credential = hello.get("credential")
+            if (hello.get("type") != "hello" or not isinstance(nonce, str)
+                    or not isinstance(proof, str)
+                    or not validate_worker_credential(self.session_factory, worker_id, credential)
+                    or not hmac.compare_digest(proof, worker_proof(credential, nonce, worker_id))):
+                raise PermissionError("worker Mux authentication failed")
+            _send_json(tls, {"type": "welcome", "worker_id": worker_id})
+            tls.settimeout(None)
+            mux = MuxTunnel(tls, on_open=self._open_api, stream_id_start=1)
+            with self.lock:
+                previous = self.sessions.get(worker_id)
+                self.sessions[worker_id] = mux
+            if previous is not None:
+                previous.close()
+            while not mux._closed.wait(0.25):
+                pass
+        except (OSError, ssl.SSLError, ValueError, KeyError, PermissionError, ConnectionError) as exc:
+            print("SERVICE_DESKTOP_MUX_CLOSED", worker_id, type(exc).__name__, str(exc)[:160], flush=True)
+        finally:
+            if mux is not None:
+                mux.close()
+            elif tls is not None:
+                try:
+                    tls.close()
+                except OSError:
+                    pass
+            with self.lock:
+                if self.sessions.get(worker_id) is mux:
+                    self.sessions.pop(worker_id, None)
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        with self.lock:
+            sessions = list(self.sessions.values())
+            self.sessions.clear()
+        for mux in sessions:
+            mux.close()
