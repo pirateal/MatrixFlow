@@ -990,7 +990,7 @@ def worker_main(args):
     finally:
         stop.set()
         if mux is not None:
-            mux.close()
+            mux.close(graceful=True)
         elif stream is not None:
             stream.close()
         os.close(tun_fd)
