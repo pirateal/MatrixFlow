@@ -70,6 +70,8 @@ jobs:
             --output "reversible-results/${{ matrix.profile }}/mfvol2/tiled-controller-report.json"
           python experiments/reversible_storage/mfvol2_neural_lattice.py \
             --output "reversible-results/${{ matrix.profile }}/mfvol2/neural-lattice-report.json"
+          python experiments/reversible_storage/mfvol2_wind_search.py \
+            --output "reversible-results/${{ matrix.profile }}/mfvol2/wind-search-report.json"
           python experiments/reversible_storage/mfvol2_adaptive_tiles.py \
             --output "reversible-results/${{ matrix.profile }}/mfvol2/adaptive-tile-report.json"
           python experiments/reversible_storage/test_reversible_wavelet.py
@@ -182,6 +184,9 @@ jobs:
           python experiments/reversible_storage/compare_mfvol2_neural_lattice.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/neural-lattice-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/neural-lattice-report.json
+          python experiments/reversible_storage/compare_mfvol2_wind.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/wind-search-report.json \
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/wind-search-report.json
           python experiments/reversible_storage/compare_mfvol2_adaptive_tiles.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/adaptive-tile-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/adaptive-tile-report.json
