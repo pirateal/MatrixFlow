@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 PORT = 24001
 MAX_TILE_PIXELS = 262_144
-MAX_IMAGE_DIMENSION = 1024
+MAX_IMAGE_DIMENSION = 4096
 MAX_ITERATIONS = 254
 MAX_HEADER_BYTES = 8192
 
@@ -84,7 +84,7 @@ def _validate_task(task):
             1 <= values["height"] <= MAX_IMAGE_DIMENSION and
             1 <= values["image_width"] <= MAX_IMAGE_DIMENSION and
             1 <= values["image_height"] <= MAX_IMAGE_DIMENSION):
-        raise ValueError("tile and image dimensions must be in 1..1024")
+        raise ValueError("tile and image dimensions must be in 1..4096")
     if values["width"] * values["height"] > MAX_TILE_PIXELS:
         raise ValueError("tile exceeds the pixel quota")
     if (values["x0"] < 0 or values["y0"] < 0 or
@@ -315,7 +315,7 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
                                image_path=None):
-    """Run one horizontal tile on each node; assemble and verify exact pixels."""
+    """Render a four-region image using bounded tiles over the private overlay."""
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
         raise ValueError("the qualification requires four unique nodes including worker-01")
@@ -324,103 +324,106 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     if not (1 <= image_width <= MAX_IMAGE_DIMENSION and
             1 <= image_height <= MAX_IMAGE_DIMENSION):
         raise ValueError("image dimensions exceed supported limits")
-    tile_height = image_height // len(nodes)
+    if type(max_iter) is not int or not 1 <= max_iter <= MAX_ITERATIONS:
+        raise ValueError("max_iter must be in 1..254")
     port_map = {node: int((ports or {}).get(node, port)) for node in nodes}
     if any(not 1 <= value <= 65535 for value in port_map.values()):
         raise ValueError("tile worker ports must be in 1..65535")
+
+    rows_per_tile = max(1, min(MAX_IMAGE_DIMENSION, MAX_TILE_PIXELS // image_width))
+    worker_rows = image_height // len(nodes)
     tasks = {}
     for index, node in enumerate(nodes):
-        tasks[node] = {
-            "task_id": "mandelbrot-g1-" + node,
-            "x0": 0,
-            "y0": index * tile_height,
-            "width": image_width,
-            "height": tile_height,
-            "image_width": image_width,
-            "image_height": image_height,
-            "max_iter": max_iter,
-        }
+        worker_y0 = index * worker_rows
+        worker_y1 = worker_y0 + worker_rows
+        for y0 in range(worker_y0, worker_y1, rows_per_tile):
+            tile_height = min(rows_per_tile, worker_y1 - y0)
+            task_id = "mandelbrot-g1-%s-y%d" % (node, y0)
+            tasks[task_id] = {
+                "node": node,
+                "task": {
+                    "task_id": task_id, "x0": 0, "y0": y0,
+                    "width": image_width, "height": tile_height,
+                    "image_width": image_width, "image_height": image_height,
+                    "max_iter": max_iter,
+                },
+            }
 
     distributed_started = time.perf_counter()
     results = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         futures = {}
-        for node in nodes:
-            task = tasks[node]
-            if node == "worker-01":
-                futures[pool.submit(compute_tile, task)] = node
-            else:
-                futures[pool.submit(
-                    request_tile, node, node_ips[node], task, port_map[node], timeout
-                )] = node
+        for task_id, entry in tasks.items():
+            node, task = entry["node"], entry["task"]
+            future = (pool.submit(compute_tile, task) if node == "worker-01" else
+                      pool.submit(request_tile, node, node_ips[node], task,
+                                  port_map[node], timeout))
+            futures[future] = (node, task)
         for future in as_completed(futures):
-            node = futures[future]
+            node, task = futures[future]
             value = future.result()
-            if node == "worker-01":
-                results[node] = {
-                    "worker": node,
-                    "task_id": value["task_id"],
-                    "y0": tasks[node]["y0"],
-                    "height": tasks[node]["height"],
-                    "pixels": len(value["payload"]),
-                    "sha256": value["sha256"],
-                    "compute_seconds": round(value["compute_seconds"], 6),
-                    "compression_seconds": 0.0,
-                    "decompression_seconds": 0.0,
-                    "connect_seconds": 0.0,
-                    "request_send_seconds": 0.0,
-                    "response_header_seconds": 0.0,
-                    "payload_receive_seconds": 0.0,
-                    "round_trip_seconds": 0.0,
-                    "payload": value["payload"],
-                }
-            else:
-                results[node] = value
+            results[task["task_id"]] = {
+                **{k: v for k, v in value.items() if k != "payload"},
+                "node": node, "payload": value["payload"],
+                "y0": task["y0"], "height": task["height"],
+            }
     distributed_seconds = time.perf_counter() - distributed_started
 
     image = bytearray(image_width * image_height)
-    for node in nodes:
-        result = results[node]
-        if hashlib.sha256(result["payload"]).hexdigest() != result["sha256"]:
-            raise AssertionError("coordinator tile digest mismatch for " + node)
-        start = result["y0"] * image_width
-        end = start + len(result["payload"])
-        if end > len(image):
+    worker_payloads = {node: [] for node in nodes}
+    for entry in sorted(results.values(), key=lambda item: item["y0"]):
+        payload = entry["payload"]
+        if hashlib.sha256(payload).hexdigest() != entry["sha256"]:
+            raise AssertionError("tile digest mismatch for " + entry["task_id"])
+        offset = entry["y0"] * image_width
+        if offset + len(payload) > len(image):
             raise ValueError("tile result exceeds output image bounds")
-        image[start:end] = result["payload"]
+        image[offset:offset + len(payload)] = payload
+        worker_payloads[entry["node"]].append(entry)
 
-    # The reference image may exceed the per-tile transport quota. Compute
-    # it serially in bounded chunks so the same tile validator remains strict.
     reference = _compute_reference_image(image_width, image_height, max_iter)
     image_digest = hashlib.sha256(image).hexdigest()
-    if bytes(image) != reference["payload"]:
+    if bytes(image) != reference["payload"] or image_digest != reference["sha256"]:
         raise AssertionError("distributed Mandelbrot image differs from serial reference")
-    if image_digest != reference["sha256"]:
-        raise AssertionError("assembled image digest differs from serial reference")
 
     image_file = write_grayscale_png(
         image_path, image_width, image_height, image
     ) if image_path else None
+    worker_reports = {}
+    metric_keys = (
+        "connect_seconds", "request_send_seconds", "response_header_seconds",
+        "payload_receive_seconds", "compression_seconds",
+        "decompression_seconds", "round_trip_seconds",
+    )
+    for node, entries in worker_payloads.items():
+        ordered = sorted(entries, key=lambda item: item["y0"])
+        combined = b"".join(item["payload"] for item in ordered)
+        summary = {
+            "worker": node, "tile_count": len(ordered),
+            "y0": ordered[0]["y0"], "height": sum(item["height"] for item in ordered),
+            "pixels": len(combined), "sha256": hashlib.sha256(combined).hexdigest(),
+            "compute_seconds": round(sum(item.get("compute_seconds", 0.0)
+                                         for item in ordered), 6),
+            "wire_bytes": sum(item.get("wire_bytes", 0) for item in ordered),
+        }
+        for key in metric_keys:
+            summary[key] = round(sum(item.get(key, 0.0) for item in ordered), 6)
+        worker_reports[node] = summary
+
     report = {
-        "workers": nodes,
-        "image_width": image_width,
-        "image_height": image_height,
-        "max_iter": max_iter,
-        "total_pixels": len(image),
+        "workers": nodes, "image_width": image_width, "image_height": image_height,
+        "max_iter": max_iter, "total_pixels": len(image), "tile_count": len(results),
+        "max_tile_pixels": max(entry["task"]["width"] * entry["task"]["height"]
+                               for entry in tasks.values()),
         "distributed_wall_seconds": round(distributed_seconds, 6),
         "serial_reference_seconds": round(reference["compute_seconds"], 6),
         "end_to_end_speedup_vs_serial": round(
             reference["compute_seconds"] / max(distributed_seconds, 1e-9), 3
         ),
         "aggregate_worker_compute_seconds": round(
-            sum(result["compute_seconds"] for result in results.values()), 6
+            sum(item["compute_seconds"] for item in worker_reports.values()), 6
         ),
-        "image_sha256": image_digest,
-        "reference_sha256": reference["sha256"],
-        "image_file": image_file,
-        "tiles": {
-            node: {key: value for key, value in result.items() if key != "payload"}
-            for node, result in results.items()
-        },
+        "image_sha256": image_digest, "reference_sha256": reference["sha256"],
+        "image_file": image_file, "tiles": worker_reports,
     }
     return report
