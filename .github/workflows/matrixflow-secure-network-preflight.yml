@@ -34,12 +34,13 @@ jobs:
           python --version
           openssl version
           g++ --version
-      - name: Compile networking modules
+      - name: Compile networking modules and focused test modules
         run: |
           python -m py_compile \
             experiments/network_node/tcp_mux.py \
             experiments/network_node/secure_tls_stream.py \
             experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/reverse_tcp_bridge_resilience_test.py \
             experiments/network_node/virtual_port_map.py \
             experiments/network_node/tun_mux_overlay.py \
             experiments/network_node/slurm_port_policy.py \
@@ -52,6 +53,8 @@ jobs:
         run: python experiments/network_node/virtual_port_map_test.py
       - name: Test bidirectional reverse-link routing
         run: python experiments/network_node/reverse_tcp_bridge_test.py
+      - name: Test DNS, transport retry, rendezvous freshness and safe pre-ready worker retry
+        run: python experiments/network_node/reverse_tcp_bridge_resilience_test.py
       - name: Test IPv4 overlay routing and spoofing rejection
         run: python experiments/network_node/tun_mux_overlay_test.py
       - name: Test four-client packet flow in both directions
