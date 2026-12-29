@@ -97,38 +97,63 @@ def qualify(startup_timeout: int, probe_timeout: int) -> int:
             ).start()
 
             deadline = time.monotonic() + startup_timeout
-            endpoint = None
+            endpoints: list[str] = []
+            first_url_at = None
             while time.monotonic() < deadline:
                 if process.poll() is not None and output.empty():
                     raise RuntimeError("Pinggy SSH tunnel exited before announcing HTTPS URL")
                 try:
                     line = output.get(timeout=0.5)
                 except queue.Empty:
+                    if endpoints and first_url_at is not None and time.monotonic() - first_url_at >= 3:
+                        break
                     continue
                 if line is None:
                     continue
-                endpoint = endpoint_from_line("pinggy-http", line)
-                if endpoint:
+                candidate = endpoint_from_line("pinggy-http", line)
+                if candidate and candidate not in endpoints:
+                    endpoints.append(candidate)
+                    if first_url_at is None:
+                        first_url_at = time.monotonic()
+                if len(endpoints) >= 2:
                     break
 
-            if not endpoint:
+            if not endpoints:
                 raise TimeoutError(
                     f"Pinggy did not announce a supported HTTPS hostname in {startup_timeout}s"
                 )
 
-            print("PINGGY_MATRIXFLOW_WSS_CANDIDATE=" + endpoint, flush=True)
-            good = probe_endpoint(
-                endpoint,
-                timeout=probe_timeout,
-                interval=1.0,
-                expected_fingerprint=fingerprint,
-            )
-            if good.get("status") != "websocket_and_pinned_tls_pass":
-                raise RuntimeError("MatrixFlow public WSS + pinned TLS probe returned " + repr(good))
+            endpoint = None
+            good = None
+            per_url_timeout = max(15, probe_timeout // len(endpoints))
+            for candidate in endpoints:
+                print("PINGGY_MATRIXFLOW_WSS_CANDIDATE=" + candidate, flush=True)
+                try:
+                    result = probe_endpoint(
+                        candidate,
+                        timeout=per_url_timeout,
+                        interval=1.0,
+                        expected_fingerprint=fingerprint,
+                    )
+                except (OSError, TimeoutError, ConnectionError, ValueError) as exc:
+                    print(
+                        "PINGGY_MATRIXFLOW_WSS_CANDIDATE_FAILED "
+                        + candidate + " " + type(exc).__name__ + ": " + str(exc)[:180],
+                        flush=True,
+                    )
+                    continue
+                if result.get("status") == "websocket_and_pinned_tls_pass":
+                    endpoint = candidate
+                    good = result
+                    break
+
+            if endpoint is None:
+                raise RuntimeError("all Pinggy HTTPS hostnames failed the public WSS + pinned inner-TLS probe")
+
             print("PINGGY_MATRIXFLOW_WSS_TLS_PASS " + json.dumps(good), flush=True)
 
-            # Prove that the public HTTP tunnel reaches this controller's TLS
-            # endpoint rather than accepting any TLS peer at the public edge.
+            # The correct pin must pass and an intentionally incorrect pin
+            # must be rejected by the actual public WebSocket path.
             try:
                 probe_endpoint(
                     endpoint,

@@ -29,6 +29,14 @@ assert endpoint_from_line(
     "pinggy-http",
     "You can access local server via URL https://fakqxzqrohxxx.a.pinggy.link",
 ) == "wss://fakqxzqrohxxx.a.pinggy.link/mfrpc"
+assert endpoint_from_line(
+    "pinggy-http",
+    "https://hpyho-4-249-22-242.free.pinggy.net",
+) == "wss://hpyho-4-249-22-242.free.pinggy.net/mfrpc"
+assert endpoint_from_line(
+    "pinggy-http",
+    "https://qnaly-4-249-22-242.run.pinggy-free.link",
+) == "wss://qnaly-4-249-22-242.run.pinggy-free.link/mfrpc"
 assert endpoint_from_line("pinggy-http", "no HTTPS URL here") is None
 assert endpoint_from_line("cloudflare", "no tunnel url here") is None
 
