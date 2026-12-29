@@ -1,3 +1,19 @@
+## FP4 shard RPC reconnect hardening — implemented, hosted qualification pending
+
+Commits:
+- \`6d6e9e0e0d6def546c6f63b6cbbf2c2d724aa57e\`: add one bounded reconnect after transport loss in FP4 shard RPC.
+- \`166aa88745e15a2299480d3e8b64a3dbce80d599\`: add deterministic reconnect regression test.
+
+The worker-side FP4 kernel is deterministic and stateless. A shard request can therefore be replayed once with the same task ID if the authenticated Mux stream is lost while sending or receiving. The client discards the failed per-thread/per-worker socket, asks the existing authenticated stream opener for a fresh Mux stream, and resends the exact same request. It does not retry worker rejection, malformed response metadata, quota errors, identity mismatches, or SHA-256 failures. There is no unbounded retry loop.
+
+The response report now includes \`reconnect_attempts\` (0 or 1) per successful shard. Existing per-thread stream reuse remains in place: subsequent shard requests on a healthy stream continue to use the same authenticated Mux stream. The new local regression deliberately supplies a dead first socket, then a real local shard service, and requires byte-identical output after exactly one reconnect.
+
+Qualification boundary:
+- The change is committed to \`matrixflow-internal-network-secure-v1\`; the push-triggered secure overlay workflow must complete its preflight and hosted four-worker jobs before this is called hosted-verified.
+- This reconnect handles a broken FP4 data stream while the controller's MuxTunnel session remains usable. It does not yet recover a controller whose public ingress hostname or underlying controller-to-worker TLS/Mux session disappears. That requires the separate ingress lease/re-registration recovery path.
+- A replay can cause duplicate deterministic computation if the worker completed the request but the response was lost. It cannot cause duplicate state mutation; the current FP4 shard service has no task-side effects.
+- Do not infer a throughput improvement from reconnect support. It is a fault-tolerance change; performance still requires completed 108-case reports and repeated cohorts.
+
 ## Authenticated four-runner Mux-stream native Mandelbrot PASSED — 2026-12-29
 
 Hosted workflow [run 52525808748](https://github.com/pirateal/MatrixFlow/actions/runs/52525808748) completed successfully: preflight, controller, and all four worker jobs passed. This is the first successful full compute qualification using the authenticated Mux-stream tile proxy rather than TCP-over-TUN tile RPC.
