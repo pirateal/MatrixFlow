@@ -206,7 +206,7 @@ jobs:
           # Quick Tunnel hostnames can be published before their DNS records
           # are visible to all runner resolvers. Do not start Mux handshakes until
           # this worker can resolve the exact rendezvous host.
-          RENDEZVOUS_HOST="$(python -c 'import json,urllib.request,os; u="https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/issues/557/comments?per_page=100"; req=urllib.request.Request(u,headers={"Authorization":"Bearer "+os.environ["GITHUB_TOKEN"],"Accept":"application/vnd.github+json"}); d=json.load(urllib.request.urlopen(req)); run=os.environ["GITHUB_RUN_ID"]; import re; found=[json.loads(m.group(1)) for x in d if (m:=re.search(r"<!-- MF-REVERSE-TCP-BRIDGE-1 -->\\s*(\\{.*?\\})",x["body"],re.S)) and json.loads(m.group(1)).get("record",{}).get("run_id")==run]; print(found[-1]["record"]["url"].split("/")[2] if found else "")')"
+          RENDEZVOUS_HOST="$(python -c 'import json,urllib.request,os; marker="<!-- MF-REVERSE-TCP-BRIDGE-1 -->"; u="https://api.github.com/repos/"+os.environ["GITHUB_REPOSITORY"]+"/issues/557/comments?per_page=100"; req=urllib.request.Request(u,headers={"Authorization":"Bearer "+os.environ["GITHUB_TOKEN"],"Accept":"application/vnd.github+json"}); d=json.load(urllib.request.urlopen(req)); run=os.environ["GITHUB_RUN_ID"]; found=[json.loads(x["body"].split(marker,1)[1].strip()) for x in d if marker in x["body"] and json.loads(x["body"].split(marker,1)[1].strip()).get("record",{}).get("run_id")==run]; print(found[-1]["record"]["url"].split("/")[2] if found else "")')"
           test -n "$RENDEZVOUS_HOST"
           echo "Waiting for rendezvous DNS: $RENDEZVOUS_HOST"
           DNS_READY=0
