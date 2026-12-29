@@ -5,20 +5,33 @@
 Stage 2 worker-presence implementation is on branch `matrixflow-service-desktop-v1`.
 
 The controller now supports:
-- Per-worker random bearer credentials.
-- SHA-256 credential hashes at rest.
-- Credential rotation on re-enrollment.
-- Authenticated heartbeat ingestion.
-- Live worker capability and telemetry updates.
+- Per-worker random bearer credentials, stored as SHA-256 hashes and rotated on re-enrollment.
+- Authenticated heartbeat ingestion and live capability/telemetry updates.
 - ENROLLED, ONLINE and STALE worker states.
 - Operator-only worker inventory and aggregate CPU/RAM metrics.
-- A Linux x86-64/ARM64 inventory heartbeat daemon.
+- A Linux x86-64/ARM64 worker daemon with cache inventory and secure credential-file handling.
+- A durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
+- Four allowlisted worker tasks: SHA-256, CPU prime sieve, FP4 truth-table generation and system inventory.
+- A browser Compute Laboratory view for submitting jobs and monitoring queue results.
 
 The worker daemon is deliberately telemetry-only. It has no remote shell, arbitrary command, service-control or job-execution endpoint.
 
 ## CI evidence
 
-### Stage 2 worker fabric
+### Stage 2 worker fabric and distributed jobs
+
+- Run [#52588738117](https://github.com/pirateal/MatrixFlow/actions/runs/52588738117)
+- Commit `7c92404e957b5c0c80d8bdd201db34a3d0463fff`
+- Result: **success**
+- Controller and worker daemon compile.
+- API, worker daemon and queue tests: **9 passed**.
+- PostgreSQL 16 applied migrations `0001_initial`, `0002_worker_heartbeat` and `0003_desktop_jobs`.
+- Schema verification confirmed worker identity/telemetry and durable job lease/result columns.
+- Tests exercised per-worker credential rotation, authenticated heartbeat, job claim, lease rejection, successful completion, retry and task execution bounds.
+
+The browser Compute Laboratory frontend build also passed in [Stage 1 regression run #52588690278](https://github.com/pirateal/MatrixFlow/actions/runs/52588690278).
+
+### Earlier worker fabric qualification
 
 - Run [#52587757228](https://github.com/pirateal/MatrixFlow/actions/runs/52587757228)
 - Commit `d4d95945f569359fed9775197f1eba2bb5e37a49`
@@ -44,11 +57,11 @@ On the Stage 2 frontend/controller snapshot:
 
 ## What is proven
 
-The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry to the operator API, and aggregate live CPU/RAM inventory. The daemon compiles, and the frontend builds against the new API.
+The controller can persist worker identities, issue per-worker credentials, accept authenticated heartbeats, expose fresh telemetry, aggregate live CPU/RAM inventory, and persist/lease/retry/complete allowlisted distributed jobs. The daemon compiles and its four built-in tasks are covered by deterministic tests. The frontend builds and provides live worker metrics and a job submission/queue view.
 
 ## What is not yet proven
 
-- No real three-machine or four-machine daemon deployment has been qualified by this CI run.
+- No real three-machine or four-machine daemon deployment has been qualified by these CI runs; job queue correctness is currently API/worker-function qualified, not yet a live cross-host execution result.
 - The temporary HTTPS heartbeat path is not yet integrated with MatrixFlow Mux/TUN.
 - The daemon must use a private HTTPS controller origin for this qualification; do not publish enrollment or heartbeat endpoints through the Cloudflare-protected browser hostname.
 - Cloudflare Access, existing-domain routing and public deployment are not configured.
