@@ -57,6 +57,7 @@ jobs:
           set -euo pipefail
           python experiments/fractal_storage/test_fractal_model_storage.py
           python experiments/reversible_storage/test_tape_volume.py
+          python experiments/reversible_storage/test_mfvol2_controller.py
           python experiments/reversible_storage/test_reversible_wavelet.py
           python experiments/reversible_storage/test_fp4_state_lattice_codec.py
       - name: Regenerate and verify exact 8K Mandelbrot baseline
