@@ -192,14 +192,27 @@ def main():
     enrollment_base = args.controller.rstrip("/")
     base = enrollment_base
     credential_path = Path(args.credential_file).expanduser()
-    credential = None
-    if credential_path.exists():
-        credential = credential_path.read_text().strip()
+    credential = credential_path.read_text().strip() if credential_path.exists() else None
+
+    mux_client = None
+    mux_proxy = None
+    if args.mux_controller:
+        from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
+        initial_mux_credential = credential or args.enrollment_token
+        if not initial_mux_credential:
+            parser.error("provide an enrollment token for first Mux enrollment or an existing worker credential")
+        mux_client = WorkerMuxClient(
+            args.mux_controller, args.mux_port, args.worker_id, initial_mux_credential,
+            args.mux_ca, args.mux_server_name,
+        ).start()
+        mux_proxy = WorkerMuxHTTPProxy(mux_client, bind="127.0.0.1", port=18777).start()
+        base = "http://127.0.0.1:18777"
+
     if not credential:
         if not args.enrollment_token:
             parser.error("provide --enrollment-token for first enrollment or an existing credential file")
         architecture, capabilities, _ = inventory()
-        enrolled = request_json(enrollment_base + "/api/v1/workers/enroll", {
+        enrolled = request_json(base + "/api/v1/workers/enroll", {
             "worker_id": args.worker_id,
             "display_name": args.display_name,
             "architecture": architecture,
@@ -209,23 +222,14 @@ def main():
         credential_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(credential_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as handle:
-            handle.write(credential + "\n")
+            handle.write(credential + "\\n")
         try:
             os.chmod(credential_path, 0o600)
         except OSError:
             pass
+        if mux_client is not None:
+            mux_client.set_credential(credential)
         print("WORKER_ENROLLED", args.worker_id, flush=True)
-
-    mux_client = None
-    mux_proxy = None
-    if args.mux_controller:
-        from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
-        mux_client = WorkerMuxClient(
-            args.mux_controller, args.mux_port, args.worker_id, credential,
-            args.mux_ca, args.mux_server_name,
-        ).start()
-        mux_proxy = WorkerMuxHTTPProxy(mux_client, bind="127.0.0.1", port=18777).start()
-        base = "http://127.0.0.1:18777"
 
     import threading
 
