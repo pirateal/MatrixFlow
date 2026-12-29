@@ -1,5 +1,7 @@
 import socket
 import socketserver
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from fastapi.testclient import TestClient
 from app import create_app
@@ -44,6 +46,32 @@ class FakeAPIHandler(socketserver.BaseRequestHandler):
         )
 
 
+
+class FakeOllamaHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        request = json.loads(self.rfile.read(length).decode("utf-8"))
+        body = json.dumps({
+            "id": "chatcmpl-matrixflow-test",
+            "object": "chat.completion",
+            "model": request.get("model", "test-model"),
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "served-by-worker-local-ollama"},
+                "finish_reason": "stop",
+            }],
+        }).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        return
+
+
 def _request_through_proxy(proxy, timeout=15):
     with socket.create_connection(proxy.address, timeout=timeout) as connection:
         connection.settimeout(timeout)
@@ -71,6 +99,9 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
     api_server.daemon_threads = True
     api_thread = threading.Thread(target=api_server.serve_forever, daemon=True)
     api_thread.start()
+    ollama_server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllamaHandler)
+    ollama_thread = threading.Thread(target=ollama_server.serve_forever, daemon=True)
+    ollama_thread.start()
 
     bridge = MuxBridgeServer(
         "127.0.0.1", 0, str(cert), str(key), session_factory,
@@ -89,8 +120,18 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
             )
             assert enrolled.status_code == 200
             credential = enrolled.json()["worker_credential"]
+            heartbeat = client.post(
+                "/api/v1/workers/heartbeat",
+                headers={"Authorization": "Bearer " + credential},
+                json={"capabilities": {"cpu_count": 4}, "telemetry": {
+                    "cpu_count": 4,
+                    "services": {"ollama": {"state": "RUNNING", "model_count": 1, "models": [{"name": "lfm2.5:8b", "size_bytes": 1024}]}}
+                }},
+            )
+            assert heartbeat.status_code == 200
             mux_client = WorkerMuxClient(
                 "127.0.0.1", bridge.address[1], worker_id, credential, str(cert), "localhost",
+                ollama_port=ollama_server.server_address[1],
             ).start()
             clients.append(mux_client)
             proxies.append(WorkerMuxHTTPProxy(mux_client, port=0).start())
@@ -99,7 +140,28 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
             responses = list(pool.map(_request_through_proxy, proxies))
         assert all(b"200 OK" in response and response.endswith(b"OK") for response in responses)
 
+        login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+        csrf = login.json()["csrf_token"]
+        model_inventory = client.get("/api/v1/models")
+        assert model_inventory.status_code == 200
+        assert len(model_inventory.json()["models"]) == 4
+        assert all(item["available"] for item in model_inventory.json()["models"])
+        chat = client.post(
+            "/api/v1/ai/chat/completions",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "model": "lfm2.5:8b",
+                "worker_id": "worker-mux-integration-2",
+                "messages": [{"role": "user", "content": "hello"}],
+            },
+        )
+        assert chat.status_code == 200, chat.text
+        assert chat.json()["matrixflow_worker_id"] == "worker-mux-integration-2"
+        assert chat.json()["choices"][0]["message"]["content"] == "served-by-worker-local-ollama"
+
         # Drop one established worker session; the daemon must reconnect with
+        # its individual identity while the other three sessions stay live.
+ the daemon must reconnect with
         # its individual identity while the other three sessions stay usable.
         assert clients[0].mux is not None
         clients[0].mux.close()
@@ -115,3 +177,5 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         bridge.close()
         api_server.shutdown()
         api_server.server_close()
+        ollama_server.shutdown()
+        ollama_server.server_close()
