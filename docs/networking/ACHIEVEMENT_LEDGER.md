@@ -14,8 +14,11 @@ Security boundary: Pinggy forwards raw TCP bytes through an SSH reverse tunnel. 
 Hosted qualification:
 - [Pinggy run 52461795742](https://github.com/pirateal/MatrixFlow/actions/runs/52461795742) failed at preflight because the newly added test file had an escaped line-continuation syntax error. Controller and worker jobs were skipped; no Pinggy network result was obtained.
 - The syntax was corrected in commit `e7ce8700ced84a3003bf1d05899652ae1ed6a7e5`.
-- [Pinggy run 52461849617](https://github.com/pirateal/MatrixFlow/actions/runs/52461849617) is the corrected live qualification. Its preflight passed (TLS, MuxTunnel, bidirectional bridge, seven resilience tests including raw-TCP TLS policy, 14 overlay packet/worker-shutdown tests, and local four-client overlay). At the last ledger update, controller and all four hosted workers were still running; **no hosted Pinggy route or recovery pass is claimed yet**.
-- Cloudflare regression workflows triggered by the same push: recovery run 52461849622 and standard overlay run 52461849585 were pending; secure network preflight run 52461849583 had passed its Linux preflight and remained in progress at the last poll.
+- **[Pinggy run 52461849617 PASSED](https://github.com/pirateal/MatrixFlow/actions/runs/52461849617): all six jobs succeeded.** The real ephemeral TCP endpoint was allocated; all four runners authenticated and passed all 12 directed routes in generation 1; worker-01 was deliberately disconnected; the controller degraded/drained the old generation and published generation 2 with a new epoch; all four workers re-authenticated, re-established their TUN links, and passed all 12 generation-2 directed routes. Each directed transfer carried 16,431 bytes with the expected SHA-256. Both generations reported 648 packets / 428,232 bytes and zero router drops. All four workers emitted `WORKER_ALL_GENERATIONS_COMPLETE` for generation 2 and their jobs completed successfully.
+- The Pinggy controller log did emit socket-close diagnostics while draining the failed generation (including failed shutdown sends on already-closed sockets). They did not affect generation-2 recovery or traffic, but graceful-close diagnostics remain cleanup work before a production claim.
+- Companion [Cloudflare standard four-worker run 52461849585 PASSED](https://github.com/pirateal/MatrixFlow/actions/runs/52461849585): all six jobs succeeded, four workers authenticated, all 12 directed routes passed with 16,431 bytes and SHA-256 each, and the router reported 648 packets / 428,232 bytes with zero drops.
+- [Cloudflare automatic-recovery run 52461849622](https://github.com/pirateal/MatrixFlow/actions/runs/52461849622) passed preflight and remained in progress at the time of this entry; it is the independent recovery qualification on the established Cloudflare ingress.
+- [Secure four-runner Slurm benchmark run 52462432084](https://github.com/pirateal/MatrixFlow/actions/runs/52462432084) passed preflight and started controller plus four worker jobs. The earlier attempt 52462317082 failed before networking due a test-file import typo, corrected in commit `561175469059efbac15cb516666a36a78dccdb06`.
 
 Constraints from Pinggy's current documentation:
 - Free TCP tunnels have a 60-minute timeout and allocate a changing host/port on reconnection; they are appropriate for ephemeral qualification, not stable cluster operations. See [Pinggy TCP tunnel docs](https://pinggy.io/docs/tcp_tunnels/) and [usage](https://pinggy.io/docs/usages/).
@@ -117,9 +120,9 @@ The internal runner network has a validated four-runner IPv4 overlay, a validate
 - The controller-side secure overlay binds each MuxTunnel callback to the worker ID and captured generation/epoch. The generation fence only degrades the currently matching READY generation, so an old callback cannot degrade a later generation.
 - The tests prove local mux callback semantics. They do not yet prove hosted fault injection or end-to-end automatic recovery.
 
-## Current recovery implementation and live qualification (2026-12-29)
+## Recovery implementation history (superseded by the verified qualification above)
 
-The recovery implementation landed after the initial ledger snapshot. Do not reimplement it:
+The following entries preserve historical implementation details and failed qualification attempts. The recovery feature is now hosted-validated as recorded at the top of this ledger. Do not reimplement it:
 - `3a66bb0dda341959f7b961fcf6474d054bf7961d` — controller drain and fresh-generation rebuild primitive.
 - `cf457028a1b4cd18c44b41de270cdbb29f642339` — bounded worker generation rejoin loop and fault injection.
 - `57a4f44e23ecf9c68a22106b43afc8cbdfe93c88` — controller supervisor drain, rendezvous republish and reformation.
