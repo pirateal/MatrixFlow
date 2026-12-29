@@ -10,6 +10,7 @@ from mandelbrot_overlay import (
     MandelbrotTileServer,
     compute_tile,
     request_tile,
+    request_tile_batch,
     close_tile_rpc_sessions,
     run_distributed_mandelbrot,
     _compute_reference_image,
@@ -121,6 +122,24 @@ def main():
         assert reused["connection_reused"] is True
         assert reused["connect_seconds"] == 0.0
         assert reused["sha256"] == first["sha256"]
+        batch = request_tile_batch(
+            "worker-02", "127.0.0.1",
+            [
+                dict(TASK, task_id="tile-batch-01"),
+                dict(TASK, task_id="tile-batch-02", y0=0),
+            ],
+            port=server.server_address[1], timeout=5,
+        )
+        assert len(batch) == 2
+        assert [item["task_id"] for item in batch] == [
+            "tile-batch-01", "tile-batch-02"
+        ]
+        assert all(item["sha256"] == first["sha256"] for item in batch)
+        assert batch[0]["rpc_call"] is True
+        assert batch[0]["batch_tiles"] == 2
+        assert batch[0]["connection_reused"] is True
+        assert batch[1]["rpc_call"] is False
+        assert batch[1]["connection_reused"] is None
         for metric in (
             "connect_seconds", "request_send_seconds",
             "response_header_seconds", "payload_receive_seconds",
@@ -191,10 +210,11 @@ def main():
             max_iter=8,
             ports=port_map,
             timeout=10,
-            scheduler="dynamic",
+            scheduler="static",
             compute_backend="native",
             local_slots=2,
             remote_slots=2,
+            batch_size=2,
         )
         assert native_report["compute_backend"] == "native"
         assert native_report["serial_reference_backend"] == "python"
@@ -203,12 +223,19 @@ def main():
             "worker-01": 2, "worker-02": 2,
             "worker-03": 2, "worker-04": 2,
         }
-        remote_tiles = sum(tile["tile_count"] for node, tile in native_report["tiles"].items()
-                           if node != "worker-01")
-        opened = sum(tile["new_connections"] for tile in native_report["tiles"].values())
-        reused = sum(tile["reused_connections"] for tile in native_report["tiles"].values())
-        assert opened + reused == remote_tiles
-        assert opened >= 3
+        assert native_report["batch_size"] == 2
+        assert all(tile["tile_count"] == 2
+                   for tile in native_report["tiles"].values())
+        remote_reports = [
+            tile for node, tile in native_report["tiles"].items()
+            if node != "worker-01"
+        ]
+        assert all(tile["rpc_calls"] == 1 and tile["rpc_tiles"] == 2
+                   for tile in remote_reports)
+        opened = sum(tile["new_connections"] for tile in remote_reports)
+        reused = sum(tile["reused_connections"] for tile in remote_reports)
+        assert opened + reused == sum(tile["rpc_calls"] for tile in remote_reports)
+        assert opened == 3
         dynamic_report = run_distributed_mandelbrot(
             {
                 "worker-01": "127.0.0.1",

@@ -247,8 +247,9 @@ def _recv_line(sock, limit=MAX_HEADER_BYTES):
     raise ValueError("tile header exceeds size limit")
 
 
-def _recv_exact(sock, length):
-    if type(length) is not int or length < 0 or length > MAX_TILE_PIXELS:
+def _recv_exact(sock, length, max_length=MAX_TILE_PIXELS):
+    if (type(length) is not int or length < 0 or
+            type(max_length) is not int or length > max_length):
         raise ValueError("invalid tile payload length")
     data = bytearray()
     while len(data) < length:
@@ -394,7 +395,7 @@ def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
 
 
 def request_tile(worker_id, address, task, port=PORT, timeout=120):
-    """Retry idempotent tile RPCs after transient overlay socket failures."""
+    """Retry one idempotent tile RPC after transient overlay socket failures."""
     last_error = None
     for attempt in range(1, 4):
         try:
@@ -403,6 +404,8 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
             )
             if attempt > 1:
                 result["retry_count"] = attempt - 1
+            result["rpc_call"] = True
+            result["batch_tiles"] = 1
             return result
         except (ConnectionError, TimeoutError, OSError) as exc:
             last_error = exc
@@ -421,11 +424,153 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
     ) from last_error
 
 
+def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120):
+    """Pipeline several tile requests over one persistent TCP stream.
+
+    The worker's existing line-framed protocol stays unchanged. Sending all
+    request lines together removes the client-side request/response pause
+    between tiles while preserving an individual SHA-256 check for each tile.
+    """
+    if not isinstance(tasks, list) or not 2 <= len(tasks) <= 8:
+        raise ValueError("tile batch must contain 2..8 tasks")
+    for task in tasks:
+        _validate_task(task)
+
+    started = time.perf_counter()
+    sock, connect_seconds, connection_reused = _tile_rpc_session(
+        address, port, timeout
+    )
+    try:
+        request_bytes = b"".join(
+            json.dumps(
+                {"op": "mandelbrot_tile", **task},
+                sort_keys=True, separators=(",", ":")
+            ).encode() + b"\n"
+            for task in tasks
+        )
+        send_started = time.perf_counter()
+        sock.sendall(request_bytes)
+        sent_at = time.perf_counter()
+        last_event = sent_at
+        response_header_total = 0.0
+        payload_receive_total = 0.0
+        items = []
+        for task in tasks:
+            response = json.loads(_recv_line(sock).decode("utf-8"))
+            header_at = time.perf_counter()
+            response_header_total += header_at - last_event
+            if response.get("status") != "ok":
+                raise RuntimeError("tile worker rejected batched task: " + str(response))
+            if response.get("worker_id") != worker_id:
+                raise PermissionError("tile response came from the wrong worker")
+            if response.get("task_id") != task["task_id"]:
+                raise PermissionError("tile response task ID mismatch")
+            expected_length = task["width"] * task["height"]
+            if response.get("payload_length") != expected_length:
+                raise ValueError("tile worker returned an unexpected payload length")
+            wire_length = response.get("wire_payload_length")
+            if (type(wire_length) is not int or
+                    not 1 <= wire_length <= MAX_TILE_PIXELS + 4096):
+                raise ValueError("tile worker returned an invalid wire payload length")
+            wire_payload = _recv_exact(sock, wire_length)
+            payload_at = time.perf_counter()
+            payload_receive_total += payload_at - header_at
+            if response.get("encoding") != "zlib":
+                raise ValueError("tile worker returned an unsupported payload encoding")
+            decompress_started = time.perf_counter()
+            decompressor = zlib.decompressobj()
+            payload = decompressor.decompress(wire_payload, expected_length + 1)
+            decompress_seconds = time.perf_counter() - decompress_started
+            if (len(payload) != expected_length or not decompressor.eof or
+                    decompressor.unconsumed_tail or decompressor.unused_data):
+                raise ValueError("compressed tile payload has invalid length or framing")
+            digest = hashlib.sha256(payload).hexdigest()
+            if digest != response.get("sha256"):
+                raise ValueError("tile payload SHA-256 verification failed")
+            items.append({
+                "worker": worker_id,
+                "task_id": task["task_id"],
+                "y0": task["y0"],
+                "height": task["height"],
+                "pixels": len(payload),
+                "wire_bytes": wire_length,
+                "compression_ratio": round(len(payload) / max(1, wire_length), 4),
+                "sha256": digest,
+                "compute_seconds": response["compute_seconds"],
+                "compression_seconds": response.get("compression_seconds", 0.0),
+                "decompression_seconds": round(decompress_seconds, 6),
+                "connect_seconds": 0.0,
+                "connection_reused": None,
+                "request_send_seconds": 0.0,
+                "response_header_seconds": 0.0,
+                "payload_receive_seconds": 0.0,
+                "round_trip_seconds": 0.0,
+                "rpc_call": False,
+                "batch_tiles": 0,
+                "payload": payload,
+            })
+            last_event = payload_at
+        finished = time.perf_counter()
+        items[0].update({
+            "connect_seconds": round(connect_seconds, 6),
+            "connection_reused": connection_reused,
+            "request_send_seconds": round(sent_at - send_started, 6),
+            "response_header_seconds": round(response_header_total, 6),
+            "payload_receive_seconds": round(payload_receive_total, 6),
+            "round_trip_seconds": round(finished - started, 6),
+            "rpc_call": True,
+            "batch_tiles": len(tasks),
+        })
+        return items
+    except Exception:
+        _close_tile_rpc_session(address, port)
+        raise
+
+
+def request_tile_batch(worker_id, address, tasks, port=PORT, timeout=120):
+    """Retry a pipelined, idempotent batch after transient socket failures."""
+    if not isinstance(tasks, list) or not 2 <= len(tasks) <= 8:
+        raise ValueError("tile batch must contain 2..8 tasks")
+    last_error = None
+    task_ids = [task.get("task_id", "?") for task in tasks]
+    for attempt in range(1, 4):
+        try:
+            result = _request_tile_batch_once(
+                worker_id, address, tasks, port=port, timeout=timeout
+            )
+            if attempt > 1:
+                result[0]["retry_count"] = attempt - 1
+            return result
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            last_error = exc
+            _close_tile_rpc_session(address, port)
+            print("MANDELBROT_TILE_BATCH_RETRY " + json.dumps({
+                "worker": worker_id,
+                "task_ids": task_ids,
+                "attempt": attempt,
+                "error": type(exc).__name__,
+            }, sort_keys=True), flush=True)
+            if attempt < 3:
+                time.sleep(0.4 * attempt)
+    raise ConnectionError(
+        "tile batch on %s failed after 3 attempts: %s" %
+        (worker_id, last_error)
+    ) from last_error
+
+
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
-                               image_path=None, scheduler="dynamic",
-                               compute_backend="python", local_slots=1, remote_slots=2):
+                               image_path=None, scheduler=None,
+                               compute_backend="python", local_slots=1, remote_slots=2,
+                               batch_size=None):
     """Render verified Mandelbrot tiles using Python or native C execution."""
+    scheduler = scheduler or os.getenv(
+        "MATRIXFLOW_MANDELBROT_SCHEDULER", "dynamic"
+    ).strip().lower()
+    batch_size = (
+        int(os.getenv("MATRIXFLOW_MANDELBROT_BATCH_SIZE", "4"))
+        if batch_size is None else batch_size
+    )
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
         raise ValueError("the qualification requires four unique nodes including worker-01")
@@ -439,6 +584,8 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         raise ValueError("local_slots must be in 1..8")
     if type(remote_slots) is not int or not 1 <= remote_slots <= 8:
         raise ValueError("remote_slots must be in 1..8")
+    if type(batch_size) is not int or not 1 <= batch_size <= 8:
+        raise ValueError("batch_size must be in 1..8")
     if not (1 <= image_width <= MAX_IMAGE_DIMENSION and
             1 <= image_height <= MAX_IMAGE_DIMENSION):
         raise ValueError("image dimensions exceed supported limits")
@@ -496,36 +643,61 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     }
     futures = {}
 
-    def submit_task(node, task):
+    def submit_task(node, task_or_batch):
+        batch = task_or_batch if isinstance(task_or_batch, list) else [task_or_batch]
         executor = executors[node]
-        future = (executor.submit(compute_tile, task) if node == "worker-01" else
-                  executor.submit(request_tile, node, node_ips[node], task,
-                                  port_map[node], timeout))
-        futures[future] = (node, task)
+        if node == "worker-01":
+            if len(batch) != 1:
+                raise ValueError("local compute submissions must contain one tile")
+            future = executor.submit(compute_tile, batch[0])
+        elif len(batch) == 1:
+            future = executor.submit(
+                request_tile, node, node_ips[node], batch[0], port_map[node], timeout
+            )
+        else:
+            future = executor.submit(
+                request_tile_batch, node, node_ips[node], batch,
+                port_map[node], timeout
+            )
+        futures[future] = (node, batch)
 
-    def record_result(future, node, task):
+    def record_result(future, node, batch):
         try:
-            value = future.result()
+            values = future.result()
         except Exception as exc:
             raise RuntimeError(
-                "tile %s on %s failed: %s: %s" %
-                (task["task_id"], node, type(exc).__name__, exc)
+                "tile batch %s on %s failed: %s: %s" %
+                ([task["task_id"] for task in batch], node, type(exc).__name__, exc)
             ) from exc
-        results[task["task_id"]] = {
-            **{k: v for k, v in value.items() if k != "payload"},
-            "node": node, "payload": value["payload"],
-            "y0": task["y0"], "height": task["height"],
-        }
+        if isinstance(values, dict):
+            values = [values]
+        if len(values) != len(batch):
+            raise ValueError("tile RPC returned a different number of results than requested")
+        for task, value in zip(batch, values):
+            results[task["task_id"]] = {
+                **{k: v for k, v in value.items() if k != "payload"},
+                "node": node, "payload": value["payload"],
+                "y0": task["y0"], "height": task["height"],
+            }
 
     try:
         if scheduler == "static":
+            tasks_by_node = {node: [] for node in nodes}
             for entry in tasks.values():
-                submit_task(entry["node"], entry["task"])
+                tasks_by_node[entry["node"]].append(entry["task"])
+            for node in nodes:
+                node_tasks = tasks_by_node[node]
+                if node == "worker-01":
+                    for task in node_tasks:
+                        submit_task(node, task)
+                else:
+                    for offset in range(0, len(node_tasks), batch_size):
+                        submit_task(node, node_tasks[offset:offset + batch_size])
             while futures:
                 completed, _ = wait(futures, return_when=FIRST_COMPLETED)
                 for future in completed:
-                    node, task = futures.pop(future)
-                    record_result(future, node, task)
+                    node, batch = futures.pop(future)
+                    record_result(future, node, batch)
         else:
             pending_tasks = iter(tasks.values())
             available_slots = [
@@ -542,8 +714,8 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             while futures:
                 completed, _ = wait(futures, return_when=FIRST_COMPLETED)
                 for future in completed:
-                    node, task = futures.pop(future)
-                    record_result(future, node, task)
+                    node, batch = futures.pop(future)
+                    record_result(future, node, batch)
                     replenish_slot(node)
     finally:
         for executor in executors.values():
@@ -596,6 +768,8 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             "reused_connections": sum(
                 1 for item in ordered if item.get("connection_reused") is True
             ),
+            "rpc_calls": sum(1 for item in ordered if item.get("rpc_call")),
+            "rpc_tiles": sum(item.get("batch_tiles", 0) for item in ordered),
         }
         for key in metric_keys:
             summary[key] = round(sum(item.get(key, 0.0) for item in ordered), 6)
@@ -605,6 +779,7 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
     report = {
         "workers": nodes, "scheduler": scheduler,
         "compute_backend": compute_backend,
+        "batch_size": batch_size,
         "worker_slot_limits": worker_slots,
         "image_width": image_width, "image_height": image_height,
         "max_iter": max_iter, "total_pixels": len(image), "tile_count": len(results),
