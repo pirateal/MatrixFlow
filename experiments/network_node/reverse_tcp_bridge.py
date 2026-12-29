@@ -20,6 +20,8 @@ import struct
 import threading
 import time
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -351,6 +353,79 @@ def connect_websocket_retry(url, timeout=45):
     raise TimeoutError("WebSocket ingress did not become reachable: " + str(last_error))
 
 
+class GitHubAPIError(RuntimeError):
+    """Sanitized GitHub REST failure; never contains request credentials."""
+
+    def __init__(self, details, *, retryable=False, retry_after_seconds=None):
+        super().__init__(json.dumps(details, sort_keys=True))
+        self.details = details
+        self.retryable = bool(retryable)
+        self.retry_after_seconds = retry_after_seconds
+
+
+def _github_http_error(exc, method, url):
+    try:
+        raw_body = exc.read(4096)
+    except OSError:
+        raw_body = b""
+    try:
+        payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+    except (UnicodeDecodeError, ValueError):
+        payload = {}
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if not isinstance(message, str):
+        message = raw_body.decode("utf-8", errors="replace").strip()[:500]
+    headers = exc.headers
+    retry_after = None
+    raw_retry_after = headers.get("Retry-After") if headers else None
+    if raw_retry_after:
+        try:
+            retry_after = max(0.0, float(raw_retry_after))
+        except (TypeError, ValueError):
+            try:
+                retry_after = max(
+                    0.0,
+                    (parsedate_to_datetime(raw_retry_after).timestamp() - time.time()),
+                )
+            except (TypeError, ValueError, OverflowError):
+                retry_after = None
+    remaining = headers.get("X-RateLimit-Remaining") if headers else None
+    reset = headers.get("X-RateLimit-Reset") if headers else None
+    if retry_after is None and remaining == "0" and reset:
+        try:
+            retry_after = max(0.0, float(reset) - time.time())
+        except (TypeError, ValueError):
+            pass
+    lowered = message.lower()
+    retryable = exc.code == 429 or (
+        exc.code == 403 and (
+            retry_after is not None or remaining == "0" or
+            "secondary rate limit" in lowered or
+            "abuse detection" in lowered or
+            "rate limit exceeded" in lowered
+        )
+    )
+    parsed = urllib.parse.urlsplit(url)
+    details = {
+        "status": exc.code,
+        "method": method.upper(),
+        "path": parsed.path,
+        "message": message[:500],
+        "documentation_url": (
+            payload.get("documentation_url")
+            if isinstance(payload, dict) else None
+        ),
+        "request_id": headers.get("X-GitHub-Request-Id") if headers else None,
+        "rate_limit_resource": headers.get("X-RateLimit-Resource") if headers else None,
+        "rate_limit_remaining": remaining,
+        "rate_limit_reset": reset,
+        "retry_after_seconds": retry_after,
+    }
+    return GitHubAPIError(
+        details, retryable=retryable, retry_after_seconds=retry_after
+    )
+
+
 def github_api(method, url, token, payload=None):
     body = None if payload is None else json.dumps(payload).encode()
     request = urllib.request.Request(url, data=body, method=method, headers={
@@ -360,9 +435,38 @@ def github_api(method, url, token, payload=None):
         "Content-Type": "application/json",
         "User-Agent": "MatrixFlow-Reverse-TCP-Bridge",
     })
-    with urllib.request.urlopen(request, timeout=20) as response:
-        content = response.read()
-        return json.loads(content) if content else {}
+    parsed = urllib.parse.urlsplit(url)
+    max_rate_retries = 3 if method.upper() == "GET" else 0
+    retry_index = 0
+    while True:
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                content = response.read()
+                return json.loads(content) if content else {}
+        except urllib.error.HTTPError as exc:
+            error = _github_http_error(exc, method, url)
+            print(json.dumps({
+                "event": "github_api_error",
+                **error.details,
+            }, sort_keys=True), flush=True)
+            if not error.retryable or retry_index >= max_rate_retries:
+                raise error from exc
+            delay = error.retry_after_seconds
+            if delay is None:
+                delay = min(2 ** retry_index, 30)
+            # Do not sleep indefinitely inside a worker. Report the server's
+            # requested delay so the caller can fail clearly and retry later.
+            if delay > 90:
+                raise error from exc
+            retry_index += 1
+            print(json.dumps({
+                "event": "github_api_retry",
+                "method": method.upper(),
+                "path": parsed.path,
+                "attempt": retry_index,
+                "delay_seconds": delay,
+            }, sort_keys=True), flush=True)
+            time.sleep(delay)
 
 
 def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha):
@@ -439,6 +543,7 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
     query = urllib.parse.urlencode({"per_page": 100, "since": since})
     url = f"{API}/repos/{repo}/issues/{issue}/comments?{query}"
     deadline = time.monotonic() + timeout
+    poll_interval = 2.0
     while time.monotonic() < deadline:
         best_record = None
         best_generation = -1
@@ -498,7 +603,11 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
                 continue
         if best_record is not None:
             return best_record if return_record else best_record["url"]
-        time.sleep(2)
+        # Four workers and any concurrent recovery cohort used to poll the
+        # issue-comments endpoint every two seconds each. Back off when the
+        # rendezvous is not yet published to avoid creating our own API storm.
+        time.sleep(poll_interval)
+        poll_interval = min(15.0, poll_interval * 1.5)
     raise TimeoutError("no valid controller rendezvous record appeared")
 
 

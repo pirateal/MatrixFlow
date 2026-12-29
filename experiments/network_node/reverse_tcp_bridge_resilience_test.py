@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Fast resilience tests for DNS fallback, transport retry and rendezvous freshness."""
+import contextlib
+import io
 import json
 import unittest
+import urllib.error
+from email.message import Message
 from unittest.mock import Mock, patch
 
 import reverse_tcp_bridge as bridge
@@ -79,6 +83,55 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
                 require_tls=True, return_record=True,
             )
         self.assertEqual(result, valid)
+
+    def test_github_api_logs_safe_rate_limit_diagnostics_and_retries_get(self):
+        url = "https://api.github.com/repos/owner/repo/actions/runs/77"
+        headers = Message()
+        headers["Retry-After"] = "1"
+        headers["X-GitHub-Request-Id"] = "MF-REQUEST-123"
+        headers["X-RateLimit-Resource"] = "core"
+        failure = urllib.error.HTTPError(
+            url, 403, "Forbidden", headers,
+            io.BytesIO(json.dumps({
+                "message": "You have exceeded a secondary rate limit.",
+                "documentation_url": "https://docs.github.com/rest/overview/resources-in-the-rest-api#secondary-rate-limits",
+            }).encode("utf-8")),
+        )
+        output = io.StringIO()
+        with patch.object(bridge.urllib.request, "urlopen",
+                          side_effect=[failure, _Response({"id": 77})]) as urlopen, \
+             patch.object(bridge.time, "sleep") as sleep, \
+             contextlib.redirect_stdout(output):
+            result = bridge.github_api("GET", url, "NEVER-LOG-THIS-TOKEN")
+        self.assertEqual(result, {"id": 77})
+        self.assertEqual(urlopen.call_count, 2)
+        sleep.assert_called_once_with(1.0)
+        logged = output.getvalue()
+        self.assertIn("MF-REQUEST-123", logged)
+        self.assertIn("secondary rate limit", logged)
+        self.assertNotIn("NEVER-LOG-THIS-TOKEN", logged)
+
+    def test_github_api_reports_permission_403_without_retrying(self):
+        url = "https://api.github.com/repos/owner/repo/issues/77/comments"
+        headers = Message()
+        headers["X-GitHub-Request-Id"] = "MF-PERMISSION-403"
+        failure = urllib.error.HTTPError(
+            url, 403, "Forbidden", headers,
+            io.BytesIO(json.dumps({
+                "message": "Resource not accessible by integration",
+            }).encode("utf-8")),
+        )
+        output = io.StringIO()
+        with patch.object(bridge.urllib.request, "urlopen",
+                          side_effect=failure) as urlopen, \
+             contextlib.redirect_stdout(output):
+            with self.assertRaises(bridge.GitHubAPIError) as caught:
+                bridge.github_api("GET", url, "NEVER-LOG-THIS-TOKEN")
+        self.assertFalse(caught.exception.retryable)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertIn("Resource not accessible by integration", str(caught.exception))
+        self.assertIn("MF-PERMISSION-403", output.getvalue())
+        self.assertNotIn("NEVER-LOG-THIS-TOKEN", output.getvalue())
 
     def test_raw_tcp_rendezvous_requires_explicit_flag_and_pinned_tls(self):
         run = {
