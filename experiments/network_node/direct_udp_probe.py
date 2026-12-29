@@ -17,6 +17,7 @@ import platform
 import secrets
 import socket
 import struct
+import tempfile
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -323,11 +324,22 @@ def main():
             raise TimeoutError("peer ephemeral public key was not published")
 
         shared_key = derive_peer_key(private_key, peer_announcement["public_key"], session)
+        quic_temp = None
+        quic_identity = None
+        if worker == "ubuntu-arm64":
+            from direct_quic_transport import create_server_identity
+            quic_temp = tempfile.TemporaryDirectory(prefix="matrixflow-quic-")
+            quic_identity = create_server_identity(worker, quic_temp.name)
         endpoint_state = {
             "version": 2, "session": session, "worker": worker,
             "endpoint": {"ip": mapped_ip, "port": mapped_port},
             "inventory": inventory, "phase": "candidate", "punch_at": None,
         }
+        if quic_identity is not None:
+            # The certificate authority is public, but its integrity and
+            # association with this peer are protected by pairwise AES-GCM.
+            endpoint_state["quic_server_name"] = worker
+            endpoint_state["quic_ca_pem"] = quic_identity["ca_pem"]
         comment_id = publish_state(
             root, token, comment_id, session, worker,
             own_public_b64, shared_key, endpoint_state,
@@ -467,8 +479,43 @@ def main():
         print(json.dumps({"event": "direct_udp_summary", **summary}), flush=True)
         if args.require_direct and not summary["direct_udp_success"]:
             raise SystemExit("direct UDP path was not established")
+
+        if summary["direct_udp_success"]:
+            from direct_quic_transport import run_quic_transport
+            if worker == "ubuntu-arm64":
+                quic_result = run_quic_transport(
+                    sock,
+                    role="server",
+                    session=session,
+                    server_name=worker,
+                    certfile=quic_identity["certfile"],
+                    keyfile=quic_identity["keyfile"],
+                )
+            else:
+                ca_pem = peer_state.get("quic_ca_pem")
+                if not isinstance(ca_pem, str) or peer_state.get("quic_server_name") != peer:
+                    raise PermissionError("peer rendezvous omitted its pinned QUIC trust anchor")
+                quic_result = run_quic_transport(
+                    sock,
+                    role="client",
+                    session=session,
+                    peer_endpoint=peer_endpoint,
+                    server_name=peer,
+                    ca_pem=ca_pem,
+                )
+            summary["quic"] = quic_result
+            (out / f"{worker}-summary.json").write_text(
+                json.dumps(summary, indent=2, sort_keys=True)
+            )
+            print(json.dumps({
+                "event": "direct_quic_summary",
+                "worker": worker,
+                **quic_result,
+            }), flush=True)
     finally:
         sock.close()
+        if "quic_temp" in locals() and quic_temp is not None:
+            quic_temp.cleanup()
 
 
 if __name__ == "__main__":
