@@ -79,6 +79,25 @@ jobs:
           {
             "$schema": "https://opencode.ai/config.json",
             "model": "ollama/lfm2.5:8b",
+            "provider": {
+              "ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Local Ollama",
+                "options": {
+                  "baseURL": "http://127.0.0.1:11434/v1"
+                },
+                "models": {
+                  "lfm2.5:8b": {
+                    "name": "LFM2.5-8B-A1B",
+                    "tool_call": true,
+                    "limit": {
+                      "context": 65536,
+                      "output": 8192
+                    }
+                  }
+                }
+              }
+            },
             "permission": {
               "*": "deny",
               "bash": {
@@ -110,6 +129,8 @@ jobs:
           git add calculator.py test_calculator.py opencode.json
           git commit -m "baseline OpenCode coding fixture"
           echo "OPENCODE_WORKSPACE=$WORKSPACE" >> "$GITHUB_ENV"
+          opencode models ollama | tee "$RUNNER_TEMP/opencode-models.txt"
+          grep -F "ollama/lfm2.5:8b" "$RUNNER_TEMP/opencode-models.txt"
 
       - name: Verify Ollama allocated 64K context
         run: |
@@ -178,6 +199,7 @@ jobs:
           path: |
             ${{ runner.temp }}/opencode-run.log
             ${{ runner.temp }}/opencode-help.txt
+            ${{ runner.temp }}/opencode-models.txt
             ${{ runner.temp }}/opencode-code-diff.txt
             ${{ runner.temp }}/ollama.log
             ${{ runner.temp }}/ollama-modelfile.txt
