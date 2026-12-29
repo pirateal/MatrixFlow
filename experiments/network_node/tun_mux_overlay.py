@@ -101,6 +101,15 @@ def recv_ip_packet(sock):
     validate_ipv4(packet)
     return packet
 
+def recv_ip_packet_or_shutdown(sock, mux, shutdown_grace=1.0):
+    """Return (packet, closed); distinguish orderly mux teardown from link loss."""
+    try:
+        return recv_ip_packet(sock), False
+    except ConnectionError:
+        if mux._closed.wait(shutdown_grace):
+            return None, True
+        raise
+
 
 def validate_ipv4(packet):
     if len(packet) < 20 or packet[0] >> 4 != 4:
@@ -520,11 +529,13 @@ class OverlayController:
             return
         self.closed = True
         self.done.set()
-        self.router.close()
+        # Signal transport shutdown first. Workers can then distinguish the
+        # expected mux EOF from an unexpected TUN-stream failure.
         with self.lock:
             muxes = list(self.muxes.values())
         for mux in muxes:
             mux.close()
+        self.router.close()
         self.server.shutdown()
         self.server.server_close()
 
@@ -751,7 +762,11 @@ def worker_main(args):
         while test_thread.is_alive() and not mux._closed.is_set():
             readable, _, _ = select.select([stream], [], [], 0.1)
             if readable:
-                packet = recv_ip_packet(stream)
+                packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                if link_closed:
+                    break
+                if packet is None:
+                    continue
                 source_ip, destination_ip = validate_ipv4(packet)
                 if destination_ip != virtual_ip:
                     raise PermissionError(
@@ -962,7 +977,9 @@ def worker_main(args):
                 if stop.is_set():
                     readable, _, _ = select.select([stream], [], [], 0.1)
                     if readable:
-                        packet = recv_ip_packet(stream)
+                        packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                        if link_closed:
+                            break
                         if packet is not None:
                             _, destination_ip = validate_ipv4(packet)
                             if destination_ip == virtual_ip:
