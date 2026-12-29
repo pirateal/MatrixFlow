@@ -1,3 +1,48 @@
+# MatrixFlow Networking Achievement Ledger
+
+**Branch:** `matrixflow-internal-network-secure-v1`  
+**Last verified:** 2026-12-29 07:08 UTC
+
+**Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
+
+## Direct UDP peer connectivity PASSED — 2026-12-29
+
+Hosted qualification: [run 52470056723](https://github.com/pirateal/MatrixFlow/actions/runs/52470056723) completed successfully with both independent worker jobs:
+
+- `ubuntu-x64` and `ubuntu-arm64` ran on separate GitHub-hosted machines.
+- Both exchanged ephemeral X25519 public keys through the run-scoped GitHub rendezvous.
+- Both derived the same pairwise key locally using X25519 and HKDF-SHA256; the shared secret was never placed in a workflow output.
+- STUN candidate endpoint records were encrypted with AES-256-GCM before they were written to the GitHub issue comment. The candidate records were bound to the run ID, attempt, repository, commit, and active worker job.
+- The workers agreed a punch time and simultaneously sent authenticated UDP probes directly to the peer's STUN-mapped IPv4 endpoint. GitHub HTTPS was used only for control-plane rendezvous; it did not relay the UDP probe datagrams.
+
+Measured results:
+
+| Metric | ubuntu-x64 | ubuntu-arm64 |
+|---|---:|---:|
+| Probe datagrams sent | 100 | 100 |
+| Peer probes received | 100 | 100 |
+| Authenticated ACKs received | 100 | 100 |
+| Packet loss (ACK basis) | 0% | 0% |
+| Invalid/tampered packets | 0 | 0 |
+| RTT p50 | 37.788 ms | 37.779 ms |
+| RTT p95 | 38.124 ms | 37.955 ms |
+| Mean absolute consecutive RTT variation | 0.125 ms | 0.102 ms |
+
+Both workers reported `direct_udp_success: true`. The test ran for approximately 25 seconds and transferred only synthetic probe/ack payloads. The public STUN-mapped endpoint addresses were kept out of logs and artifacts; artifacts contain redacted inventory and summary metrics.
+
+Security and qualification boundary:
+
+- This proves one coordinated direct-UDP path between the tested x64 and ARM64 GitHub-hosted runner pair. It does not establish that arbitrary GitHub runner pairs, all NAT types, or all regions are directly reachable.
+- This is a connectivity probe, **not yet a QUIC application data plane, an IP tunnel, or a production peer transport**. No MatrixFlow workload data was sent directly over UDP.
+- STUN server-reflexive endpoints alone do not prove reachability; the success claim relies on receiving authenticated peer probes and acknowledgements in both directions.
+- Keep the pinned TLS 1.3 controller-relay/MuxTunnel/TUN path as the default and fallback. The next engineering step is to qualify a standard QUIC transport over the proven direct path, with authenticated relay fallback and repeat tests after fresh socket/NAT mappings.
+- The probe uses a single public STUN server and synchronized endpoint-independent UDP punching. It is not a complete ICE implementation and does not yet cover TURN, multi-candidate ICE checks, or four-worker direct UDP mesh qualification.
+
+Implementation and test coverage:
+- `direct_udp_probe.py`: ephemeral X25519/HKDF pairwise key derivation, AES-GCM endpoint sealing, run-scoped rendezvous lookup, active GitHub Actions job identity checks, synchronized punch time, authenticated probe/ack packets and RTT/loss measurements.
+- `direct_udp_probe_test.py`: 13 unit tests passed on both architectures, covering X25519 agreement and run scoping, AES-GCM tamper/wrong-key/version rejection, worker-job identity checks, packet authentication, direction, and sequence integrity.
+- Companion secure network preflight [run 52470056713](https://github.com/pirateal/MatrixFlow/actions/runs/52470056713) passed all existing TLS, multiplexing, route-policy, four-client TUN, generation-fencing and Slurm policy tests.
+
 ## Pinggy raw TCP ingress experiment — 2026-12-29
 
 Pinggy was not previously implemented in MatrixFlow. It has now been added as an **opt-in alternate ingress** for the existing authenticated overlay; the default Cloudflare Quick Tunnel workflow remains unchanged.
@@ -30,7 +75,7 @@ Next acceptance evidence for run 52461849617: endpoint allocation, four authenti
 # MatrixFlow Networking Achievement Ledger
 
 **Branch:** matrixflow-internal-network-secure-v1  
-**Last verified:** 2026-12-29 06:02 UTC  
+**Last verified:** 2026-12-29 07:08 UTC  
 
 **Purpose:** Durable engineering record. Read this before repeating networking work. Keep this file updated whenever a milestone is implemented, tested, regresses, or is superseded.
 
@@ -201,7 +246,13 @@ New hosted qualification launched from this fix and final results are recorded i
 
 ## Current project state
 
-The internal runner network has a validated four-runner IPv4 overlay, a validated two-runner reciprocal service relay, and hosted-validated automatic recovery from an injected worker-session disconnect (see the 2026-12-29 PASSED section at the top of this ledger). Generation/epoch identity is bound into the secure overlay's rendezvous and worker authentication. Established MuxTunnel failures have a one-shot callback, and the controller fences the matching READY generation to DEGRADED. The controller supervisor drains old mux/router state, reforms with a fresh generation/epoch, and republishes rendezvous; workers have a bounded generation rejoin loop. The hosted proof covers worker disconnect recovery under the tested controller-relay topology, not controller-process failover or durable task replay. The first hosted recovery attempt (run 52457003341) exposed a test-harness race: worker-01's fixed disconnect delay expired while later staggered workers were still probing it, causing worker-02 and worker-04 to time out before all generation-1 reports arrived. The workflow delay has been increased from 70s to 180s in commit b418e3c3be29590cb8346ddc2e253ce92774481e; rerun 52457632057 was queued, then superseded before starting by the controller/worker recovery fix. The updated qualification run for commit `13e7045d8deffa89aeb83a2a70b3401aabfa2d98` is [run 52457722404](https://github.com/pirateal/MatrixFlow/actions/runs/52457722404); it is pending behind the original run's concurrency lock. Companion preflight, two-worker and four-worker workflows for the same commit are running. This is a qualification sequencing correction, not evidence of a production network defect or a recovery pass. The same run also exposed a controller recovery deadlock: controller_main waited for all four reports without observing generation_failed, while workers that encountered the failed peer exited instead of retrying generation rendezvous. Commit `13e7045d8deffa89aeb83a2a70b3401aabfa2d98` changes the controller to watch for failure during report collection and lets worker supervisors retry boundedly after early generation failures. Cloudflare production exposure remains deferred.
+The internal runner network has hosted evidence for a four-runner IPv4 TUN overlay, reciprocal two-runner encrypted service routing, automatic worker-session recovery across Cloudflare and Pinggy ingress, a four-runner Slurm compute workload, and now a two-host direct-UDP connectivity probe (see the qualification entries above). The direct UDP result is still a probe only; the authenticated TLS 1.3 controller relay remains the default data plane and fallback. Generation/epoch identity is bound into overlay rendezvous and worker authentication. The hosted recovery proof covers worker disconnect and a Cloudflare ingress-process restart under the tested controller-relay topology; it does not prove controller-process failover or durable in-flight task replay.
+
+Recent application regressions must be kept distinct from networking:
+- The four-runner TUN all-to-all gate passed in Mandelbrot run [52468155776](https://github.com/pirateal/MatrixFlow/actions/runs/52468155776): all four workers authenticated, all 12 directed routes passed, 650 packets / 429,696 bytes were forwarded, and the router recorded zero drops. The Mandelbrot workload then failed because a tile exceeded the configured 262,144-pixel quota. A later test-only commit adds explicit quota-boundary and chunked-reference checks; the full render still requires a corrected tile plan and a new hosted run.
+- The four-runner Slurm run [52467026558](https://github.com/pirateal/MatrixFlow/actions/runs/52467026558) passed the 4-host IPv4 all-to-all network gate (12 routes, 652 packets / 430,067 bytes, zero drops) but failed during Slurm completion: worker-03 and worker-04 did not acknowledge benchmark completion before timeout. Their logs reported Slurmd PMIx plugin/library errors and CPU-topology configuration mismatches. This is a Slurm runtime/configuration issue after network connectivity was established, not evidence that the TUN overlay failed.
+
+Cloudflare production exposure remains deferred. Direct UDP is qualified only for the tested pair and workload-neutral probe; QUIC application transport, four-worker direct-UDP mesh, broader NAT traversal (ICE/TURN/relay upgrade), and controller-process failover remain unqualified.
 
 ## Verified achievements
 
