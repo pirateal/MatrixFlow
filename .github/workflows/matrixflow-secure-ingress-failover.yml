@@ -188,5 +188,5 @@ jobs:
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --issue-number 526 --timeout 480 --test-timeout 60 \
             --probe-delay "${{ matrix.probe_delay }}" \
-            --max-generations 3 --recovery-timeout 540 \
+            --max-generations 3 --recovery-timeout 540 --allow-plain-ws \
             ${{ matrix.inject_disconnect && '--inject-disconnect-after-report --inject-disconnect-delay 180' || '' }}
