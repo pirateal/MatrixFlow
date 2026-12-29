@@ -6,8 +6,17 @@ type Worker = {
   architecture: string;
   state: string;
   capabilities: Record<string, unknown>;
+  telemetry?: Record<string, unknown>;
+  heartbeat_age_seconds?: number;
   registered_at: string;
   last_seen_at: string;
+};
+
+type Summary = {
+  registered_workers: number;
+  online_workers: number;
+  reported_cpu_count: number;
+  reported_ram_total_mb: number;
 };
 
 const apps = [
@@ -15,7 +24,7 @@ const apps = [
   ["▦", "Machines", "machines", "Available"],
   ["✧", "AI Laboratory", "planned-ai", "Planned · Stage 3"],
   ["◎", "Agent Swarm", "planned-agents", "Planned · Stage 3"],
-  ["⌁", "Network Manager", "planned-network", "Planned · Stage 2"],
+  ["⌁", "Network Manager", "planned-network", "Stage 2 · In progress"],
   ["▣", "Remote Desktop", "planned-desktop", "Planned · Stage 6"],
   ["⌘", "Development Studio", "planned-development", "Planned · Stage 4"],
   ["▤", "Compute Laboratory", "planned-compute", "Planned · Stage 5"],
@@ -23,7 +32,7 @@ const apps = [
   ["▧", "Shared Files", "planned-files", "Planned · Stage 4"],
   ["⌕", "Search & Research", "planned-search", "Planned · Stage 6"],
   ["▥", "Database Explorer", "planned-database", "Planned · Stage 1+"],
-  ["◷", "Monitoring", "planned-monitoring", "Planned · Stage 2"],
+  ["◷", "Monitoring", "planned-monitoring", "Stage 2 · Live worker metrics"],
   ["⚙", "Service Manager", "planned-services", "Planned · Stage 2"]
 ];
 
@@ -33,7 +42,8 @@ export default function App() {
   const [csrf, setCsrf] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
-  const [workers, setWorkers] = useState<Worker[]>([]);\n  const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
+  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
 
@@ -41,7 +51,9 @@ export default function App() {
     const response = await fetch("/api/v1/workers", { credentials: "same-origin" });
     if (!response.ok) throw new Error("Could not load worker inventory");
     const data = await response.json();
-    setWorkers(data.workers ?? []);\n    const metrics = await fetch("/api/v1/metrics/summary", { credentials: "same-origin" });\n    if (metrics.ok) setSummary(await metrics.json());
+    setWorkers(data.workers ?? []);
+    const metrics = await fetch("/api/v1/metrics/summary", { credentials: "same-origin" });
+    if (metrics.ok) setSummary(await metrics.json());
   }, []);
 
   useEffect(() => {
@@ -56,7 +68,15 @@ export default function App() {
       .finally(() => setLoading(false));
   }, [loadWorkers]);
 
-  useEffect(() => {\n    if (!authenticated) return;\n    const timer = window.setInterval(() => { loadWorkers().catch(() => setNotice("Live worker refresh failed.")); }, 15000);\n    return () => window.clearInterval(timer);\n  }, [authenticated, loadWorkers]);\n\n  async function login(event: FormEvent) {
+  useEffect(() => {
+    if (!authenticated) return;
+    const timer = window.setInterval(() => {
+      loadWorkers().catch(() => setNotice("Live worker refresh failed."));
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [authenticated, loadWorkers]);
+
+  async function login(event: FormEvent) {
     event.preventDefault();
     setLoginError("");
     const response = await fetch("/api/v1/auth/login", {
@@ -85,6 +105,7 @@ export default function App() {
     setAuthenticated(false);
     setCsrf("");
     setWorkers([]);
+    setSummary({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
     setPage("overview");
   }
 
@@ -110,7 +131,7 @@ export default function App() {
         <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
         {loginError && <p className="error">{loginError}</p>}
         <button className="primary full" type="submit">Sign in</button>
-        <p className="tiny muted">Local Stage 1 development build · Cloudflare Access is configured separately.</p>
+        <p className="tiny muted">Stage 2 worker presence · Cloudflare Access is configured separately.</p>
       </form>
     </main>;
   }
@@ -146,13 +167,14 @@ export default function App() {
           <section className="panel"><div className="panel-heading"><div><h2>System status</h2><p className="muted">Live controller and worker telemetry</p></div></div><div className="status-list"><div><span>Operator session</span><b className="good">Authenticated</b></div><div><span>Controller API</span><b className="good">Connected</b></div><div><span>Persistent database</span><b>Configured by deployment</b></div><div><span>Worker fabric</span><b>{summary.online_workers} online · {summary.registered_workers - summary.online_workers} not online</b></div></div></section>
         </>}
         {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Live inventory with heartbeat and hardware telemetry. Refreshes every 15 seconds.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
-          {workers.length === 0 ? <section className="empty panel"><div className="empty-icon">▦</div><h2>No workers registered yet</h2><p className="muted">The controller is ready to accept a Stage 1 enrollment request. Live heartbeats and remote service controls arrive in Stage 2.</p></section> :
-            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>CPU / RAM available</span><b>{String(worker.telemetry?.cpu_count ?? worker.capabilities.cpu_count ?? "—")} cores / {worker.telemetry?.ram_available_mb ? (Number(worker.telemetry.ram_available_mb) / 1024).toFixed(1) + " GiB free" : "—"}</b></div><div><span>Heartbeat age</span><b>{worker.heartbeat_age_seconds ?? "—"} sec</b></div><div><span>Registered</span><b>{new Date(worker.registered_at).toLocaleString()}</b></div></div></section>)}</div>}
+          {workers.length === 0 ? <section className="empty panel"><div className="empty-icon">▦</div><h2>No workers registered yet</h2><p className="muted">Enroll a worker with the MatrixFlow worker daemon. Online status appears after its first authenticated heartbeat.</p></section> :
+            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>CPU / RAM available</span><b>{String(worker.telemetry?.cpu_count ?? worker.capabilities.cpu_count ?? "—")} cores / {worker.telemetry?.ram_available_mb ? (Number(worker.telemetry.ram_available_mb) / 1024).toFixed(1) + " GiB free" : "—"}</b></div><div><span>Heartbeat age</span><b>{worker.heartbeat_age_seconds ?? "—"} sec</b></div><div><span>Last seen</span><b>{new Date(worker.last_seen_at).toLocaleString()}</b></div></div></section>)}</div>}
         </>}
-        {selected && page !== "overview" && page !== "machines" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
+        {page === "planned-monitoring" && <><div className="page-heading"><div><p className="eyebrow">OBSERVABILITY</p><h1>Monitoring</h1><p className="muted">Live inventory from authenticated worker heartbeats.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><div className="metric-grid"><Metric label="Online workers" value={String(summary.online_workers)} detail="Heartbeat age ≤ 90 seconds" /><Metric label="Registered workers" value={String(summary.registered_workers)} detail="Persistent inventory" /><Metric label="CPU cores" value={String(summary.reported_cpu_count)} detail="Reported by online workers" /><Metric label="RAM" value={(summary.reported_ram_total_mb / 1024).toFixed(1) + " GiB"} detail="Total installed RAM reported" /></div><section className="panel"><h2>Worker telemetry</h2><p className="muted">Detailed per-worker measurements are available in Machines. Data refreshes every 15 seconds.</p><button className="secondary" onClick={() => setPage("machines")}>View machine details</button></section></>}
+        {selected && page !== "overview" && page !== "machines" && page !== "planned-monitoring" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
       </main>
     </div>
-    <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{workers.length} registered machine(s) · Private control plane</span><span>Stage 2</span></footer>
+    <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{summary.online_workers}/{summary.registered_workers} worker(s) online · Private control plane</span><span>Stage 2</span></footer>
   </div>;
 }
 
