@@ -1168,36 +1168,70 @@ def controller_main(args):
                       "bind": args.bind, "port": controller.port,
                       "workers": NODE_IPS}), flush=True)
     try:
-        if not controller.ready.wait(args.timeout):
-            raise TimeoutError("all four worker sessions did not authenticate")
-        if not controller.router.links_ready.wait(args.timeout):
-            raise TimeoutError("all four workers did not establish TUN streams")
-        print("ALL_FOUR_TUN_LINKS_READY", flush=True)
-        if not controller.router.reports_ready.wait(args.timeout):
-            raise TimeoutError(
-                f"only {len(controller.router.reports)} of 4 peer test reports arrived"
-            )
-        time.sleep(0.5)
-        print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
-            "reports": controller.router.reports,
-            "router_stats": controller.router.stats(),
-        }, sort_keys=True), flush=True)
-        if controller.generation_failed.is_set():
-            raise RuntimeError("overlay generation degraded during qualification")
-        if args.slurm_timeout:
-            print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
-            if not controller.router.slurm_done.wait(args.slurm_timeout):
-                raise TimeoutError("worker-01 did not report Slurm benchmark completion")
-            completion = controller.router.slurm_completion
-            if completion is None:
-                raise AssertionError("completion event was set without a report")
-            print("SLURM_OVERLAY_COMPLETION " +
-                  json.dumps(completion, sort_keys=True), flush=True)
-            if completion["status"] != "done":
-                raise RuntimeError("Slurm benchmark failed: " + completion["detail"])
-        elif args.hold_after_report:
-            print("SLURM_OVERLAY_HOLD_SECONDS " + str(args.hold_after_report), flush=True)
-            time.sleep(args.hold_after_report)
+        generations = max(1, int(args.max_generations))
+        for generation_index in range(generations):
+            snapshot = controller.generation_fence.snapshot()
+            generation = snapshot.generation
+            print(json.dumps({
+                "event": "OVERLAY_GENERATION_WAITING",
+                "generation": generation, "epoch": snapshot.epoch,
+            }), flush=True)
+            if not controller.ready.wait(args.timeout):
+                raise TimeoutError(f"generation {generation}: workers did not authenticate")
+            if not controller.router.links_ready.wait(args.timeout):
+                raise TimeoutError(f"generation {generation}: TUN links did not become ready")
+            print("ALL_FOUR_TUN_LINKS_READY generation=" + str(generation), flush=True)
+            if not controller.router.reports_ready.wait(args.timeout):
+                raise TimeoutError(
+                    f"generation {generation}: only {len(controller.router.reports)} of 4 peer reports arrived"
+                )
+            time.sleep(0.5)
+            if controller.generation_failed.is_set():
+                raise RuntimeError(f"generation {generation} degraded during qualification")
+            print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
+                "generation": generation,
+                "epoch": snapshot.epoch,
+                "reports": controller.router.reports,
+                "router_stats": controller.router.stats(),
+            }, sort_keys=True), flush=True)
+
+            if args.slurm_timeout:
+                print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
+                if not controller.router.slurm_done.wait(args.slurm_timeout):
+                    raise TimeoutError("worker-01 did not report Slurm benchmark completion")
+                completion = controller.router.slurm_completion
+                if completion is None:
+                    raise AssertionError("completion event was set without a report")
+                print("SLURM_OVERLAY_COMPLETION " +
+                      json.dumps(completion, sort_keys=True), flush=True)
+                if completion["status"] != "done":
+                    raise RuntimeError("Slurm benchmark failed: " + completion["detail"])
+
+            if generation_index + 1 < generations:
+                print("OVERLAY_RECOVERY_WAITING_FOR_FAILURE generation=" + str(generation),
+                      flush=True)
+                if not controller.generation_failed.wait(args.recovery_timeout):
+                    raise TimeoutError(
+                        f"generation {generation}: no established-session failure before recovery deadline"
+                    )
+                failure = controller.generation_failure or {}
+                print("OVERLAY_RECOVERY_DRAIN_START " +
+                      json.dumps(failure, sort_keys=True), flush=True)
+                next_generation = controller.drain_and_reform()
+                publish_rendezvous(
+                    args.public_url, args.github_token, args.repo, args.run_id,
+                    args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha,
+                    tls_fingerprint=certificate_sha256(args.tls_cert),
+                    generation=next_generation.generation,
+                    epoch=next_generation.epoch,
+                )
+                print("OVERLAY_RECOVERY_RENDEZVOUS_PUBLISHED " + json.dumps({
+                    "generation": next_generation.generation,
+                    "epoch": next_generation.epoch,
+                }, sort_keys=True), flush=True)
+            elif args.hold_after_report:
+                print("SLURM_OVERLAY_HOLD_SECONDS " + str(args.hold_after_report), flush=True)
+                time.sleep(args.hold_after_report)
         return 0
     finally:
         controller.close()
