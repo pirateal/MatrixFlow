@@ -438,6 +438,9 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
     url = f"{API}/repos/{repo}/issues/{issue}/comments?{query}"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        best_record = None
+        best_generation = -1
+        best_created = ""
         for comment in github_api("GET", url, github_token):
             if (comment.get("user") or {}).get("login") != "github-actions[bot]":
                 continue
@@ -474,9 +477,19 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
                     or any(ch not in "0123456789abcdef" for ch in fingerprint)
                 ):
                     continue
-                return record if return_record else record["url"]
+                if require_generation:
+                    created_at = str(comment.get("created_at") or "")
+                    if (generation > best_generation or
+                            (generation == best_generation and created_at > best_created)):
+                        best_record = record
+                        best_generation = generation
+                        best_created = created_at
+                else:
+                    return record if return_record else record["url"]
             except (ValueError, KeyError, TypeError):
                 continue
+        if best_record is not None:
+            return best_record if return_record else best_record["url"]
         time.sleep(2)
     raise TimeoutError("no valid controller rendezvous record appeared")
 
