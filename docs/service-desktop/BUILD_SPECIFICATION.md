@@ -164,8 +164,8 @@ Do not rewrite the proven network fabric or duplicate the BBS. Integrate existin
 The executable implementation lives in `experiments/service_desktop/` on `matrixflow-service-desktop-v1`.
 
 - Stage 1: React desktop shell, FastAPI controller, operator login/session/CSRF, PostgreSQL migrations and full Compose browser/API smoke — qualified.
-- Stage 2 foundation: per-worker credentials, authenticated heartbeats, live CPU/RAM/cache inventory, Ollama loopback discovery, persistent leased job queue, bounded retries, built-in SHA-256/prime/FP4-truth-table/inventory tasks, Compute Laboratory and Service Manager views, Ubuntu systemd worker packaging, and local TLS/Mux/API proxy integration — qualified in CI (12 tests).
-- Stage 2 network completion: the optional authenticated Mux API bridge now carries worker API traffic over the existing MuxTunnel stream implementation; real private-interface multi-host operation, three or more workers, reconnect/failover and sustained load remain unqualified.
+- Stage 2 foundation: per-worker credentials, authenticated heartbeats, live CPU/RAM/cache inventory, Ollama loopback discovery, persistent leased job queue, bounded retries, built-in SHA-256/prime/FP4-truth-table/inventory tasks, native C FP4 LUT2/ALU4 shard execution, 1–64 shard FP4 batch fan-out and progress aggregation, Compute Laboratory and Service Manager views, Ubuntu systemd worker packaging, and local TLS/Mux/API proxy with reconnect recovery — qualified in CI (14 tests).
+- Stage 2 network completion: the optional authenticated Mux API bridge now carries worker API traffic over the existing MuxTunnel stream implementation and locally recovers after a forced disconnect; real private-interface multi-host operation, three or more physical hosts, WAN reconnect/failover and sustained load remain unqualified.
 - Cloudflare: named tunnel and Access configuration templates prepared for the existing domain; not activated.
 - Controller HA: hybrid primary/warm standby documented; replication, fencing and promotion not implemented.
 
