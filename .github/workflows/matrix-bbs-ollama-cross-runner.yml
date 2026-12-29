@@ -397,6 +397,7 @@ jobs:
             curl -fsS http://10.239.0.11:8788/health >/dev/null
             echo "MATRIXFLOW_AGENT_CREDENTIALS_ENCRYPTED=true"
             echo "MATRIXFLOW_ENCRYPTED_TOKEN_RELAY_READY=true"
+            python ollama_task_controller.py seed --token-file "$RUNNER_TEMP/admin-token.txt"
           fi
 
           if [ "${{ matrix.role }}" = "agent-01" ] || [ "${{ matrix.role }}" = "agent-02" ]; then
