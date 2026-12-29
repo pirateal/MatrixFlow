@@ -13,6 +13,7 @@ from density_holographic_channel import (
     bits_to_values,
     deterministic_file_bytes,
     density_page_layout,
+    DensityVirtualVolume,
     values_to_bits,
 )
 
@@ -52,8 +53,24 @@ def test_same_test_file_is_divisible_into_all_density_modes() -> None:
         assert len(source) // page_bytes == {1: 30, 2: 15, 3: 10}[bits_per_symbol]
 
 
+
+
+
+def test_half_degree_registration_refines_the_coarse_grid() -> None:
+    volume = DensityVirtualVolume()
+    payload = bytes((i * 17 + 3) & 0xFF for i in range(BASE_PAYLOAD_BYTES * 3))
+    volume.write_density_page(1, payload, 3, "mild")
+    volume.expose_and_quantize(noise_sigma=0.0, seed=31)
+    observed = volume.demodulate(1)
+    _, registration = volume.register_page(1, observed)
+    impairment = volume.pages[1]["write_impairment"]
+    assert abs(registration["correction_angle_deg"] + impairment["angle_deg"]) < 1e-9
+    assert abs(registration["correction_dx"] + impairment["dx"]) < 1e-9
+    assert abs(registration["correction_dy"] + impairment["dy"]) < 1e-9
+
 if __name__ == "__main__":
     test_gray_psk_mapping_is_reversible_for_every_symbol()
     test_fixed_page_area_carries_same_number_of_data_cells()
     test_same_test_file_is_divisible_into_all_density_modes()
-    print("Density symbol-packing tests passed.")
+    test_half_degree_registration_refines_the_coarse_grid()
+    print("Density symbol-packing and refined-registration tests passed.")
