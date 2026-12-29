@@ -54,7 +54,7 @@ class UpdateResult:
     record_type: str
     address: str
     status: str
-    changed: bool
+    changed: bool | None
     detail: str
 
 
@@ -182,7 +182,8 @@ def _duckdns_update(hostname: str, address: str, env: dict[str, str],
     if first.startswith("KO"):
         raise DDNSError("DuckDNS rejected the update")
     return UpdateResult("duckdns", hostname, rtype, address,
-                        "updated_or_unchanged", True, "provider acknowledged update")
+                        "accepted", None,
+                        "provider accepted the update; response does not disclose whether the record changed")
 
 
 def _desec_update(hostname: str, address: str, env: dict[str, str],
