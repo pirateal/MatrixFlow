@@ -1,0 +1,68 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from worker_pool import WorkerPool
+
+
+class WorkerPoolTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.pool = WorkerPool(str(Path(self.tmp.name) / "pool.sqlite3"), heartbeat_timeout=30)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def register(self, name, arch, llc, score, **extra):
+        actor = {"kind": "agent", "name": name}
+        profile = {
+            "name": name, "architecture": arch, "llc_bytes": llc,
+            "memory_bytes": 64 * 1024**3, "physical_cores": 32,
+            "benchmark_score": score, "max_jobs": 2,
+            "capabilities": {"matrixflow_fp4": True, "avx2": True},
+        }
+        profile.update(extra)
+        return self.pool.register(actor, profile)
+
+    def test_selects_highest_measured_score_after_hardware_filters(self):
+        self.register("AMD-CACHE", "x86_64", 512 * 1024**2, 100)
+        self.register("INTEL-BASE", "x86_64", 128 * 1024**2, 200)
+        selected = self.pool.select("amd64", min_llc_bytes=256 * 1024**2)
+        self.assertEqual(selected["name"], "AMD-CACHE")
+
+    def test_architecture_aliases(self):
+        self.register("ARM-01", "aarch64", 64 * 1024**2, 50)
+        self.assertEqual(self.pool.select("arm64")["name"], "ARM-01")
+
+    def test_capacity_and_heartbeat(self):
+        actor = {"kind": "agent", "name": "NODE"}
+        self.register("NODE", "x86_64", 64 * 1024**2, 10)
+        self.pool.heartbeat(actor, active_jobs=2)
+        self.assertIsNone(self.pool.select())
+
+    def test_required_capability(self):
+        self.register("CPU-01", "x86_64", 64 * 1024**2, 10)
+        self.assertIsNone(self.pool.select(required_capabilities=["cuda"]))
+        self.assertIsNotNone(self.pool.select(required_capabilities=["matrixflow_fp4"]))
+
+    def test_identity_mismatch_rejected(self):
+        with self.assertRaises(PermissionError):
+            self.pool.register({"kind": "agent", "name": "AGENT-A"}, {
+                "name": "AGENT-B", "architecture": "x86_64"
+            })
+
+    def test_stale_worker_not_selected(self):
+        self.register("STALE", "x86_64", 64 * 1024**2, 10)
+        with self.pool._connect() as db:
+            db.execute("UPDATE workers SET last_heartbeat=?", (time.time() - 100,))
+        self.assertIsNone(self.pool.select())
+        self.assertEqual(self.pool.list()[0]["state"], "offline")
+
+    def test_invalid_architecture_rejected(self):
+        with self.assertRaises(ValueError):
+            self.register("BAD", "mips", 64 * 1024**2, 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
