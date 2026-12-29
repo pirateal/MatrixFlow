@@ -802,7 +802,7 @@ def _worker_main_once(args):
         rendezvous = find_rendezvous(
             args.github_token, args.repo, args.run_id, args.issue_number,
             args.timeout, require_tls=True, return_record=True,
-            require_generation=True
+            require_generation=True, allow_plain_ws=args.allow_plain_ws
         )
         ws = establish_worker_session(
             rendezvous["url"], args.github_token, args.repo, args.run_id,
@@ -1351,6 +1351,10 @@ def main():
     w.add_argument("--recovery-timeout", type=int, default=180)
     w.add_argument("--inject-disconnect-after-report", action="store_true")
     w.add_argument("--inject-disconnect-delay", type=float, default=70.0)
+    w.add_argument(
+        "--allow-plain-ws", action="store_true",
+        help="Permit ws:// only for raw TCP relays; pinned MatrixFlow TLS remains mandatory",
+    )
     w.add_argument("--slurm-test", action="store_true")
     w.add_argument("--dual-ic-test", action="store_true")
 
