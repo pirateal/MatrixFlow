@@ -1,0 +1,31 @@
+name: MFNF offline route diagnostics
+on:
+  push:
+    branches:
+      - mfnf-route-diagnostics-offline-v1
+    paths:
+      - "experiments/network_node/mfnf_route_diagnostics.py"
+      - "experiments/network_node/test_mfnf_route_diagnostics.py"
+      - ".github/workflows/mfnf-route-diagnostics-offline.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/network_node/mfnf_route_diagnostics.py
+            experiments/network_node/test_mfnf_route_diagnostics.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test offline diagnostics
+        working-directory: experiments/network_node
+        run: |
+          python -m py_compile mfnf_route_diagnostics.py test_mfnf_route_diagnostics.py
+          python -m unittest -v test_mfnf_route_diagnostics.py
