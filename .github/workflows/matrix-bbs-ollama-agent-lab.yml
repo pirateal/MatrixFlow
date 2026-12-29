@@ -189,15 +189,28 @@ jobs:
           {
             "$schema": "https://opencode.ai/config.json",
             "model": "ollama/lfm2.5:8b",
+            "default_agent": "matrixflow-readonly",
             "permissions": [
               { "action": "*", "resource": "*", "effect": "deny" },
               { "action": "read", "resource": "OPENCODE_PROBE.txt", "effect": "allow" }
-            ]
+            ],
+            "agents": {
+              "matrixflow-readonly": {
+                "mode": "primary",
+                "description": "Read-only OpenCode/Ollama compatibility probe",
+                "system": "Use only the read tool to inspect OPENCODE_PROBE.txt. Return the exact random token in that file. Do not try other actions.",
+                "steps": 3,
+                "permissions": [
+                  { "action": "*", "resource": "*", "effect": "deny" },
+                  { "action": "read", "resource": "OPENCODE_PROBE.txt", "effect": "allow" }
+                ]
+              }
+            }
           }
           JSON
           free -h | tee "$RUNNER_TEMP/opencode-memory-before.txt"
           set +e
-          opencode run --standalone --model ollama/lfm2.5:8b --format json \
+          opencode run --standalone --agent matrixflow-readonly --model ollama/lfm2.5:8b --format json \
             "Use the read tool to read OPENCODE_PROBE.txt. Return the exact value of MATRIXFLOW_OPENCODE_PROBE_TOKEN and nothing else. Do not guess." \
             2>&1 | tee "$RUNNER_TEMP/opencode-output.jsonl"
           RESULT=${PIPESTATUS[0]}
