@@ -79,10 +79,13 @@ def main():
         assert response["pixels"] == TASK["width"] * TASK["height"]
         assert 0 < response["wire_bytes"] < response["pixels"]
         assert response["compression_ratio"] > 1.0
+        assert response["compression_seconds"] >= 0.0
+        assert response["decompression_seconds"] >= 0.0
         assert response["sha256"] == first["sha256"]
         for metric in (
             "connect_seconds", "request_send_seconds",
             "response_header_seconds", "payload_receive_seconds",
+            "compression_seconds", "decompression_seconds",
             "round_trip_seconds",
         ):
             assert response[metric] >= 0.0
@@ -131,6 +134,7 @@ def main():
             assert all(tile[key] >= 0.0 for key in (
                 "connect_seconds", "request_send_seconds",
                 "response_header_seconds", "payload_receive_seconds",
+                "compression_seconds", "decompression_seconds",
                 "round_trip_seconds",
             ))
         print("MANDELBROT_DISTRIBUTED_LOCAL_PASS", report)
