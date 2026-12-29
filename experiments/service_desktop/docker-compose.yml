@@ -15,7 +15,9 @@ services:
       retries: 20
 
   controller:
-    build: ./controller
+    build:
+      context: ../..
+      dockerfile: experiments/service_desktop/controller/Dockerfile
     restart: unless-stopped
     environment:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
@@ -24,8 +26,14 @@ services:
       MATRIXFLOW_WORKER_ENROLLMENT_TOKEN: ${MATRIXFLOW_WORKER_ENROLLMENT_TOKEN:?Set MATRIXFLOW_WORKER_ENROLLMENT_TOKEN in .env}
       MATRIXFLOW_COOKIE_SECURE: ${MATRIXFLOW_COOKIE_SECURE:-true}
       MATRIXFLOW_STORAGE_ROOT: /data
+      MATRIXFLOW_MUX_ENABLED: ${MATRIXFLOW_MUX_ENABLED:-false}
+      MATRIXFLOW_MUX_BIND: 0.0.0.0
+      MATRIXFLOW_MUX_PORT: 9445
+      MATRIXFLOW_MUX_CERT: /run/matrixflow/mux/server.crt
+      MATRIXFLOW_MUX_KEY: /run/matrixflow/mux/server.key
     volumes:
       - ${MATRIXFLOW_DATA_DIR:-./data}:/data
+      - ${MATRIXFLOW_MUX_CERT_DIR:-./secrets/mux}:/run/matrixflow/mux:ro
     depends_on:
       db:
         condition: service_healthy
