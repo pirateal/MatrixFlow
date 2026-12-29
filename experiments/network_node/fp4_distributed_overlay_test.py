@@ -8,7 +8,9 @@ import threading
 import unittest
 from pathlib import Path
 
-from fp4_distributed_overlay import (FP4Kernel, FP4ShardServer, request_fp4_shard,\n                                     _plan_fp4_shards)
+from fp4_distributed_overlay import (
+    FP4Kernel, FP4ShardServer, request_fp4_shard, _plan_fp4_shards
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
