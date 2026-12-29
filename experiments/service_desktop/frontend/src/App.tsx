@@ -19,7 +19,8 @@ type Summary = {
   reported_ram_total_mb: number;
 };
 
-type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };\ntype Model = { model: string; worker_id: string; size_bytes: number; worker_state: string; ollama_state: string; available: boolean; mux_connected: boolean };
+type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };
+type Model = { model: string; worker_id: string; size_bytes: number; worker_state: string; ollama_state: string; available: boolean; mux_connected: boolean };
 
 type Job = {
   job_id: string;
@@ -60,7 +61,12 @@ export default function App() {
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [services, setServices] = useState<Service[]>([]);\n  const [models, setModels] = useState<Model[]>([]);\n  const [selectedModel, setSelectedModel] = useState("");\n  const [prompt, setPrompt] = useState("");\n  const [chatResponse, setChatResponse] = useState("");\n  const [chatBusy, setChatBusy] = useState(false);
+  const [services, setServices] = useState<Service[]>([]);
+  const [models, setModels] = useState<Model[]>([]);
+  const [selectedModel, setSelectedModel] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [chatResponse, setChatResponse] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
   const [jobType, setJobType] = useState("matrixflow.cpu_primes");
   const [jobInput, setJobInput] = useState("100000");
   const [fp4Mode, setFp4Mode] = useState("alu4");
@@ -77,7 +83,16 @@ export default function App() {
     if (metrics.ok) setSummary(await metrics.json());
   }, []);
 
-  const loadModels = useCallback(async () => {\n    const response = await fetch("/api/v1/models", { credentials: "same-origin" });\n    if (!response.ok) throw new Error("Could not load worker model inventory");\n    const data = await response.json();\n    const nextModels = data.models ?? [];\n    setModels(nextModels);\n    setSelectedModel((current) => current || nextModels.find((item: Model) => item.available)?.model || nextModels[0]?.model || "");\n  }, []);\n\n  const loadServices = useCallback(async () => {
+  const loadModels = useCallback(async () => {
+    const response = await fetch("/api/v1/models", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Could not load worker model inventory");
+    const data = await response.json();
+    const nextModels = data.models ?? [];
+    setModels(nextModels);
+    setSelectedModel((current) => current || nextModels.find((item: Model) => item.available)?.model || nextModels[0]?.model || "");
+  }, []);
+
+  const loadServices = useCallback(async () => {
     const response = await fetch("/api/v1/services", { credentials: "same-origin" });
     if (!response.ok) throw new Error("Could not load service inventory");
     const data = await response.json();
@@ -108,7 +123,8 @@ export default function App() {
     const timer = window.setInterval(() => {
       loadWorkers().catch(() => setNotice("Live worker refresh failed."));
       loadJobs().catch(() => setNotice("Job list refresh failed."));
-      loadServices().catch(() => setNotice("Service inventory refresh failed."));\n      loadModels().catch(() => setNotice("Model inventory refresh failed."));
+      loadServices().catch(() => setNotice("Service inventory refresh failed."));
+      loadModels().catch(() => setNotice("Model inventory refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
   }, [authenticated, loadWorkers, loadJobs, loadServices, loadModels]);
