@@ -122,7 +122,7 @@ The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start,
 
 ### Qualification boundary
 
-The Mux bridge and worker client passed an end-to-end local TLS/Mux/API proxy integration test in Stage 2 run #52593053213 (12 tests total). The production deployment still requires a real private-interface test across independent hosts, firewall qualification, reconnect testing and load testing before the Mux transport is considered production-qualified.
+The Mux bridge and worker client passed an end-to-end local test with four simultaneous worker TLS/Mux sessions, concurrent API proxy traffic, and one forced reconnect while three peers stayed live in Stage 2 run #52595731993 (14 tests total). The production deployment still requires a real private-interface test across independent hosts, firewall qualification, reconnect testing and load testing before the Mux transport is considered production-qualified.
 
 ## Local service discovery
 
