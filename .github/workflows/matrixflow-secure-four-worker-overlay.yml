@@ -158,12 +158,16 @@ jobs:
         include:
           - node_id: worker-01
             virtual_ip: 10.239.0.11/24
+            probe_delay: 15
           - node_id: worker-02
             virtual_ip: 10.239.0.12/24
+            probe_delay: 30
           - node_id: worker-03
             virtual_ip: 10.239.0.13/24
+            probe_delay: 0
           - node_id: worker-04
             virtual_ip: 10.239.0.14/24
+            probe_delay: 45
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -195,4 +199,5 @@ jobs:
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
-            --issue-number 526 --timeout 240 --test-timeout 50
+            --issue-number 526 --timeout 240 --test-timeout 50 \
+            --probe-delay "${{ matrix.probe_delay }}"
