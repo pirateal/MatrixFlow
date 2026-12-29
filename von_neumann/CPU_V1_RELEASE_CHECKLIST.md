@@ -26,3 +26,12 @@ The CPU is a functional synchronous 16-bit RTL candidate. Do not describe it as 
 - [ ] CPU PR [#17](https://github.com/pirateal/MatrixFlow/pull/17) remains draft at this exact branch head. No reviewer approvals or inline review comments were present in the PR metadata inspected on 2026-12-29.
 - [ ] Remaining acceptance gates: exhaustive opcode/reserved-bit and boundary operand coverage; independent ISA/hazard review; explicit physical-memory contract and target backend integration; final freeze and human approval. A successful RTL simulation and mapping report are not silicon/FPGA sign-off.
 - [ ] External ready/valid memory backend [PR #24](https://github.com/pirateal/MatrixFlow/pull/24) remains separate and draft; do not claim it is integrated into PR #17.
+
+
+## Verification refresh — 2026-12-30
+
+- [x] Exact current CPU branch head `162735d5befd` passed [Von Neumann CPU run #586](https://github.com/pirateal/MatrixFlow/actions/runs/52398226973): `cpu-reference` and `rtl-simulation` both completed successfully. RTL simulation ran 2026-12-28 22:22–22:27 UTC.
+- [x] Run #586 uploaded non-expired `full-cpu-mapping-report` and `controller-layout-mapping-report`. These are mapping artifacts, not physical FPGA/silicon measurements.
+- [ ] Integration topology needs an explicit decision: CPU implementation [PR #17](https://github.com/pirateal/MatrixFlow/pull/17) has head `mf-von-neumann-architecture` but currently targets `mf-npu/olmoe-expert-v1`; independent review [PR #22](https://github.com/pirateal/MatrixFlow/pull/22) and memory backend [PR #24](https://github.com/pirateal/MatrixFlow/pull/24) target `mf-von-neumann-architecture`. Do not retarget or merge until this branch topology is confirmed.
+- [ ] PR #22 and #24 are based on earlier CPU branch commits (`84f87b6c` and `ff2872d6` respectively), not current head `162735d5`; reconcile their diffs and revalidate before integration. No approvals were present in inspected PR metadata.
+- [ ] Remaining v1 acceptance: exhaustive opcode/reserved-bit and operand-boundary coverage; independent ISA/hazard review; explicit memory contract and backend integration; final candidate freeze and human approval. Green RTL simulation is not silicon/FPGA sign-off.
