@@ -40,11 +40,13 @@ This is a logical peer network implemented as hub-and-spoke transport. It is **n
 | GitHub Actions control plane | Create jobs, provide short-lived `GITHUB_TOKEN`, coordinate worker/run metadata | GitHub API |
 | Rendezvous record | Publish run ID, repo/ref/SHA, worker set, expiry, WebSocket URL, controller certificate fingerprint | Authenticated GitHub API; no secrets in comment |
 | Edge ingress | Forward WSS/WebSocket traffic to controller when direct inbound is unavailable | Cloudflare may terminate the outer TLS connection |
-| Inner secure channel | TLS 1.3 over the WebSocket byte stream; worker pins controller certificate SHA-256 before sending its GitHub token | End-to-end worker-to-controller encryption |
-| Peer admission | Validate one-time nonce proof, repository, run, branch/SHA, worker ID, and active Actions job | Controller validates with GitHub API |
-| Multiplexing | MuxTunnel framed OPEN/OK/ERROR/DATA/CLOSE streams with bounded frame and stream queues | Inside TLS |
-| Routing | Worker-ID allowlists, virtual worker addresses, route/service mapping | Controller route policy |
-| Worker data plane | TUN IPv4 packets or named TCP services | Fixed private worker subnet / service allowlist |
+| Inner relay channel | TLS 1.3 over the WebSocket byte stream; worker pins controller certificate SHA-256 before sending its GitHub token | End-to-end worker-to-controller encryption |
+| Direct peer candidate | STUN server-reflexive IPv4 candidate plus synchronized outbound UDP punching; candidate records are exchanged over GitHub HTTPS | Pairwise X25519/HKDF key; AES-256-GCM sealed endpoints; HMAC-authenticated probe/ACK |
+| Direct QUIC data path (experimental) | QUIC v1/v2 over the same punched UDP socket; TLS 1.3; pinned run-scoped CA and DNS SAN | Each stream's first frame is HMAC-authenticated using the pairwise run key |
+| Peer admission | Validate one-time nonce proof, repository, run, branch/SHA, worker ID, and active Actions job | GitHub Actions API and run-scoped peer identity |
+| Multiplexing | MuxTunnel framed streams on relay; QUIC bidirectional streams on direct path | Per-stream limits and session fencing |
+| Routing | Worker-ID allowlists, virtual worker addresses, route/service mapping | Controller route policy on relay; explicit pairwise authorization on direct QUIC |
+| Worker data plane | TUN IPv4 packets or named TCP services on relay; tested QUIC stream echo on direct pair | Fixed private worker subnet / service allowlist |
 | Workload | Slurm, CPU tasks, MatrixFlow message transport | Only after peer admission |
 
 ### Why inner TLS is required
@@ -56,6 +58,16 @@ The new `TLSByteStream` wraps TLS 1.3 **inside** the WebSocket byte stream. The 
 The controller does not request a worker TLS client certificate in this prototype. Worker identity is instead authenticated by validating the short-lived GitHub Actions token and the worker's current job identity over the inner TLS channel. This is server-certificate pinning plus application-level worker authentication, **not mTLS**.
 
 Cloudflare can still observe connection metadata such as timing, sizes, and the destination hostname, and it can interrupt or deny the relay. It cannot read the inner TLS application bytes or impersonate the pinned controller without changing the authenticated GitHub rendezvous record.
+
+### Direct UDP and QUIC upgrade — experimental, hosted-tested for one peer pair
+
+The team has separately demonstrated a direct IPv4 UDP path between one `ubuntu-x64` and one `ubuntu-arm64` GitHub-hosted runner. The run-scoped GitHub rendezvous exchanges ephemeral X25519 public keys, derives a pairwise HKDF-SHA256 key locally, and seals STUN candidates with AES-256-GCM. A synchronized punch is followed by HMAC-authenticated probe/ACK packets. The endpoint IP/port is never put in public logs or artifacts.
+
+A hosted direct-QUIC test then reused that exact UDP socket (to preserve the NAT mapping). It used pinned `aioquic==1.10.0`, TLS 1.3 and ALPN `matrixflow-quic/1`. The server certificate was signed by a one-run CA delivered only inside the pairwise encrypted rendezvous record. The client validates that CA and the worker DNS SAN. Every bidirectional QUIC stream begins with an HMAC-SHA256 authentication frame bound to the run session and QUIC stream ID.
+
+Hosted qualification: [Actions run 52472462077](https://github.com/pirateal/MatrixFlow/actions/runs/52472462077), both worker jobs passed. Four streams transferred 1 MiB, with matching SHA-256 digests on both ends. Client-reported QUIC TLS handshake: 135.395 ms; QUIC PING RTT: 65.678 ms p50 / 65.855 ms p95; 1 MiB transfer time 0.8959 s (approximately 9.36 Mbit/s in this small test). Direct UDP probe traffic observed one lost probe/ACK among 100 on the ARM side, but no invalid packets; QUIC's reliable stream payload and digest checks all completed.
+
+This is **not yet an automatic transport upgrade or failover implementation**. The direct path is qualified only for this tested two-host pair, not arbitrary NAT types or a four-worker mesh. The current probe uses one public STUN server; it is not a full ICE implementation and does not yet include TURN or multi-candidate selection. The existing controller-relayed TLS/MuxTunnel path remains the default and required fallback.
 
 ## 4. Identity and session lifecycle
 
@@ -195,9 +207,17 @@ Use explicit failure codes such as `RENDEZVOUS_NOT_FOUND`, `EDGE_UNREACHABLE`, `
 - MHRF / distributed CPU workload integration runs only after Gate C.
 - External Cloudflare hostname/Access configuration is reviewed and tested separately; no internal peer port is made public.
 
-**Current status:** local TLS, MuxTunnel, reciprocal two-peer service routing, router-policy tests, and four-client TUN routing have passed in GitHub Actions. A separate hosted two-runner test has now also passed: both hosted workers authenticated to the same run-scoped controller, opened independent reciprocal service routes, transferred 262,180 response bytes each, and reported matching SHA-256 digests. This qualifies the two-runner named-service relay over a temporary Cloudflare Quick Tunnel with inner pinned TLS 1.3. The hosted four-runner TUN/Slurm path, reconnect/failure qualification, and a permanent named Cloudflare Tunnel/Access deployment remain outstanding. Do not call the system production-secure or fully qualified yet.
+**Current status:** hosted two-worker reciprocal TLS relay, four-worker TUN overlay, worker/ingress recovery, direct UDP probe, and one direct QUIC pair have all been qualified in their stated test scopes. The direct QUIC experiment completed 1 MiB over four HMAC-authenticated QUIC streams between x64 and ARM64 runners using TLS 1.3 and a run-scoped CA. It has not yet been integrated as an automatic direct-path upgrade or given a relay fallback transition; the secure TLS/MuxTunnel controller relay remains the normal data plane. Four-worker direct UDP/QUIC, full ICE/TURN, controller failover, and production named Cloudflare Tunnel/Access exposure remain outstanding. Do not call the system production-deployed or universally qualified.
 
-## 9. Validation evidence (2026-12-28 UTC)
+## 9. Direct UDP/QUIC hosted qualification (2026-12-29)
+
+- Direct UDP candidate exchange and probe: [run 52470056723](https://github.com/pirateal/MatrixFlow/actions/runs/52470056723), two hosted workers, X25519/HKDF + AES-GCM rendezvous, synchronized STUN punch, authenticated probes and acknowledgements.
+- Authenticated direct QUIC transport: [run 52472462077](https://github.com/pirateal/MatrixFlow/actions/runs/52472462077), both worker jobs passed; four bidirectional streams; 1 MiB; matching hashes; TLS 1.3; run-scoped private CA; DNS SAN validation; HMAC on every stream.
+- Hardened repeat with per-stream HMAC and corrected handshake measurement: [run 52472462077](https://github.com/pirateal/MatrixFlow/actions/runs/52472462077) is the hosted proof for the currently committed code. Companion secure network preflight [run 52472462013](https://github.com/pirateal/MatrixFlow/actions/runs/52472462013) passed.
+- Current direct QUIC implementation files are `direct_quic_transport.py`, `direct_quic_transport_test.py`, and the post-punch call in `direct_udp_probe.py`.
+- This does not yet prove direct reachability for four hosted runners, seamless relay-to-direct migration, automatic failback, or production NAT traversal across arbitrary host pairs.
+
+## 10. Validation evidence (2026-12-28 UTC)
 
 The GitHub Actions local preflight at commit `92198f39ea856d51ecca02ab67a623d9c4bc91dc` passed:
 
@@ -223,7 +243,7 @@ The first attempts exposed a temporary Quick Tunnel DNS failure. A system-DNS-on
 
 The first four-distinct-runner qualification attempt had a successful local preflight and all four workers reported that their Linux TUN devices, virtual addresses, and MTU were available. That run was cancelled while the controller was still in tunnel-readiness setup; it produced no four-host data-plane result. The second attempt also passed preflight, but its controller job failed immediately because the inline DNS script did not add `experiments/network_node` to Python's import path before importing `reverse_tcp_bridge`. That failure is a workflow-script error, not a network result. The missing path was added in commit `3195deea7e77a27c3cb0e716d19ef77f44add6b1`. The corrected qualification run is queued behind the previous workflow's worker jobs. Do not infer any four-host connectivity result from these attempts.
 
-## 10. Engineering invariants
+## 11. Engineering invariants
 
 1. No raw worker credential is sent before the pinned inner TLS handshake.
 2. No route is accepted based only on a caller-supplied IP address.
@@ -234,7 +254,7 @@ The first four-distinct-runner qualification attempt had a successful local pref
 7. A result is reported per direction, not inferred from reverse traffic on an existing stream.
 8. Start with two workers and short transfers; scale to four only after the first gates pass.
 
-## 11. Current achievement record and recovery boundary (2026-12-29)
+## 12. Current achievement record and recovery boundary (2026-12-29)
 
 The durable, run-linked networking achievement ledger is [ACHIEVEMENT_LEDGER.md](ACHIEVEMENT_LEDGER.md). Read it before repeating work. It records the verified two-worker reciprocal relay, four-independent-runner 12-direction overlay, packet totals, zero-drop result, graceful shutdown acknowledgements, generation-fence tests, relevant commits, implementation map, and exact next acceptance test.
 
