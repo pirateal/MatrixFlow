@@ -1,14 +1,17 @@
-# MatrixFlow Operations Console — verified temporary preview
+# MatrixFlow Operations Console — live preview status
 
-**Provider: Pinggy HTTP**
+**NO VERIFIED LIVE URL**
 
-- URL: https://uvnrh-52-250-49-184.free.pinggy.net
-- Qualification: [GitHub Actions run #52559052851](https://github.com/pirateal/MatrixFlow/actions/runs/52559052851)
-- Verification: public HTTPS returned HTTP 200 and the actual MatrixFlow Operations Console page marker.
-- DNS: Cloudflare DNS-over-HTTPS and Google Public DNS-over-HTTPS both returned usable A/AAAA answers before publication.
-- Scope: static read-only dashboard. Browser traffic is forwarded by Pinggy HTTP ingress; it is not routed through the MatrixFlow worker overlay.
-- Keepalive: the GitHub Actions runner remains active and periodically checks the public page.
+The previously verified Pinggy preview has been withdrawn because GitHub Actions cancelled its runner and the temporary tunnel stopped. Do not reuse its hostname.
 
-**Lifetime warning:** the Pinggy free-tunnel session announced a 60-minute expiry. The URL is temporary and may stop working at that limit even while the GitHub Actions runner remains active. The keepalive detects loss; it does not renew the free session or create a permanent hostname. Do not rely on this address as a durable service identity.
+Latest static-site qualification:
+- Run: https://github.com/pirateal/MatrixFlow/actions/runs/52559052851
+- Branch: `matrixflow-ops-ingress-reliability-v1`
+- Local dashboard and MatrixFlow ingress preflight: **PASS**.
+- Cloudflare Quick Tunnel: **FAIL** — registered with the edge, but the generated hostname returned NXDOMAIN from Cloudflare and Google DoH.
+- Pinggy HTTP: **PASS** — DNS through both public DoH resolvers; external HTTPS returned HTTP 200 and the Operations Console page marker. Multiple keepalive HTTPS checks passed before runner cancellation.
+- localhost.run: **PASS** — actual `*.app.lhr.life` address parsed, DNS through both public DoH resolvers, and external HTTPS returned the Operations Console page marker.
+- Selected provider: Pinggy, by configured preference order.
+- Final status: **CANCELLED AFTER PASS** — the runner/tunnels stopped, so no address from this run remains live.
 
-No desktop, terminal, worker control API or private telemetry is exposed through this preview.
+The Pinggy free tunnel announced a 60-minute expiry; in this run it ended earlier when the runner was cancelled. A new URL will be published only after a new runner passes DNS and page-content checks and remains active.
