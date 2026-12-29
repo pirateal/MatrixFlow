@@ -74,7 +74,7 @@ def robustness(inputs,masks,labels,phases,rng,trials=24):
     "target_detector_share_mean":float(np.mean(shares))}
  return result
 
-def run(output:Path,iterations=160):
+def run(output:Path,iterations=800):
  start=time.perf_counter()
  inputs=make_inputs()
  heldout=make_inputs(angles=(-7.,-5.,-3.,-0.5,0.5,1.5,3.5,5.,7.))
@@ -107,5 +107,5 @@ def run(output:Path,iterations=160):
  return report
 
 if __name__=="__main__":
- p=argparse.ArgumentParser(); p.add_argument("--output-dir",type=Path,default=Path("multiplane-results")); p.add_argument("--iterations",type=int,default=160)
+ p=argparse.ArgumentParser(); p.add_argument("--output-dir",type=Path,default=Path("multiplane-results")); p.add_argument("--iterations",type=int,default=800)
  a=p.parse_args(); run(a.output_dir,a.iterations)
