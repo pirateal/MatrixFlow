@@ -227,6 +227,7 @@ def verify_public(url: str, timeout: int = 180) -> bool:
 def qualify_cloudflare() -> tuple[subprocess.Popen[str], str] | None:
     first = None
     second = None
+    keep_second = False
     try:
         process1, output1 = launch("cloudflare")
         first = process1
@@ -246,27 +247,30 @@ def qualify_cloudflare() -> tuple[subprocess.Popen[str], str] | None:
         if not verify_public(url2):
             return None
         print(f"CLOUDFLARE_REPLACEMENT_PASS old={url1} new={url2}", flush=True)
+        keep_second = True
         return process2, url2
     finally:
         # The first generation is always retired. The replacement is retained
         # only when it is returned to the caller.
         stop_process(first)
-        if second is not None and second.poll() is not None:
+        if second is not None and not keep_second:
             stop_process(second)
 
 
 def qualify_ssh_provider(provider: str) -> tuple[subprocess.Popen[str], str] | None:
     process = None
+    keep_process = False
     try:
         process, output = launch(provider)
         url = wait_for_url(provider, process, output)
         if not verify_public(url):
             return None
         print(f"{provider.upper().replace('.', '_')}_HTTPS_PASS url={url}", flush=True)
+        keep_process = True
         return process, url
     finally:
         # Caller retains a successful process; failed processes are retired.
-        if process is not None and process.poll() is not None:
+        if process is not None and not keep_process:
             stop_process(process)
 
 
@@ -288,8 +292,8 @@ def publish_pointer(provider: str, url: str) -> None:
     )
     try:
         sha = subprocess.check_output(
-            ["gh", "api", "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md",
-             "--ref", "matrixflow-ops-console-preview-pointer", "--jq", ".sha"],
+            ["gh", "api", "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md?ref=matrixflow-ops-console-preview-pointer",
+             "--jq", ".sha"],
             text=True, timeout=20,
         ).strip()
         encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
@@ -327,7 +331,12 @@ def self_test() -> None:
     print("PUBLIC_INGRESS_QUALIFIER_SELF_TEST_PASS")
 
 
+def _handle_termination(_signum, _frame) -> None:
+    raise KeyboardInterrupt
+
+
 def main() -> int:
+    signal.signal(signal.SIGTERM, _handle_termination)
     if "--self-test" in sys.argv:
         self_test()
         return 0
