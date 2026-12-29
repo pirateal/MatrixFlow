@@ -1,0 +1,37 @@
+name: MatrixFlow Adaptive Transport State Machine
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - ".github/workflows/matrixflow-adaptive-transport.yml"
+      - "experiments/network_node/adaptive_transport.py"
+      - "experiments/network_node/adaptive_transport_test.py"
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-adaptive-transport-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    name: Adaptive path state / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test relay-first path selection
+        run: |
+          python -m py_compile experiments/network_node/adaptive_transport.py experiments/network_node/adaptive_transport_test.py
+          python experiments/network_node/adaptive_transport_test.py
