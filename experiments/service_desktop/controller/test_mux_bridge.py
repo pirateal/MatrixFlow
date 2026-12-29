@@ -1,5 +1,8 @@
 import socket
 import socketserver
+import pytest
+from fastapi.testclient import TestClient
+from app import create_app
 import subprocess
 import threading
 import sys
@@ -10,6 +13,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from mux_bridge import MuxBridgeServer
 from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
 
+
+
+@pytest.fixture()
+def client(tmp_path):
+    database_url = f"sqlite:///{tmp_path / 'mux-test.db'}"
+    app = create_app(
+        database_url=database_url,
+        admin_password="test-operator-password",
+        session_secret="test-session-secret-that-is-long-enough-32",
+        enrollment_token="test-worker-enrollment-token-123456",
+        cookie_secure=False,
+        create_schema=True,
+    )
+    with TestClient(app) as test_client:
+        yield test_client
 
 class FakeAPIHandler(socketserver.BaseRequestHandler):
     def handle(self):
