@@ -173,3 +173,53 @@ temporary public-ingress provider failures.
 The current test harness now distinguishes a tunnel URL from the actual hostname assigned to the runner. Pinggy can announce more than one alias for one remote forward; localhost.run's welcome banner can mention `admin.localhost.run` before it prints the random `*.app.lhr.life` address. The qualifier now checks the assigned hostname(s), not the provider's documentation link.
 
 Pinggy's HTTP-mode test sends its documented `X-Pinggy-No-Screen: 1` header and then checks the actual page marker. Both Cloudflare and Google public DNS must independently return an A or AAAA address before the dashboard URL is accepted. A Pinggy MatrixFlow WSS + pinned-inner-TLS pass is recorded separately from the static dashboard HTTPS test.
+
+
+## AI service capability inventory — 2026-12-30
+
+The telemetry snapshot contract now has optional, allowlisted `models` and
+`audio_services` collections. The read-only bridge exposes them through
+`GET /api/v1/capabilities` and includes them in `GET /api/v1/status`.
+
+Example snapshot fields:
+
+```json
+{
+  "models": [{
+    "id": "qwen-runner",
+    "worker_id": "worker-arm-01",
+    "provider": "openai-compatible",
+    "model": "Qwen3",
+    "protocol": "chat-completions",
+    "quantization": "Q4_K_M",
+    "modalities": ["text"],
+    "tool_calling": true,
+    "context_tokens": 32768,
+    "state": "ONLINE"
+  }],
+  "audio_services": [{
+    "id": "whisper-stt",
+    "worker_id": "worker-x86-01",
+    "kind": "stt",
+    "model": "Whisper",
+    "languages": ["en"],
+    "sample_rate_hz": 16000,
+    "state": "ONLINE"
+  }]
+}
+```
+
+Only sanitized metadata is returned. Private endpoint URLs, API keys, local
+paths, arbitrary environment data and audio payloads are not part of this
+contract. Valid model states are `ONLINE`, `OFFLINE`, `DEGRADED` and
+`STARTING`; audio kinds are `stt` and `tts`. This is a capability inventory
+contract, not yet automatic model discovery or a remote inference endpoint.
+The controller/model router and authenticated command API are separate
+milestones in
+[`docs/operations/AI_OPERATIONS_CONTROL_PLANE_ROADMAP.md`](../../docs/operations/AI_OPERATIONS_CONTROL_PLANE_ROADMAP.md).
+
+The dashboard's current visible controls remain a read-only prototype; no
+worker command, model invocation or audio job can be started from the browser
+yet. The next UI change must wire a real control to an authenticated API and
+verify its correlated result. Do not expose the telemetry bridge as a control
+plane.
