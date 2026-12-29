@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Local loopback test of QUIC TLS validation and four bidirectional streams."""
+import socket
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from direct_quic_transport import create_server_identity, run_quic_transport
+
+
+class DirectQuicTransportTests(unittest.TestCase):
+    def test_pinned_tls_quic_echo_over_existing_sockets(self):
+        with tempfile.TemporaryDirectory(prefix="mf-quic-test-") as temp:
+            identity = create_server_identity("matrixflow-quic-test", temp)
+            server_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            client_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            server_socket.bind(("127.0.0.1", 0))
+            client_socket.bind(("127.0.0.1", 0))
+            server_endpoint = server_socket.getsockname()
+            server_result = {}
+            server_errors = []
+
+            def server():
+                try:
+                    server_result.update(run_quic_transport(
+                        server_socket,
+                        role="server",
+                        session="local-quic-qualification",
+                        server_name="matrixflow-quic-test",
+                        certfile=identity["certfile"],
+                        keyfile=identity["keyfile"],
+                    ))
+                except Exception as exc:
+                    server_errors.append(exc)
+
+            thread = threading.Thread(target=server, daemon=True)
+            thread.start()
+            try:
+                client_result = run_quic_transport(
+                    client_socket,
+                    role="client",
+                    session="local-quic-qualification",
+                    peer_endpoint=server_endpoint,
+                    server_name="matrixflow-quic-test",
+                    ca_pem=identity["ca_pem"],
+                )
+                thread.join(10)
+                self.assertFalse(thread.is_alive(), "QUIC server did not finish")
+                self.assertFalse(server_errors, repr(server_errors))
+                self.assertEqual(client_result["streams"], 4)
+                self.assertEqual(server_result["streams"], 4)
+                self.assertEqual(client_result["bytes_echoed"], 4 * 256 * 1024)
+                self.assertEqual(server_result["bytes_received"], 4 * 256 * 1024)
+                self.assertTrue(client_result["sha256_verified"])
+                self.assertEqual(
+                    client_result["stream_sha256"], server_result["stream_sha256"]
+                )
+                self.assertGreater(client_result["handshake_ms"], 0)
+                self.assertGreater(client_result["ping_rtt_ms_p50"], 0)
+            finally:
+                client_socket.close()
+                if thread.is_alive():
+                    server_socket.close()
+                    thread.join(2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
