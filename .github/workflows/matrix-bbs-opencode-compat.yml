@@ -85,10 +85,10 @@ jobs:
           # Check the native Ollama API before starting OpenCode.
           ollama list
           curl -fsS http://127.0.0.1:11434/api/tags | tee "$RUNNER_TEMP/ollama-api-tags.json"
-          curl -fsS http://127.0.0.1:11434/api/show -d '{"name":"lfm2.5:8b"}' | tee "$RUNNER_TEMP/ollama-api-show.json"
+          curl -fsS http://127.0.0.1:11434/api/show -H "Content-Type: application/json" -d '{"name":"lfm2.5:8b"}' | tee "$RUNNER_TEMP/ollama-api-show.json"
           python3 - <<'PY'
-          import json
-          with open("$RUNNER_TEMP/ollama-api-show.json", encoding="utf-8") as f:
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "ollama-api-show.json"), encoding="utf-8") as f:
               data = json.load(f)
           capabilities = set(data.get("capabilities", []))
           print("OLLAMA_MODEL_CAPABILITIES=" + json.dumps(sorted(capabilities)))
