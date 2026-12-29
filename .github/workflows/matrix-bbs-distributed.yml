@@ -201,7 +201,6 @@ jobs:
               --db "$DB" --report "$RUNNER_TEMP/bbs-distributed-report.json" \
               --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" --url http://127.0.0.1:8787
             cp "$OVERLAY_LOG" "$RUNNER_TEMP/bbs-overlay.log"
-            cp "$BBS_LOG" "$RUNNER_TEMP/bbs-server.log"
           fi
       - name: Upload distributed BBS verification report
         if: always() && matrix.node_id == 'worker-01'
