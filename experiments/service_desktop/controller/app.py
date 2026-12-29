@@ -1,18 +1,20 @@
 import hashlib
 import hmac
+import json
+import uuid
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import Base, make_engine
-from models import Worker
+from models import Job, Worker
 
 
 class LoginPayload(BaseModel):
@@ -30,6 +32,18 @@ class WorkerHeartbeat(BaseModel):
     capabilities: dict = Field(default_factory=dict)
     telemetry: dict = Field(default_factory=dict)
     daemon_version: str = Field(default="0.2.0", max_length=32)
+
+
+class JobCreate(BaseModel):
+    job_type: Literal["matrixflow.sha256", "matrixflow.cpu_primes", "matrixflow.fp4_truth_table", "system.inventory"]
+    payload: dict = Field(default_factory=dict)
+    max_attempts: int = Field(default=3, ge=1, le=10)
+
+
+class JobComplete(BaseModel):
+    success: bool
+    result: dict = Field(default_factory=dict)
+    error: str | None = Field(default=None, max_length=1000)
 
 
 def _credential_hash(value: str) -> str:
@@ -227,6 +241,125 @@ def create_app(
                 cpu_total += int((row.telemetry or {}).get("cpu_count", 0) or 0)
                 ram_total += int((row.telemetry or {}).get("ram_total_mb", 0) or 0)
         return {"registered_workers": len(rows), "online_workers": online, "reported_cpu_count": cpu_total, "reported_ram_total_mb": ram_total, "sampled_at": now.isoformat()}
+
+    def resolve_worker(authorization: str | None, db: Session):
+        supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
+        if not supplied:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="worker credential required")
+        worker = db.scalars(select(Worker).where(Worker.worker_token_hash == _credential_hash(supplied))).first()
+        if worker is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid worker credential")
+        return worker
+
+    def job_view(job: Job):
+        return {
+            "job_id": job.job_id,
+            "job_type": job.job_type,
+            "payload": job.payload,
+            "status": job.status,
+            "assigned_worker_id": job.assigned_worker_id,
+            "result": job.result,
+            "error": job.error,
+            "attempts": job.attempts,
+            "max_attempts": job.max_attempts,
+            "created_at": job.created_at.isoformat(),
+            "claimed_at": job.claimed_at.isoformat() if job.claimed_at else None,
+            "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+        }
+
+    @app.post("/api/v1/jobs")
+    def create_job(payload: JobCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
+        if len(json.dumps(payload.payload, separators=(",", ":"))) > 65536:
+            raise HTTPException(status_code=413, detail="job payload exceeds 64 KiB")
+        job = Job(
+            job_id=str(uuid.uuid4()),
+            job_type=payload.job_type,
+            payload=payload.payload,
+            status="PENDING",
+            attempts=0,
+            max_attempts=payload.max_attempts,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(job)
+        db.commit()
+        return {"created": True, "job": job_view(job)}
+
+    @app.get("/api/v1/jobs")
+    def list_jobs(_operator=Depends(require_operator), db: Session = Depends(db_session)):
+        rows = db.scalars(select(Job).order_by(Job.created_at.desc()).limit(200)).all()
+        return {"jobs": [job_view(row) for row in rows]}
+
+    @app.post("/api/v1/jobs/claim")
+    def claim_job(authorization: str | None = Header(default=None), db: Session = Depends(db_session)):
+        worker = resolve_worker(authorization, db)
+        now = datetime.now(timezone.utc)
+        expired = db.scalars(select(Job).where(Job.status == "RUNNING", Job.lease_expires_at < now)).all()
+        for item in expired:
+            item.status = "FAILED" if item.attempts >= item.max_attempts else "PENDING"
+            item.assigned_worker_id = None
+            item.lease_token_hash = None
+            item.lease_expires_at = None
+            item.error = "worker lease expired"
+        job = db.scalars(
+            select(Job)
+            .where(Job.status == "PENDING", Job.attempts < Job.max_attempts)
+            .order_by(Job.created_at, Job.job_id)
+            .with_for_update(skip_locked=True)
+            .limit(1)
+        ).first()
+        if job is None:
+            db.commit()
+            return {"job": None}
+        lease_token = secrets.token_urlsafe(32)
+        job.status = "RUNNING"
+        job.assigned_worker_id = worker.worker_id
+        job.attempts += 1
+        job.claimed_at = now
+        job.lease_expires_at = now + timedelta(seconds=120)
+        job.lease_token_hash = _credential_hash(lease_token)
+        job.error = None
+        db.commit()
+        return {"job": {**job_view(job), "lease_token": lease_token, "lease_seconds": 120}}
+
+    @app.post("/api/v1/jobs/{job_id}/complete")
+    def complete_job(
+        job_id: str,
+        payload: JobComplete,
+        authorization: str | None = Header(default=None),
+        x_job_lease: str | None = Header(default=None),
+        db: Session = Depends(db_session),
+    ):
+        worker = resolve_worker(authorization, db)
+        job = db.get(Job, job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        now = datetime.now(timezone.utc)
+        expires = job.lease_expires_at
+        if expires is not None and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if (
+            job.status != "RUNNING"
+            or job.assigned_worker_id != worker.worker_id
+            or not x_job_lease
+            or not job.lease_token_hash
+            or not hmac.compare_digest(job.lease_token_hash, _credential_hash(x_job_lease))
+            or expires is None
+            or expires <= now
+        ):
+            raise HTTPException(status_code=409, detail="job lease is invalid, expired or owned by another worker")
+        if len(json.dumps(payload.result, separators=(",", ":"))) > 65536:
+            raise HTTPException(status_code=413, detail="job result exceeds 64 KiB")
+        job.result = payload.result if payload.success else None
+        job.error = None if payload.success else (payload.error or "worker reported failure")
+        job.status = "SUCCEEDED" if payload.success else ("PENDING" if job.attempts < job.max_attempts else "FAILED")
+        if job.status == "PENDING":
+            job.assigned_worker_id = None
+        else:
+            job.completed_at = now
+        job.lease_token_hash = None
+        job.lease_expires_at = None
+        db.commit()
+        return {"accepted": True, "job_id": job.job_id, "status": job.status}
 
     return app
 
