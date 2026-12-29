@@ -120,15 +120,19 @@ class TLSByteStream:
         return candidate if isinstance(candidate, socket.socket) else None
 
     def _flush_locked(self):
-        # The outgoing BIO is drained in TLS-record order. Do not hold the
-        # SSL operation lock while a socket send blocks.
+        # Drain all currently queued TLS records in order and emit them as one
+        # transport write. On WebSocket this becomes one binary message rather
+        # than one message per 16 KiB TLS record.
         with self._flush_lock:
+            chunks = []
             while True:
                 with self._ssl_lock:
                     data = self._outgoing.read()
                 if not data:
-                    return
-                self.transport.sendall(data)
+                    break
+                chunks.append(data)
+            if chunks:
+                self.transport.sendall(b"".join(chunks))
 
     def _receive_locked(self):
         # Called only while _transport_read_lock is held. A waiting writer can
@@ -171,6 +175,7 @@ class TLSByteStream:
         with self._send_lock:
             if self._closed:
                 raise ConnectionError("TLS stream is closed")
+            pending_plaintext = 0
             while view:
                 try:
                     with self._ssl_lock:
@@ -178,11 +183,18 @@ class TLSByteStream:
                     if sent <= 0:
                         raise ConnectionError("TLS write made no progress")
                     view = view[sent:]
-                    self._flush_locked()
+                    pending_plaintext += sent
+                    # Bound BIO buffering while batching several TLS records
+                    # into one underlying TCP/WebSocket write.
+                    if pending_plaintext >= 64 * 1024 or not view:
+                        self._flush_locked()
+                        pending_plaintext = 0
                 except ssl.SSLWantWriteError:
                     self._flush_locked()
+                    pending_plaintext = 0
                 except ssl.SSLWantReadError:
                     self._flush_locked()
+                    pending_plaintext = 0
                     self._receive_transport()
                     with self._ssl_lock:
                         if self._eof:
