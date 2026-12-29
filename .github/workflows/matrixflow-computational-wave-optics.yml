@@ -38,10 +38,12 @@ jobs:
           python experiments/computational_wave_optics/test_computational_wave_optics.py
       - name: Run reconstruction, fragment and diffractive element benchmark
         run: python experiments/computational_wave_optics/computational_wave_optics.py --output-dir wave-results
+      - name: Give each architecture report a unique filename
+        run: cp wave-results/wave-optics-report.json wave-results/wave-optics-${{ matrix.arch }}.json
       - uses: actions/upload-artifact@v4
         with:
           name: wave-optics-${{ matrix.arch }}
-          path: wave-results/wave-optics-report.json
+          path: wave-results/wave-optics-${{ matrix.arch }}.json
           if-no-files-found: error
   compare:
     needs: wave-optics
@@ -57,9 +59,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          a=json.loads(Path("artifacts/wave-optics-report.json").read_text())
-          # One file per artifact; download-artifact may suffix no names because same path.
-          reports=list(Path("artifacts").glob("*.json"))
+          reports=list(Path("artifacts").glob("wave-optics-*.json"))
           assert len(reports) == 2, reports
           x,y=(json.loads(p.read_text()) for p in sorted(reports))
           for key in ("sampling","phase_shifting","fragment_reconstruction",
