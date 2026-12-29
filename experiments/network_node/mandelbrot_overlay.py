@@ -179,31 +179,39 @@ _TILE_RPC_SESSIONS = set()
 _TILE_RPC_SESSIONS_LOCK = threading.Lock()
 
 
-def _tile_rpc_session(address, port, timeout):
-    """Return this thread's persistent TCP session to one tile worker."""
+def _tile_rpc_session(address, port, timeout, stream_opener=None):
+    """Return this thread's persistent TCP or authenticated Mux stream session."""
     sessions = getattr(_TILE_RPC_LOCAL, "sessions", None)
     if sessions is None:
         sessions = {}
         _TILE_RPC_LOCAL.sessions = sessions
-    key = (address, int(port))
+    key = ("stream" if stream_opener is not None else "tcp", address, int(port))
     sock = sessions.get(key)
     if sock is not None and sock.fileno() >= 0:
         return sock, 0.0, True
     if sock is not None:
         sessions.pop(key, None)
     started = time.perf_counter()
-    sock = socket.create_connection((address, port), timeout=timeout)
+    sock = (
+        stream_opener(timeout) if stream_opener is not None else
+        socket.create_connection((address, port), timeout=timeout)
+    )
+    if not isinstance(sock, socket.socket):
+        raise TypeError("tile stream opener must return a socket")
     sock.settimeout(timeout)
-    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    # MuxTunnel.open_stream returns a local AF_UNIX socketpair endpoint;
+    # TCP_NODELAY is only meaningful for AF_INET/AF_INET6 sockets.
+    if sock.family in (socket.AF_INET, socket.AF_INET6):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     sessions[key] = sock
     with _TILE_RPC_SESSIONS_LOCK:
         _TILE_RPC_SESSIONS.add(sock)
     return sock, time.perf_counter() - started, False
 
 
-def _close_tile_rpc_session(address, port):
-    """Drop the calling thread's session after a broken or rejected exchange."""
-    key = (address, int(port))
+def _close_tile_rpc_session(address, port, stream_opener=None):
+    """Drop this thread's persistent tile session after a broken exchange."""
+    key = ("stream" if stream_opener is not None else "tcp", address, int(port))
     sessions = getattr(_TILE_RPC_LOCAL, "sessions", {})
     sock = sessions.pop(key, None)
     if sock is not None:
@@ -332,10 +340,13 @@ class MandelbrotTileServer(socketserver.ThreadingTCPServer):
         super().__init__(address, _TileHandler)
 
 
-def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
-    """Request one tile over a reusable worker-thread TCP session."""
+def _request_tile_once(worker_id, address, task, port=PORT, timeout=120,
+                       stream_opener=None):
+    """Request one tile over a reusable TCP or Mux worker stream."""
     started = time.perf_counter()
-    sock, connect_seconds, connection_reused = _tile_rpc_session(address, port, timeout)
+    sock, connect_seconds, connection_reused = _tile_rpc_session(
+        address, port, timeout, stream_opener=stream_opener
+    )
     try:
         request = {"op": "mandelbrot_tile", **task}
         send_started = time.perf_counter()
@@ -372,7 +383,7 @@ def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
         if digest != response.get("sha256"):
             raise ValueError("tile payload SHA-256 verification failed")
     except Exception:
-        _close_tile_rpc_session(address, port)
+        _close_tile_rpc_session(address, port, stream_opener=stream_opener)
         raise
     finished_at = time.perf_counter()
     return {
@@ -389,6 +400,7 @@ def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
         "decompression_seconds": round(decompression_seconds, 6),
         "connect_seconds": round(connect_seconds, 6),
         "connection_reused": connection_reused,
+        "transport": "mux_stream" if stream_opener is not None else "tcp_tun",
         "request_send_seconds": round(sent_at - send_started, 6),
         "response_header_seconds": round(header_at - sent_at, 6),
         "payload_receive_seconds": round(payload_at - header_at, 6),
@@ -397,13 +409,15 @@ def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
     }
 
 
-def request_tile(worker_id, address, task, port=PORT, timeout=120):
-    """Retry one idempotent tile RPC after transient overlay socket failures."""
+def request_tile(worker_id, address, task, port=PORT, timeout=120,
+                 stream_opener=None):
+    """Retry one idempotent tile RPC after transient stream failures."""
     last_error = None
     for attempt in range(1, 4):
         try:
             result = _request_tile_once(
-                worker_id, address, task, port=port, timeout=timeout
+                worker_id, address, task, port=port, timeout=timeout,
+                stream_opener=stream_opener
             )
             if attempt > 1:
                 result["retry_count"] = attempt - 1
@@ -412,7 +426,7 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
             return result
         except (ConnectionError, TimeoutError, OSError) as exc:
             last_error = exc
-            _close_tile_rpc_session(address, port)
+            _close_tile_rpc_session(address, port, stream_opener=stream_opener)
             print("MANDELBROT_TILE_RETRY " + json.dumps({
                 "worker": worker_id,
                 "task_id": task["task_id"],
@@ -427,7 +441,8 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
     ) from last_error
 
 
-def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120):
+def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120,
+                             stream_opener=None):
     """Pipeline several tile requests over one persistent TCP stream.
 
     The worker's existing line-framed protocol stays unchanged. Sending all
@@ -441,7 +456,7 @@ def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120):
 
     started = time.perf_counter()
     sock, connect_seconds, connection_reused = _tile_rpc_session(
-        address, port, timeout
+        address, port, timeout, stream_opener=stream_opener
     )
     try:
         request_bytes = b"".join(
@@ -504,6 +519,7 @@ def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120):
                 "decompression_seconds": round(decompress_seconds, 6),
                 "connect_seconds": 0.0,
                 "connection_reused": None,
+                "transport": "mux_stream" if stream_opener is not None else "tcp_tun",
                 "request_send_seconds": 0.0,
                 "response_header_seconds": 0.0,
                 "payload_receive_seconds": 0.0,
@@ -517,6 +533,7 @@ def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120):
         items[0].update({
             "connect_seconds": round(connect_seconds, 6),
             "connection_reused": connection_reused,
+            "transport": "mux_stream" if stream_opener is not None else "tcp_tun",
             "request_send_seconds": round(sent_at - send_started, 6),
             "response_header_seconds": round(response_header_total, 6),
             "payload_receive_seconds": round(payload_receive_total, 6),
@@ -526,11 +543,12 @@ def _request_tile_batch_once(worker_id, address, tasks, port=PORT, timeout=120):
         })
         return items
     except Exception:
-        _close_tile_rpc_session(address, port)
+        _close_tile_rpc_session(address, port, stream_opener=stream_opener)
         raise
 
 
-def request_tile_batch(worker_id, address, tasks, port=PORT, timeout=120):
+def request_tile_batch(worker_id, address, tasks, port=PORT, timeout=120,
+                       stream_opener=None):
     """Retry a pipelined, idempotent batch after transient socket failures."""
     if not isinstance(tasks, list) or not 2 <= len(tasks) <= 8:
         raise ValueError("tile batch must contain 2..8 tasks")
@@ -539,14 +557,15 @@ def request_tile_batch(worker_id, address, tasks, port=PORT, timeout=120):
     for attempt in range(1, 4):
         try:
             result = _request_tile_batch_once(
-                worker_id, address, tasks, port=port, timeout=timeout
+                worker_id, address, tasks, port=port, timeout=timeout,
+                stream_opener=stream_opener
             )
             if attempt > 1:
                 result[0]["retry_count"] = attempt - 1
             return result
         except (ConnectionError, TimeoutError, OSError) as exc:
             last_error = exc
-            _close_tile_rpc_session(address, port)
+            _close_tile_rpc_session(address, port, stream_opener=stream_opener)
             print("MANDELBROT_TILE_BATCH_RETRY " + json.dumps({
                 "worker": worker_id,
                 "task_ids": task_ids,
@@ -565,7 +584,8 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
                                image_path=None, scheduler=None,
                                compute_backend="python", local_slots=1, remote_slots=2,
-                               batch_size=None):
+                               batch_size=None, remote_stream_openers=None,
+                               remote_transport=None):
     """Render verified Mandelbrot tiles using Python or native C execution."""
     scheduler = scheduler or os.getenv(
         "MATRIXFLOW_MANDELBROT_SCHEDULER", "dynamic"
@@ -574,6 +594,21 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         int(os.getenv("MATRIXFLOW_MANDELBROT_BATCH_SIZE", "4"))
         if batch_size is None else batch_size
     )
+    remote_stream_openers = dict(remote_stream_openers or {})
+    unknown_stream_nodes = set(remote_stream_openers) - set(node_ips)
+    if unknown_stream_nodes:
+        raise ValueError("remote stream openers reference unknown workers")
+    if any(not callable(opener) for opener in remote_stream_openers.values()):
+        raise TypeError("every remote stream opener must be callable")
+    remote_transport = remote_transport or (
+        "mux_stream" if remote_stream_openers else "tcp_tun"
+    )
+    if remote_transport not in ("mux_stream", "tcp_tun", "test_stream"):
+        raise ValueError("remote_transport must be mux_stream, tcp_tun or test_stream")
+    if remote_transport == "mux_stream" and set(remote_stream_openers) != set(nodes) - {"worker-01"}:
+        raise ValueError("Mux transport requires one authenticated opener for each remote worker")
+    if remote_transport == "tcp_tun" and remote_stream_openers:
+        raise ValueError("tcp_tun transport does not accept custom stream openers")
     nodes = list(node_ips)
     if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
         raise ValueError("the qualification requires four unique nodes including worker-01")
@@ -655,15 +690,18 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             if len(batch) != 1:
                 raise ValueError("local compute submissions must contain one tile")
             future = executor.submit(compute_tile, batch[0])
-        elif len(batch) == 1:
-            future = executor.submit(
-                request_tile, node, node_ips[node], batch[0], port_map[node], timeout
-            )
         else:
-            future = executor.submit(
-                request_tile_batch, node, node_ips[node], batch,
-                port_map[node], timeout
-            )
+            stream_opener = remote_stream_openers.get(node)
+            if len(batch) == 1:
+                future = executor.submit(
+                    request_tile, node, node_ips[node], batch[0],
+                    port_map[node], timeout, stream_opener
+                )
+            else:
+                future = executor.submit(
+                    request_tile_batch, node, node_ips[node], batch,
+                    port_map[node], timeout, stream_opener
+                )
         futures[future] = (node, batch)
 
     def record_result(future, node, batch):
@@ -781,6 +819,15 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
             "reused_connections": sum(
                 1 for item in ordered if item.get("connection_reused") is True
             ),
+            "new_sessions": sum(
+                1 for item in ordered if item.get("connection_reused") is False
+            ),
+            "reused_sessions": sum(
+                1 for item in ordered if item.get("connection_reused") is True
+            ),
+            "transport": next((
+                item.get("transport") for item in ordered if item.get("rpc_call")
+            ), "local"),
             "rpc_calls": sum(1 for item in ordered if item.get("rpc_call")),
             "rpc_tiles": sum(item.get("batch_tiles", 0) for item in ordered),
         }
@@ -793,6 +840,7 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
         "workers": nodes, "scheduler": scheduler,
         "compute_backend": compute_backend,
         "batch_size": batch_size,
+        "remote_transport": remote_transport,
         "worker_slot_limits": worker_slots,
         "image_width": image_width, "image_height": image_height,
         "max_iter": max_iter, "total_pixels": len(image), "tile_count": len(results),

@@ -215,7 +215,16 @@ def main():
             local_slots=2,
             remote_slots=2,
             batch_size=2,
+            remote_stream_openers={
+                worker: (
+                    lambda stream_timeout, port=port_map[worker]:
+                    socket.create_connection(("127.0.0.1", port), timeout=stream_timeout)
+                )
+                for worker in ("worker-02", "worker-03", "worker-04")
+            },
+            remote_transport="test_stream",
         )
+        assert native_report["remote_transport"] == "test_stream"
         assert native_report["compute_backend"] == "native"
         assert native_report["serial_reference_backend"] == "python"
         assert native_report["image_sha256"] == native_report["reference_sha256"]

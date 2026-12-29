@@ -38,6 +38,7 @@ from reverse_tcp_bridge import (
 MTU = 1400
 SERVICE_PORT = 24000
 ISSUE_NUMBER = 526
+DIRECT_TILE_PORT = 24002
 NODE_IPS = {
     "worker-01": "10.239.0.11",
     "worker-02": "10.239.0.12",
@@ -640,6 +641,36 @@ class OverlayController:
         wait_for_generation_ready(
             self.generation_fence, generation, epoch, timeout=5.0
         )
+        if isinstance(metadata, dict) and metadata.get("kind") == "mandelbrot_tile_proxy":
+            if worker != "worker-01" or metadata != {
+                "kind": "mandelbrot_tile_proxy",
+                "node_id": "worker-01",
+                "target": metadata.get("target"),
+                "generation": generation,
+                "epoch": epoch,
+            }:
+                raise PermissionError("invalid Mandelbrot tile proxy request")
+            target = metadata.get("target")
+            if target not in ("worker-02", "worker-03", "worker-04"):
+                raise PermissionError("Mandelbrot tile proxy target is not an authorized peer")
+            with self.lock:
+                target_mux = self.muxes.get(target)
+            if target_mux is None:
+                raise ConnectionError("target worker Mux session is unavailable")
+            target_stream = target_mux.open_stream({
+                "kind": "mandelbrot_tile_service",
+                "node_id": target,
+                "requester": "worker-01",
+                "generation": generation,
+                "epoch": epoch,
+            }, timeout=25)
+            print(json.dumps({
+                "event": "MANDELBROT_DIRECT_MUX_PROXY_OPEN",
+                "source": worker,
+                "target": target,
+                "generation": generation,
+            }), flush=True)
+            return target_stream
         return self.router.handle_open(worker, metadata)
 
     def _keep_pending_session_alive(self, node_id, ws, stop_event,
@@ -932,6 +963,11 @@ def _worker_main_once(args, tun_fd=None):
     echo_thread.start()
     tile_server = MandelbrotTileServer((virtual_ip, 24001), node_id) if args.mandelbrot_test else None
     tile_thread = None
+    direct_tile_server = (
+        MandelbrotTileServer(("127.0.0.1", DIRECT_TILE_PORT), node_id)
+        if args.mandelbrot_test else None
+    )
+    direct_tile_thread = None
     if tile_server is not None:
         tile_thread = threading.Thread(
             target=tile_server.serve_forever,
@@ -941,6 +977,16 @@ def _worker_main_once(args, tun_fd=None):
         )
         tile_thread.start()
         print("MANDELBROT_TILE_SERVER_READY " + node_id + " " + virtual_ip + ":24001", flush=True)
+    if direct_tile_server is not None:
+        direct_tile_thread = threading.Thread(
+            target=direct_tile_server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            daemon=True,
+            name=f"mandelbrot-direct-tile-{node_id}",
+        )
+        direct_tile_thread.start()
+        print("MANDELBROT_DIRECT_TILE_SERVER_READY " + node_id +
+              " 127.0.0.1:" + str(DIRECT_TILE_PORT), flush=True)
     dual_ic_server = None
     dual_ic_thread = None
     if args.dual_ic_test and node_id == "worker-02":
@@ -996,6 +1042,24 @@ def _worker_main_once(args, tun_fd=None):
                 closed_end.close()
                 print("MANDELBROT_START_BARRIER_RECEIVED worker-01", flush=True)
                 return mux_end
+            expected_tile_service = {
+                "kind": "mandelbrot_tile_service",
+                "node_id": node_id,
+                "requester": "worker-01",
+                "generation": rendezvous["generation"],
+                "epoch": rendezvous["epoch"],
+            }
+            if (args.mandelbrot_test and node_id != "worker-01" and
+                    metadata == expected_tile_service):
+                service = socket.create_connection(
+                    ("127.0.0.1", DIRECT_TILE_PORT), timeout=15
+                )
+                print(json.dumps({
+                    "event": "MANDELBROT_DIRECT_MUX_SERVICE_OPEN",
+                    "worker": node_id,
+                    "generation": rendezvous["generation"],
+                }), flush=True)
+                return service
             raise PermissionError("worker-side stream OPEN is not allowlisted")
 
         mux = MuxTunnel(
@@ -1261,6 +1325,25 @@ def _worker_main_once(args, tun_fd=None):
                     if not mandelbrot_start_event.wait(args.timeout + args.test_timeout + 120):
                         raise TimeoutError("controller did not release Mandelbrot start barrier")
                     print("MANDELBROT_START_BARRIER_RELEASED worker-01", flush=True)
+                    transport = os.getenv(
+                        "MATRIXFLOW_MANDELBROT_TRANSPORT", "tcp_tun"
+                    ).strip().lower()
+                    remote_stream_openers = {}
+                    if transport == "mux_stream":
+                        for target_worker in ("worker-02", "worker-03", "worker-04"):
+                            def open_remote_tile_stream(
+                                stream_timeout, target=target_worker
+                            ):
+                                return mux.open_stream({
+                                    "kind": "mandelbrot_tile_proxy",
+                                    "node_id": node_id,
+                                    "target": target,
+                                    "generation": rendezvous["generation"],
+                                    "epoch": rendezvous["epoch"],
+                                }, timeout=min(35, stream_timeout))
+                            remote_stream_openers[target_worker] = open_remote_tile_stream
+                    elif transport != "tcp_tun":
+                        raise ValueError("unsupported Mandelbrot transport: " + transport)
                     report = run_distributed_mandelbrot(
                         NODE_IPS,
                         image_width=int(os.getenv("MATRIXFLOW_MANDELBROT_WIDTH", "320")),
@@ -1270,6 +1353,8 @@ def _worker_main_once(args, tun_fd=None):
                         compute_backend=os.getenv("MATRIXFLOW_MANDELBROT_BACKEND", "python").strip().lower(),
                         local_slots=int(os.getenv("MATRIXFLOW_MANDELBROT_LOCAL_SLOTS", "1")),
                         remote_slots=int(os.getenv("MATRIXFLOW_MANDELBROT_REMOTE_SLOTS", "2")),
+                        remote_stream_openers=remote_stream_openers,
+                        remote_transport=transport,
                     )
                     print("MATRIXFLOW_MANDELBROT_DISTRIBUTED_PASS " +
                           json.dumps(report, sort_keys=True), flush=True)
@@ -1405,6 +1490,11 @@ def _worker_main_once(args, tun_fd=None):
             if tile_thread is not None:
                 tile_thread.join(timeout=2)
             tile_server.server_close()
+        if direct_tile_server is not None:
+            direct_tile_server.shutdown()
+            if direct_tile_thread is not None:
+                direct_tile_thread.join(timeout=2)
+            direct_tile_server.server_close()
         if dual_ic_server is not None:
             dual_ic_server.shutdown()
             if dual_ic_thread is not None:
