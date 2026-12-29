@@ -257,14 +257,14 @@ def test_worker_service_inventory_is_operator_visible_and_stale_safe(client):
     enrolled = client.post(
         "/api/v1/workers/enroll",
         headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
-        json={"worker_id": "worker-ollama", "display_name": "Ollama host", "architecture": "x86_64"},
+        json={"worker_id": "worker-ollama", "display_name": "Ollama host", "architecture": "x86_64", "capabilities": {"native_fp4_fabric": True}},
     )
     token = enrolled.json()["worker_credential"]
     heartbeat = client.post(
         "/api/v1/workers/heartbeat",
         headers={"Authorization": "Bearer " + token},
         json={
-            "capabilities": {"cpu_count": 4},
+            "capabilities": {"cpu_count": 4, "native_fp4_fabric": True},
             "telemetry": {"cpu_count": 4, "services": {"ollama": {"state": "RUNNING", "model_count": 2, "models": [{"name": "lfm2.5:8b", "size_bytes": 1234}]}}},
         },
     )
@@ -276,6 +276,8 @@ def test_worker_service_inventory_is_operator_visible_and_stale_safe(client):
     assert ollama["service_id"] == "ollama"
     assert ollama["state"] == "RUNNING"
     assert ollama["model_count"] == 2
+    fp4 = next(item for item in data["services"] if item["worker_id"] == "worker-ollama" and item["service_id"] == "native_fp4_fabric")
+    assert fp4["state"] == "READY"
 
 
 def test_mux_auth_uses_per_worker_credential_and_nonce(client):
