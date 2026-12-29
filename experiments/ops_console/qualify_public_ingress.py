@@ -448,13 +448,13 @@ def _run_url() -> str:
 
 def publish_pointer(provider: str, url: str) -> None:
     content = (
-        "# MatrixFlow Operations Console — verified temporary preview\\n\\n"
-        f"- Provider: {provider}\\n"
-        f"- URL: {url}\\n"
-        " - Verification: independent public DNS and external HTTPS returned the actual Operations Console page.\\n"
-        f"- GitHub Actions run: {_run_url()}\\n"
-        "- Lifetime: only while this hosted runner and tunnel remain alive.\\n"
-        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\\n"
+        "# MatrixFlow Operations Console — verified temporary preview\n\n"
+        f"- Provider: {provider}\n"
+        f"- URL: {url}\n"
+        " - Verification: independent public DNS and external HTTPS returned the actual Operations Console page.\n"
+        f"- GitHub Actions run: {_run_url()}\n"
+        "- Lifetime: only while this hosted runner and tunnel remain alive.\n"
+        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\n"
     )
     try:
         update_preview_pointer(content, "Publish externally verified Operations Console preview")
@@ -466,22 +466,22 @@ def publish_pointer(provider: str, url: str) -> None:
     if summary_path:
         with open(summary_path, "a", encoding="utf-8") as summary:
             summary.write(
-                "## Verified MatrixFlow Operations Console preview\\n\\n"
-                f"- Provider: **{provider}**\\n"
-                f"- URL: {url}\\n"
-                "- External DNS and HTTPS page-content check: **PASS**\\n"
-                "- This URL is temporary and exists only while this runner and tunnel are alive.\\n"
+                "## Verified MatrixFlow Operations Console preview\n\n"
+                f"- Provider: **{provider}**\n"
+                f"- URL: {url}\n"
+                "- External DNS and HTTPS page-content check: **PASS**\n"
+                "- This URL is temporary and exists only while this runner and tunnel are alive.\n"
             )
 
 
 def withdraw_pointer(reason: str) -> None:
     content = (
-        "# MatrixFlow Operations Console — live preview status\\n\\n"
-        "**NO VERIFIED LIVE URL**\\n\\n"
-        "The previously verified temporary preview is withdrawn because its runner/tunnel is no longer active.\\n\\n"
-        f"- Reason: {reason}\\n"
-        f"- Last qualification run: {_run_url()}\\n"
-        "- A new URL will be published only after external DNS and HTTPS page-content checks pass.\\n"
+        "# MatrixFlow Operations Console — live preview status\n\n"
+        "**NO VERIFIED LIVE URL**\n\n"
+        "The previously verified temporary preview is withdrawn because its runner/tunnel is no longer active.\n\n"
+        f"- Reason: {reason}\n"
+        f"- Last qualification run: {_run_url()}\n"
+        "- A new URL will be published only after external DNS and HTTPS page-content checks pass.\n"
     )
     try:
         update_preview_pointer(content, "Withdraw inactive Operations Console preview")
