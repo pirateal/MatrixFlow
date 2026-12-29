@@ -36,6 +36,23 @@ class OllamaToolAdapterTests(unittest.TestCase):
             {"name": "bbs_post_message", "arguments": {"body": "OLLAMA_AGENT_REPORT\n42"}}
         ])
 
+    def test_json_array_named_tool_call(self):
+        message = {"content": '[{"name":"bbs_post_message","arguments":{"body":"MATRIXFLOW_AGENT_RESULT: 42"}}]'}
+        self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
+            {"name": "bbs_post_message", "arguments": {"body": "MATRIXFLOW_AGENT_RESULT: 42"}}
+        ])
+
+    def test_json_array_with_only_outer_closing_bracket_missing(self):
+        message = {"content": '[{"name":"bbs_post_message","arguments":{"body":"MATRIXFLOW_AGENT_RESULT: 42"}}'}
+        self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
+            {"name": "bbs_post_message", "arguments": {"body": "MATRIXFLOW_AGENT_RESULT: 42"}}
+        ])
+
+    def test_json_array_rejects_unlisted_function(self):
+        message = {"content": '[{"name":"shell","arguments":{"command":"id"}}]'}
+        with self.assertRaisesRegex(ValueError, "TOOL_NOT_ALLOWLISTED"):
+            extract_tool_calls(message, {"bbs_post_message"})
+
     def test_bbs_post_reply_can_include_optional_parent_id(self):
         message = {"content": '{"body":"MATRIXFLOW_AGENT_PEER_CHECK 42","parent_id":7}'}
         self.assertEqual(extract_tool_calls(message, {"bbs_post_message"}), [
