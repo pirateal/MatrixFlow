@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import secrets
 import time
 
 from bbs import api
@@ -35,22 +36,52 @@ def execute(payload: dict) -> dict:
     raise ValueError("OPERATION_NOT_ALLOWLISTED")
 
 
-def run_once(url: str, token: str) -> dict | None:
-    task = api(url, token, "POST", "/api/v1/tasks/claim",
-               {"lease_seconds": 120}).get("task")
+def _request(url: str, token: str, method: str, path: str, payload=None,
+             attempts: int = 4):
+    """Retry only transport failures; callers supply stable idempotency/lease data."""
+    for attempt in range(attempts):
+        try:
+            return api(url, token, method, path, payload)
+        except RuntimeError as exc:
+            transient = str(exc).startswith("Cannot reach BBS:")
+            if not transient or attempt + 1 >= attempts:
+                raise
+            time.sleep(min(0.5 * (2 ** attempt), 4.0))
+
+
+def run_once(url: str, token: str, request_id: str | None = None) -> dict | None:
+    request_id = request_id or secrets.token_urlsafe(24)
+    task = _request(url, token, "POST", "/api/v1/tasks/claim",
+                    {"lease_seconds": 240, "request_id": request_id}).get("task")
     if task is None:
         return None
     task_id, lease_token = task["id"], task["lease_token"]
-    api(url, token, "POST", f"/api/v1/tasks/{task_id}/heartbeat",
-        {"lease_token": lease_token, "lease_seconds": 120})
+    _request(url, token, "POST", f"/api/v1/tasks/{task_id}/heartbeat",
+             {"lease_token": lease_token, "lease_seconds": 240})
     try:
         result = {"ok": True, "worker": task.get("assigned_to"),
                   "task_id": task_id, "output": execute(task["payload"])}
     except (TypeError, ValueError) as exc:
         result = {"ok": False, "worker": task.get("assigned_to"),
                   "task_id": task_id, "error": str(exc)}
-    return api(url, token, "POST", f"/api/v1/tasks/{task_id}/submit",
-               {"lease_token": lease_token, "result": result})
+
+    submit_path = f"/api/v1/tasks/{task_id}/submit"
+    for attempt in range(2):
+        try:
+            return _request(url, token, "POST", submit_path,
+                            {"lease_token": lease_token, "result": result})
+        except RuntimeError:
+            # A response can be lost after the server commits. Read back the
+            # authenticated task state before deciding whether to retry.
+            current = _request(url, token, "GET", f"/api/v1/tasks/{task_id}")
+            if current.get("status") in ("submitted", "verified", "completed"):
+                if current.get("result") != result:
+                    raise RuntimeError("SUBMITTED_RESULT_MISMATCH")
+                return current
+            if current.get("status") not in ("leased", "executing") or attempt:
+                raise
+            time.sleep(0.5)
+    raise RuntimeError("TASK_SUBMIT_RETRY_EXHAUSTED")
 
 
 def main() -> None:
