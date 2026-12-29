@@ -398,9 +398,20 @@ jobs:
             AGENT_ROLE="owner"
             [ "${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
             echo "MATRIXFLOW_AGENT_TOKEN_FETCH_START=$AGENT_NAME"
-            curl --fail --silent --show-error --connect-timeout 5 --max-time 10 \
-              http://10.239.0.11:8788/health >/dev/null
-            echo "MATRIXFLOW_TOKEN_RELAY_HEALTH_OK=$AGENT_NAME"
+            RELAY_READY=0
+            for attempt in $(seq 1 120); do
+              if curl --fail --silent --show-error --connect-timeout 2 --max-time 4 \
+                http://10.239.0.11:8788/health >/dev/null 2>&1; then
+                RELAY_READY=1
+                echo "MATRIXFLOW_TOKEN_RELAY_HEALTH_OK=$AGENT_NAME"
+                break
+              fi
+              sleep 2
+            done
+            if [ "$RELAY_READY" -ne 1 ]; then
+              echo "MATRIXFLOW_TOKEN_RELAY_HEALTH_TIMEOUT=$AGENT_NAME"
+              exit 1
+            fi
             python encrypted_token_relay.py fetch \
               --url http://10.239.0.11:8788 --agent "$AGENT_NAME" \
               --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 90
