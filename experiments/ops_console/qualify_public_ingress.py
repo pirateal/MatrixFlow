@@ -1,0 +1,397 @@
+#!/usr/bin/env python3
+"""Qualify temporary public HTTPS ingress for the MatrixFlow Operations Console.
+
+This is a deployment qualification harness, not the MatrixFlow private worker
+router. It tests Cloudflare Quick Tunnel, Pinggy HTTP mode, then localhost.run.
+A provider is accepted only after an external HTTPS request returns the page.
+"""
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import json
+import os
+import queue
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+PAGE_MARKER = b"MatrixFlow Operations Console"
+URL_PATTERNS = {
+    "cloudflare": re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com"),
+    "pinggy": re.compile(r"https://[A-Za-z0-9.-]*pinggy\.link"),
+    "localhost.run": re.compile(r"https://[A-Za-z0-9.-]+\.localhost\.run"),
+}
+
+
+def command_for(provider: str) -> list[str]:
+    if provider == "cloudflare":
+        return [
+            "cloudflared", "tunnel", "--no-autoupdate", "--loglevel", "info",
+            "--url", "http://127.0.0.1:8080",
+        ]
+    if provider == "pinggy":
+        # HTTP mode is the default Pinggy mode. Do NOT use tcp@ here: that
+        # produces a raw TCP endpoint, not the browser HTTPS URL we need.
+        return [
+            "ssh", "-T", "-p", "443",
+            "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=10",
+            "-o", "ServerAliveCountMax=3",
+            "-R0:localhost:8080", "free.pinggy.io",
+        ]
+    if provider == "localhost.run":
+        return [
+            "ssh", "-T",
+            "-o", "BatchMode=yes",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=10",
+            "-o", "ServerAliveCountMax=3",
+            "-R", "80:localhost:8080", "nokey@localhost.run",
+        ]
+    raise ValueError("unsupported provider: " + provider)
+
+
+def _reader(pipe, output: queue.Queue[str | None], provider: str) -> None:
+    try:
+        for line in iter(pipe.readline, ""):
+            line = line.rstrip("\r\n")
+            print(f"[{provider}] {line}", flush=True)
+            output.put(line)
+    finally:
+        output.put(None)
+
+
+def launch(provider: str) -> tuple[subprocess.Popen[str], queue.Queue[str | None]]:
+    cmd = command_for(provider)
+    print(f"Starting {provider}: {' '.join(cmd)}", flush=True)
+    process = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, bufsize=1,
+    )
+    output: queue.Queue[str | None] = queue.Queue()
+    assert process.stdout is not None
+    threading.Thread(
+        target=_reader, args=(process.stdout, output, provider),
+        daemon=True, name=f"{provider}-output",
+    ).start()
+    return process, output
+
+
+def stop_process(process: subprocess.Popen[str] | None) -> None:
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+
+
+def wait_for_url(
+    provider: str,
+    process: subprocess.Popen[str],
+    output: queue.Queue[str | None],
+    timeout: int = 120,
+) -> str:
+    deadline = time.monotonic() + timeout
+    url = None
+    registered = provider != "cloudflare"
+    while time.monotonic() < deadline:
+        if process.poll() is not None and output.empty():
+            raise RuntimeError(f"{provider} process exited before publishing a URL")
+        try:
+            line = output.get(timeout=0.5)
+        except queue.Empty:
+            continue
+        if line is None:
+            if process.poll() is not None:
+                break
+            continue
+        if provider == "cloudflare" and "Registered tunnel connection" in line:
+            registered = True
+        match = URL_PATTERNS[provider].search(line)
+        if match:
+            url = match.group(0).rstrip(".,)")
+        if url and registered:
+            print(f"{provider} announced a usable candidate: {url}", flush=True)
+            return url
+    raise TimeoutError(f"{provider} did not announce its public URL within {timeout}s")
+
+
+def _doh_query(endpoint: str, host: str, record_type: str) -> dict:
+    params = urlencode({"name": host, "type": record_type})
+    request = Request(
+        endpoint + "?" + params,
+        headers={"accept": "application/dns-json", "user-agent": "MatrixFlow-Ingress-Qualification/1"},
+    )
+    with urlopen(request, timeout=5) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    answer = payload.get("Answer") or []
+    return {
+        "status": payload.get("Status"),
+        "answers": [f'{item.get("type")}:{item.get("data")}' for item in answer],
+    }
+
+
+def dns_diagnostics(host: str) -> dict:
+    queries = []
+    for provider, endpoint in (
+        ("cloudflare", "https://cloudflare-dns.com/dns-query"),
+        ("google", "https://dns.google/resolve"),
+    ):
+        for record_type in ("A", "AAAA", "CNAME"):
+            queries.append((provider, record_type, endpoint))
+    result: dict[str, dict] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futures = {
+            pool.submit(_doh_query, endpoint, host, record_type): (provider, record_type)
+            for provider, record_type, endpoint in queries
+        }
+        for future, key in futures.items():
+            provider, record_type = key
+            try:
+                result[f"{provider}_{record_type}"] = future.result(timeout=7)
+            except Exception as exc:
+                result[f"{provider}_{record_type}"] = {
+                    "error": type(exc).__name__ + ": " + str(exc)[:140]
+                }
+    print("DNS_DIAGNOSTICS " + json.dumps(result, sort_keys=True), flush=True)
+    try:
+        addresses = sorted({item[4][0] for item in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)})
+        print("SYSTEM_RESOLVER " + json.dumps({"host": host, "addresses": addresses}), flush=True)
+    except OSError as exc:
+        print("SYSTEM_RESOLVER " + json.dumps({
+            "host": host, "error": type(exc).__name__ + ": " + str(exc)[:180]
+        }), flush=True)
+    return result
+
+
+def probe_once(url: str, timeout: float = 6) -> tuple[bool, str]:
+    request = Request(url + "/", headers={
+        "user-agent": "MatrixFlow-Operations-Console-Qualification/1",
+        "accept": "text/html",
+    })
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = response.read(512 * 1024)
+            if response.status != 200:
+                return False, f"HTTP_{response.status}"
+            if PAGE_MARKER not in body:
+                return False, "HTTP_200_WRONG_PAGE"
+            return True, "HTTP_200_PAGE_MARKER_PASS"
+    except HTTPError as exc:
+        return False, f"HTTP_{exc.code}"
+    except (URLError, OSError, TimeoutError, socket.gaierror) as exc:
+        reason = getattr(exc, "reason", exc)
+        return False, type(reason).__name__ + ": " + str(reason)[:180]
+
+
+def verify_public(url: str, timeout: int = 180) -> bool:
+    host = urlsplit(url).hostname
+    if not host:
+        raise ValueError("invalid public URL: " + url)
+    print(f"Beginning external HTTPS qualification for {url}", flush=True)
+    dns_diagnostics(host)
+    deadline = time.monotonic() + timeout
+    attempt = 0
+    last_error = "no request attempted"
+    while time.monotonic() < deadline:
+        attempt += 1
+        ok, detail = probe_once(url, timeout=min(6, max(1, deadline - time.monotonic())))
+        last_error = detail
+        if attempt == 1 or attempt % 10 == 0 or ok:
+            print(f"HTTPS_CHECK attempt={attempt} host={host} result={detail}", flush=True)
+        if ok:
+            print(f"EXTERNAL_HTTPS_PASS provider_url={url}", flush=True)
+            dns_diagnostics(host)
+            return True
+        time.sleep(min(2, max(0, deadline - time.monotonic())))
+    print(f"EXTERNAL_HTTPS_FAIL host={host} attempts={attempt} last_error={last_error}", flush=True)
+    dns_diagnostics(host)
+    return False
+
+
+def qualify_cloudflare() -> tuple[subprocess.Popen[str], str] | None:
+    first = None
+    second = None
+    try:
+        process1, output1 = launch("cloudflare")
+        first = process1
+        url1 = wait_for_url("cloudflare", process1, output1)
+        if not verify_public(url1):
+            return None
+        print("CLOUDFLARE_GENERATION_1_PASS", flush=True)
+        stop_process(process1)
+        time.sleep(2)
+
+        process2, output2 = launch("cloudflare")
+        second = process2
+        url2 = wait_for_url("cloudflare", process2, output2)
+        if url1 == url2:
+            print("CLOUDFLARE_REPLACEMENT_FAIL same hostname reused", flush=True)
+            return None
+        if not verify_public(url2):
+            return None
+        print(f"CLOUDFLARE_REPLACEMENT_PASS old={url1} new={url2}", flush=True)
+        return process2, url2
+    finally:
+        # The first generation is always retired. The replacement is retained
+        # only when it is returned to the caller.
+        stop_process(first)
+        if second is not None and second.poll() is not None:
+            stop_process(second)
+
+
+def qualify_ssh_provider(provider: str) -> tuple[subprocess.Popen[str], str] | None:
+    process = None
+    try:
+        process, output = launch(provider)
+        url = wait_for_url(provider, process, output)
+        if not verify_public(url):
+            return None
+        print(f"{provider.upper().replace('.', '_')}_HTTPS_PASS url={url}", flush=True)
+        return process, url
+    finally:
+        # Caller retains a successful process; failed processes are retired.
+        if process is not None and process.poll() is not None:
+            stop_process(process)
+
+
+def publish_pointer(provider: str, url: str) -> None:
+    run_url = (
+        os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        + "/" + os.environ.get("GITHUB_REPOSITORY", "pirateal/MatrixFlow")
+        + "/actions/runs/" + os.environ.get("GITHUB_RUN_ID", "unknown")
+    )
+    content = (
+        "# MatrixFlow Operations Console — verified temporary preview\n\n"
+        f"- Provider: {provider}\n"
+        f"- URL: {url}\n"
+        "- Verification: external HTTPS GET returned HTTP 200 and the Operations Console page marker.\n"
+        "- DNS: diagnostic results are recorded in the linked GitHub Actions run logs.\n"
+        f"- GitHub Actions run: {run_url}\n"
+        "- Lifetime: only while this hosted runner and tunnel remain alive.\n"
+        "- Scope: static read-only dashboard; not routed through the MatrixFlow worker overlay.\n"
+    )
+    try:
+        sha = subprocess.check_output(
+            ["gh", "api", "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md",
+             "--ref", "matrixflow-ops-console-preview-pointer", "--jq", ".sha"],
+            text=True, timeout=20,
+        ).strip()
+        encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
+        subprocess.run([
+            "gh", "api", "--method", "PUT",
+            "repos/pirateal/MatrixFlow/contents/OPS_CONSOLE_PREVIEW.md",
+            "-f", "message=Publish externally verified Operations Console preview",
+            "-f", "content=" + encoded,
+            "-f", "sha=" + sha,
+            "-f", "branch=matrixflow-ops-console-preview-pointer",
+        ], check=True, capture_output=True, text=True, timeout=30)
+        print("PUBLISHED_VERIFIED_PREVIEW_POINTER", flush=True)
+    except Exception as exc:
+        print("WARNING: could not update preview pointer: " + str(exc)[:240], flush=True)
+
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with open(summary_path, "a", encoding="utf-8") as summary:
+            summary.write(
+                "## Verified MatrixFlow Operations Console preview\n\n"
+                f"- Provider: **{provider}**\n"
+                f"- URL: {url}\n"
+                "- External HTTPS page-content check: **PASS**\n"
+                "- This URL is temporary and exists only while this runner and tunnel are alive.\n"
+            )
+
+
+def self_test() -> None:
+    assert URL_PATTERNS["cloudflare"].search("url https://abc-def.trycloudflare.com")
+    assert URL_PATTERNS["pinggy"].search("https://abc.a.pinggy.link")
+    assert URL_PATTERNS["localhost.run"].search("https://abc.localhost.run")
+    assert "tcp@" not in " ".join(command_for("pinggy"))
+    assert "free.pinggy.io" in command_for("pinggy")
+    assert "nokey@localhost.run" in command_for("localhost.run")
+    print("PUBLIC_INGRESS_QUALIFIER_SELF_TEST_PASS")
+
+
+def main() -> int:
+    if "--self-test" in sys.argv:
+        self_test()
+        return 0
+
+    processes: dict[str, subprocess.Popen[str]] = {}
+    candidates: dict[str, str] = {}
+    try:
+        # Cloudflare stays the preferred provider, but registration alone is
+        # not readiness: two independent generations must serve the page.
+        cf = qualify_cloudflare()
+        if cf:
+            processes["cloudflare"] = cf[0]
+            candidates["cloudflare"] = cf[1]
+        else:
+            print("CLOUDFLARE_NOT_QUALIFIED; trying free HTTPS reverse-tunnel providers", flush=True)
+
+        pinggy = qualify_ssh_provider("pinggy")
+        if pinggy:
+            processes["pinggy"] = pinggy[0]
+            candidates["pinggy"] = pinggy[1]
+
+        localrun = qualify_ssh_provider("localhost.run")
+        if localrun:
+            processes["localhost.run"] = localrun[0]
+            candidates["localhost.run"] = localrun[1]
+
+        selected = next((name for name in ("cloudflare", "pinggy", "localhost.run") if name in candidates), None)
+        if selected is None:
+            raise RuntimeError("No tested provider passed external HTTPS page-content qualification")
+
+        selected_url = candidates[selected]
+        for name, process in list(processes.items()):
+            if name != selected:
+                stop_process(process)
+        print(f"SELECTED_PROVIDER={selected}", flush=True)
+        print(f"VERIFIED_PREVIEW_URL={selected_url}", flush=True)
+        publish_pointer(selected, selected_url)
+
+        failures = 0
+        while True:
+            process = processes[selected]
+            if process.poll() is not None:
+                raise RuntimeError(f"selected {selected} tunnel process exited")
+            ok, detail = probe_once(selected_url, timeout=8)
+            if ok:
+                failures = 0
+                print(f"KEEPALIVE_HTTPS_PASS provider={selected}", flush=True)
+            else:
+                failures += 1
+                print(f"KEEPALIVE_HTTPS_FAIL provider={selected} detail={detail} failures={failures}", flush=True)
+                if failures >= 3:
+                    raise RuntimeError("selected public HTTPS endpoint failed three consecutive keepalive checks")
+            time.sleep(30)
+    except KeyboardInterrupt:
+        print("Ingress qualification interrupted.", flush=True)
+        return 130
+    except Exception as exc:
+        print("PUBLIC_INGRESS_QUALIFICATION_FAILED: " + str(exc), flush=True)
+        return 1
+    finally:
+        for process in locals().get("processes", {}).values():
+            stop_process(process)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
