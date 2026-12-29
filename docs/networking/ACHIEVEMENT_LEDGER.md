@@ -4,7 +4,7 @@
 - HTTPS public IPv4 detector reached 2-of-3 consensus on both runners.
 - STUN Binding Success response received on both runners.
 - HTTPS-observed and STUN-mapped address fingerprints matched.
-- Local UDP source interface classified as `private_lan` on both.
+- The original `private_lan` local-interface label is withdrawn: the code had sampled the wildcard UDP bind before route selection. The HTTPS/STUN address-fingerprint match remains valid.
 - No raw address or mapped port was exposed in the report.
 - No DNS records were written and no inbound probe was attempted.
 
@@ -784,3 +784,7 @@ Preflight evidence:
 - Main benchmark run [52547996033](https://github.com/pirateal/MatrixFlow/actions/runs/52547996033) has passed preflight and allocated its controller plus four worker jobs. At ledger update time it had not yet published an artifact or completed the 108-case matrix.
 
 Acceptance remains: all four workers authenticate; overlay peer checks pass with zero drops; all 108 cases pass exact hashes; and per-case distributed full-path time is compared with the matched one-worker full-path baseline. No speedup is claimed until that artifact is verified.
+
+## 2026-12-30 NAT diagnostic correction
+
+Review found that the first STUN probe read the local socket address immediately after binding to `0.0.0.0`, before selecting the route. The resulting local `private_lan` classification in run 52572571257 was not a valid measurement. Fixed in [commit ecbb01c](https://github.com/pirateal/MatrixFlow/commit/ecbb01ca27068d578823a4824f5f3b45d991b47d): connect the UDP socket to the STUN server first, then read the selected local source address; classify wildcard `0.0.0.0` as `unspecified`. Tests updated. A new dual-architecture run will determine the actual egress-interface category. No DNS write was made.
