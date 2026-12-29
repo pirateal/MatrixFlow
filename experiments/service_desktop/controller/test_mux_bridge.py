@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from app import create_app
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import sys
 from pathlib import Path
 from sqlalchemy.orm import sessionmaker
@@ -43,15 +44,21 @@ class FakeAPIHandler(socketserver.BaseRequestHandler):
         )
 
 
-def test_worker_http_api_uses_authenticated_persistent_mux(client, tmp_path):
-    enrolled = client.post(
-        "/api/v1/workers/enroll",
-        headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
-        json={"worker_id": "worker-mux-integration", "display_name": "Mux integration", "architecture": "x86_64"},
-    )
-    credential = enrolled.json()["worker_credential"]
-    session_factory = sessionmaker(bind=client.app.state.engine)
+def _request_through_proxy(proxy, timeout=15):
+    with socket.create_connection(proxy.address, timeout=timeout) as connection:
+        connection.settimeout(timeout)
+        connection.sendall(b"GET /healthz HTTP/1.0\\r\\nHost: controller\\r\\n\\r\\n")
+        response = b""
+        while True:
+            part = connection.recv(4096)
+            if not part:
+                break
+            response += part
+    return response
 
+
+def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(client, tmp_path):
+    session_factory = sessionmaker(bind=client.app.state.engine)
     cert = tmp_path / "mux.crt"
     key = tmp_path / "mux.key"
     subprocess.run([
@@ -70,42 +77,41 @@ def test_worker_http_api_uses_authenticated_persistent_mux(client, tmp_path):
         api_host="127.0.0.1", api_port=api_server.server_address[1],
         enrollment_token="test-worker-enrollment-token-123456",
     ).start()
-    mux_client = WorkerMuxClient(
-        "127.0.0.1", bridge.address[1], "worker-mux-integration",
-        credential, str(cert), "localhost",
-    ).start()
-    proxy = WorkerMuxHTTPProxy(mux_client, port=0).start()
+    clients = []
+    proxies = []
     try:
-        with socket.create_connection(proxy.address, timeout=10) as connection:
-            connection.settimeout(10)
-            connection.sendall(b"GET /healthz HTTP/1.0\r\nHost: controller\r\n\r\n")
-            response = b""
-            while True:
-                part = connection.recv(4096)
-                if not part:
-                    break
-                response += part
-        assert b"200 OK" in response, response
-        assert response.endswith(b"OK"), response
+        for index in range(4):
+            worker_id = f"worker-mux-integration-{index}"
+            enrolled = client.post(
+                "/api/v1/workers/enroll",
+                headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+                json={"worker_id": worker_id, "display_name": f"Mux worker {index}", "architecture": "x86_64"},
+            )
+            assert enrolled.status_code == 200
+            credential = enrolled.json()["worker_credential"]
+            mux_client = WorkerMuxClient(
+                "127.0.0.1", bridge.address[1], worker_id, credential, str(cert), "localhost",
+            ).start()
+            clients.append(mux_client)
+            proxies.append(WorkerMuxHTTPProxy(mux_client, port=0).start())
 
-        # Drop the established Mux session and verify the same worker identity
-        # reconnects and can carry another controller API request.
-        assert mux_client.mux is not None
-        mux_client.mux.close()
-        with socket.create_connection(proxy.address, timeout=25) as connection:
-            connection.settimeout(25)
-            connection.sendall(b"GET /healthz HTTP/1.0\r\nHost: controller\r\n\r\n")
-            recovered = b""
-            while True:
-                part = connection.recv(4096)
-                if not part:
-                    break
-                recovered += part
-        assert b"200 OK" in recovered, recovered
-        assert recovered.endswith(b"OK"), recovered
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            responses = list(pool.map(_request_through_proxy, proxies))
+        assert all(b"200 OK" in response and response.endswith(b"OK") for response in responses)
+
+        # Drop one established worker session; the daemon must reconnect with
+        # its individual identity while the other three sessions stay usable.
+        assert clients[0].mux is not None
+        clients[0].mux.close()
+        recovered = _request_through_proxy(proxies[0], timeout=25)
+        assert b"200 OK" in recovered and recovered.endswith(b"OK"), recovered
+        still_live = _request_through_proxy(proxies[1])
+        assert b"200 OK" in still_live and still_live.endswith(b"OK"), still_live
     finally:
-        proxy.close()
-        mux_client.close()
+        for proxy in proxies:
+            proxy.close()
+        for mux_client in clients:
+            mux_client.close()
         bridge.close()
         api_server.shutdown()
         api_server.server_close()
