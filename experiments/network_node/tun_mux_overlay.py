@@ -24,6 +24,7 @@ from secure_tls_stream import TLSByteStream, certificate_sha256
 from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
 from ingress_watchdog import read_ready_state
 from mandelbrot_overlay import MandelbrotTileServer, run_distributed_mandelbrot
+from fp4_distributed_overlay import FP4ShardServer, run_distributed_fp4
 from reverse_tcp_bridge import (
     accept_websocket,
     connect_websocket_retry,
@@ -39,6 +40,7 @@ MTU = 1400
 SERVICE_PORT = 24000
 ISSUE_NUMBER = 526
 DIRECT_TILE_PORT = 24002
+DIRECT_FP4_PORT = 24003
 NODE_IPS = {
     "worker-01": "10.239.0.11",
     "worker-02": "10.239.0.12",
@@ -157,6 +159,8 @@ class OverlayRouter:
         self.slurm_completion = None
         self.mandelbrot_done = threading.Event()
         self.mandelbrot_completion = None
+        self.fp4_done = threading.Event()
+        self.fp4_completion = None
         self.closed = False
 
     def register_link(self, node_id, stream_socket, start_reader=True):
@@ -350,6 +354,86 @@ class OverlayRouter:
                     ack_end.close()
 
             threading.Thread(target=confirm_mandelbrot_completion, daemon=True).start()
+            return mux_end
+
+
+        if kind == "fp4_start":
+            if source_node != "worker-01" or metadata != {
+                    "kind": "fp4_start", "node_id": "worker-01"}:
+                raise PermissionError("FP4 start is restricted to worker-01")
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            print("FP4_START_BARRIER_ACCEPTED worker-01", flush=True)
+            return mux_end
+
+        if kind == "fp4_complete":
+            if source_node != "worker-01" or metadata.get("node_id") != source_node:
+                raise PermissionError("only worker-01 may report FP4 completion")
+            status = metadata.get("status")
+            detail = metadata.get("detail", "")
+            report = metadata.get("report")
+            if status not in ("done", "failed"):
+                raise ValueError("invalid FP4 completion status")
+            if not isinstance(detail, str) or len(detail) > 1200:
+                raise ValueError("invalid FP4 completion detail")
+            if status == "done":
+                if not isinstance(report, dict) or report.get("schema") != "matrixflow-distributed-fp4-v1":
+                    raise ValueError("successful FP4 completion requires a schema-valid report")
+                cases = report.get("cases")
+                if (report.get("case_count") != 36 or
+                        report.get("all_hashes_match") is not True or
+                        not isinstance(cases, list) or len(cases) != 36):
+                    raise ValueError("FP4 benchmark matrix is incomplete or not hash-verified")
+                seen = set()
+                for item in cases:
+                    if not isinstance(item, dict) or item.get("status") != "PASS":
+                        raise ValueError("FP4 case did not pass")
+                    mode = item.get("mode")
+                    working_set = item.get("working_set_bytes")
+                    worker_count = item.get("worker_count")
+                    digest = item.get("sha256")
+                    reference = item.get("reference_sha256")
+                    if (mode not in ("lut2", "alu4") or
+                            working_set not in (4096, 16384, 65536, 262144, 1048576, 4194304) or
+                            worker_count not in (1, 2, 4) or
+                            not isinstance(digest, str) or len(digest) != 64 or
+                            digest != reference):
+                        raise ValueError("FP4 case metadata or output digest is invalid")
+                    key = (mode, working_set, worker_count)
+                    if key in seen:
+                        raise ValueError("duplicate FP4 benchmark case")
+                    seen.add(key)
+                if len(seen) != 36:
+                    raise ValueError("FP4 benchmark matrix does not cover every mode/size/worker count")
+            if report is not None and (
+                not isinstance(report, dict) or
+                len(json.dumps(report, sort_keys=True)) > 8192
+            ):
+                raise ValueError("FP4 report summary is invalid or too large")
+            completion = {"worker": source_node, "status": status,
+                          "detail": detail, "report": report}
+            with self.lock:
+                if self.fp4_completion is not None:
+                    raise PermissionError("FP4 completion was already reported")
+                self.fp4_completion = completion
+            print("FP4_COMPLETION_RECEIVED " +
+                  json.dumps(completion, sort_keys=True), flush=True)
+            mux_end, ack_end = socket.socketpair()
+
+            def confirm_fp4_completion():
+                try:
+                    ack_end.settimeout(10)
+                    if ack_end.recv(16) != b"ACK":
+                        raise PermissionError("FP4 completion acknowledgement is invalid")
+                    self.fp4_done.set()
+                    print("FP4_COMPLETION_ACKED " + source_node, flush=True)
+                except (OSError, ConnectionError, PermissionError) as exc:
+                    print("FP4_COMPLETION_ACK_ERROR " +
+                          type(exc).__name__ + " " + str(exc)[:160], flush=True)
+                finally:
+                    ack_end.close()
+
+            threading.Thread(target=confirm_fp4_completion, daemon=True).start()
             return mux_end
 
         if kind == "slurm_complete":
@@ -632,7 +716,7 @@ class OverlayController:
         # from a failed one. Keep this exception limited to completion
         # control messages; never reopen TUN/data-plane streams in DEGRADED.
         snapshot = self.generation_fence.snapshot()
-        completion_kinds = {"mandelbrot_complete", "slurm_complete"}
+        completion_kinds = {"mandelbrot_complete", "slurm_complete", "fp4_complete"}
         if (snapshot.generation == generation and snapshot.epoch == epoch and
                 snapshot.state == "DEGRADED" and worker == "worker-01" and
                 isinstance(metadata, dict) and
@@ -641,6 +725,37 @@ class OverlayController:
         wait_for_generation_ready(
             self.generation_fence, generation, epoch, timeout=5.0
         )
+
+        if isinstance(metadata, dict) and metadata.get("kind") == "fp4_shard_proxy":
+            if worker != "worker-01" or metadata != {
+                "kind": "fp4_shard_proxy",
+                "node_id": "worker-01",
+                "target": metadata.get("target"),
+                "generation": generation,
+                "epoch": epoch,
+            }:
+                raise PermissionError("invalid FP4 shard proxy request")
+            target = metadata.get("target")
+            if target not in ("worker-02", "worker-03", "worker-04"):
+                raise PermissionError("FP4 shard proxy target is not an authorized peer")
+            with self.lock:
+                target_mux = self.muxes.get(target)
+            if target_mux is None:
+                raise ConnectionError("target worker Mux session is unavailable")
+            target_stream = target_mux.open_stream({
+                "kind": "fp4_shard_service",
+                "node_id": target,
+                "requester": "worker-01",
+                "generation": generation,
+                "epoch": epoch,
+            }, timeout=25)
+            print(json.dumps({
+                "event": "FP4_AUTHENTICATED_MUX_PROXY_OPEN",
+                "source": worker,
+                "target": target,
+                "generation": generation,
+            }), flush=True)
+            return target_stream
         if isinstance(metadata, dict) and metadata.get("kind") == "mandelbrot_tile_proxy":
             if worker != "worker-01" or metadata != {
                 "kind": "mandelbrot_tile_proxy",
@@ -968,6 +1083,21 @@ def _worker_main_once(args, tun_fd=None):
         if args.mandelbrot_test else None
     )
     direct_tile_thread = None
+    fp4_server = (
+        FP4ShardServer(("127.0.0.1", DIRECT_FP4_PORT), node_id, args.fp4_library)
+        if args.fp4_test else None
+    )
+    fp4_server_thread = None
+    if fp4_server is not None:
+        fp4_server_thread = threading.Thread(
+            target=fp4_server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            daemon=True,
+            name=f"fp4-shard-service-{node_id}",
+        )
+        fp4_server_thread.start()
+        print("FP4_SHARD_SERVER_READY " + node_id + " 127.0.0.1:" +
+              str(DIRECT_FP4_PORT), flush=True)
     if tile_server is not None:
         tile_thread = threading.Thread(
             target=tile_server.serve_forever,
@@ -1017,6 +1147,7 @@ def _worker_main_once(args, tun_fd=None):
         )
         fabric_ready_event = threading.Event()
         mandelbrot_start_event = threading.Event()
+        fp4_start_event = threading.Event()
 
         def worker_stream_open(metadata):
             expected_ready = {
@@ -1042,6 +1173,32 @@ def _worker_main_once(args, tun_fd=None):
                 closed_end.close()
                 print("MANDELBROT_START_BARRIER_RECEIVED worker-01", flush=True)
                 return mux_end
+
+            if (args.fp4_test and node_id == "worker-01" and
+                    metadata == {"kind": "fp4_start", "node_id": "worker-01"}):
+                fp4_start_event.set()
+                mux_end, closed_end = socket.socketpair()
+                closed_end.close()
+                print("FP4_START_BARRIER_RECEIVED worker-01", flush=True)
+                return mux_end
+            expected_fp4_service = {
+                "kind": "fp4_shard_service",
+                "node_id": node_id,
+                "requester": "worker-01",
+                "generation": rendezvous["generation"],
+                "epoch": rendezvous["epoch"],
+            }
+            if (args.fp4_test and node_id != "worker-01" and
+                    metadata == expected_fp4_service):
+                service = socket.create_connection(
+                    ("127.0.0.1", DIRECT_FP4_PORT), timeout=15
+                )
+                print(json.dumps({
+                    "event": "FP4_MUX_SHARD_SERVICE_OPEN",
+                    "worker": node_id,
+                    "generation": rendezvous["generation"],
+                }), flush=True)
+                return service
             expected_tile_service = {
                 "kind": "mandelbrot_tile_service",
                 "node_id": node_id,
@@ -1311,6 +1468,99 @@ def _worker_main_once(args, tun_fd=None):
             if benchmark_errors:
                 raise benchmark_errors[0]
 
+
+        if args.fp4_test and node_id == "worker-01":
+            fp4_compute_done = threading.Event()
+            fp4_compute_errors = []
+
+            def run_fp4_benchmark():
+                report = None
+                status = "done"
+                detail = ""
+                try:
+                    if not fp4_start_event.wait(args.timeout + args.test_timeout + 120):
+                        raise TimeoutError("controller did not release FP4 start barrier")
+                    print("FP4_START_BARRIER_RELEASED worker-01", flush=True)
+                    remote_stream_openers = {}
+                    for target_worker in ("worker-02", "worker-03", "worker-04"):
+                        def open_remote_fp4_stream(stream_timeout, target=target_worker):
+                            return mux.open_stream({
+                                "kind": "fp4_shard_proxy",
+                                "node_id": node_id,
+                                "target": target,
+                                "generation": rendezvous["generation"],
+                                "epoch": rendezvous["epoch"],
+                            }, timeout=min(35, stream_timeout))
+                        remote_stream_openers[target_worker] = open_remote_fp4_stream
+                    report = run_distributed_fp4(
+                        node_id,
+                        ["worker-02", "worker-03", "worker-04"],
+                        remote_stream_openers,
+                        args.fp4_library,
+                        slots_per_worker=2,
+                        timeout=180,
+                    )
+                    print("MATRIXFLOW_DISTRIBUTED_FP4_REPORT " +
+                          json.dumps(report, sort_keys=True), flush=True)
+                except Exception as exc:
+                    status = "failed"
+                    detail = str(exc)[:1200]
+                    fp4_compute_errors.append(exc)
+                finally:
+                    try:
+                        summary = None
+                        if report is not None:
+                            summary = {
+                                "schema": report["schema"],
+                                "case_count": report["case_count"],
+                                "all_hashes_match": report["all_hashes_match"],
+                                "cases": [{
+                                    "status": item["status"],
+                                    "mode": item["mode"],
+                                    "working_set_bytes": item["working_set_bytes"],
+                                    "worker_count": item["worker_count"],
+                                    "sha256": item["sha256"],
+                                    "reference_sha256": item["reference_sha256"],
+                                } for item in report["cases"]],
+                            }
+                        completion = mux.open_stream({
+                            "kind": "fp4_complete", "node_id": node_id,
+                            "status": status, "detail": detail, "report": summary,
+                        }, timeout=25)
+                        completion.sendall(b"ACK")
+                        completion.close()
+                        print("FP4_COMPLETION_SENT worker-01 " + status, flush=True)
+                    except Exception as exc:
+                        fp4_compute_errors.append(exc)
+                    fp4_compute_done.set()
+
+            fp4_thread = threading.Thread(
+                target=run_fp4_benchmark, daemon=True,
+                name="matrixflow-distributed-fp4-coordinator",
+            )
+            fp4_thread.start()
+            while not fp4_compute_done.is_set() and not mux._closed.is_set():
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if readable:
+                    packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                    if link_closed:
+                        break
+                    if packet is not None:
+                        _, destination_ip = validate_ipv4(packet)
+                        if destination_ip != virtual_ip:
+                            raise PermissionError(
+                                f"packet for {destination_ip} arrived at {virtual_ip}"
+                            )
+                        os.write(tun_fd, packet)
+                if outbound_errors:
+                    raise outbound_errors[0]
+            fp4_thread.join(timeout=5)
+            if fp4_thread.is_alive():
+                raise TimeoutError("FP4 coordinator did not finish")
+            if fp4_compute_errors:
+                raise fp4_compute_errors[0]
+            print("FP4_OVERLAY_WORKER_CLOSE_PASS worker-01", flush=True)
+
         if args.mandelbrot_test and node_id == "worker-01":
             compute_done = threading.Event()
             compute_errors = []
@@ -1495,6 +1745,11 @@ def _worker_main_once(args, tun_fd=None):
             if direct_tile_thread is not None:
                 direct_tile_thread.join(timeout=2)
             direct_tile_server.server_close()
+        if fp4_server is not None:
+            fp4_server.shutdown()
+            if fp4_server_thread is not None:
+                fp4_server_thread.join(timeout=2)
+            fp4_server.server_close()
         if dual_ic_server is not None:
             dual_ic_server.shutdown()
             if dual_ic_thread is not None:
@@ -1694,6 +1949,27 @@ def controller_main(args):
                 if completion["status"] != "done":
                     raise RuntimeError("Mandelbrot computation failed: " + completion["detail"])
 
+
+            if args.fp4_timeout:
+                worker_mux = controller.muxes.get("worker-01")
+                if worker_mux is None:
+                    raise RuntimeError("worker-01 MuxTunnel is unavailable for FP4 start")
+                start_stream = worker_mux.open_stream({
+                    "kind": "fp4_start", "node_id": "worker-01",
+                }, timeout=20)
+                start_stream.close()
+                print("FP4_START_BARRIER_SENT worker-01", flush=True)
+                print("FP4_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
+                if not controller.router.fp4_done.wait(args.fp4_timeout):
+                    raise TimeoutError("worker-01 did not report FP4 completion")
+                completion = controller.router.fp4_completion
+                if completion is None:
+                    raise AssertionError("FP4 completion event was set without a report")
+                print("FP4_OVERLAY_COMPLETION " +
+                      json.dumps(completion, sort_keys=True), flush=True)
+                if completion["status"] != "done":
+                    raise RuntimeError("FP4 distributed computation failed: " + completion["detail"])
+
             if args.slurm_timeout:
                 print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
                 if not controller.router.slurm_done.wait(args.slurm_timeout):
@@ -1795,6 +2071,7 @@ def main():
     c.add_argument("--hold-after-report", type=int, default=0)
     c.add_argument("--slurm-timeout", type=int, default=0)
     c.add_argument("--mandelbrot-timeout", type=int, default=0)
+    c.add_argument("--fp4-timeout", type=int, default=0)
     c.add_argument("--max-generations", type=int, default=1)
     c.add_argument("--recovery-timeout", type=int, default=120)
 
@@ -1819,6 +2096,8 @@ def main():
     )
     w.add_argument("--slurm-test", action="store_true")
     w.add_argument("--mandelbrot-test", action="store_true")
+    w.add_argument("--fp4-test", action="store_true")
+    w.add_argument("--fp4-library", default=os.getenv("MATRIXFLOW_FP4_LIBRARY", "experiments/cache_circuits/libmatrixflow_fp4.so"))
     w.add_argument("--dual-ic-test", action="store_true")
 
     args = parser.parse_args()
