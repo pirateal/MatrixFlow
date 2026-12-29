@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  deployments: write
 
 concurrency:
   group: matrixflow-ops-console-live
@@ -52,6 +53,8 @@ jobs:
 
       - name: Open temporary public read-only tunnel
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 \
@@ -80,6 +83,19 @@ jobs:
           echo "MATRIXFLOW_LIVE_PREVIEW_URL=$URL" | tee /tmp/matrixflow-preview-url.txt
           echo "::notice title=MatrixFlow live preview::$URL"
           echo "This is a temporary public read-only preview. Do not use it for secrets, desktop access, or worker control."
+
+          DEPLOYMENT_ID="$(gh api --method POST "repos/$GITHUB_REPOSITORY/deployments" \
+            -f ref="$GITHUB_SHA" \
+            -f environment="matrixflow-ops-console-preview" \
+            -F auto_merge=false \
+            -F required_contexts='[]' \
+            -F production_environment=false --jq '.id')"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$DEPLOYMENT_ID/statuses" \
+            -f state=success \
+            -f environment_url="$URL" \
+            -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -f description="Temporary read-only preview hosted on GitHub Actions runner" >/dev/null
+          echo "Published temporary URL as GitHub deployment: $DEPLOYMENT_ID"
 
           for i in $(seq 1 20000); do
             if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
