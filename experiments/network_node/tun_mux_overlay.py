@@ -897,7 +897,7 @@ def _worker_main_once(args):
                 "event": "RECOVERY_TEST_INJECT_DISCONNECT",
                 "worker": node_id, "generation": rendezvous["generation"],
             }), flush=True)
-            time.sleep(2)
+            time.sleep(max(2.0, float(args.inject_disconnect_delay)))
             mux.close(graceful=False)
             return
 
@@ -1280,6 +1280,7 @@ def main():
     w.add_argument("--max-generations", type=int, default=1)
     w.add_argument("--recovery-timeout", type=int, default=180)
     w.add_argument("--inject-disconnect-after-report", action="store_true")
+    w.add_argument("--inject-disconnect-delay", type=float, default=70.0)
     w.add_argument("--slurm-test", action="store_true")
     w.add_argument("--dual-ic-test", action="store_true")
 
