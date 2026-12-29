@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Bounded CPU Mandelbrot tile RPC over the MatrixFlow private IPv4 overlay."""
+import hashlib
+import json
+import socket
+import socketserver
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+PORT = 24001
+MAX_TILE_PIXELS = 262_144
+MAX_IMAGE_DIMENSION = 1024
+MAX_ITERATIONS = 254
+MAX_HEADER_BYTES = 8192
+
+
+def _validate_task(task):
+    if not isinstance(task, dict):
+        raise TypeError("tile task must be an object")
+    task_id = task.get("task_id")
+    if not isinstance(task_id, str) or not task_id or len(task_id) > 96:
+        raise ValueError("invalid tile task ID")
+    values = {}
+    for key in ("x0", "y0", "width", "height", "image_width", "image_height", "max_iter"):
+        value = task.get(key)
+        if type(value) is not int:
+            raise ValueError(key + " must be an integer")
+        values[key] = value
+    if not (1 <= values["width"] <= MAX_IMAGE_DIMENSION and
+            1 <= values["height"] <= MAX_IMAGE_DIMENSION and
+            1 <= values["image_width"] <= MAX_IMAGE_DIMENSION and
+            1 <= values["image_height"] <= MAX_IMAGE_DIMENSION):
+        raise ValueError("tile and image dimensions must be in 1..1024")
+    if values["width"] * values["height"] > MAX_TILE_PIXELS:
+        raise ValueError("tile exceeds the pixel quota")
+    if (values["x0"] < 0 or values["y0"] < 0 or
+            values["x0"] + values["width"] > values["image_width"] or
+            values["y0"] + values["height"] > values["image_height"]):
+        raise ValueError("tile lies outside the image bounds")
+    if not 1 <= values["max_iter"] <= MAX_ITERATIONS:
+        raise ValueError("max_iter must be in 1..254")
+    return task_id, values
+
+
+def compute_tile(task):
+    """Return one row-major byte-per-pixel Mandelbrot tile and its digest."""
+    task_id, p = _validate_task(task)
+    output = bytearray()
+    width, height = p["width"], p["height"]
+    image_width, image_height = p["image_width"], p["image_height"]
+    max_iter = p["max_iter"]
+    started = time.perf_counter()
+    for local_y in range(height):
+        y = p["y0"] + local_y
+        cy = -1.25 + (y / max(1, image_height - 1)) * 2.5
+        for local_x in range(width):
+            x = p["x0"] + local_x
+            cx = -2.25 + (x / max(1, image_width - 1)) * 3.0
+            zx = 0.0
+            zy = 0.0
+            iteration = 0
+            while iteration < max_iter and zx * zx + zy * zy <= 4.0:
+                zx_new = zx * zx - zy * zy + cx
+                zy = 2.0 * zx * zy + cy
+                zx = zx_new
+                iteration += 1
+            output.append(255 if iteration == max_iter else iteration)
+    payload = bytes(output)
+    elapsed = time.perf_counter() - started
+    return {
+        "task_id": task_id,
+        "payload": payload,
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "compute_seconds": elapsed,
+    }
+
+
+def _recv_line(sock, limit=MAX_HEADER_BYTES):
+    data = bytearray()
+    while len(data) < limit:
+        chunk = sock.recv(1)
+        if not chunk:
+            raise ConnectionError("peer closed before tile header")
+        if chunk == b"\n":
+            return bytes(data)
+        data.extend(chunk)
+    raise ValueError("tile header exceeds size limit")
+
+
+def _recv_exact(sock, length):
+    if type(length) is not int or length < 0 or length > MAX_TILE_PIXELS:
+        raise ValueError("invalid tile payload length")
+    data = bytearray()
+    while len(data) < length:
+        chunk = sock.recv(min(65536, length - len(data)))
+        if not chunk:
+            raise ConnectionError("peer closed during tile payload")
+        data.extend(chunk)
+    return bytes(data)
+
+
+class _TileHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(120)
+        try:
+            request = json.loads(_recv_line(self.request).decode("utf-8"))
+            if request.get("op") != "mandelbrot_tile":
+                raise PermissionError("unsupported tile operation")
+            result = compute_tile(request)
+            payload = result.pop("payload")
+            response = {
+                "status": "ok",
+                "worker_id": self.server.worker_id,
+                "task_id": result["task_id"],
+                "payload_length": len(payload),
+                "sha256": result["sha256"],
+                "compute_seconds": round(result["compute_seconds"], 6),
+            }
+            self.request.sendall(
+                json.dumps(response, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+            )
+            self.request.sendall(payload)
+            print("MANDELBROT_TILE_SERVED " + json.dumps({
+                "worker": self.server.worker_id,
+                "task_id": result["task_id"],
+                "pixels": len(payload),
+                "sha256": result["sha256"],
+                "compute_seconds": response["compute_seconds"],
+            }, sort_keys=True), flush=True)
+        except Exception as exc:
+            try:
+                response = {
+                    "status": "error",
+                    "error": type(exc).__name__,
+                    "detail": str(exc)[:240],
+                }
+                self.request.sendall(
+                    json.dumps(response, sort_keys=True).encode() + b"\n"
+                )
+            except OSError:
+                pass
+
+
+class MandelbrotTileServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, worker_id):
+        self.worker_id = worker_id
+        super().__init__(address, _TileHandler)
+
+
+def request_tile(worker_id, address, task, port=PORT, timeout=120):
+    """Request one tile and verify task identity, byte count, and SHA-256."""
+    started = time.perf_counter()
+    with socket.create_connection((address, port), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        request = {"op": "mandelbrot_tile", **task}
+        sock.sendall(
+            json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+        )
+        response = json.loads(_recv_line(sock).decode("utf-8"))
+        if response.get("status") != "ok":
+            raise RuntimeError("tile worker rejected task: " + str(response))
+        if response.get("worker_id") != worker_id:
+            raise PermissionError("tile response came from the wrong worker")
+        if response.get("task_id") != task["task_id"]:
+            raise PermissionError("tile response task ID mismatch")
+        expected_length = task["width"] * task["height"]
+        if response.get("payload_length") != expected_length:
+            raise ValueError("tile worker returned an unexpected payload length")
+        payload = _recv_exact(sock, expected_length)
+        digest = hashlib.sha256(payload).hexdigest()
+        if digest != response.get("sha256"):
+            raise ValueError("tile payload SHA-256 verification failed")
+    return {
+        "worker": worker_id,
+        "task_id": task["task_id"],
+        "y0": task["y0"],
+        "height": task["height"],
+        "pixels": len(payload),
+        "sha256": digest,
+        "compute_seconds": response["compute_seconds"],
+        "round_trip_seconds": round(time.perf_counter() - started, 6),
+        "payload": payload,
+    }
+
+
+def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
+                               max_iter=96, port=PORT, timeout=120):
+    """Run one horizontal tile on each node; assemble and verify exact pixels."""
+    nodes = list(node_ips)
+    if len(nodes) != 4 or len(set(nodes)) != 4 or "worker-01" not in nodes:
+        raise ValueError("the qualification requires four unique nodes including worker-01")
+    if image_height % len(nodes):
+        raise ValueError("image height must be divisible by worker count")
+    if not (1 <= image_width <= MAX_IMAGE_DIMENSION and
+            1 <= image_height <= MAX_IMAGE_DIMENSION):
+        raise ValueError("image dimensions exceed supported limits")
+    tile_height = image_height // len(nodes)
+    tasks = {}
+    for index, node in enumerate(nodes):
+        tasks[node] = {
+            "task_id": "mandelbrot-g1-" + node,
+            "x0": 0,
+            "y0": index * tile_height,
+            "width": image_width,
+            "height": tile_height,
+            "image_width": image_width,
+            "image_height": image_height,
+            "max_iter": max_iter,
+        }
+
+    distributed_started = time.perf_counter()
+    results = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {}
+        for node in nodes:
+            task = tasks[node]
+            if node == "worker-01":
+                futures[pool.submit(compute_tile, task)] = node
+            else:
+                futures[pool.submit(
+                    request_tile, node, node_ips[node], task, port, timeout
+                )] = node
+        for future in as_completed(futures):
+            node = futures[future]
+            value = future.result()
+            if node == "worker-01":
+                results[node] = {
+                    "worker": node,
+                    "task_id": value["task_id"],
+                    "y0": tasks[node]["y0"],
+                    "height": tasks[node]["height"],
+                    "pixels": len(value["payload"]),
+                    "sha256": value["sha256"],
+                    "compute_seconds": round(value["compute_seconds"], 6),
+                    "round_trip_seconds": 0.0,
+                    "payload": value["payload"],
+                }
+            else:
+                results[node] = value
+    distributed_seconds = time.perf_counter() - distributed_started
+
+    image = bytearray(image_width * image_height)
+    for node in nodes:
+        result = results[node]
+        if hashlib.sha256(result["payload"]).hexdigest() != result["sha256"]:
+            raise AssertionError("coordinator tile digest mismatch for " + node)
+        start = result["y0"] * image_width
+        end = start + len(result["payload"])
+        if end > len(image):
+            raise ValueError("tile result exceeds output image bounds")
+        image[start:end] = result["payload"]
+
+    reference_task = {
+        "task_id": "mandelbrot-reference",
+        "x0": 0, "y0": 0,
+        "width": image_width, "height": image_height,
+        "image_width": image_width, "image_height": image_height,
+        "max_iter": max_iter,
+    }
+    reference = compute_tile(reference_task)
+    image_digest = hashlib.sha256(image).hexdigest()
+    if bytes(image) != reference["payload"]:
+        raise AssertionError("distributed Mandelbrot image differs from serial reference")
+    if image_digest != reference["sha256"]:
+        raise AssertionError("assembled image digest differs from serial reference")
+
+    report = {
+        "workers": nodes,
+        "image_width": image_width,
+        "image_height": image_height,
+        "max_iter": max_iter,
+        "total_pixels": len(image),
+        "distributed_wall_seconds": round(distributed_seconds, 6),
+        "serial_reference_seconds": round(reference["compute_seconds"], 6),
+        "compute_only_speedup_vs_serial": round(
+            reference["compute_seconds"] / max(distributed_seconds, 1e-9), 3
+        ),
+        "image_sha256": image_digest,
+        "reference_sha256": reference["sha256"],
+        "tiles": {
+            node: {key: value for key, value in result.items() if key != "payload"}
+            for node, result in results.items()
+        },
+    }
+    return report
