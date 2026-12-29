@@ -31,7 +31,7 @@ Stage 2 begins the transition from Stage 1 enrollment records to a real outbound
 - telemetry: CPU count, load average, RAM totals/availability, root filesystem capacity and hostname.
 - daemon_version: worker daemon version.
 
-A heartbeat response includes the worker identity and recommended interval (20 seconds).
+A heartbeat response includes the worker identity and recommended interval (20 seconds). The daemon runs heartbeat and job polling on separate threads: heartbeat defaults to 20 seconds, while job polling defaults to every 2 seconds (and backs off only on transport errors). This prevents a slow heartbeat interval from throttling the distributed queue.
 
 ### Operator inventory
 
