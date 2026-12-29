@@ -116,6 +116,28 @@ This demonstrates parallel CI acquisition and result aggregation. It is not
 evidence of eight permanent workers, a continuously-running scheduler, distributed
 Ollama inference or MatrixFlow overlay routing.
 
+## Live hosted deployment acceptance
+
+The first live hosted deployment is recorded as user-accepted in
+[UNIFIED_WORKSTATION_LIVE_VALIDATION.md](UNIFIED_WORKSTATION_LIVE_VALIDATION.md).
+
+- Live deployment workflow run: [#52574379447](https://github.com/pirateal/MatrixFlow/actions/runs/52574379447).
+- Tested revision: `956f18f8db1437a9f622608ada4b1b934b441681`.
+- A GitHub-hosted Ubuntu runner started the dashboard, Ubuntu desktop, Code-server
+  and Ollama; Qwen3 4B and Qwen2.5 Coder 3B were installed.
+- Authenticated reverse proxies and three externally reachable HTTPS tunnel
+  endpoints passed the workflow's endpoint checks.
+- The user then opened the dashboard and exercised the features, reporting that
+  the deployment worked well.
+
+This is a successful live demonstration and user acceptance, not merely a CI
+simulation. The runner, session credentials and free public tunnel were temporary;
+the URLs and password are intentionally not retained in source control.
+
+The deployment also resolved a Code-server proxy configuration issue: its
+container upstream on port 8443 speaks HTTP, so Nginx must use an HTTP upstream
+scheme even though the public ingress uses HTTPS.
+
 ## Readiness and limitations
 
 The CI pipeline validates Python syntax/tests, browser JavaScript syntax, Docker
@@ -125,7 +147,7 @@ The eight-runner aggregate is checked separately.
 Still not included:
 - live worker inventory sourced from the authenticated MatrixFlow overlay;
 - persistent remote controller or warm-standby service-host migration;
-- public remote desktop, editor or administrative API;
+- persistent public remote desktop/editor ingress or a public administrative API;
 - automatic promotion of agent-written proposals into the repository.
 
 These are deliberate boundaries. Public browser ingress remains separate from the
