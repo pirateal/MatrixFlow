@@ -19,6 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from tcp_mux import MuxTunnel
+from overlay_generation import OverlayGenerationFence
 from secure_tls_stream import TLSByteStream, certificate_sha256
 from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
 from reverse_tcp_bridge import (
@@ -358,6 +359,7 @@ class OverlayController:
         self.certfile, self.keyfile = certfile, keyfile
         self.auth_validator = auth_validator or verify_worker_github_token
         self.router = OverlayRouter()
+        self.generation_fence = OverlayGenerationFence(self.router.node_ips)
         self.pending = {}
         self.pending_keepalive_stop = {}
         self.muxes = {}
@@ -405,7 +407,10 @@ class OverlayController:
             )
             ws.settimeout(15)
             nonce = os.urandom(24).hex()
-            send_frame(ws, {"type": "challenge", "nonce": nonce})
+            generation = self.generation_fence.snapshot()
+            send_frame(ws, {"type": "challenge", "nonce": nonce,
+                            "generation": generation.generation,
+                            "epoch": generation.epoch})
             hello = recv_frame(ws)
             ws.settimeout(None)
             node_id = hello.get("node_id")
@@ -415,6 +420,9 @@ class OverlayController:
                 raise PermissionError("worker run identity mismatch")
             github_token = hello.get("github_token")
             expected = token_proof(github_token or "", nonce, node_id, self.run_id)
+            if (hello.get("generation") != generation.generation or
+                    hello.get("epoch") != generation.epoch):
+                raise PermissionError("worker presented a stale overlay generation")
             if not hmac.compare_digest(hello.get("proof") or "", expected):
                 raise PermissionError("worker proof-of-possession failed")
             # Tell the client that authentication is being checked. This is
@@ -429,6 +437,9 @@ class OverlayController:
             with self.lock:
                 if self.ready.is_set():
                     raise PermissionError("cluster is already in ready state")
+                if not self.generation_fence.admit(
+                        node_id, generation.generation, generation.epoch):
+                    raise PermissionError("worker is not admissible in the current generation")
                 previous = self.pending.get(node_id)
                 if previous is not None and previous is not ws:
                     old_stop = self.pending_keepalive_stop.get(node_id)
@@ -463,10 +474,14 @@ class OverlayController:
                     for worker in sorted(self.router.node_ips):
                         self.muxes[worker] = MuxTunnel(
                             self.pending[worker],
-                            on_open=lambda metadata, source=worker:
-                                self.router.handle_open(source, metadata),
+                            on_open=lambda metadata, source=worker,
+                                gen=generation.generation, ep=generation.epoch:
+                                self._handle_generation_open(source, metadata, gen, ep),
                             stream_id_start=1,
                         )
+                    if not self.generation_fence.mark_ready(
+                            generation.generation, generation.epoch):
+                        raise RuntimeError("generation could not transition to READY")
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
 
@@ -499,6 +514,13 @@ class OverlayController:
                         stop_event = self.pending_keepalive_stop.pop(node_id, None)
                         if stop_event is not None:
                             stop_event.set()
+
+    def _handle_generation_open(self, worker, metadata, generation, epoch):
+        current = self.generation_fence.snapshot()
+        if (current.generation != generation or current.epoch != epoch or
+                current.state != "READY"):
+            raise PermissionError("stale-generation stream OPEN rejected")
+        return self.router.handle_open(worker, metadata)
 
     def _keep_pending_session_alive(self, node_id, ws, stop_event):
         while not stop_event.wait(8):
@@ -626,7 +648,7 @@ def await_worker_welcome(ws, node_id):
 
 
 def establish_worker_session(url, github_token, repo, run_id, node_id,
-                             tls_fingerprint, timeout=180):
+                             tls_fingerprint, generation, epoch, timeout=180):
     """Retry a pinned TLS 1.3 + run-scoped GitHub worker handshake."""
     deadline = time.monotonic() + max(30, min(180, timeout - 20))
     last_error = None
@@ -645,8 +667,12 @@ def establish_worker_session(url, github_token, repo, run_id, node_id,
             nonce = challenge.get("nonce")
             if challenge.get("type") != "challenge" or not isinstance(nonce, str) or len(nonce) != 48:
                 raise PermissionError("controller challenge is invalid")
+            if (challenge.get("generation") != generation or
+                    challenge.get("epoch") != epoch):
+                raise PermissionError("controller generation does not match rendezvous")
             send_frame(ws, {
                 "type": "hello", "node_id": node_id, "repo": repo,
+                "generation": generation, "epoch": epoch,
                 "run_id": str(run_id), "github_token": github_token,
                 "proof": token_proof(github_token, nonce, node_id, str(run_id)),
             })
@@ -701,11 +727,13 @@ def worker_main(args):
     try:
         rendezvous = find_rendezvous(
             args.github_token, args.repo, args.run_id, args.issue_number,
-            args.timeout, require_tls=True, return_record=True
+            args.timeout, require_tls=True, return_record=True,
+            require_generation=True
         )
         ws = establish_worker_session(
             rendezvous["url"], args.github_token, args.repo, args.run_id,
-            node_id, rendezvous["tls_fingerprint"], args.timeout
+            node_id, rendezvous["tls_fingerprint"],
+            rendezvous["generation"], rendezvous["epoch"], args.timeout
         )
         mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
         stream = mux.open_stream({
@@ -1015,7 +1043,9 @@ def controller_main(args):
     publish_rendezvous(
         args.public_url, args.github_token, args.repo, args.run_id,
         args.issue_number, workers, args.timeout + 60, args.branch, args.head_sha,
-        tls_fingerprint=certificate_sha256(args.tls_cert)
+        tls_fingerprint=certificate_sha256(args.tls_cert),
+        generation=controller.generation_fence.snapshot().generation,
+        epoch=controller.generation_fence.snapshot().epoch,
     )
     print(json.dumps({"event": "overlay_controller_listening",
                       "bind": args.bind, "port": controller.port,
