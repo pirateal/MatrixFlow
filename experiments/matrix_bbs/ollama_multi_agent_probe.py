@@ -20,7 +20,9 @@ from ollama_tool_adapter import extract_tool_calls
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 BBS_URL = os.getenv("MATRIX_BBS_URL", "http://127.0.0.1:8787")
-MODEL = os.environ["OLLAMA_MODEL"]
+# Keep module imports safe for unit tests and tooling. Runtime configuration is
+# validated by main() so importing helper functions never requires OllAMA secrets.
+MODEL = os.getenv("OLLAMA_MODEL")
 NUM_THREAD = int(os.getenv("OLLAMA_NUM_THREAD", "4"))
 NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
 
@@ -337,6 +339,8 @@ def require_post(posts: list[dict], author: str, marker: str,
 
 
 def main() -> int:
+    if not MODEL:
+        raise RuntimeError("OLLAMA_MODEL must be set before running the live agent probe")
     agent1 = BBSAgent(os.environ["MATRIX_AGENT_01_TOKEN"])
     agent2 = BBSAgent(os.environ["MATRIX_AGENT_02_TOKEN"])
     if agent1.me.get("name") != "AGENT-01" or agent2.me.get("name") != "AGENT-02":
