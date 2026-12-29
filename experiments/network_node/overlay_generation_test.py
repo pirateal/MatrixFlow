@@ -24,6 +24,18 @@ def test_rejects_stale_unknown_and_duplicate_sessions():
     assert not fence.admit("worker-01", current.generation, current.epoch)
 
 
+def test_failed_pre_ready_admission_can_be_released():
+    fence = OverlayGenerationFence(("worker-01", "worker-02"))
+    snap = fence.snapshot()
+    assert fence.admit("worker-01", snap.generation, snap.epoch)
+    assert fence.release("worker-01", snap.generation, snap.epoch)
+    assert not fence.release("worker-01", snap.generation, snap.epoch)
+    assert fence.admit("worker-01", snap.generation, snap.epoch)
+    assert fence.admit("worker-02", snap.generation, snap.epoch)
+    assert fence.mark_ready(snap.generation, snap.epoch)
+    assert not fence.release("worker-01", snap.generation, snap.epoch)
+
+
 def test_full_reformation_invalidates_old_epoch():
     values = iter(("01" * 16, "02" * 16))
     fence = OverlayGenerationFence(("worker-01",), epoch_factory=lambda: next(values))
@@ -72,6 +84,7 @@ if __name__ == "__main__":
     for test in (
         test_generation_formation_and_readiness,
         test_rejects_stale_unknown_and_duplicate_sessions,
+        test_failed_pre_ready_admission_can_be_released,
         test_full_reformation_invalidates_old_epoch,
         test_old_generation_cannot_degrade_new_generation,
         test_invalid_transitions_fail_closed,
