@@ -230,15 +230,45 @@ jobs:
             echo "OPENCODE_TERMINAL_RUN_EXIT=$RESULT"
             exit "$RESULT"
           fi
-          if ! grep -F "MATRIXFLOW_SAFE_TEST_TOOL_PASS" "$RUNNER_TEMP/opencode-terminal-output.jsonl" >/dev/null; then
-            echo "OPENCODE_DID_NOT_EXECUTE_MATRIXFLOW_TEST_TOOL"
-            exit 1
-          fi
-          if ! grep -F '"suite": "test_task_queue"' "$RUNNER_TEMP/opencode-terminal-output.jsonl" >/dev/null; then
-            echo "OPENCODE_TERMINAL_RESULT_MISSING_EXPECTED_SUITE"
-            exit 1
-          fi
-          echo "OPENCODE_TERMINAL_MCP_TOOL_VERIFIED=true"
+          python3 - "$RUNNER_TEMP/opencode-terminal-output.jsonl" <<'PY'
+          import json, sys
+          path = sys.argv[1]
+          calls = []
+          with open(path, encoding="utf-8") as stream:
+              for line in stream:
+                  try:
+                      event = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if event.get("type") != "tool_use":
+                      continue
+                  part = event.get("part") or {}
+                  if part.get("tool") == "matrixflow_run_allowed_matrixflow_tests":
+                      calls.append(part)
+          if len(calls) != 1:
+              raise SystemExit(f"EXPECTED_EXACTLY_ONE_MCP_TOOL_CALL got={len(calls)}")
+          call = calls[0]
+          state = call.get("state") or {}
+          if state.get("status") != "completed":
+              raise SystemExit(f"MCP_TOOL_NOT_COMPLETED state={state.get('status')}")
+          if (state.get("input") or {}).get("suite") != "test_task_queue":
+              raise SystemExit("MCP_TOOL_CALLED_WITH_WRONG_SUITE")
+          raw_output = state.get("output", "")
+          try:
+              result = json.loads(raw_output)
+          except (TypeError, json.JSONDecodeError) as exc:
+              raise SystemExit(f"MCP_TOOL_RESULT_NOT_JSON: {exc}")
+          if (result.get("marker") != "MATRIXFLOW_SAFE_TEST_TOOL_PASS"
+                  or result.get("status") != "passed"
+                  or result.get("suite") != "test_task_queue"
+                  or result.get("returncode") != 0
+                  or "Ran 7 tests" not in result.get("output", "")):
+              raise SystemExit("MCP_TOOL_RESULT_FAILED_VERIFICATION: " + repr(result))
+          print("OPENCODE_TERMINAL_MCP_TOOL_VERIFIED=true")
+          print("OPENCODE_TERMINAL_TEST_SUITE=test_task_queue")
+          print("OPENCODE_TERMINAL_TEST_STATUS=passed")
+          print("OPENCODE_TERMINAL_TEST_COUNT=7")
+          PY
           ollama ps | tee "$RUNNER_TEMP/opencode-terminal-ollama-ps.txt"
 
       - name: Capture service and runner evidence
