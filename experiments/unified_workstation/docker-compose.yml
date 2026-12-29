@@ -29,8 +29,6 @@ services:
     image: lscr.io/linuxserver/code-server:latest
     container_name: matrixflow-unified-code
     restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
     environment:
       PUID: \${PUID:-1000}
       PGID: \${PGID:-1000}
