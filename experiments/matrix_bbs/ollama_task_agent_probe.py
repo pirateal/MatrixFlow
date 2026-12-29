@@ -72,27 +72,31 @@ def main() -> int:
             payload = json.loads(response.read())
         message = payload.get("message") or {}
         calls = extract_tool_calls(message, allowed)
-        if len(calls) != 1:
-            raise RuntimeError(f"EXPECTED_ONE_TASK_TOOL_CALL got={calls!r}")
-        call = calls[0]
-        result = session.dispatch(call["name"], call["arguments"])
-        print("OLLAMA_TASK_TOOL=" + json.dumps({
-            "agent": agent.me["name"], "tool": call["name"], "result": result,
-        }, sort_keys=True), flush=True)
+        if not calls:
+            raise RuntimeError("OLLAMA_RETURNED_NO_TASK_TOOL_CALL")
+        if len(calls) > len(allowed):
+            raise RuntimeError(f"TASK_TOOL_BATCH_TOO_LARGE got={len(calls)}")
+        # Ollama models may emit several lifecycle calls in one assistant turn.
+        # Execute them in order and return one tool result for every call ID/name.
         messages.append(message)
-        messages.append({
-            "role": "tool", "tool_name": call["name"],
-            "content": json.dumps(result, sort_keys=True),
-        })
-        if call["name"] == "task_submit_result":
-            print("OLLAMA_MODEL_TASK_SUBMITTED=" + json.dumps({
-                "agent": agent.me["name"], "task_id": result["task_id"],
-                "status": result["status"],
+        for call in calls:
+            result = session.dispatch(call["name"], call["arguments"])
+            print("OLLAMA_TASK_TOOL=" + json.dumps({
+                "agent": agent.me["name"], "tool": call["name"], "result": result,
             }, sort_keys=True), flush=True)
-            return 0
-        if call["name"] == "task_claim" and not result.get("claimed"):
-            print("OLLAMA_MODEL_TASK_IDLE=" + agent.me["name"], flush=True)
-            return 0
+            messages.append({
+                "role": "tool", "tool_name": call["name"],
+                "content": json.dumps(result, sort_keys=True),
+            })
+            if call["name"] == "task_submit_result":
+                print("OLLAMA_MODEL_TASK_SUBMITTED=" + json.dumps({
+                    "agent": agent.me["name"], "task_id": result["task_id"],
+                    "status": result["status"],
+                }, sort_keys=True), flush=True)
+                return 0
+            if call["name"] == "task_claim" and not result.get("claimed"):
+                print("OLLAMA_MODEL_TASK_IDLE=" + agent.me["name"], flush=True)
+                return 0
     raise RuntimeError("TASK_TOOL_CALL_LIMIT_REACHED_WITHOUT_SUBMISSION")
 
 
