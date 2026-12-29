@@ -1,4 +1,32 @@
-## FP4 shard RPC reconnect hardening — implemented, hosted qualification pending
+## Distributed FP4 108-case hosted qualification PASSED — 2026-12-29
+
+Hosted workflow [run 52551716939](https://github.com/pirateal/MatrixFlow/actions/runs/52551716939), commit \`38f74623aa41d06fcc37016f0a73c77ca8086e14\`, completed successfully. Preflight, controller, and all four worker jobs passed.
+
+Artifact:
+- FP4 report artifact ID \`18158701257\`, name \`matrixflow-distributed-fp4-52551716939\`, 23,586 bytes.
+- Mandelbrot artifact ID \`18156514554\`, name \`matrixflow-mandelbrot-52551716939\`, 1,273,365 bytes.
+- FP4 report: 108/108 cases PASS; \`all_hashes_match=true\`; every distributed output matched the single-worker native C reference and SHA-256.
+- Matrix: 2 modes (\`lut2\`, \`alu4\`) × 6 logical working sets (4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB) × 3 requested work scales (1×, 4×, 16×) × 3 worker counts (1, 2, 4).
+- Fixed partition: 16 shards per case, four compute slots per worker. Worker counts are compared against the matched one-worker full-path baseline. Small working sets are capped by the native kernel's 4096-repeat quota; report \`effective_work_scale\` rather than assuming all requested scales were reached.
+- Four-worker full-path time ranged from approximately 0.156 s to 0.435 s across the 36 four-worker cases. The best four-worker ratio was 0.666× (about 33% slower than the matched one-worker full-path baseline), on \`lut2\`, 1 MiB, requested/effective 16×. No distributed speedup was demonstrated.
+- The \`alu4\` four-worker ratios were particularly weak (median about 0.084× at requested 16×); \`lut2\` scaled better with larger work (median about 0.44× at requested 16×), but still remained slower than one worker.
+- The report's worker counters show four remote RPC calls per remote worker in the four-worker cases (one request per slot). Thread-local Mux streams are reused across cases, but the current four-worker partition does not reuse a stream for a second shard within the same case.
+- This is an exactness and end-to-end integration milestone, not a performance milestone. Network/Mux request latency, per-case scheduling, C-kernel time, and worker contention must be separated before tuning.
+
+Reconnect qualification boundary:
+- The bounded one-reconnect client path and a deterministic local regression test are present in the tested commit.
+- The 108-case artifact does not record a reconnect event counter, so this run does not prove that a reconnect was exercised during the hosted workload. It proves normal-path completion with the reconnect-capable client.
+- The earlier claim that the report already included per-shard \`reconnect_attempts\` was premature: the client return value has the field, but the case aggregator did not yet aggregate it into the JSON report. Fix this before using hosted metrics to claim reconnect behaviour.
+- This stream retry still does not recreate a failed controller ingress or a lost controller-to-worker MuxTunnel session. Full ingress re-registration/failover remains separate work.
+
+Next engineering actions:
+1. Add per-worker report counters for reconnect attempts and per-case stream/session opens/reuses; ensure the schema reflects actual client results.
+2. Benchmark controlled 1/2/4 slots and compare the current four parallel streams per remote worker against a bounded batched/pipelined stream design.
+3. Profile controller-side wall time, per-shard RTT, worker compute time, and queue wait separately. Preserve the single-worker matched baseline.
+4. Add an ingress failure-injection test that forces a new tunnel generation and proves authenticated worker re-registration; do not confuse this with a broken individual shard stream.
+5. Do not claim distributed speedup until repeated complete hosted cohorts demonstrate it.
+
+## FP4 shard RPC reconnect hardening — implemented, local regression covered
 
 Commits:
 - \`6d6e9e0e0d6def546c6f63b6cbbf2c2d724aa57e\`: add one bounded reconnect after transport loss in FP4 shard RPC.
@@ -6,33 +34,10 @@ Commits:
 
 The worker-side FP4 kernel is deterministic and stateless. A shard request can therefore be replayed once with the same task ID if the authenticated Mux stream is lost while sending or receiving. The client discards the failed per-thread/per-worker socket, asks the existing authenticated stream opener for a fresh Mux stream, and resends the exact same request. It does not retry worker rejection, malformed response metadata, quota errors, identity mismatches, or SHA-256 failures. There is no unbounded retry loop.
 
-The response report now includes \`reconnect_attempts\` (0 or 1) per successful shard. Existing per-thread stream reuse remains in place: subsequent shard requests on a healthy stream continue to use the same authenticated Mux stream. The new local regression deliberately supplies a dead first socket, then a real local shard service, and requires byte-identical output after exactly one reconnect.
+The local regression deliberately supplies a dead first socket, then a real local shard service, and requires byte-identical output after exactly one reconnect. Successful client results carry \`reconnect_attempts\`; aggregation into the hosted JSON report is a follow-up item, not yet a verified report field.
 
-Qualification boundary:
-- The change is committed to \`matrixflow-internal-network-secure-v1\`; the push-triggered secure overlay workflow must complete its preflight and hosted four-worker jobs before this is called hosted-verified.
-- This reconnect handles a broken FP4 data stream while the controller's MuxTunnel session remains usable. It does not yet recover a controller whose public ingress hostname or underlying controller-to-worker TLS/Mux session disappears. That requires the separate ingress lease/re-registration recovery path.
-- A replay can cause duplicate deterministic computation if the worker completed the request but the response was lost. It cannot cause duplicate state mutation; the current FP4 shard service has no task-side effects.
-- Do not infer a throughput improvement from reconnect support. It is a fault-tolerance change; performance still requires completed 108-case reports and repeated cohorts.
+A replay can cause duplicate deterministic computation if the worker completed the request but the response was lost. It cannot cause duplicate state mutation; the current FP4 shard service has no task-side effects.
 
-## Authenticated four-runner Mux-stream native Mandelbrot PASSED — 2026-12-29
-
-Hosted workflow [run 52525808748](https://github.com/pirateal/MatrixFlow/actions/runs/52525808748) completed successfully: preflight, controller, and all four worker jobs passed. This is the first successful full compute qualification using the authenticated Mux-stream tile proxy rather than TCP-over-TUN tile RPC.
-
-Workload and integrity:
-- Four Ubuntu 24.04 x86-64 GitHub-hosted runners; secure IPv4 TUN overlay preflight passed all TLS, Mux, rendezvous, routing, and Mandelbrot tests.
-- Native C11 Mandelbrot, 7680 × 4320 (33,177,600 pixels), max_iter 254, 128 tiles, static interleaved scheduling, batch size 4, four configured local/remote slots per worker.
-- All four runners received exactly 32 tiles. worker-01 computed locally; workers 02–04 each served 32 remote tiles over `mux_stream`, using 8 batched RPC calls per worker. Each remote worker opened four Mux sessions and reused four sessions for the remaining batches.
-- Distributed wall time: **0.853967 s**; native single-runner reference: **5.687217 s**; measured end-to-end speedup versus native serial: **6.66×**. Throughput: **38,851,153 pixels/s**.
-- Aggregate worker compute time: **5.586152 s**; max/min worker compute-time ratio: **1.513**. This is the sum of compute durations across workers, not wall time.
-- Distributed, native serial, and Python serial pixel SHA-256 values all matched: `3fc7dc44b5320fd7befbfa5d2b87902b3c361eec86efbaa67a29e9becf358dd0`.
-- PNG artifact: [artifact ID 18147490880](https://api.github.com/repos/pirateal/MatrixFlow/actions/artifacts/18147490880), `matrixflow-mandelbrot-52525808748`, 1,293,722 bytes; decoded pixel hash above.
-- Controller diagnostics showed system DNS and DoH initially unavailable; the five-minute readiness window allowed DoH resolution and TCP readiness after approximately 211.5 seconds. The pinned TLS overlay then connected and the workload completed. No TLS pinning or worker authentication was relaxed.
-
-Interpretation:
-- This is a controlled native-to-native comparison on the same controller runner and workload, and demonstrates that the Mux-stream path removed the severe TCP-over-TUN tile transport bottleneck seen in run 52518999306 (62.458039 s distributed vs 4.945614 s native serial).
-- The 6.66× result is a single hosted cohort measurement, not a universal scaling guarantee. Repeat runs and explicit 1/2/4 compute-slot measurements are still required to characterize runner variance and CPU utilization.
-- Four equal tile counts do not mean equal pixel counts: the final partition differs slightly due to image-height remainder. The reported max/min worker compute ratio is 1.513.
-- Next: preserve this result, then measure 1, 2, and 4 compute slots per runner with per-core utilization, memory, queue wait, and throughput. Follow with distributed FP4 logic/ALU cache-working-set benchmarks before increasing the Mandelbrot workload to 8192 × 8192.
 
 # MatrixFlow Networking Achievement Ledger
 
