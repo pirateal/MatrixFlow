@@ -250,7 +250,7 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         request = {"op": "mandelbrot_tile", **task}
         send_started = time.perf_counter()
         sock.sendall(
-            json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\\n"
+            json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\n"
         )
         sent_at = time.perf_counter()
         response = json.loads(_recv_line(sock).decode("utf-8"))
