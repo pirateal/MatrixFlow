@@ -1,6 +1,9 @@
-import tempfile, unittest
+import tempfile, unittest, threading, json
 from pathlib import Path
-from bbs import BBS, initialise
+from http.server import ThreadingHTTPServer
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from bbs import BBS, Handler, initialise
 
 class BBSTest(unittest.TestCase):
     def setUp(self):
@@ -37,4 +40,30 @@ class BBSTest(unittest.TestCase):
         with self.assertRaises(ValueError): self.app.post(self.actor("AGENT-01"),"lobby","x"*8001)
     def test_invalid_token_rejected(self):
         self.assertIsNone(self.app.principal("not-a-valid-token"))
+    def test_browser_mainframe_is_served_without_api_auth(self):
+        class Server(ThreadingHTTPServer): daemon_threads=True
+        server=Server(("127.0.0.1",0),Handler); server.app=self.app
+        thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{server.server_port}/",timeout=3) as response:
+                body=response.read().decode()
+                self.assertEqual(response.status,200)
+                self.assertIn("MATRIXFLOW / MAINFRAME",body)
+                self.assertIn("OPERATOR SIGN IN",body)
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=2)
+    def test_http_task_project_query_is_applied(self):
+        admin=self.actor("HUMAN-ADMIN")
+        self.app.tasks.create(admin,"alpha","alpha task",{"operation":"sum_i64","values":[1]})
+        self.app.tasks.create(admin,"beta","beta task",{"operation":"sum_i64","values":[2]})
+        class Server(ThreadingHTTPServer): daemon_threads=True
+        server=Server(("127.0.0.1",0),Handler); server.app=self.app
+        thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        try:
+            req=Request(f"http://127.0.0.1:{server.server_port}/api/v1/tasks?project=alpha",
+                        headers={"Authorization":"Bearer "+self.tokens["HUMAN-ADMIN"]})
+            with urlopen(req,timeout=3) as response: data=json.loads(response.read())
+            self.assertEqual([task["project"] for task in data["tasks"]],["alpha"])
+        finally:
+            server.shutdown(); server.server_close(); thread.join(timeout=2)
 if __name__=="__main__": unittest.main()
