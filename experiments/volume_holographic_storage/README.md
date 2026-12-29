@@ -99,3 +99,8 @@ The x86-64 and ARM64 reports agreed on all logical page outcomes and MatrixFlow 
 
 The model is still not a physical holography simulation: there is no Maxwell solver, material grating, Bragg diffraction, speckle, real SLM/camera response or optical-media ageing. It is a spatially impaired coherent-baseband surrogate. The next improvement should focus on interleaving and stronger soft-decision error correction (LDPC), as well as faster fiducial registration.
 
+## PSK density and full-volume benchmark
+
+Run [#52569703267](https://github.com/pirateal/MatrixFlow/actions/runs/52569703267) measured 1× BPSK, 2× QPSK and 3× 8-PSK in the same fixed 2×2 detector-symbol layout. The clean-geometry control reconstructed all 64 pages exactly at all three densities: 16 KiB, 32 KiB and 48 KiB respectively. Under the mild spatial profile, BPSK and QPSK remained byte-exact across all 64 pages; 8-PSK reconstructed only 13/64 pages exactly. The 7,680-byte 3× test recovered 2/10 pages exactly. Results matched x86-64 and ARM64.
+
+This makes 2× a strong current candidate and 3× a demonstrated clean-channel mode that still needs more phase/decision margin. This is digital-channel density, not a claim about physical optical-medium capacity. See [the detailed measured results](../../docs/storage/MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_RESULTS_2026-12-30.md#11-psk-density-full-volume-capacity-and-robustness--run-52569703267).
