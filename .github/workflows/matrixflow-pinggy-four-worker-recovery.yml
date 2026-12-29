@@ -86,6 +86,7 @@ jobs:
           python -u experiments/network_node/ingress_watchdog.py pinggy \
             --local-port 8766 \
             --state-file "$STATE_FILE" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
             --startup-timeout 90 \
             --health-timeout 60 \
             --health-interval 1 \
