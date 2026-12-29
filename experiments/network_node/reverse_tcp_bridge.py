@@ -421,7 +421,9 @@ def publish_rendezvous(public_url, github_token, repo, run_id, issue,
 
 def find_rendezvous(github_token, repo, run_id, issue, timeout,
                     require_tls=False, return_record=False,
-                    require_generation=False):
+                    require_generation=False, allow_plain_ws=False):
+    if allow_plain_ws and not require_tls:
+        raise ValueError("plain WebSocket transport is permitted only with pinned inner TLS")
     # The issue has accumulated many unrelated MatrixFlow runner reports.
     # Do not rely on comment sort order: query only comments updated since
     # this Actions run began, otherwise page one can contain only old records.
@@ -458,7 +460,13 @@ def find_rendezvous(github_token, repo, run_id, issue, timeout,
                     continue
                 if record.get("head_sha") != run.get("head_sha"):
                     continue
-                if not str(record.get("url", "")).startswith("wss://"):
+                endpoint = urllib.parse.urlsplit(str(record.get("url", "")))
+                allowed_scheme = (
+                    endpoint.scheme == "wss" or
+                    (allow_plain_ws and endpoint.scheme == "ws")
+                )
+                if (not allowed_scheme or not endpoint.hostname or
+                        endpoint.path not in ("", "/", "/mfrpc")):
                     continue
                 generation = record.get("generation")
                 epoch = record.get("epoch")
