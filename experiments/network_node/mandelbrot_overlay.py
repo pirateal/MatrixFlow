@@ -242,14 +242,19 @@ class MandelbrotTileServer(socketserver.ThreadingTCPServer):
 def request_tile(worker_id, address, task, port=PORT, timeout=120):
     """Request one tile and verify task identity, byte count, and SHA-256."""
     started = time.perf_counter()
+    connect_started = time.perf_counter()
     with socket.create_connection((address, port), timeout=timeout) as sock:
+        connected_at = time.perf_counter()
         sock.settimeout(timeout)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         request = {"op": "mandelbrot_tile", **task}
+        send_started = time.perf_counter()
         sock.sendall(
-            json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+            json.dumps(request, sort_keys=True, separators=(",", ":")).encode() + b"\\n"
         )
+        sent_at = time.perf_counter()
         response = json.loads(_recv_line(sock).decode("utf-8"))
+        header_at = time.perf_counter()
         if response.get("status") != "ok":
             raise RuntimeError("tile worker rejected task: " + str(response))
         if response.get("worker_id") != worker_id:
@@ -260,9 +265,11 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         if response.get("payload_length") != expected_length:
             raise ValueError("tile worker returned an unexpected payload length")
         payload = _recv_exact(sock, expected_length)
+        payload_at = time.perf_counter()
         digest = hashlib.sha256(payload).hexdigest()
         if digest != response.get("sha256"):
             raise ValueError("tile payload SHA-256 verification failed")
+    finished_at = time.perf_counter()
     return {
         "worker": worker_id,
         "task_id": task["task_id"],
@@ -271,10 +278,13 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         "pixels": len(payload),
         "sha256": digest,
         "compute_seconds": response["compute_seconds"],
-        "round_trip_seconds": round(time.perf_counter() - started, 6),
+        "connect_seconds": round(connected_at - connect_started, 6),
+        "request_send_seconds": round(sent_at - send_started, 6),
+        "response_header_seconds": round(header_at - sent_at, 6),
+        "payload_receive_seconds": round(payload_at - header_at, 6),
+        "round_trip_seconds": round(finished_at - started, 6),
         "payload": payload,
     }
-
 
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
@@ -329,6 +339,10 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                     "pixels": len(value["payload"]),
                     "sha256": value["sha256"],
                     "compute_seconds": round(value["compute_seconds"], 6),
+                    "connect_seconds": 0.0,
+                    "request_send_seconds": 0.0,
+                    "response_header_seconds": 0.0,
+                    "payload_receive_seconds": 0.0,
                     "round_trip_seconds": 0.0,
                     "payload": value["payload"],
                 }
