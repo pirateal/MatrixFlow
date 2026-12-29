@@ -76,9 +76,9 @@ jobs:
           def same(a,b,path="root"):
               if isinstance(a,dict) and isinstance(b,dict):
                   if path=="root":
-                  a={k:v for k,v in a.items() if k not in ("environment","elapsed_seconds")}
-                  b={k:v for k,v in b.items() if k not in ("environment","elapsed_seconds")}
-              assert a.keys()==b.keys(),path
+                      a={k:v for k,v in a.items() if k not in ("environment","elapsed_seconds")}
+                      b={k:v for k,v in b.items() if k not in ("environment","elapsed_seconds")}
+                  assert a.keys()==b.keys(),path
                   for k in a:same(a[k],b[k],path+"."+k)
               elif isinstance(a,list) and isinstance(b,list):
                   assert len(a)==len(b),path
