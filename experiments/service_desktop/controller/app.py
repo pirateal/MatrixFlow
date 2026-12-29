@@ -168,11 +168,12 @@ def _configured_app():
         return create_app()
     except RuntimeError as exc:
         # Keep imports usable for tests and tooling, but fail closed at startup.
+        configuration_error = str(exc)
         unconfigured = FastAPI(title="MatrixFlow Service Desktop API (unconfigured)")
 
         @unconfigured.on_event("startup")
         async def require_configuration():
-            raise RuntimeError(str(exc))
+            raise RuntimeError(configuration_error)
 
         return unconfigured
 
