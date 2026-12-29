@@ -54,7 +54,7 @@ def main() -> None:
         tape.rewind()
         assert tape.space_forward() == order[0]
         assert tape.seek(keys["mixed"]) == keys["mixed"]
-        assert tape.space_backward() == keys["sparse"]
+        assert tape.space_backward() == keys["random"]
         mounted = MFVOL2Controller(path)
         assert mounted.verify()["valid"]
         for name, source in datasets:
