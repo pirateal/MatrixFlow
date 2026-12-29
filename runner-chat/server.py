@@ -14,6 +14,10 @@ SELECTABLE={k:v for k,v in CATALOG.items() if v.get("selectable")}
 ACTIVE=os.getenv("OLLAMA_MODEL","LiquidAI/lfm2.5-1.2b-instruct")
 LOADED=None
 LOCK=asyncio.Lock()
+# Public Quick Tunnel: cap each client at six chat requests per rolling minute.
+RATE_LIMIT=6
+RATE_WINDOW=60.0
+REQUESTS=defaultdict(deque)
 
 def out(data,status=200):
     return web.json_response(data,status=status,headers={"Cache-Control":"no-store"})
@@ -112,7 +116,21 @@ def convert_tools(tools):
         "parameters":x.get("function",{}).get("parameters",{"type":"object","properties":{}})}}
         for x in (tools or []) if x.get("type")=="function"]
 
+def enforce_rate_limit(req):
+    ip=req.headers.get("CF-Connecting-IP") or req.remote or "unknown"
+    now=time.monotonic(); bucket=REQUESTS[ip]
+    while bucket and now-bucket[0]>=RATE_WINDOW: bucket.popleft()
+    if len(bucket)>=RATE_LIMIT:
+        retry=max(1,int(RATE_WINDOW-(now-bucket[0])))
+        response=out({"error":{"message":"Rate limit exceeded: six chat requests per minute per client IP.","type":"rate_limit_error"}},429)
+        response.headers["Retry-After"]=str(retry)
+        return response
+    bucket.append(now)
+    return None
+
 async def openai_chat(req):
+    limited=enforce_rate_limit(req)
+    if limited: return limited
     body=await req.json(); messages=body.get("messages",[])
     if not isinstance(messages,list) or not messages: return out({"error":{"message":"messages must be a non-empty array"}},400)
     tag=body.get("model") or ACTIVE
