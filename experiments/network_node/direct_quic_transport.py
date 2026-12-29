@@ -171,6 +171,12 @@ async def _run_server(sock, *, worker_name, certfile, keyfile, session):
             await writer.drain()
             writer.write_eof()
             await writer.drain()
+            # Stream drain / wait_closed only means local data was queued.
+            # Wait for an application ACK from the client before shutting down
+            # the QUIC connection, so its final echo cannot be discarded.
+            ack = await asyncio.wait_for(reader.readexactly(8), timeout=STREAM_TIMEOUT)
+            if ack != b"MFQACK1!":
+                raise ValueError("invalid QUIC stream acknowledgement")
             stream_results.append({"bytes": len(payload), "sha256": digest})
             if len(stream_results) == STREAM_COUNT:
                 completed.set()
@@ -260,18 +266,22 @@ async def _run_client(sock, *, peer_endpoint, server_name, ca_pem, session):
             reader, writer = await protocol.create_stream()
             writer.write(payload)
             await writer.drain()
-            writer.write_eof()
-            await writer.drain()
             echoed = await asyncio.wait_for(
                 reader.readexactly(len(payload)), timeout=STREAM_TIMEOUT
             )
+            if echoed != payload:
+                raise ValueError(f"QUIC stream {index} echo mismatch")
+            # This ACK is sent on the reverse direction of the same stream.
+            # The server retains the connection until all four ACKs arrive.
+            writer.write(b"MFQACK1!")
+            await writer.drain()
+            writer.write_eof()
+            await writer.drain()
             writer.close()
             try:
                 await writer.wait_closed()
             except (OSError, ConnectionError):
                 pass
-            if echoed != payload:
-                raise ValueError(f"QUIC stream {index} echo mismatch")
             return {
                 "stream": index,
                 "bytes": len(echoed),
