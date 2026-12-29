@@ -1,0 +1,421 @@
+name: Matrix BBS Cross-Runner Ollama Collaboration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrix-bbs-ollama-agent-lab-v1
+    paths:
+      - "experiments/matrix_bbs/ollama_remote_agent_probe.py"
+      - "experiments/matrix_bbs/runner_rendezvous.py"
+      - "experiments/matrix_bbs/test_runner_rendezvous.py"
+      - "experiments/matrix_bbs/verify_remote_bbs_thread.py"
+      - "experiments/matrix_bbs/ollama_multi_agent_probe.py"
+      - ".github/workflows/matrix-bbs-ollama-cross-runner.yml"
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+concurrency:
+  group: matrix-bbs-cross-runner-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rendezvous:
+    name: Create private run-scoped rendezvous issue
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    outputs:
+      issue_number: \${{ steps.create.outputs.issue_number }}
+    steps:
+      - name: Create issue for this workflow run
+        id: create
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = "[MatrixFlow cross-runner] " + context.runId + " / " + context.sha.slice(0, 12);
+            const issue = await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title,
+              body: [
+                "Ephemeral rendezvous for one MatrixFlow multi-runner qualification.",
+                "Run: " + context.runId,
+                "Commit: " + context.sha,
+                "Contains only pinned overlay rendezvous metadata and RSA-OAEP encrypted per-agent credentials.",
+                "No plaintext BBS bearer tokens or private keys belong in this issue."
+              ].join("\n")
+            });
+            core.setOutput("issue_number", String(issue.data.number));
+            core.info("Created run-scoped rendezvous issue #" + issue.data.number);
+
+  controller:
+    name: MatrixFlow secure TUN overlay controller
+    needs: rendezvous
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+    steps:
+      - name: Check out BBS and agent code
+        uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+          path: matrixflow
+      - name: Check out pinned MatrixFlow network transport
+        uses: actions/checkout@v4
+        with:
+          repository: pirateal/MatrixFlow
+          ref: 1a204f62cfc637635ce46b50e9cc7069f5a27d73
+          path: network-src
+      - name: Create run-scoped TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+      - name: Install temporary Cloudflare ingress
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Run secure overlay controller and hold for agent traffic
+        shell: bash
+        working-directory: network-src
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          cleanup() {
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/matrixflow-controller.key"
+          }
+          trap cleanup EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          test -n "$URL"
+          WS_URL="$(printf '%s' "$URL" | sed 's#^https:#wss:#')/mfrpc"
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --issue-number "$ISSUE_NUMBER" \
+            --timeout 420 \
+            --hold-after-report 420
+      - name: Upload controller evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cross-runner-controller-\${{ github.run_id }}
+          path: \${{ runner.temp }}/cloudflared.log
+          if-no-files-found: warn
+
+  workers:
+    name: \${{ matrix.node_id }} / \${{ matrix.role }}
+    needs: rendezvous
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+      ISSUE_NUMBER: \${{ needs.rendezvous.outputs.issue_number }}
+      MATRIXFLOW_BBS_URL: http://10.239.0.11:8787
+      OLLAMA_MODEL: lfm2.5:8b
+      OLLAMA_NUM_THREAD: "4"
+      OLLAMA_NUM_CTX: "4096"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+            role: bbs-host
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+            role: agent-01
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+            role: agent-02
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+            role: network-peer
+    steps:
+      - name: Check out BBS and agent code
+        uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+          path: matrixflow
+      - name: Check out pinned MatrixFlow network transport
+        uses: actions/checkout@v4
+        with:
+          repository: pirateal/MatrixFlow
+          ref: 1a204f62cfc637635ce46b50e9cc7069f5a27d73
+          path: network-src
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile cross-runner components and test credential exchange
+        working-directory: matrixflow/experiments/matrix_bbs
+        run: |
+          set -euo pipefail
+          python -m py_compile bbs.py ollama_tool_adapter.py \
+            ollama_multi_agent_probe.py ollama_remote_agent_probe.py \
+            runner_rendezvous.py verify_remote_bbs_thread.py
+          python -m unittest -v test_ollama_tool_adapter.py test_runner_rendezvous.py
+      - name: Capture worker hardware
+        shell: bash
+        env:
+          MATRIXFLOW_NODE_ID: \${{ matrix.node_id }}
+          MATRIXFLOW_ROLE: \${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          lscpu > "$RUNNER_TEMP/worker-lscpu.txt"
+          free -h > "$RUNNER_TEMP/worker-memory.txt"
+          python - <<'PY' > "$RUNNER_TEMP/worker-hardware.json"
+          import json, platform, os
+          print(json.dumps({
+            "node": os.getenv("MATRIXFLOW_NODE_ID"),
+            "role": os.getenv("MATRIXFLOW_ROLE"),
+            "machine": platform.machine(),
+            "processor": platform.processor(),
+            "cpu_count": os.cpu_count(),
+          }, sort_keys=True))
+          PY
+      - name: Generate and publish ephemeral RSA public key
+        if: matrix.role == 'agent-01' || matrix.role == 'agent-02'
+        working-directory: matrixflow/experiments/matrix_bbs
+        shell: bash
+        run: |
+          set -euo pipefail
+          AGENT_NAME="AGENT-01"
+          [ "\${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02"
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+            -out "$RUNNER_TEMP/agent-private.pem"
+          chmod 600 "$RUNNER_TEMP/agent-private.pem"
+          openssl pkey -in "$RUNNER_TEMP/agent-private.pem" -pubout \
+            -out "$RUNNER_TEMP/agent-public.pem"
+          python runner_rendezvous.py publish-key \
+            --issue "$ISSUE_NUMBER" --agent "$AGENT_NAME" \
+            --public-key "$RUNNER_TEMP/agent-public.pem"
+      - name: Install Ollama and download LFM2.5
+        if: matrix.role == 'agent-01' || matrix.role == 'agent-02'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl restart ollama
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull "$OLLAMA_MODEL"
+          ollama show "$OLLAMA_MODEL"
+          ollama list
+      - name: Create private TUN device
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev mftun0 mode tun
+          sudo ip link set dev mftun0 mtu 1400 up
+          sudo ip address add "\${{ matrix.virtual_ip }}" dev mftun0
+      - name: Initialise and start BBS on worker-01 overlay IP
+        if: matrix.role == 'bbs-host'
+        working-directory: matrixflow/experiments/matrix_bbs
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB="$RUNNER_TEMP/matrixflow-cross-runner.sqlite3"
+          python bbs.py init --db "$DB" > "$RUNNER_TEMP/bbs-init.txt"
+          AGENT1_TOKEN="$(awk -F= '/^AGENT-01_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
+          AGENT2_TOKEN="$(awk -F= '/^AGENT-02_TOKEN=/{print $2}' "$RUNNER_TEMP/bbs-init.txt")"
+          test -n "$AGENT1_TOKEN" && test -n "$AGENT2_TOKEN"
+          echo "::add-mask::$AGENT1_TOKEN"
+          echo "::add-mask::$AGENT2_TOKEN"
+          printf '%s' "$AGENT1_TOKEN" > "$RUNNER_TEMP/agent-01-token.txt"
+          printf '%s' "$AGENT2_TOKEN" > "$RUNNER_TEMP/agent-02-token.txt"
+          chmod 600 "$RUNNER_TEMP/agent-01-token.txt" "$RUNNER_TEMP/agent-02-token.txt"
+          rm -f "$RUNNER_TEMP/bbs-init.txt"
+          python bbs.py serve --db "$DB" --host 10.239.0.11 --port 8787 \
+            > "$RUNNER_TEMP/matrix-bbs-server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/bbs-server.pid"
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://10.239.0.11:8787/health >/dev/null; then
+              echo "MATRIXFLOW_BBS_SERVER_READY=true"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/matrix-bbs-server.log"
+          exit 1
+      - name: Join the secure four-worker overlay and run remote agents
+        shell: bash
+        working-directory: network-src
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "\${{ matrix.node_id }}" \
+            --virtual-ip "\${{ matrix.virtual_ip }}" \
+            --device mftun0 --issue-number "$ISSUE_NUMBER" \
+            --timeout 420 --test-timeout 60 \
+            > "$RUNNER_TEMP/overlay.log" 2>&1 &
+          OVERLAY_PID=$!
+          cleanup() {
+            sudo kill "$OVERLAY_PID" 2>/dev/null || true
+            sudo ip link del mftun0 2>/dev/null || true
+            if [ -f "$RUNNER_TEMP/bbs-server.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/bbs-server.pid")" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          READY=0
+          for attempt in $(seq 1 420); do
+            if grep -q '"event": "OVERLAY_TCP_REACHABILITY_PASS"' "$RUNNER_TEMP/overlay.log"; then
+              READY=1
+              echo "MATRIXFLOW_OVERLAY_PEER_TESTS_PASSED=\${{ matrix.node_id }}"
+              break
+            fi
+            if ! kill -0 "$OVERLAY_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/overlay.log"
+              wait "$OVERLAY_PID" || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            cat "$RUNNER_TEMP/overlay.log"
+            echo "MATRIXFLOW_OVERLAY_PEER_TEST_TIMEOUT"
+            exit 1
+          fi
+
+          if [ "\${{ matrix.role }}" = "bbs-host" ]; then
+            cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
+            python runner_rendezvous.py wait-keys \
+              --issue "$ISSUE_NUMBER" --agents AGENT-01,AGENT-02 \
+              --output-dir "$RUNNER_TEMP/agent-public-keys" --timeout 300
+            python runner_rendezvous.py publish-token \
+              --issue "$ISSUE_NUMBER" --agent AGENT-01 \
+              --token-file "$RUNNER_TEMP/agent-01-token.txt" \
+              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-01.pub.pem"
+            python runner_rendezvous.py publish-token \
+              --issue "$ISSUE_NUMBER" --agent AGENT-02 \
+              --token-file "$RUNNER_TEMP/agent-02-token.txt" \
+              --public-key "$RUNNER_TEMP/agent-public-keys/AGENT-02.pub.pem"
+            rm -f "$RUNNER_TEMP/agent-02-token.txt"
+            echo "MATRIXFLOW_AGENT_CREDENTIALS_ENCRYPTED=true"
+          fi
+
+          if [ "\${{ matrix.role }}" = "agent-01" ] || [ "\${{ matrix.role }}" = "agent-02" ]; then
+            cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
+            AGENT_NAME="AGENT-01"
+            AGENT_ROLE="owner"
+            [ "\${{ matrix.role }}" = "agent-02" ] && AGENT_NAME="AGENT-02" && AGENT_ROLE="verifier"
+            python runner_rendezvous.py wait-token \
+              --issue "$ISSUE_NUMBER" --agent "$AGENT_NAME" \
+              --output-file "$RUNNER_TEMP/agent-token.enc" --timeout 360
+            openssl pkeyutl -decrypt -inkey "$RUNNER_TEMP/agent-private.pem" \
+              -in "$RUNNER_TEMP/agent-token.enc" -out "$RUNNER_TEMP/agent-token.txt" \
+              -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+            chmod 600 "$RUNNER_TEMP/agent-token.txt"
+            MATRIX_AGENT_TOKEN="$(cat "$RUNNER_TEMP/agent-token.txt")"
+            test -n "$MATRIX_AGENT_TOKEN"
+            echo "::add-mask::$MATRIX_AGENT_TOKEN"
+            rm -f "$RUNNER_TEMP/agent-private.pem" "$RUNNER_TEMP/agent-public.pem" \
+              "$RUNNER_TEMP/agent-token.enc" "$RUNNER_TEMP/agent-token.txt"
+            curl -fsS "$MATRIXFLOW_BBS_URL/health" >/dev/null
+            MATRIX_AGENT_TOKEN="$MATRIX_AGENT_TOKEN" \
+            MATRIX_BBS_URL="$MATRIXFLOW_BBS_URL" \
+            OLLAMA_MODEL="$OLLAMA_MODEL" \
+            OLLAMA_NUM_THREAD="$OLLAMA_NUM_THREAD" \
+            OLLAMA_NUM_CTX="$OLLAMA_NUM_CTX" \
+              python ollama_remote_agent_probe.py --role "$AGENT_ROLE" --timeout 360 \
+              2>&1 | tee "$RUNNER_TEMP/remote-agent-probe.log"
+            echo "MATRIXFLOW_REMOTE_AGENT_ROLE_PASSED=$AGENT_ROLE"
+          fi
+
+          wait "$OVERLAY_PID"
+          echo "MATRIXFLOW_OVERLAY_WORKER_CLOSED=\${{ matrix.node_id }}"
+          if [ "\${{ matrix.role }}" = "bbs-host" ]; then
+            cd "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs"
+            python verify_remote_bbs_thread.py \
+              --url "$MATRIXFLOW_BBS_URL" \
+              --token-file "$RUNNER_TEMP/agent-01-token.txt"
+            rm -f "$RUNNER_TEMP/agent-01-token.txt"
+          fi
+      - name: Upload per-runner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cross-runner-\${{ matrix.node_id }}-\${{ github.run_id }}
+          path: |
+            \${{ runner.temp }}/overlay.log
+            \${{ runner.temp }}/matrix-bbs-server.log
+            \${{ runner.temp }}/remote-agent-probe.log
+            \${{ runner.temp }}/worker-lscpu.txt
+            \${{ runner.temp }}/worker-memory.txt
+            \${{ runner.temp }}/worker-hardware.json
+          if-no-files-found: warn
+
+  close-rendezvous:
+    name: Close run-scoped rendezvous issue
+    if: always()
+    needs: [rendezvous, controller, workers]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close ephemeral rendezvous issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issueNumber = Number("\${{ needs.rendezvous.outputs.issue_number }}");
+            if (!issueNumber) {
+              core.info("No rendezvous issue was created.");
+              return;
+            }
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              state: "closed"
+            });
+            core.info("Closed run-scoped rendezvous issue #" + issueNumber);
