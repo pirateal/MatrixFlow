@@ -31,6 +31,7 @@ Stop with `docker compose down`. PostgreSQL data is stored in the named Compose 
 - Durable PostgreSQL job queue with worker claims, expiring leases, bounded retries and stored results.
 - Built-in SHA-256, CPU-prime, FP4 truth-table and system-inventory tasks.
 - Worker-local Ollama health and installed-model discovery, shown in Service Manager.
+- Optional persistent authenticated MatrixFlow Mux transport for worker API traffic, using the shared network-node `tcp_mux.py` implementation.
 - Worker daemon executes only allowlisted built-in tasks; no remote shell or arbitrary command execution.
 
 See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation, distributed jobs and security boundaries. See [persistent controller deployment](../../deployments/controller/README.md) for systemd startup and PostgreSQL backups, and [Cloudflare deployment](../../deployments/cloudflare/README.md) for the existing-domain tunnel and Access setup.
