@@ -104,6 +104,26 @@ class WorkerPoolTest(unittest.TestCase):
         self.assertNotEqual(replacement["lease_id"], lease["lease_id"])
         self.assertEqual(self.pool.get("EXPIRY-NODE")["active_jobs"], 1)
 
+    def test_heartbeat_cannot_erase_active_lease_reservation(self):
+        worker = {"kind": "agent", "name": "HEARTBEAT-NODE"}
+        admin = {"kind": "human", "role": "admin", "name": "ADMIN"}
+        self.register("HEARTBEAT-NODE", "x86_64", 128 * 1024**2, 100, max_jobs=1)
+        self.pool.reserve(admin, "HEARTBEAT-NODE", "protected-job")
+        reported = self.pool.heartbeat(worker, active_jobs=0)
+        self.assertEqual(reported["active_jobs"], 1)
+        with self.assertRaises(RuntimeError):
+            self.pool.reserve(admin, "HEARTBEAT-NODE", "must-not-overbook")
+
+    def test_stale_worker_recovers_after_authenticated_heartbeat(self):
+        actor = {"kind": "agent", "name": "RECOVER-NODE"}
+        self.register("RECOVER-NODE", "x86_64", 128 * 1024**2, 100)
+        with self.pool._connect() as db:
+            db.execute("UPDATE workers SET last_heartbeat=?", (time.time() - 100,))
+        self.assertIsNone(self.pool.select("x86_64"))
+        recovered = self.pool.heartbeat(actor)
+        self.assertEqual(recovered["state"], "standby")
+        self.assertEqual(self.pool.select("x86_64")["name"], "RECOVER-NODE")
+
     def test_invalid_architecture_rejected(self):
         with self.assertRaises(ValueError):
             self.register("BAD", "mips", 64 * 1024**2, 10)
