@@ -34,9 +34,10 @@ These are 15 deterministic mock-tool trials per model (3 repeats x 5 cases), not
 - GET /health — active and loaded model.
 - GET /v1/models — selectable OpenAI-compatible model list with benchmark metadata.
 - GET /admin/model — current model (requires admin bearer token).
-- POST /admin/model — select and load a model (requires admin bearer token).
-- POST /v1/chat/completions — OpenAI-compatible inference. Set model to the selected model. All inference endpoints require the MATRIXFLOW_ADMIN_TOKEN bearer token. If the requested model differs from the active model, the request switches models before inference.
-- Existing /ws and /api/chat routes use the active model and also require the bearer token.
+- POST /admin/model — select and load a model directly (requires admin bearer token).
+- POST /v1/chat/completions — OpenAI-compatible inference with no API key or bearer token required. Set `model` to any selectable model ID; if it differs from the active model, the gateway serially switches models before inference.
+- The public OpenAI chat route is limited to six requests per minute per client IP and returns HTTP 429 with `Retry-After` when exceeded.
+- Existing /ws and browser /api/chat routes use the active model and remain bearer-token protected.
 
 ### Select model
 
@@ -52,10 +53,10 @@ These are 15 deterministic mock-tool trials per model (3 repeats x 5 cases), not
       -H "Content-Type: application/json" \
       -d '{"model":"lfm2.5:8b","messages":[{"role":"user","content":"Explain MatrixFlow briefly."}]}'
 
-The bearer token is required for all inference and model-management operations. Do not expose it in browser code, public logs, or committed files. Use it as the API key in the OpenAI client.
+OpenAI-compatible `/v1/chat/completions` does not require an API key. Configure OpenCode with an empty API key, or a harmless placeholder if its provider form requires a value. The admin-only `/admin/model`, `/ws`, and browser `/api/chat` routes remain bearer-token protected.
 
 ## Deploy on GitHub Actions
 
-Run .github/workflows/matrixflow-multi-model-api.yml manually. Configure repository secret MATRIXFLOW_ADMIN_TOKEN first with a long random value. The workflow provisions all nine selectable models to runner disk, starts the API on LFM2.5 1.2B, verifies switching to the LFM2.5 8B-A1B MoE model, runs an OpenAI-compatible inference request, and restores the default model. It then exposes the service through a temporary Cloudflare Quick Tunnel.
+Run .github/workflows/matrixflow-multi-model-api.yml manually. The workflow provisions all nine selectable models to runner disk, starts the API on LFM2.5 1.2B, verifies switching to the LFM2.5 8B-A1B MoE model, runs an OpenAI-compatible inference request, and restores the default model. It then exposes the service through a temporary Cloudflare Quick Tunnel.
 
 The runner and public URL exist only while the workflow remains running; canceling the workflow stops the API. The Quick Tunnel is temporary. Use test data only. For durable external access, move to authenticated Cloudflare Tunnel / Access and a persistent host.
