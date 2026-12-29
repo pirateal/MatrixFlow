@@ -19,7 +19,7 @@ import socket
 import struct
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -247,7 +247,23 @@ def main():
     worker = args.worker_id
     peer = (PEERS - {worker}).pop()
     root = f"{API}/repos/{repo}"
-    comments_url = f"{root}/issues/{ISSUE}/comments?per_page=100&sort=updated&direction=desc"
+    # Issue 526 has a long history. Filter by this workflow run's creation
+    # time instead of taking page one of old comments.
+    run_meta = api("GET", f"{root}/actions/runs/{run_id}", token)
+    if (str(run_meta.get("id")) != str(run_id)
+            or (run_meta.get("repository") or {}).get("full_name") != repo):
+        raise PermissionError("current GitHub token could not verify this Actions run")
+    if str(run_meta.get("run_attempt", run_attempt)) != str(run_attempt):
+        raise PermissionError("Actions run attempt does not match this worker")
+    created_at = run_meta.get("created_at")
+    if not created_at:
+        raise RuntimeError("Actions run response omitted created_at")
+    run_started = datetime.fromisoformat(
+        created_at.replace("Z", "+00:00")
+    ) - timedelta(minutes=2)
+    since = run_started.isoformat(timespec="seconds").replace("+00:00", "Z")
+    query = urllib.parse.urlencode({"per_page": 100, "since": since})
+    comments_url = f"{root}/issues/{ISSUE}/comments?{query}"
     out = Path("direct-udp-output")
     out.mkdir(exist_ok=True)
 
