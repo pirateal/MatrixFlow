@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from task_queue import TaskQueue
+from worker_pool import WorkerPool
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -64,6 +65,7 @@ class BBS:
     def __init__(self,db):
         self.db=db
         self.tasks=TaskQueue(db)
+        self.workers=WorkerPool(db)
     def task_audit(self,actor,action,task_id,detail=None):
         c=connect(self.db)
         audit(c,actor["id"],action,"task",task_id,detail)
@@ -110,6 +112,22 @@ class BBS:
             slug=path.split("/")[4]; return {"posts":self.posts(slug,(payload or {}).get("limit",50))}
         if path=="/api/v1/posts" and method=="POST":
             return self.post(actor,payload.get("board","lobby"),payload.get("body",""),payload.get("parent_id"))
+        if path=="/api/v1/workers" and method=="GET":
+            if actor.get("role")!="admin": raise PermissionError("WORKER_LIST_FORBIDDEN")
+            return {"workers":self.workers.list()}
+        if path=="/api/v1/workers/register" and method=="POST":
+            worker=self.workers.register(actor,payload)
+            self.task_audit(actor,"worker.registered",worker["name"],{"architecture":worker["architecture"],"llc_bytes":worker["llc_bytes"]})
+            return worker
+        if path=="/api/v1/workers/heartbeat" and method=="POST":
+            worker=self.workers.heartbeat(actor,payload.get("active_jobs"))
+            return worker
+        if path=="/api/v1/workers/select" and method=="POST":
+            if actor.get("role")!="admin": raise PermissionError("WORKER_SELECT_FORBIDDEN")
+            selected=self.workers.select(payload.get("architecture"),payload.get("min_llc_bytes",0),
+                                         payload.get("min_memory_bytes",0),payload.get("required_capabilities",[]))
+            if selected: self.task_audit(actor,"worker.selected",selected["name"],{"architecture":selected["architecture"],"llc_bytes":selected["llc_bytes"]})
+            return {"worker":selected}
         if path=="/api/v1/tasks" and method=="GET":
             return {"tasks":self.tasks.list(payload.get("project"),payload.get("limit",50))}
         if path=="/api/v1/tasks" and method=="POST":
