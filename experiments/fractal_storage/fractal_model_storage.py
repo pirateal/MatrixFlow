@@ -38,15 +38,18 @@ def write_json(path: Path, value: dict) -> int:
     return len(payload)
 
 
+_KERNEL_LIBRARY = None
+
+
 def load_kernel(path: Path):
-    library = ctypes.CDLL(str(path))
-    function = library.mf_render_mandelbrot
+    global _KERNEL_LIBRARY
+    _KERNEL_LIBRARY = ctypes.CDLL(str(path))
+    function = _KERNEL_LIBRARY.mf_render_mandelbrot
     function.argtypes = [
         ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
         ctypes.c_int, ctypes.c_int, ctypes.c_int,
     ]
     function.restype = ctypes.c_int
-    function._matrixflow_library = library
     return function
 
 
