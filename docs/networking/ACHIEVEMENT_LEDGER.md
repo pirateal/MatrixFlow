@@ -85,6 +85,19 @@ This did not break the worker-recovery traffic test, but it invalidated the dist
 Handler-lifecycle regression check:
 - [Standard four-worker overlay run 52464265215](https://github.com/pirateal/MatrixFlow/actions/runs/52464265215) passed all six jobs on the handler-lifecycle fix. All four workers authenticated; all 12 directed TCP routes passed with 16,431 bytes and SHA-256 each; the router recorded 648 packets / 428,232 bytes and zero drops.
 
+## Pinggy raw TCP worker-recovery qualification PASSED — 2026-12-29
+
+The corrected hosted [Pinggy qualification run 52464302543](https://github.com/pirateal/MatrixFlow/actions/runs/52464302543) completed successfully: all six jobs passed.
+
+Verified controller log evidence:
+- Pinggy allocated `tcp://junwk-9-234-151-114.run.pinggy-free.link:44095`; MatrixFlow used an explicitly permitted `ws://` WebSocket only because its pinned inner TLS remained required.
+- All four workers authenticated to overlay generation 1 and completed all 12 directed peer transfers, 16,431 bytes per route with SHA-256 verification. Router: 648 packets / 428,232 bytes; zero drops.
+- The deliberate worker-01 disconnect produced a correct failure quorum containing only worker-01 (`relay_wide=false`); the healthy peers were kept alive until controlled generation drain.
+- All four workers reauthenticated to generation 2 on the same Pinggy raw TCP endpoint and passed all 12 directed routes again, with SHA-256 verification and zero router drops.
+- All four workers emitted `WORKER_ALL_GENERATIONS_COMPLETE` for generation 2, and all six jobs succeeded.
+
+This validates Pinggy as an alternate ephemeral TCP ingress for the tested authenticated MatrixFlow overlay and worker-disconnect recovery. It does **not** yet test Pinggy tunnel-process restart/hostname replacement. Free Pinggy endpoints remain temporary and must not replace the Cloudflare named-tunnel production path.
+
 ## Cloudflare ingress-process restart qualification PASSED — 2026-12-29
 
 [Hosted three-generation relay failover run 52464302657](https://github.com/pirateal/MatrixFlow/actions/runs/52464302657) completed successfully: all six jobs passed (preflight, controller, and all four workers). This verifies worker-session recovery and an actual Cloudflare tunnel-process restart in one workflow.
