@@ -1,0 +1,18 @@
+[Unit]
+Description=MatrixFlow Service Desktop Controller Stack
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/MatrixFlow/experiments/service_desktop
+EnvironmentFile=/etc/matrixflow/service-desktop.env
+ExecStart=/usr/bin/docker compose --env-file /etc/matrixflow/service-desktop.env up -d --build
+ExecStop=/usr/bin/docker compose --env-file /etc/matrixflow/service-desktop.env stop
+TimeoutStartSec=0
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target
