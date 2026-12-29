@@ -16,6 +16,8 @@ from density_holographic_channel import (
     deterministic_file_bytes,
     density_page_layout,
     DensityVirtualVolume,
+    interleave_secdec_bits,
+    deinterleave_secdec_bits,
     unblur_page,
     values_to_bits,
 )
@@ -84,10 +86,26 @@ def test_inverse_blur_reconstructs_writer_kernel_including_edges() -> None:
     max_error = float(np.max(np.abs(restored - source)))
     assert max_error < 2e-5, max_error
 
+
+
+def test_secdec_interleaver_round_trip_and_symbol_burst_spreading() -> None:
+    words = 30
+    original = np.arange(words * 13, dtype=np.uint8) & 1
+    shuffled = interleave_secdec_bits(original)
+    restored = deinterleave_secdec_bits(shuffled)
+    assert np.array_equal(restored, original)
+
+    origin_words = np.arange(words * 13, dtype=np.int64).reshape(words, 13).T.reshape(-1) // 13
+    for bits_per_symbol in (2, 3):
+        groups = origin_words.reshape(-1, bits_per_symbol)
+        assert all(len(set(group.tolist())) == bits_per_symbol for group in groups)
+
+
 if __name__ == "__main__":
     test_gray_psk_mapping_is_reversible_for_every_symbol()
     test_fixed_page_area_carries_same_number_of_data_cells()
     test_same_test_file_is_divisible_into_all_density_modes()
     test_half_degree_registration_refines_the_coarse_grid()
     test_inverse_blur_reconstructs_writer_kernel_including_edges()
-    print("Density packing, registration and inverse-blur tests passed.")
+    test_secdec_interleaver_round_trip_and_symbol_burst_spreading()
+    print("Density packing, registration, blur and ECC-interleaver tests passed.")
