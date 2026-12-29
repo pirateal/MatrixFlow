@@ -5,6 +5,11 @@ on:
     paths:
       - 'experiments/ops_console/swarm.html'
       - '.github/workflows/matrixflow-swarm-ui.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'experiments/ops_console/swarm.html'
+      - '.github/workflows/matrixflow-swarm-ui.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +44,7 @@ jobs:
           PY
           node --check /tmp/swarm.js
   deploy:
+    if: github.event_name == 'push'
     needs: verify
     runs-on: ubuntu-24.04
     environment:
