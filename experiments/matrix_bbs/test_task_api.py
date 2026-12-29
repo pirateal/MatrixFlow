@@ -44,6 +44,18 @@ class TaskAPITest(unittest.TestCase):
         listed = self.app.handle("GET", "/api/v1/tasks", self.admin, {})["tasks"]
         self.assertEqual(listed[0]["result"], {"ok": True})
 
+    def test_worker_can_read_only_its_assigned_task(self):
+        task1 = self.app.handle("POST", "/api/v1/tasks", self.admin,
+                                {"project": "p", "title": "for agent one", "payload": {},
+                                 "assigned_to": "AGENT-01"})
+        task2 = self.app.handle("POST", "/api/v1/tasks", self.admin,
+                                {"project": "p", "title": "for agent two", "payload": {},
+                                 "assigned_to": "AGENT-02"})
+        self.assertEqual(self.app.handle("GET", f"/api/v1/tasks/{task1['id']}", self.agent1, {})["id"],
+                         task1["id"])
+        with self.assertRaises(PermissionError):
+            self.app.handle("GET", f"/api/v1/tasks/{task2['id']}", self.agent1, {})
+
     def test_wrong_agent_cannot_submit_another_agents_lease(self):
         task = self.app.handle("POST", "/api/v1/tasks", self.admin,
                                {"project": "p", "title": "t", "payload": {}})
