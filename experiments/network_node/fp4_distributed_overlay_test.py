@@ -40,6 +40,14 @@ class FP4DistributedOverlayTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(left + right).hexdigest(),
                              hashlib.sha256(expected).hexdigest())
 
+    def test_repetition_batch_preserves_exact_output(self):
+        for mode in ("lut2", "alu4"):
+            one, _ = self.kernel.compute(128, 257, 0x4D465034, 1, mode)
+            batched, _ = self.kernel.compute(128, 257, 0x4D465034, 64, mode)
+            self.assertEqual(batched, one)
+            self.assertEqual(hashlib.sha256(batched).digest(),
+                             hashlib.sha256(one).digest())
+
     def test_persistent_worker_rpc_returns_verified_payload(self):
         server = FP4ShardServer(("127.0.0.1", 0), "worker-02", self.library_path)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -65,6 +73,7 @@ class FP4DistributedOverlayTests(unittest.TestCase):
                 end = begin + task["count"] * scale
                 self.assertEqual(result["payload"], expected[begin:end])
                 self.assertEqual(result["worker"], "worker-02")
+                self.assertEqual(result["connection_reused"], mode == "alu4")
                 self.assertEqual(result["sha256"],
                                  hashlib.sha256(result["payload"]).hexdigest())
         finally:

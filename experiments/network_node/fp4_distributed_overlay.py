@@ -263,8 +263,9 @@ def request_fp4_shard(worker_id, task, stream_opener, timeout=180):
 def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
                         library_path, *, slots_per_worker=4, timeout=180,
                         working_sets=WORKING_SETS, worker_counts=(1, 2, 4),
-                        modes=MODES, report_path="reports/fp4-distributed-overlay.json"):
-    """Compare 1/2/4 authenticated workers against the same serial C reference."""
+                        modes=MODES, work_scales=(1, 4, 16),
+                        report_path="reports/fp4-distributed-overlay.json"):
+    """Compare distributed workers to a matched one-worker, four-slot full path."""
     remotes = list(remote_workers)
     nodes = [local_worker] + remotes
     if local_worker != "worker-01" or nodes != [
@@ -277,6 +278,11 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
         raise ValueError("slots_per_worker must be in 1..4")
     if any(count not in (1, 2, 4) for count in worker_counts):
         raise ValueError("worker counts must be selected from 1, 2, and 4")
+    if (not work_scales or any(type(scale) is not int or not 1 <= scale <= 16
+                               for scale in work_scales) or
+            len(set(work_scales)) != len(work_scales)):
+        raise ValueError("work_scales must be distinct integers in 1..16")
+
     kernel = FP4Kernel(library_path)
     executors = {
         node: concurrent.futures.ThreadPoolExecutor(
@@ -293,150 +299,183 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
                 if type(logical_bytes) is not int or logical_bytes not in WORKING_SETS:
                     raise ValueError("unsupported FP4 working-set size")
                 lanes = logical_bytes // 4
-                repetitions = max(1, (4 * 1024 * 1024) // logical_bytes)
+                base_repetitions = max(1, (4 * 1024 * 1024) // logical_bytes)
                 seed = SEED
-                reference_payload, reference_seconds = kernel.compute(
-                    0, lanes, seed, repetitions, mode
-                )
-                reference_sha = hashlib.sha256(reference_payload).hexdigest()
                 output_scale = 2 if mode == "lut2" else 1
 
-                for worker_count in worker_counts:
-                    selected = nodes[:worker_count]
-                    shard_total = worker_count * slots_per_worker
-                    quotient, remainder = divmod(lanes, shard_total)
-                    assignments = []
-                    cursor = 0
-                    for shard_index in range(shard_total):
-                        count = quotient + (1 if shard_index < remainder else 0)
-                        task = {
-                            "task_id": "%s-%dB-w%d-s%d" % (
-                                mode, logical_bytes, worker_count, shard_index
-                            ),
-                            "mode": mode,
-                            "start": cursor,
-                            "count": count,
-                            "seed": seed,
-                            "repetitions": repetitions,
-                        }
-                        worker = selected[shard_index % worker_count]
-                        assignments.append((worker, task))
-                        cursor += count
-                    if cursor != lanes:
-                        raise AssertionError("FP4 shard partition does not cover the input")
+                for requested_scale in work_scales:
+                    # Keep every request inside the C ABI's 4096-repeat quota.
+                    # Small working sets therefore record their actual operation
+                    # count rather than pretending they reached the requested scale.
+                    repetitions = min(MAX_REPETITIONS,
+                                      base_repetitions * requested_scale)
+                    effective_scale = repetitions / base_repetitions
+                    work_operations = lanes * repetitions
+                    reference_payload, serial_kernel_seconds = kernel.compute(
+                        0, lanes, seed, repetitions, mode
+                    )
+                    reference_sha = hashlib.sha256(reference_payload).hexdigest()
 
-                    started = time.perf_counter()
-                    futures = {}
-                    for worker, task in assignments:
-                        if worker == local_worker:
-                            def local_compute(item=task):
-                                payload, elapsed = kernel.compute(
-                                    item["start"], item["count"], item["seed"],
-                                    item["repetitions"], item["mode"]
+                    for worker_count in worker_counts:
+                        selected = nodes[:worker_count]
+                        shard_total = worker_count * slots_per_worker
+                        quotient, remainder = divmod(lanes, shard_total)
+                        assignments = []
+                        cursor = 0
+                        for shard_index in range(shard_total):
+                            count = quotient + (1 if shard_index < remainder else 0)
+                            task = {
+                                "task_id": "%s-%dB-x%d-w%d-s%d" % (
+                                    mode, logical_bytes, requested_scale,
+                                    worker_count, shard_index
+                                ),
+                                "mode": mode,
+                                "start": cursor,
+                                "count": count,
+                                "seed": seed,
+                                "repetitions": repetitions,
+                            }
+                            worker = selected[shard_index % worker_count]
+                            assignments.append((worker, task))
+                            cursor += count
+                        if cursor != lanes:
+                            raise AssertionError("FP4 shard partition does not cover the input")
+
+                        started = time.perf_counter()
+                        futures = {}
+                        for worker, task in assignments:
+                            if worker == local_worker:
+                                def local_compute(item=task):
+                                    payload, elapsed = kernel.compute(
+                                        item["start"], item["count"], item["seed"],
+                                        item["repetitions"], item["mode"]
+                                    )
+                                    return {
+                                        "worker": local_worker,
+                                        "task_id": item["task_id"],
+                                        "start": item["start"],
+                                        "count": item["count"],
+                                        "payload": payload,
+                                        "sha256": hashlib.sha256(payload).hexdigest(),
+                                        "compute_seconds": elapsed,
+                                        "wire_bytes": 0,
+                                        "connection_reused": True,
+                                    }
+                                future = executors[worker].submit(local_compute)
+                            else:
+                                future = executors[worker].submit(
+                                    request_fp4_shard, worker, task,
+                                    remote_stream_openers[worker], timeout
                                 )
-                                return {
-                                    "worker": local_worker,
-                                    "task_id": item["task_id"],
-                                    "start": item["start"],
-                                    "count": item["count"],
-                                    "payload": payload,
-                                    "sha256": hashlib.sha256(payload).hexdigest(),
-                                    "compute_seconds": elapsed,
-                                    "wire_bytes": 0,
-                                    "connection_reused": True,
-                                }
-                            future = executors[worker].submit(local_compute)
-                        else:
-                            future = executors[worker].submit(
-                                request_fp4_shard, worker, task,
-                                remote_stream_openers[worker], timeout
-                            )
-                        futures[future] = (worker, task)
-                    outputs = {}
-                    worker_stats = {
-                        node: {
-                            "worker": node, "shards": 0, "lanes": 0,
-                            "compute_seconds": 0.0, "rpc_calls": 0,
-                            "wire_bytes": 0, "new_sessions": 0,
-                            "reused_sessions": 0,
-                        }
-                        for node in selected
-                    }
-                    for future in concurrent.futures.as_completed(futures):
-                        worker, task = futures[future]
-                        result = future.result()
-                        payload = result["payload"]
-                        expected_length = task["count"] * output_scale
-                        if len(payload) != expected_length:
-                            raise ValueError("FP4 worker returned an incorrectly sized shard")
-                        if hashlib.sha256(payload).hexdigest() != result["sha256"]:
-                            raise ValueError("FP4 worker shard digest changed after receipt")
-                        outputs[task["task_id"]] = (task, result)
-                        stats = worker_stats[worker]
-                        stats["shards"] += 1
-                        stats["lanes"] += task["count"]
-                        stats["compute_seconds"] += result["compute_seconds"]
-                        stats["wire_bytes"] += result["wire_bytes"]
-                        if worker != local_worker:
-                            stats["rpc_calls"] += 1
-                            stats["reused_sessions" if result["connection_reused"]
-                                   else "new_sessions"] += 1
+                            futures[future] = (worker, task)
 
-                    distributed_seconds = time.perf_counter() - started
-                    assembled = bytearray(len(reference_payload))
-                    shard_hashes = {}
-                    for task_id, (task, result) in outputs.items():
-                        begin = task["start"] * output_scale
-                        end = begin + len(result["payload"])
-                        assembled[begin:end] = result["payload"]
-                        shard_hashes[task_id] = result["sha256"]
-                    actual_payload = bytes(assembled)
-                    actual_sha = hashlib.sha256(actual_payload).hexdigest()
-                    if actual_payload != reference_payload or actual_sha != reference_sha:
-                        raise AssertionError(
-                            "distributed FP4 output differs from single-runner C reference"
-                        )
-                    reports = []
-                    for node in selected:
-                        item = worker_stats[node]
-                        item["compute_seconds"] = round(item["compute_seconds"], 9)
-                        reports.append(item)
-                    cases.append({
-                        "status": "PASS",
-                        "mode": mode,
-                        "working_set_bytes": logical_bytes,
-                        "working_set_label": "%d KiB" % (logical_bytes // 1024),
-                        "lanes": lanes,
-                        "repetitions": repetitions,
-                        "worker_count": worker_count,
-                        "slots_per_worker": slots_per_worker,
-                        "shard_count": shard_total,
-                        "single_runner_seconds": reference_seconds,
-                        "distributed_seconds": distributed_seconds,
-                        "speedup_vs_single_runner": (
-                            reference_seconds / distributed_seconds
-                            if distributed_seconds > 0 else 0.0
-                        ),
-                        "lane_ops_per_second": (
-                            lanes * repetitions / distributed_seconds
-                            if distributed_seconds > 0 else 0.0
-                        ),
-                        "output_bytes": len(actual_payload),
-                        "sha256": actual_sha,
-                        "reference_sha256": reference_sha,
-                        "shard_sha256": shard_hashes,
-                        "workers": reports,
-                    })
-                    print("MATRIXFLOW_DISTRIBUTED_FP4_CASE " + json.dumps(
-                        cases[-1], sort_keys=True
-                    ), flush=True)
+                        outputs = {}
+                        worker_stats = {
+                            node: {
+                                "worker": node, "shards": 0, "lanes": 0,
+                                "compute_seconds": 0.0, "rpc_calls": 0,
+                                "wire_bytes": 0, "new_sessions": 0,
+                                "reused_sessions": 0,
+                            }
+                            for node in selected
+                        }
+                        for future in concurrent.futures.as_completed(futures):
+                            worker, task = futures[future]
+                            result = future.result()
+                            payload = result["payload"]
+                            expected_length = task["count"] * output_scale
+                            if len(payload) != expected_length:
+                                raise ValueError("FP4 worker returned an incorrectly sized shard")
+                            if hashlib.sha256(payload).hexdigest() != result["sha256"]:
+                                raise ValueError("FP4 worker shard digest changed after receipt")
+                            outputs[task["task_id"]] = (task, result)
+                            stats = worker_stats[worker]
+                            stats["shards"] += 1
+                            stats["lanes"] += task["count"]
+                            stats["compute_seconds"] += result["compute_seconds"]
+                            stats["wire_bytes"] += result["wire_bytes"]
+                            if worker != local_worker:
+                                stats["rpc_calls"] += 1
+                                stats["reused_sessions" if result["connection_reused"]
+                                       else "new_sessions"] += 1
+
+                        if len(outputs) != shard_total:
+                            raise AssertionError("FP4 run returned an incomplete shard set")
+                        assembled = bytearray(len(reference_payload))
+                        shard_hashes = {}
+                        for task_id, (task, result) in outputs.items():
+                            begin = task["start"] * output_scale
+                            end = begin + len(result["payload"])
+                            assembled[begin:end] = result["payload"]
+                            shard_hashes[task_id] = result["sha256"]
+                        actual_payload = bytes(assembled)
+                        actual_sha = hashlib.sha256(actual_payload).hexdigest()
+                        if actual_payload != reference_payload or actual_sha != reference_sha:
+                            raise AssertionError(
+                                "distributed FP4 output differs from single-runner C reference"
+                            )
+                        # Include scheduling, transport, response checks, reassembly,
+                        # and final digest verification in the application-path metric.
+                        full_path_seconds = time.perf_counter() - started
+                        reports = []
+                        for node in selected:
+                            item = worker_stats[node]
+                            item["compute_seconds"] = round(item["compute_seconds"], 9)
+                            reports.append(item)
+                        case = {
+                            "status": "PASS",
+                            "mode": mode,
+                            "working_set_bytes": logical_bytes,
+                            "working_set_label": "%d KiB" % (logical_bytes // 1024),
+                            "requested_work_scale": requested_scale,
+                            "effective_work_scale": effective_scale,
+                            "lanes": lanes,
+                            "repetitions": repetitions,
+                            "work_operations": work_operations,
+                            "worker_count": worker_count,
+                            "slots_per_worker": slots_per_worker,
+                            "shard_count": shard_total,
+                            "serial_kernel_seconds": serial_kernel_seconds,
+                            "full_path_seconds": full_path_seconds,
+                            "lane_ops_per_second": (
+                                work_operations / full_path_seconds
+                                if full_path_seconds > 0 else 0.0
+                            ),
+                            "output_bytes": len(actual_payload),
+                            "sha256": actual_sha,
+                            "reference_sha256": reference_sha,
+                            "shard_sha256": shard_hashes,
+                            "workers": reports,
+                        }
+                        cases.append(case)
+                        print("MATRIXFLOW_DISTRIBUTED_FP4_CASE " + json.dumps(
+                            case, sort_keys=True
+                        ), flush=True)
     finally:
         for executor in executors.values():
             executor.shutdown(wait=True, cancel_futures=True)
         _close_rpc_sessions()
 
+    # The worker_count=1 case is the matched local baseline: same C code,
+    # repetition count, four execution slots, sharding, assembly and hash checks.
+    baselines = {
+        (item["mode"], item["working_set_bytes"], item["requested_work_scale"]):
+            item["full_path_seconds"]
+        for item in cases if item["worker_count"] == 1
+    }
+    for item in cases:
+        key = (item["mode"], item["working_set_bytes"], item["requested_work_scale"])
+        baseline = baselines.get(key)
+        if baseline is None or baseline <= 0:
+            raise AssertionError("matched one-worker FP4 baseline is missing")
+        item["single_worker_full_path_seconds"] = baseline
+        item["speedup_vs_single_worker_full_path"] = (
+            baseline / item["full_path_seconds"]
+            if item["full_path_seconds"] > 0 else 0.0
+        )
+
     report = {
-        "schema": "matrixflow-distributed-fp4-v1",
+        "schema": "matrixflow-distributed-fp4-v2",
         "status": "PASS",
         "transport": "authenticated-controller-proxied-MuxTunnel",
         "workers": nodes,
@@ -444,14 +483,21 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
         "modes": list(modes),
         "working_sets": list(working_sets),
         "worker_counts": list(worker_counts),
+        "work_scales": list(work_scales),
         "case_count": len(cases),
         "all_hashes_match": all(
             item["status"] == "PASS" and item["sha256"] == item["reference_sha256"]
             for item in cases
         ),
+        "performance_comparison": (
+            "distributed full path versus matched one-worker full path; "
+            "serial_kernel_seconds is reported separately"
+        ),
         "cases": cases,
     }
-    if len(cases) != len(modes) * len(working_sets) * len(worker_counts):
+    expected_cases = (len(modes) * len(working_sets) *
+                      len(work_scales) * len(worker_counts))
+    if len(cases) != expected_cases:
         raise AssertionError("FP4 benchmark matrix is incomplete")
     if not report["all_hashes_match"]:
         raise AssertionError("FP4 benchmark matrix contains a hash mismatch")
@@ -463,6 +509,7 @@ def run_distributed_fp4(local_worker, remote_workers, remote_stream_openers,
     print("MATRIXFLOW_DISTRIBUTED_FP4_PASS " + json.dumps({
         "case_count": report["case_count"],
         "all_hashes_match": report["all_hashes_match"],
+        "work_scales": report["work_scales"],
         "transport": report["transport"],
     }, sort_keys=True), flush=True)
     return report
