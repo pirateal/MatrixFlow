@@ -107,7 +107,7 @@ def create_app(
             os.getenv("MATRIXFLOW_MUX_BIND", "0.0.0.0"),
             int(os.getenv("MATRIXFLOW_MUX_PORT", "9445")),
             certfile, keyfile, local_session,
-            api_host="127.0.0.1", api_port=8000,
+            api_host="127.0.0.1", api_port=8000, enrollment_token=enroll_secret,
         ).start()
         app.state.mux_bridge = bridge
 
