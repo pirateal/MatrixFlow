@@ -30,9 +30,6 @@ class TelemetrySanitizationTests(unittest.TestCase):
         result = MODULE.sanitize({"workers":[{"state":"ROOT_ACCESS"}]})
         self.assertEqual(result["workers"][0]["state"], "OFFLINE")
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_model_and_audio_capabilities_are_allowlisted(self):
         result = MODULE.sanitize({
             "models": [{
@@ -71,3 +68,6 @@ if __name__ == "__main__":
         self.assertEqual(result["models"][0]["context_tokens"], 10000000)
         self.assertEqual(result["audio_services"][0]["state"], "OFFLINE")
         self.assertEqual(result["audio_services"][0]["sample_rate_hz"], 384000)
+
+if __name__ == "__main__":
+    unittest.main()
