@@ -28,7 +28,12 @@ STATE_BYTES = 16 * 1024 * 1024
 
 class StateReceiver(socketserver.BaseRequestHandler):
     def handle(self):
-        header = self._read_exact(8)
+        # The forwarder readiness probe may connect and close without sending
+        # a checkpoint. Treat that clean empty close as a probe, while still
+        # rejecting a genuinely truncated partial header.
+        header = self._read_exact(8, allow_empty_close=True)
+        if header is None:
+            return
         size = struct.unpack("!Q", header)[0]
         if size != STATE_BYTES:
             raise ValueError("unexpected checkpoint size")
@@ -47,13 +52,17 @@ class StateReceiver(socketserver.BaseRequestHandler):
         }, separators=(",", ":")).encode()
         self.request.sendall(struct.pack("!I", len(receipt)) + receipt)
 
-    def _read_exact(self, size):
+    def _read_exact(self, size, allow_empty_close=False):
         chunks = []
+        received = 0
         while size:
             chunk = self.request.recv(size)
             if not chunk:
+                if allow_empty_close and received == 0:
+                    return None
                 raise ConnectionError("truncated checkpoint header")
             chunks.append(chunk)
+            received += len(chunk)
             size -= len(chunk)
         return b"".join(chunks)
 
