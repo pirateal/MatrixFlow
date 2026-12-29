@@ -78,6 +78,16 @@ class WorkerPoolTest(unittest.TestCase):
         self.pool.release(actor, lease["lease_id"], lease["lease_token"])
         self.assertEqual(self.pool.get("LEASE-NODE")["active_jobs"], 0)
 
+    def test_atomic_dispatch_selects_cache_tier_and_reserves_slot(self):
+        self.register("BIG-LLC", "x86_64", 768 * 1024**2, 25, max_jobs=1)
+        self.register("HIGH-SCORE", "x86_64", 128 * 1024**2, 999, max_jobs=1)
+        admin = {"kind": "human", "role": "admin", "name": "ADMIN"}
+        lease = self.pool.reserve_best(admin, "mandelbrot-01", architecture="amd64")
+        self.assertEqual(lease["worker_name"], "BIG-LLC")
+        self.assertEqual(self.pool.get("BIG-LLC")["active_jobs"], 1)
+        self.assertIsNone(self.pool.reserve_best(admin, "mandelbrot-02",
+                                                 architecture="amd64", min_llc_bytes=800*1024**2))
+
     def test_expired_reservation_returns_capacity(self):
         self.register("EXPIRY-NODE", "x86_64", 128 * 1024**2, 100, max_jobs=1)
         admin = {"kind": "human", "role": "admin", "name": "ADMIN"}
