@@ -1,0 +1,62 @@
+name: MatrixFlow Secure Network Preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - 'experiments/network_node/**'
+      - '.github/workflows/matrixflow-secure-network-preflight.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-secure-network-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Check out tested revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify toolchain
+        run: |
+          python --version
+          openssl version
+          g++ --version
+      - name: Compile networking modules
+        run: |
+          python -m py_compile \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/secure_tls_stream.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/virtual_port_map.py \
+            experiments/network_node/tun_mux_overlay.py \
+            experiments/network_node/slurm_port_policy.py \
+            experiments/network_node/slurm_overlay.py
+      - name: Test TLS 1.3, certificate pinning and full-duplex transport
+        run: python experiments/network_node/secure_tls_stream_test.py
+      - name: Test multiplexed streams and heartbeat handling
+        run: python experiments/network_node/tcp_mux_test.py
+      - name: Test virtual worker address and port policy
+        run: python experiments/network_node/virtual_port_map_test.py
+      - name: Test bidirectional reverse-link routing
+        run: python experiments/network_node/reverse_tcp_bridge_test.py
+      - name: Test IPv4 overlay routing and spoofing rejection
+        run: python experiments/network_node/tun_mux_overlay_test.py
+      - name: Test four-client packet flow in both directions
+        run: python experiments/network_node/tun_mux_overlay_integration_test.py
+      - name: Test Slurm port-direction policy and benchmark parser
+        run: |
+          python experiments/network_node/slurm_port_policy_test.py
+          python experiments/network_node/slurm_overlay_test.py
