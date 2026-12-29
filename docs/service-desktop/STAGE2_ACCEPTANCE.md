@@ -45,7 +45,7 @@ The browser Compute Laboratory frontend build also passed in [Stage 1 regression
 - PostgreSQL 16 migration successfully applied through `0002_worker_heartbeat`.
 - Schema verification found worker credential hash, telemetry, daemon version, identity and heartbeat columns.
 
-The worker installer and systemd packaging passed CI in [run #52589186202](https://github.com/pirateal/MatrixFlow/actions/runs/52589186202), including Python compilation and shell syntax validation.
+The worker installer and systemd packaging passed CI in [run #52589186202](https://github.com/pirateal/MatrixFlow/actions/runs/52589186202), including Python compilation and shell syntax validation. The daemon now runs heartbeat and job polling independently; the final worker daemon qualification passed in [run #52590629013](https://github.com/pirateal/MatrixFlow/actions/runs/52590629013) with **10 tests passed** and all three PostgreSQL migrations/schema checks green.
 
 The Ollama discovery and Service Manager API/UI passed the full regression suite in [Stage 2 run #52589615594](https://github.com/pirateal/MatrixFlow/actions/runs/52589615594): **10 tests passed**, PostgreSQL migrations/schema passed, and worker-local model inventory was tested. The matching frontend build and full Compose browser/API smoke passed in [Stage 1 run #52589615511](https://github.com/pirateal/MatrixFlow/actions/runs/52589615511).
 
