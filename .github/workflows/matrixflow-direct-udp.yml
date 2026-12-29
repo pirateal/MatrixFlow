@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-direct-udp.yml"
       - "experiments/network_node/direct_udp_probe.py"
+      - "experiments/network_node/direct_udp_probe_test.py"
 permissions:
   contents: read
   issues: write
