@@ -102,6 +102,8 @@ class DynamicDnsTests(unittest.TestCase):
             "DUCKDNS_TOKEN": "top-secret"
         }, request)
         self.assertEqual(result.provider, "duckdns")
+        self.assertEqual(result.status, "accepted")
+        self.assertIsNone(result.changed)
         self.assertIn("domains=mfnode", seen["url"])
         self.assertIn("ip=8.8.8.8", seen["url"])
         self.assertIn("top-secret", seen["url"])  # provider protocol requires a query token
