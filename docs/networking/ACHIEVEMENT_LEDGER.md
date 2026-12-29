@@ -435,3 +435,18 @@ The required acceptance test is:
 - Timings: serial reference 8.711346 s; distributed wall time 32.524839 s; aggregate worker compute time 6.899444 s. End-to-end speedup ratio 0.268× (distributed was slower). Remote tile round trips were 26.86–32.51 s, so network/transport overhead dominates this hosted workload. Do not describe this as a performance speedup.
 - Root cause of the preceding quota failure: serial reference calculation attempted to pass the entire 1024 × 1024 image through the single-tile validator, whose 262,144-pixel limit is intentional. Fix in `e7f1e04f6e0a6405d2e07293ce1f55c934b2573e`: compute the serial reference in quota-bounded chunks without weakening the tile limit. Boundary and chunking tests added in `907363280dcf70f449cc2405a05986179e9db042`; the hosted preflight passed.
 - Classification: four-runner execution, routing, tile transport, exact assembly, serial equivalence, and PNG artifact are hosted-tested. The Cloudflare Quick Tunnel remains ephemeral, and this test demonstrates correctness rather than distributed speedup. Next engineering milestone is to profile and reduce remote request/round-trip overhead before scaling the workload.
+
+
+## Adaptive relay/direct path selector — state machine PASSED, integration pending
+
+Hosted qualification: [run 52474093652](https://github.com/pirateal/MatrixFlow/actions/runs/52474093652) passed on both x64 and ARM64 hosted runners. Both jobs compiled the new selector and completed its deterministic test suite.
+
+Implementation:
+- `experiments/network_node/adaptive_transport.py` adds a thread-safe relay-first path selector with states `RELAY_ONLY`, `DIRECT_PROBING`, `DIRECT_ACTIVE`, `RELAY_FALLBACK`, and `RECOVERING`.
+- A direct path is selected only after both peer authentication and QUIC handshake completion are reported, while the relay remains healthy.
+- Direct-path failure returns selection to the relay; simultaneous relay/direct failure enters `RECOVERING`; relay restoration returns to relay-only.
+- Session ID and overlay generation fence every transition, and generation advancement rejects late callbacks from the prior session.
+- `experiments/network_node/adaptive_transport_test.py` covers relay-first behaviour, failed authentication, successful upgrade, direct failure, relay failure/recovery, retries, and stale-generation rejection.
+- Design and acceptance gates: [`docs/networking/ADAPTIVE_TRANSPORT_DESIGN.md`](ADAPTIVE_TRANSPORT_DESIGN.md).
+
+Important boundary: this is a tested control-plane state machine, **not yet wired into the live TUN/MuxTunnel packet router**. It does not migrate existing streams, replay in-flight tasks, or provide exactly-once execution. The established TLS 1.3 WebSocket/MuxTunnel relay remains the live default. Next gate is a two-peer service-stream manager that retains relay while opening explicitly opted-in new streams over direct QUIC, followed by injected direct/relay failures. Do not claim four-peer direct mesh or transparent failover until separately hosted-tested.
