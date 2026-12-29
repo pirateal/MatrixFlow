@@ -193,7 +193,7 @@ jobs:
           # marker before the BBS worker/dispatcher starts exchanging payloads.
           for attempt in $(seq 1 120); do
             if grep -q "OVERLAY_TCP_REACHABILITY_PASS" "$OVERLAY_LOG"; then break; fi
-            if ! kill -0 "$OVERLAY_PID" 2>/dev/null; then
+            if ! ps -p "$OVERLAY_PID" >/dev/null 2>&1; then
               echo "Overlay worker exited before TCP reachability qualification completed."
               tail -n 120 "$OVERLAY_LOG" || true
               exit 1
