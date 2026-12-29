@@ -65,3 +65,18 @@ Malformed metadata, worker rejection, quota violations and integrity failures
 are not retried. The report records the reconnect count for each successful
 shard. This does not by itself recover a failed controller ingress or rebuild
 the underlying controller-to-worker MuxTunnel session.
+
+## Hosted 108-case qualification — 2026-12-29
+
+Run [52551716939](https://github.com/pirateal/MatrixFlow/actions/runs/52551716939) completed with preflight, controller and all four worker jobs successful. Artifact \`matrixflow-distributed-fp4-52551716939\` (ID \`18158701257\`) contains the full report:
+
+- 108/108 cases passed; all assembled outputs and SHA-256 digests matched the single-worker native C reference.
+- Coverage: LUT2 and ALU4; 4 KiB through 4 MiB working sets; requested 1×/4×/16× work scales; 1/2/4 workers; 16 fixed shards per case.
+- Four-worker path remained slower than the matched one-worker path in all cases. Best observed ratio was 0.666× at LUT2 / 1 MiB / effective 16×. The ALU4 four-worker median at requested 16× was approximately 0.084×; LUT2 median was approximately 0.44×.
+- Four-worker cases use four remote shards per worker, one per compute slot. The report shows four remote RPCs per remote worker per case. This is not yet a compute-scaling result; transport, stream scheduling, queueing and request overhead dominate the small FP4 kernels.
+- The logical working-set labels are input sizes for the benchmark, not measured L1/L2/L3 residency. No cache-residency claim is made by this test.
+
+The next benchmark should separate worker compute, queue wait, stream open, per-request round-trip, response transfer, and reassembly. Compare the current four concurrent Mux streams per worker with a pipelined multi-request stream and a slot-count sweep (1, 2, 4). Preserve exact output equivalence and the matched one-worker baseline for every variant.
+
+The client now returns a bounded \`reconnect_attempts\` field. The case report aggregation was missing it in the 108-case run; a follow-up change adds it to worker statistics and a fault-injection test verifies it is present in the JSON report. Do not claim that the hosted 108-case run exercised reconnect: its artifact predates this aggregation and contains no reconnect counter.
+
