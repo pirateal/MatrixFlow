@@ -28,9 +28,10 @@ from virtual_holographic_channel import (
     sha256,
 )
 
-PAGE_SIZE = 80
+PAGE_SIZE = 160
 PAGE_BITS = PAGE_SIZE * PAGE_SIZE
-FIDUCIAL_SIZE = 8
+FIDUCIAL_SIZE = 16
+SYMBOL_CELL = 2
 PILOT_BITS = 128
 REFERENCE_DEPTH = DEPTH
 SCHEMA = "matrixflow-spatial-volume-hologram-v1"
@@ -55,23 +56,33 @@ def page_layout(page_id: int, payload: bytes) -> tuple[np.ndarray, dict]:
     if len(payload) != PAYLOAD_BYTES:
         raise ValueError(f"payload must be exactly {PAYLOAD_BYTES} bytes")
     marker_mask, marker_values = marker_layout(page_id)
-    # Keep all calibration and payload symbols inside a 10-pixel guard band.
-    # This leaves the corner fiducials visible under the supported small shifts/rotations.
-    interior = np.zeros((PAGE_SIZE, PAGE_SIZE), dtype=bool)
-    interior[10:PAGE_SIZE - 10, 10:PAGE_SIZE - 10] = True
-    available = np.flatnonzero((interior & ~marker_mask).reshape(-1))
+    # Each coded symbol occupies a 2x2 detector-cell block. The central 120x120
+    # region gives 60x60=3600 cells, enough for 128 pilots + 3328 ECC bits.
+    # A 20-pixel guard separates this payload window from the corner fiducials.
     rng = np.random.default_rng((0x4D46504C ^ (page_id * 0x9E3779B1)) & 0xFFFFFFFF)
-    order = rng.permutation(available)
-    pilot_indices = order[:PILOT_BITS]
+    top_y, top_x = np.mgrid[20:PAGE_SIZE - 20:SYMBOL_CELL,
+                            20:PAGE_SIZE - 20:SYMBOL_CELL]
+    cells = np.stack((
+        top_y * PAGE_SIZE + top_x,
+        top_y * PAGE_SIZE + top_x + 1,
+        (top_y + 1) * PAGE_SIZE + top_x,
+        (top_y + 1) * PAGE_SIZE + top_x + 1,
+    ), axis=-1).reshape(-1, 4)
+    cells = cells[rng.permutation(cells.shape[0])]
+    pilot_indices = cells[:PILOT_BITS]
     coded = encode_secded_13_8(payload)
-    data_indices = order[PILOT_BITS:PILOT_BITS + coded.size]
-    if data_indices.size != coded.size:
-        raise ValueError("page does not have enough data locations")
+    data_indices = cells[PILOT_BITS:PILOT_BITS + coded.size]
+    if data_indices.shape[0] != coded.size:
+        raise ValueError("page does not have enough 2x2 symbol cells")
     pilot = rng.integers(0, 2, size=PILOT_BITS, dtype=np.uint8)
     page = marker_values.copy()
     flat = page.reshape(-1)
-    flat[pilot_indices] = 1.0 - 2.0 * pilot.astype(np.float32)
-    flat[data_indices] = 1.0 - 2.0 * coded.astype(np.float32)
+    flat[pilot_indices.reshape(-1)] = np.repeat(
+        1.0 - 2.0 * pilot.astype(np.float32), SYMBOL_CELL * SYMBOL_CELL
+    )
+    flat[data_indices.reshape(-1)] = np.repeat(
+        1.0 - 2.0 * coded.astype(np.float32), SYMBOL_CELL * SYMBOL_CELL
+    )
     meta = {
         "payload": payload,
         "payload_sha256": sha256(payload),
@@ -275,7 +286,7 @@ class SpatialVirtualHolographicVolume:
         yn = (yy - (size - 1) / 2.0) / ((size - 1) / 2.0)
         indices = meta["pilot_indices"]
         expected = 1.0 - 2.0 * meta["pilot_bits"].astype(np.float64)
-        pilot_samples = aligned.reshape(-1)[indices] * expected
+        pilot_samples = aligned.reshape(-1)[indices].mean(axis=1) * expected
         pilot_phase = np.angle(pilot_samples)
         design = np.column_stack((np.ones(indices.size), xn.reshape(-1)[indices],
                                   yn.reshape(-1)[indices]))
@@ -301,7 +312,7 @@ class SpatialVirtualHolographicVolume:
         aligned, registration = self.register_page(page_id, observed)
         equalized, equalizer = self.equalize_page(page_id, aligned)
         flat = equalized.real.reshape(-1)
-        coded_symbols = flat[meta["data_indices"]]
+        coded_symbols = flat[meta["data_indices"]].mean(axis=1)
         detected = (coded_symbols < 0.0).astype(np.uint8)
         raw_errors = int(np.count_nonzero(detected != meta["coded_bits"]))
         payload, ecc = decode_secded_13_8(detected)
