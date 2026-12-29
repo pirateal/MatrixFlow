@@ -59,13 +59,28 @@ def connect_worker(url, repo, run_id, node_id, tls_fingerprint):
             raise AssertionError("unexpected controller handshake frame: %r" % (welcome,))
     else:
         raise AssertionError("controller did not send welcome after auth_pending")
-    mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
+    fabric_ready = threading.Event()
+
+    def worker_stream_open(metadata):
+        if metadata == {
+            "kind": "fabric_ready",
+            "node_id": node_id,
+            "generation": generation,
+            "epoch": epoch,
+        }:
+            fabric_ready.set()
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            return mux_end
+        raise PermissionError("unexpected controller control OPEN")
+
+    mux = MuxTunnel(ws, on_open=worker_stream_open, stream_id_start=2)
     stream = mux.open_stream({
         "kind": "tun_link", "node_id": node_id,
         "virtual_ip": NODE_IPS[node_id], "mtu": MTU,
     }, timeout=10)
     stream.settimeout(10)
-    return mux, stream
+    return mux, stream, fabric_ready
 
 
 def main():
@@ -97,9 +112,11 @@ def main():
 
     def worker(node_id):
         try:
-            mux, stream = connect_worker(url, repo, run_id, node_id, tls_fingerprint)
+            mux, stream, fabric_ready = connect_worker(
+                url, repo, run_id, node_id, tls_fingerprint
+            )
             with lock:
-                sessions[node_id] = (mux, stream)
+                sessions[node_id] = (mux, stream, fabric_ready)
         except Exception as exc:
             with lock:
                 errors.append((node_id, repr(exc)))
@@ -130,6 +147,20 @@ def main():
             raise AssertionError(
                 "four multiplexed TUN links were not registered; got %r" % registered
             )
+
+        # The controller must explicitly release the worker-side probe gate
+        # only after every link is installed in the router.
+        for node_id in sorted(NODE_IPS):
+            control = controller.muxes[node_id].open_stream({
+                "kind": "fabric_ready",
+                "node_id": node_id,
+                "generation": controller.generation_fence.snapshot().generation,
+                "epoch": controller.generation_fence.snapshot().epoch,
+            }, timeout=10)
+            control.close()
+        for node_id, (_mux, _stream, ready) in sessions.items():
+            if not ready.wait(3):
+                raise AssertionError("controller fabric-ready barrier was not delivered to %s" % node_id)
 
         ring = [
             ("worker-01", "worker-02"),
@@ -177,7 +208,7 @@ def main():
         })
     finally:
         controller.close()
-        for mux, stream in sessions.values():
+        for mux, stream, _ready in sessions.values():
             try:
                 stream.close()
             except OSError:
