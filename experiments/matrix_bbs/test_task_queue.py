@@ -45,6 +45,28 @@ class TaskQueueTest(unittest.TestCase):
         self.assertIsNone(self.queue.claim("AGENT-01"))
         self.assertIsNotNone(self.queue.claim("AGENT-02"))
 
+    def test_claim_request_id_recovers_the_same_lease_after_lost_response(self):
+        task = self.queue.create(self.admin, "p", "recoverable", {}, assigned_to="AGENT-01")
+        first = self.queue.claim("AGENT-01", request_id="claim-request-1")
+        recovered = self.queue.claim("AGENT-01", request_id="claim-request-1")
+        self.assertEqual(first["id"], task["id"])
+        self.assertEqual(recovered["id"], task["id"])
+        self.assertTrue(recovered["claim_recovered"])
+        self.assertNotEqual(first["lease_token"], recovered["lease_token"])
+        self.assertEqual(recovered["attempts"], first["attempts"])
+        with self.assertRaises(PermissionError):
+            self.queue.heartbeat(task["id"], first["lease_token"], worker="AGENT-01")
+        self.assertEqual(
+            self.queue.heartbeat(task["id"], recovered["lease_token"], worker="AGENT-01")["status"],
+            "executing",
+        )
+
+    def test_different_claim_request_cannot_duplicate_an_active_task(self):
+        self.queue.create(self.admin, "p", "single owner", {}, assigned_to="AGENT-01")
+        first = self.queue.claim("AGENT-01", request_id="first-request")
+        self.assertIsNone(self.queue.claim("AGENT-01", request_id="second-request"))
+        self.assertEqual(first["status"], "leased")
+
     def test_wrong_lease_token_rejected(self):
         task = self.queue.create(self.admin, "p", "t", {})
         claimed = self.queue.claim("AGENT-01")
