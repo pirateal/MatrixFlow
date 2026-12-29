@@ -80,6 +80,43 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
             )
         self.assertEqual(result, valid)
 
+    def test_raw_tcp_rendezvous_requires_explicit_flag_and_pinned_tls(self):
+        run = {
+            "created_at": "2026-12-29T00:00:00Z",
+            "head_branch": "matrixflow-internal-network-secure-v1",
+            "head_sha": "current-sha",
+        }
+        record = {
+            "run_id": "77", "repo": "owner/repo",
+            "branch": run["head_branch"], "head_sha": "current-sha",
+            "url": "ws://relay.example:37315/mfrpc", "expires": 1100,
+            "tls_fingerprint": "a" * 64,
+        }
+        with patch.object(bridge, "github_api", side_effect=[run, [_comment(record)]]), \\
+             patch.object(bridge.time, "time", return_value=1000), \\
+             patch.object(bridge.time, "monotonic", side_effect=[0, 0, 10]), \\
+             patch.object(bridge.time, "sleep"):
+            with self.assertRaisesRegex(TimeoutError, "no valid controller rendezvous"):
+                bridge.find_rendezvous(
+                    "token", "owner/repo", 77, 526, timeout=5,
+                    require_tls=True, return_record=True,
+                )
+
+        with patch.object(bridge, "github_api", side_effect=[run, [_comment(record)]]), \\
+             patch.object(bridge.time, "time", return_value=1000):
+            result = bridge.find_rendezvous(
+                "token", "owner/repo", 77, 526, timeout=5,
+                require_tls=True, return_record=True, allow_plain_ws=True,
+            )
+        self.assertEqual(result, record)
+
+    def test_raw_tcp_rendezvous_cannot_disable_inner_tls_requirement(self):
+        with self.assertRaisesRegex(ValueError, "pinned inner TLS"):
+            bridge.find_rendezvous(
+                "token", "owner/repo", 77, 526, timeout=1,
+                allow_plain_ws=True,
+            )
+
     def test_failed_pre_ready_worker_slot_can_be_reclaimed_safely(self):
         import threading
         controller = BridgeController.__new__(BridgeController)
