@@ -48,6 +48,20 @@ def main():
         "max_iter": 1,
     }
     _validate_task(boundary_task)
+    # UHD transport uses full-width row tiles that remain below 256 KiB.
+    uhd_tile = {
+        "task_id": "uhd-tile", "x0": 0, "y0": 0,
+        "width": 3840, "height": 68,
+        "image_width": 3840, "image_height": 2160, "max_iter": 1,
+    }
+    _validate_task(uhd_tile)
+    assert uhd_tile["width"] * uhd_tile["height"] <= 262_144
+    try:
+        _validate_task(dict(uhd_tile, height=69))
+    except ValueError as exc:
+        assert "pixel quota" in str(exc)
+    else:
+        raise AssertionError("oversized UHD tile was accepted")
     oversized_task = dict(boundary_task, height=257)
     try:
         _validate_task(oversized_task)
