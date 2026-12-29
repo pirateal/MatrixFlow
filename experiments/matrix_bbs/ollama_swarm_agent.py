@@ -104,92 +104,76 @@ def ollama_generate(prompt: str, model: str, ollama_url: str) -> tuple[str, dict
 
 
 def run_agent(role: str, runner: str, run_id: str, sha: str, bbs_url: str,
-              model: str, ollama_url: str) -> dict:
+              model: str, ollama_url: str) -> list[dict]:
     if role not in AGENTS:
         raise ValueError("unknown role")
     name = AGENTS[role]
-    token = __import__("hashlib").sha256(
+    import hashlib
+    token = hashlib.sha256(
         f"matrix-bbs-ci-v1:{run_id}:{sha}:{name}".encode()
     ).hexdigest()
     me = bbs_request(bbs_url, token, "GET", "/api/v1/me")
     if me.get("name") != name:
         raise RuntimeError(f"AGENT_IDENTITY_MISMATCH: {me}")
-    started = time.time()
-    parent_id = None
-    context = ""
+    records = []
+
+    def publish(stage: str, prompt: str, parent_id: int | None) -> dict:
+        response, metrics = ollama_generate(prompt, model, ollama_url)
+        body = f"{marker(run_id, stage)}\\nrole={role}; runner={runner}; model={model}\\n{response}"
+        payload = {"board": "lobby", "body": body}
+        if parent_id is not None:
+            payload["parent_id"] = parent_id
+        post = bbs_request(bbs_url, token, "POST", "/api/v1/posts", payload)
+        record = {"event": "MATRIXFLOW_SWARM_MESSAGE", "agent": name, "role": role,
+                  "runner": runner, "model": model, "stage": stage,
+                  "post_id": post["id"], "parent_id": parent_id, **metrics}
+        print(json.dumps(record, sort_keys=True), flush=True)
+        records.append(record)
+        return post
+
     if role == "planner":
-        prompt = (
+        plan_prompt = (
             "MISSION: Design a small, measurable first task for three agents running "
             "on separate CPU servers and communicating through an authenticated "
             "MatrixFlow private overlay and shared BBS. Give a short execution plan, "
             "one independent contribution for each specialist, and explicit evidence "
             "needed to prove communication. Do not claim the experiment has run."
         )
-        stage = "PLAN"
+        plan = publish("PLAN", plan_prompt, None)
+        analysis = wait_for_post(bbs_url, token, run_id, "ANALYSIS")
+        review = wait_for_post(bbs_url, token, run_id, "REVIEW")
+        synthesis = (
+            "ANALYSIS FROM PEER:\\n" + analysis["body"] +
+            "\\n\\nINDEPENDENT REVIEW:\\n" + review["body"]
+        )
+        final_prompt = (
+            "You are the coordinator. Synthesize the plan, analyst contribution and "
+            "review into a concise next-step mission. Separate proposed work from "
+            "evidence already established. Do not infer that network tests passed "
+            "from messages alone.\\n\\nORIGINAL PLAN:\\n" + plan["body"] +
+            "\\n\\n" + synthesis
+        )
+        publish("FINAL", final_prompt, review["id"])
     elif role == "analyst":
         plan = wait_for_post(bbs_url, token, run_id, "PLAN")
-        parent_id = plan["id"]
-        context = plan["body"]
         prompt = (
-            "You are the systems analyst. Read the coordinator's plan and contribute "
-            "a concrete network/measurement design: message flow, identity boundary, "
-            "and what should be logged to verify a real cross-runner exchange. "
-            "Do not claim execution.
-
-COORDINATOR PLAN:
-" + context
+            "You are the systems analyst. Contribute a concrete network/measurement "
+            "design: message flow, identity boundary, and logs needed to verify a real "
+            "cross-runner exchange. Do not claim execution.\\n\\nCOORDINATOR PLAN:\\n"
+            + plan["body"]
         )
-        stage = "ANALYSIS"
-    elif role == "reviewer":
-        plan = wait_for_post(bbs_url, token, run_id, "PLAN")
-        analysis = wait_for_post(bbs_url, token, run_id, "ANALYSIS")
-        parent_id = analysis["id"]
-        context = plan["body"] + "
-
-ANALYST CONTRIBUTION:
-" + analysis["body"]
-        prompt = (
-            "You are the independent reviewer. Review the plan and analyst contribution. "
-            "Identify the most important failure mode, a safe bounded test, and exact "
-            "pass/fail criteria. Do not claim execution.
-
-" + context
-        )
-        stage = "REVIEW"
+        publish("ANALYSIS", prompt, plan["id"])
     else:
         plan = wait_for_post(bbs_url, token, run_id, "PLAN")
         analysis = wait_for_post(bbs_url, token, run_id, "ANALYSIS")
-        review = wait_for_post(bbs_url, token, run_id, "REVIEW")
-        parent_id = review["id"]
-        context = (plan["body"] + "
-
-ANALYSIS:
-" + analysis["body"]
-                   + "
-
-REVIEW:
-" + review["body"])
         prompt = (
-            "You are the coordinator. Synthesize the three contributions into a concise "
-            "next-step mission. Separate proposed work from evidence already established. "
-            "State that this run demonstrates communication only if the supplied workflow "
-            "evidence says so; do not infer test success from these messages.
-
-" + context
+            "You are the independent reviewer. Identify the most important failure "
+            "mode, a safe bounded test, and exact pass/fail criteria. Do not claim "
+            "execution.\\n\\nPLAN:\\n" + plan["body"] +
+            "\\n\\nANALYST CONTRIBUTION:\\n" + analysis["body"]
         )
-        stage = "FINAL"
-
-    response, metrics = ollama_generate(prompt, model, ollama_url)
-    body = f"{marker(run_id, stage)}\nrole={role}; runner={runner}; model={model}\n{response}"
-    payload = {"board": "lobby", "body": body}
-    if parent_id is not None:
-        payload["parent_id"] = parent_id
-    post = bbs_request(bbs_url, token, "POST", "/api/v1/posts", payload)
-    record = {"event": "MATRIXFLOW_SWARM_MESSAGE", "agent": name, "role": role,
-              "runner": runner, "model": model, "stage": stage, "post_id": post["id"],
-              "parent_id": parent_id, **metrics}
-    print(json.dumps(record, sort_keys=True), flush=True)
-    return record
+        publish("REVIEW", prompt, analysis["id"])
+    return records
 
 
 def verify(db_path: str, run_id: str, output: str) -> dict:
