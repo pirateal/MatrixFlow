@@ -788,3 +788,9 @@ Acceptance remains: all four workers authenticate; overlay peer checks pass with
 ## 2026-12-30 NAT diagnostic correction
 
 Review found that the first STUN probe read the local socket address immediately after binding to `0.0.0.0`, before selecting the route. The resulting local `private_lan` classification in run 52572571257 was not a valid measurement. Fixed in [commit ecbb01c](https://github.com/pirateal/MatrixFlow/commit/ecbb01ca27068d578823a4824f5f3b45d991b47d): connect the UDP socket to the STUN server first, then read the selected local source address; classify wildcard `0.0.0.0` as `unspecified`. Tests updated. A new dual-architecture run will determine the actual egress-interface category. No DNS write was made.
+
+## 2026-12-30 — wstunnel and NAT diagnostic qualification
+
+Run [52573892998](https://github.com/pirateal/MatrixFlow/actions/runs/52573892998) passed the wstunnel v11.1.0 authenticated WSS reverse-TCP test on Ubuntu x86-64 and ARM64. Both fetched a pinned HTTPS origin through the reverse tunnel; the 1 MiB payload SHA-256 matched `3a814d27145f9540c495715da2f85208f3805c323d7da3e9867df2992be4432d`. Loopback timings: 6.517 ms x86-64 and 7.629 ms ARM64 (not WAN measurements). The HTTP upgrade path used a per-run random secret. Cross-runner WAN/recovery remains untested.
+
+The corrected NAT path diagnostic also passed on both architectures: the UDP route is selected before local source inspection; both report a private local source, two-of-three HTTPS public IPv4 consensus and matching HTTPS/STUN public-address fingerprints. This indicates outbound NAT only; inbound reachability remains untested. Bore's local authenticated tunnel passed, but the public `bore.pub:7835` control endpoint refused connection. GOST public Wisper HTTP returned 503 and remains under investigation; do not mark it successful.
