@@ -249,7 +249,7 @@ class MandelbrotTileServer(socketserver.ThreadingTCPServer):
         super().__init__(address, _TileHandler)
 
 
-def request_tile(worker_id, address, task, port=PORT, timeout=120):
+def _request_tile_once(worker_id, address, task, port=PORT, timeout=120):
     """Request one tile and verify task identity, byte count, and SHA-256."""
     started = time.perf_counter()
     connect_started = time.perf_counter()
@@ -312,6 +312,33 @@ def request_tile(worker_id, address, task, port=PORT, timeout=120):
         "payload": payload,
     }
 
+def request_tile(worker_id, address, task, port=PORT, timeout=120):
+    """Retry idempotent tile RPCs after transient overlay socket failures."""
+    last_error = None
+    for attempt in range(1, 4):
+        try:
+            result = _request_tile_once(
+                worker_id, address, task, port=port, timeout=timeout
+            )
+            if attempt > 1:
+                result["retry_count"] = attempt - 1
+            return result
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            last_error = exc
+            print("MANDELBROT_TILE_RETRY " + json.dumps({
+                "worker": worker_id,
+                "task_id": task["task_id"],
+                "attempt": attempt,
+                "error": type(exc).__name__,
+            }, sort_keys=True), flush=True)
+            if attempt < 3:
+                time.sleep(0.4 * attempt)
+    raise ConnectionError(
+        "tile %s on %s failed after 3 attempts: %s" %
+        (task["task_id"], worker_id, last_error)
+    ) from last_error
+
+
 def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
                                max_iter=96, port=PORT, ports=None, timeout=120,
                                image_path=None):
@@ -351,22 +378,39 @@ def run_distributed_mandelbrot(node_ips, image_width=320, image_height=240,
 
     distributed_started = time.perf_counter()
     results = {}
-    with ThreadPoolExecutor(max_workers=12) as pool:
-        futures = {}
+    # Bound per-peer pressure on the routed TCP overlay. The controller
+    # computes its own quarter with one local worker; each remote runner
+    # serves at most two concurrent tile RPCs.
+    executors = {
+        node: ThreadPoolExecutor(max_workers=1 if node == "worker-01" else 2)
+        for node in nodes
+    }
+    futures = {}
+    try:
         for task_id, entry in tasks.items():
             node, task = entry["node"], entry["task"]
-            future = (pool.submit(compute_tile, task) if node == "worker-01" else
-                      pool.submit(request_tile, node, node_ips[node], task,
-                                  port_map[node], timeout))
+            executor = executors[node]
+            future = (executor.submit(compute_tile, task) if node == "worker-01" else
+                      executor.submit(request_tile, node, node_ips[node], task,
+                                      port_map[node], timeout))
             futures[future] = (node, task)
         for future in as_completed(futures):
             node, task = futures[future]
-            value = future.result()
+            try:
+                value = future.result()
+            except Exception as exc:
+                raise RuntimeError(
+                    "tile %s on %s failed: %s: %s" %
+                    (task["task_id"], node, type(exc).__name__, exc)
+                ) from exc
             results[task["task_id"]] = {
                 **{k: v for k, v in value.items() if k != "payload"},
                 "node": node, "payload": value["payload"],
                 "y0": task["y0"], "height": task["height"],
             }
+    finally:
+        for executor in executors.values():
+            executor.shutdown(wait=True, cancel_futures=True)
     distributed_seconds = time.perf_counter() - distributed_started
 
     image = bytearray(image_width * image_height)
