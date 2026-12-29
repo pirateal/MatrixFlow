@@ -218,3 +218,24 @@ This is the first run where both Pinggy and localhost.run independently passed t
 - Run: [#52560084495](https://github.com/pirateal/MatrixFlow/actions/runs/52560084495).
 - Result: **PASS** — Python compilation, MatrixFlow watchdog tests, qualifier self-tests, exception-safe provider fallback simulation, explicit IPv4 loopback forwarding command checks, and local dashboard HTTP smoke test.
 - Changes are isolated on the hardening branch and have not been merged to the qualification branch or `main`.
+
+
+## Current verified temporary preview — run #52560471921
+
+- [GitHub Actions run #52560471921](https://github.com/pirateal/MatrixFlow/actions/runs/52560471921)
+- Preflight: **PASS** — watchdog compilation/unit tests and dashboard local HTTP smoke test passed.
+- Static public ingress: **PASS and published** — the preview pointer was updated to [https://eoyok-172-169-238-36.run.pinggy-free.link](https://eoyok-172-169-238-36.run.pinggy-free.link) after the workflow's Cloudflare DoH + Google DoH DNS gate and external HTTPS page-marker gate passed.
+- Selected provider: Pinggy HTTP mode.
+- Latest observed run status: **IN PROGRESS**; the public-ingress job retains the runner and performs periodic HTTPS keepalive checks. The pointer was checked and still refers to this run.
+- Lifetime: Pinggy's free SSH tunnel announced a 60-minute expiry. The link is temporary and will also stop when the GitHub-hosted runner exits. Do not treat it as a permanent domain.
+- Scope: static read-only dashboard; browser requests use Pinggy HTTP ingress, not the MatrixFlow worker overlay.
+- Independent client limitation: the isolated ChatGPT browser resolver could not fetch this generated host. The positive verification evidence is the GitHub runner's two DoH resolver checks and external HTTPS page-content check. No claim is made of a second independent client-side browser check.
+
+## Warm-standby ingress failover prototype
+
+- Branch: `matrixflow-ops-ingress-runtime-failover-v1`.
+- Latest regression run: [#52562091847](https://github.com/pirateal/MatrixFlow/actions/runs/52562091847) — **PASS**.
+- Tested: Python compilation, provider hostname and command checks, simulated exception-safe provider fallback, provider-order wraparound, selection of multiple healthy warm standbys, rejection when all standbys fail, and local dashboard HTTP smoke test.
+- The prototype keeps all providers that pass initial qualification running as warm standbys. After three consecutive active-provider keepalive failures, it rechecks remaining provider endpoints; it promotes the first verified standby in configured priority order, keeps all other verified standbys alive, updates the preview pointer, and retires only failed alternates.
+- On runner shutdown/cancellation, the prototype attempts to withdraw the temporary preview pointer before stopping tunnel processes.
+- This run is an **offline regression test** of selection/fallback logic and local HTTP, not a live 60-minute tunnel-expiry test. The runtime-failover branch has not been merged into the active public qualification branch or `main`.
