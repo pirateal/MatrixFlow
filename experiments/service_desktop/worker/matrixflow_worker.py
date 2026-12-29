@@ -176,11 +176,14 @@ def main():
     parser.add_argument("--enrollment-token", default=os.getenv("MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"))
     parser.add_argument("--credential-file", default=str(Path.home() / ".config/matrixflow/worker.token"))
     parser.add_argument("--interval", type=int, default=20)
+    parser.add_argument("--job-poll-interval", type=float, default=2.0)
     parser.add_argument("--allow-http-localhost", action="store_true")
     args = parser.parse_args()
     ensure_secure_url(args.controller, args.allow_http_localhost)
     if args.interval < 10 or args.interval > 300:
         parser.error("--interval must be between 10 and 300 seconds")
+    if args.job_poll_interval < 0.5 or args.job_poll_interval > 30:
+        parser.error("--job-poll-interval must be between 0.5 and 30 seconds")
 
     base = args.controller.rstrip("/")
     credential_path = Path(args.credential_file).expanduser()
@@ -208,28 +211,61 @@ def main():
             pass
         print("WORKER_ENROLLED", args.worker_id, flush=True)
 
-    delay = args.interval
-    while True:
-        try:
-            _, capabilities, telemetry = inventory()
-            result = request_json(base + "/api/v1/workers/heartbeat", {
-                "capabilities": capabilities,
-                "telemetry": telemetry,
-                "daemon_version": VERSION,
-            }, credential)
-            print("HEARTBEAT_OK", result["worker_id"], telemetry["cpu_count"], telemetry["ram_available_mb"], flush=True)
-            process_one_job(base, credential)
-            delay = args.interval
-        except urllib.error.HTTPError as exc:
-            if exc.code in (401, 403):
-                print("HEARTBEAT_AUTH_REJECTED; re-enrollment required", file=sys.stderr, flush=True)
-                return 2
-            print("HEARTBEAT_HTTP_ERROR", exc.code, flush=True)
-            delay = min(max(args.interval, delay * 2), 300)
-        except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
-            print("HEARTBEAT_RETRY", type(exc).__name__, str(exc)[:180], flush=True)
-            delay = min(max(args.interval, delay * 2), 300)
-        time.sleep(delay)
+    import threading
+
+    stop = threading.Event()
+
+    def heartbeat_loop():
+        delay = args.interval
+        while not stop.is_set():
+            try:
+                _, capabilities, telemetry = inventory()
+                result = request_json(base + "/api/v1/workers/heartbeat", {
+                    "capabilities": capabilities,
+                    "telemetry": telemetry,
+                    "daemon_version": VERSION,
+                }, credential)
+                print("HEARTBEAT_OK", result["worker_id"], telemetry["cpu_count"], telemetry["ram_available_mb"], flush=True)
+                delay = args.interval
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    print("HEARTBEAT_AUTH_REJECTED; re-enrollment required", file=sys.stderr, flush=True)
+                    stop.set()
+                    return
+                print("HEARTBEAT_HTTP_ERROR", exc.code, flush=True)
+                delay = min(max(args.interval, delay * 2), 300)
+            except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+                print("HEARTBEAT_RETRY", type(exc).__name__, str(exc)[:180], flush=True)
+                delay = min(max(args.interval, delay * 2), 300)
+            stop.wait(delay)
+
+    def job_loop():
+        while not stop.is_set():
+            processed = False
+            try:
+                processed = process_one_job(base, credential)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403):
+                    print("JOB_AUTH_REJECTED; worker credential may have been revoked", file=sys.stderr, flush=True)
+                    stop.set()
+                    return
+                print("JOB_HTTP_ERROR", exc.code, flush=True)
+            except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+                print("JOB_RETRY", type(exc).__name__, str(exc)[:180], flush=True)
+            stop.wait(0.25 if processed else args.job_poll_interval)
+
+    threads = [
+        threading.Thread(target=heartbeat_loop, name="matrixflow-heartbeat", daemon=True),
+        threading.Thread(target=job_loop, name="matrixflow-job-poller", daemon=True),
+    ]
+    for thread in threads:
+        thread.start()
+    try:
+        while not stop.wait(1):
+            pass
+    except KeyboardInterrupt:
+        stop.set()
+    return 0
 
 
 if __name__ == "__main__":
