@@ -1132,7 +1132,11 @@ def worker_main(args):
                 _worker_main_once(args)
                 break
             except Exception as exc:
-                if generation_index == 0 or time.monotonic() >= deadline:
+                # A peer or controller failure can interrupt generation 1
+                # before its full probe report. Keep the worker process alive
+                # and retry rendezvous until the controller publishes the
+                # replacement generation, subject to the bounded deadline.
+                if time.monotonic() >= deadline:
                     raise
                 print(json.dumps({
                     "event": "WORKER_REJOIN_RETRY",
@@ -1185,20 +1189,40 @@ def controller_main(args):
             if not controller.router.links_ready.wait(args.timeout):
                 raise TimeoutError(f"generation {generation}: TUN links did not become ready")
             print("ALL_FOUR_TUN_LINKS_READY generation=" + str(generation), flush=True)
-            if not controller.router.reports_ready.wait(args.timeout):
+            # A worker can fail while peer probes are still running. Do not
+            # block until the full report timeout in that case: the supervisor
+            # must drain the degraded generation so surviving workers can rejoin.
+            reports_deadline = time.monotonic() + args.timeout
+            while (not controller.router.reports_ready.is_set() and
+                   not controller.generation_failed.is_set()):
+                remaining = reports_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                controller.router.reports_ready.wait(min(0.25, remaining))
+            if controller.generation_failed.is_set():
+                print("OVERLAY_GENERATION_DEGRADED_DURING_QUALIFICATION " +
+                      json.dumps(controller.generation_failure or {}, sort_keys=True),
+                      flush=True)
+            elif not controller.router.reports_ready.is_set():
                 raise TimeoutError(
                     f"generation {generation}: only {len(controller.router.reports)} of 4 peer reports arrived"
                 )
-            time.sleep(0.5)
+            else:
+                time.sleep(0.5)
+                if controller.generation_failed.is_set():
+                    print("OVERLAY_GENERATION_DEGRADED_DURING_QUALIFICATION " +
+                          json.dumps(controller.generation_failure or {}, sort_keys=True),
+                          flush=True)
+                else:
+                    print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
+                        "generation": generation,
+                        "epoch": snapshot.epoch,
+                        "reports": controller.router.reports,
+                        "router_stats": controller.router.stats(),
+                    }, sort_keys=True), flush=True)
             if (controller.generation_failed.is_set() and
                     generation_index + 1 >= generations):
                 raise RuntimeError(f"generation {generation} degraded during qualification")
-            print("OVERLAY_IPV4_ALL_TO_ALL_PASS " + json.dumps({
-                "generation": generation,
-                "epoch": snapshot.epoch,
-                "reports": controller.router.reports,
-                "router_stats": controller.router.stats(),
-            }, sort_keys=True), flush=True)
 
             if args.slurm_timeout:
                 print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
