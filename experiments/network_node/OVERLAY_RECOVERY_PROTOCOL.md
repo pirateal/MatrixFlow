@@ -91,3 +91,10 @@ This is a tested state primitive, **not yet the live network recovery implementa
 ## 8. Current boundary
 
 The current implementation supports bounded retries during initial formation and safe cleanup of a failed pre-READY worker slot. The four-runner IPv4 overlay has passed real cross-runner bidirectional traffic tests. Explicit MuxTunnel shutdown is being qualified separately. **Coordinated recovery after an established session drops is not implemented yet.** This document is the implementation contract for that next milestone.
+
+
+### Live generation identity binding (initial integration)
+
+The secure overlay now creates a generation fence inside `OverlayController`. The controller publishes the generation number and fresh 128-bit epoch in the run-scoped rendezvous record. Workers require those fields, verify them against the controller's TLS-protected challenge, and echo them in the authenticated hello. The controller admits each worker through the fence and only transitions to READY after the exact four-worker set has been admitted. Mux OPEN handlers are bound to the captured generation/epoch and reject stale-generation stream opens.
+
+This is the first live integration step: **generation identity and stale stream fencing are now on the live initial-formation path.** It does not yet supervise a READY generation, tear down all sessions after a fault, or automatically reconnect workers. The deliberate disconnect → generation increment → fresh rendezvous → reconnect → second 12-transfer cycle remains the next acceptance milestone. Do not call automatic recovery complete until that hosted test passes.
