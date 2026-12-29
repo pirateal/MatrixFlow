@@ -112,6 +112,7 @@ jobs:
           set -euo pipefail
           PASS="$(cat "$RUNNER_TEMP/matrixflow-demo/operator-password.txt")"
           printf '%s\n' "$PASS" | sudo htpasswd -i -B -c /etc/nginx/.matrixflow-demo operator >/dev/null
+          sudo chown root:www-data /etc/nginx/.matrixflow-demo
           sudo chmod 0640 /etc/nginx/.matrixflow-demo
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
