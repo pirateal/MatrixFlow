@@ -68,7 +68,7 @@ jobs:
           python - <<'PY'
           import json, math
           from pathlib import Path
-          files=list(Path("artifacts").glob("*.json"))
+          files=list(Path("artifacts").rglob("*.json"))
           assert len(files) == 4, files
           data={p.name:json.loads(p.read_text()) for p in files}
           pairs=[("wave-optics-x86_64.json","wave-optics-aarch64.json"),
