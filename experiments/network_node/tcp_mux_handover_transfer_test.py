@@ -84,15 +84,19 @@ def free_port():
         return sock.getsockname()[1]
 
 
-def wait_listener(port, timeout=10):
+def connect_forwarder(port, workers, timeout=10):
+    """Wait for the listener and retain the first connection for real data."""
     deadline = time.monotonic() + timeout
+    last_error = None
     while time.monotonic() < deadline:
+        if any(process.poll() is not None for process in workers):
+            raise RuntimeError("worker exited before forwarding was ready")
         try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
-        except OSError:
+            return socket.create_connection(("127.0.0.1", port), timeout=0.5)
+        except OSError as exc:
+            last_error = exc
             time.sleep(0.05)
-    raise TimeoutError("worker forwarder did not start")
+    raise TimeoutError(f"worker forwarder did not start: {last_error}")
 
 
 def main():
@@ -150,15 +154,16 @@ def main():
 
             if not fabric.wait_for_workers({"worker-a", "worker-b"}, timeout=15):
                 raise TimeoutError("two authenticated workers did not connect")
-            wait_listener(proxy_a)
-            wait_listener(proxy_b)
-
+            # A disposable readiness connection would be routed as a real
+            # stream and rejected by the checkpoint receiver as a truncated
+            # header. Retain the first connection for the actual checkpoint.
+            stream = connect_forwarder(proxy_a, workers)
             # Deterministic payload makes the source digest reproducible.
             block = bytes((i * 31 + 7) % 256 for i in range(65536))
             state = block * (STATE_BYTES // len(block))
             expected_digest = hashlib.sha256(state).hexdigest()
 
-            with socket.create_connection(("127.0.0.1", proxy_a), timeout=10) as stream:
+            with stream:
                 stream.settimeout(30)
                 stream.sendall(struct.pack("!Q", len(state)))
                 view = memoryview(state)
