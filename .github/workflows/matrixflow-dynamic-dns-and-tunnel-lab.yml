@@ -11,6 +11,7 @@ on:
       - 'experiments/network_node/dynamic_dns_agent_test.py'
       - 'experiments/network_node/nat_path_diagnostics.py'
       - 'experiments/network_node/nat_path_diagnostics_test.py'
+      - 'experiments/network_node/tunnel_probe_server.py'
       - 'experiments/network_node/systemd/matrixflow-ddns.service'
       - 'experiments/network_node/tunnel_probe_server.py'
       - '.github/workflows/matrixflow-dynamic-dns-and-tunnel-lab.yml'
@@ -232,6 +233,118 @@ jobs:
             cat "$file" 2>/dev/null || true
           done
 
+
+  wstunnel-package-lab:
+    needs: ddns-unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            sha: 512edf4e7bb64fc133522220123514868fae75b5bae4124b53e396787276aa23
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            sha: 148895f957a68be39e2b65d28c5f2065b9c58c4a0cfd48c560b2b3267f398464
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download pinned wstunnel v11.1.0 and verify SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/wstunnel" "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/erebe/wstunnel/releases/download/v11.1.0/wstunnel_11.1.0_linux_${{ matrix.arch }}.tar.gz" -o "$RUNNER_TEMP/wstunnel.tgz"
+          echo "${{ matrix.sha }}  $RUNNER_TEMP/wstunnel.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/wstunnel.tgz" -C "$RUNNER_TEMP/wstunnel"
+          BIN=$(find "$RUNNER_TEMP/wstunnel" -type f -name wstunnel | head -n1)
+          test -n "$BIN"
+          install -m 0755 "$BIN" "$RUNNER_TEMP/bin/wstunnel"
+          "$RUNNER_TEMP/bin/wstunnel" --version
+          "$RUNNER_TEMP/bin/wstunnel" server --help | grep -q restrict-http-upgrade-path-prefix
+          "$RUNNER_TEMP/bin/wstunnel" client --help | grep -q remote-to-local
+      - name: Start pinned HTTPS probe and wstunnel WSS server
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/probe.key" -out "$RUNNER_TEMP/probe.crt" \
+            -subj "/CN=probe.local" \
+            -addext "subjectAltName=DNS:probe.local" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign"
+          chmod 600 "$RUNNER_TEMP/probe.key"
+          python experiments/network_node/tunnel_probe_server.py \
+            --host 127.0.0.1 --port 8443 \
+            --cert "$RUNNER_TEMP/probe.crt" --key "$RUNNER_TEMP/probe.key" \
+            > "$RUNNER_TEMP/probe.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/probe.pid"
+          SECRET=$(python -c 'import secrets; print(secrets.token_urlsafe(24))')
+          echo "$SECRET" > "$RUNNER_TEMP/wstunnel-path-secret"
+          "$RUNNER_TEMP/bin/wstunnel" server wss://127.0.0.1:8002 \
+            --restrict-http-upgrade-path-prefix "$SECRET" \
+            > "$RUNNER_TEMP/wstunnel-server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/wstunnel-server.pid"
+          for n in $(seq 1 30); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              --resolve probe.local:8443:127.0.0.1 \
+              https://probe.local:8443/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then break; fi
+            sleep 1
+          done
+          curl --fail --cacert "$RUNNER_TEMP/probe.crt" \
+            --resolve probe.local:8443:127.0.0.1 https://probe.local:8443/health
+      - name: Qualify authenticated reverse TCP over WSS
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET=$(cat "$RUNNER_TEMP/wstunnel-path-secret")
+          "$RUNNER_TEMP/bin/wstunnel" client \
+            -R tcp://127.0.0.1:19084:127.0.0.1:8443 \
+            -P "$SECRET" \
+            wss://127.0.0.1:8002 \
+            > "$RUNNER_TEMP/wstunnel-client.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/wstunnel-client.pid"
+          PASS=0
+          for n in $(seq 1 45); do
+            if curl --silent --fail --cacert "$RUNNER_TEMP/probe.crt" \
+              --resolve probe.local:19084:127.0.0.1 \
+              https://probe.local:19084/health | grep -q MATRIXFLOW_TUNNEL_PROBE_V1; then PASS=1; break; fi
+            sleep 1
+          done
+          test "$PASS" -eq 1
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/probe.crt" \
+            --resolve probe.local:19084:127.0.0.1 \
+            --output "$RUNNER_TEMP/wstunnel.payload" \
+            --write-out 'wstunnel WSS reverse TCP transfer_seconds=%{time_total}\n' \
+            https://probe.local:19084/payload.bin
+          python - "$RUNNER_TEMP/wstunnel.payload" <<'PY'
+          import hashlib, pathlib, sys
+          expected = bytes((i * 37 + 11) & 0xff for i in range(1024 * 1024))
+          actual = pathlib.Path(sys.argv[1]).read_bytes()
+          assert actual == expected, "wstunnel payload mismatch"
+          print("WSTUNNEL_WSS_REVERSE_PASS bytes=%d sha256=%s" %
+                (len(actual), hashlib.sha256(actual).hexdigest()))
+          PY
+          {
+            echo "## wstunnel v11.1.0 package lab (${{ matrix.arch }})"
+            echo "- WSS transport with a per-run random HTTP upgrade path."
+            echo "- Reverse TCP forward served the pinned HTTPS origin."
+            echo "- 1 MiB payload and SHA-256 matched."
+            echo "- Scope: server and client are on the same runner. Cross-runner WAN and relay recovery remain untested."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Collect wstunnel diagnostics
+        if: always()
+        run: |
+          for file in "$RUNNER_TEMP"/wstunnel-server.log "$RUNNER_TEMP"/wstunnel-client.log "$RUNNER_TEMP"/probe.log; do
+            echo "--- $file"
+            cat "$file" 2>/dev/null || true
+          done
 
   gost-package-lab:
     needs: ddns-unit
