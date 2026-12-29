@@ -2,6 +2,8 @@
 
 **Status:** digital channel experiment. This is not an optical hologram, material simulation, laser model, or physical disk.
 
+**Latest runner validation:** [run #52559744227 — x86-64 + ARM64 + cross-architecture PASS](https://github.com/pirateal/MatrixFlow/actions/runs/52559744227). The virtual channel recovered 64/64 pages exactly; the deliberate 65th-page reference collision caused two page checksum failures. [Full measured results](../../docs/storage/MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_RESULTS_2026-12-30.md).
+
 The lab tests one narrow but important question: can a fixed virtual volume carry multiple independently addressed 2D data pages, and can a MatrixFlow-style read head recover exact bytes after reference mismatch, detector noise and coding overhead?
 
 ## Model
