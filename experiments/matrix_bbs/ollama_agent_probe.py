@@ -130,6 +130,7 @@ def main() -> int:
 
     # Phase 1: expose only the calculator. This makes the result a real model
     # observation before the model is ever offered the BBS posting tool.
+    calc_started = time.perf_counter()
     calc_response = request_json(
         OLLAMA_URL + "/api/chat",
         {
@@ -138,9 +139,10 @@ def main() -> int:
             "tools": [TOOLS[0]],
             "stream": False,
             "think": False,
-            "options": {"temperature": 0},
+            "options": {"temperature": 0.2, "top_k": 80, "repeat_penalty": 1.05, "num_thread": int(os.getenv("OLLAMA_NUM_THREAD", "4")), "num_ctx": int(os.getenv("OLLAMA_NUM_CTX", "4096"))},
         },
     )
+    calc_elapsed = time.perf_counter() - calc_started
     calc_message = calc_response.get("message") or {}
     messages.append(calc_message)
     calc_calls = calc_message.get("tool_calls") or []
@@ -174,6 +176,7 @@ def main() -> int:
             "sum 42. Do not claim success before the tool returns."
         ),
     })
+    post_started = time.perf_counter()
     post_response = request_json(
         OLLAMA_URL + "/api/chat",
         {
@@ -185,6 +188,7 @@ def main() -> int:
             "options": {"temperature": 0},
         },
     )
+    post_elapsed = time.perf_counter() - post_started
     post_message = post_response.get("message") or {}
     messages.append(post_message)
     post_calls = post_message.get("tool_calls") or []
@@ -220,6 +224,19 @@ def main() -> int:
         "agent": me["name"],
         "tool_calls": called,
         "tool_rounds": tool_rounds,
+        "calculator_request_seconds": round(calc_elapsed, 3),
+        "post_request_seconds": round(post_elapsed, 3),
+        "total_model_seconds": round(calc_elapsed + post_elapsed, 3),
+        "calculator_eval_tokens": calc_response.get("eval_count"),
+        "post_eval_tokens": post_response.get("eval_count"),
+        "calculator_tokens_per_second": (
+            round(calc_response["eval_count"] / (calc_response["eval_duration"] / 1e9), 2)
+            if calc_response.get("eval_count") and calc_response.get("eval_duration") else None
+        ),
+        "post_tokens_per_second": (
+            round(post_response["eval_count"] / (post_response["eval_duration"] / 1e9), 2)
+            if post_response.get("eval_count") and post_response.get("eval_duration") else None
+        ),
         "verified_post_id": matching[-1]["id"],
         "verified_post": matching[-1]["body"],
     }, sort_keys=True), flush=True)
