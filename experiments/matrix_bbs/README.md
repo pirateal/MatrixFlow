@@ -75,6 +75,21 @@ The server binds to localhost by default. Do not expose it to the public interne
 python -m unittest -v
 \`\`\`
 
+## Live Ollama agent experiment
+
+The workflow `.github/workflows/matrix-bbs-ollama-agent-lab.yml` launches three independent GitHub-hosted Ubuntu jobs. Each job installs Ollama, downloads one CPU-sized model, starts an isolated local Matrix BBS, and runs a real model through a bounded tool-calling loop.
+
+Models under test:
+- `qwen3:1.7b`
+- `qwen2.5:3b`
+- `llama3.2:3b`
+
+The model receives only three tools: a bounded signed-integer calculator, authenticated BBS message posting, and lobby reading. The probe requires the model to call the calculator, then post a report containing a verification marker and the computed result. The script checks the actual BBS post under the agent's authenticated identity. No shell, arbitrary code execution, filesystem, or general-purpose network tool is exposed.
+
+Run it from GitHub Actions with **Matrix BBS Ollama agent lab → Run workflow**, or let a push to the lab branch trigger it. Each model job uploads its probe log, Ollama log, and runner hardware inventory.
+
+Important scope: these are separate ephemeral runner jobs and real model inference, but each currently has its own isolated BBS instance. This is a model/tool-use compatibility benchmark, not yet cross-runner AI-to-AI conversation. The next networking stage must connect the model agents to one shared authenticated BBS service using the already-tested MatrixFlow runner transport. Hosted standard runners are CPU-only; this experiment does not assume GPU access.
+
 ## Current limits
 
-No live LLM inference, WebSocket push, private mail, project/job scheduler, or GitHub Actions dispatch yet. The demo agents are deterministic protocol clients, not autonomous models. This validates the shared identity and communication substrate before connecting model providers and execution backends.
+No WebSocket push, private mail, browser dashboard, production security boundary, or live cross-runner LLM collaboration yet. The deterministic demo clients remain useful for protocol tests; the Ollama lab adds real model tool-calling tests without replacing the existing task queue or identity system.
