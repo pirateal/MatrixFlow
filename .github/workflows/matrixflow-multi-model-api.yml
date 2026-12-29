@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/matrixflow-multi-model-api.yml'
       - 'runner-chat/server.py'
+      - 'runner-chat/api_ingress_watchdog.py'
       - 'runner-chat/tests/**'
       - 'runner-chat/index.html'
       - 'runner-chat/model_registry.json'
@@ -37,7 +38,7 @@ jobs:
       - name: Validate gateway source and model registry
         run: |
           python3 -m pip install --user aiohttp
-          python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py
+          python3 -m py_compile runner-chat/server.py runner-chat/provision_models.py runner-chat/api_ingress_watchdog.py
           python3 -m json.tool runner-chat/model_registry.json >/dev/null
           python3 -m unittest discover -s runner-chat/tests -v
       - name: Inventory runner and report outbound address
@@ -111,34 +112,51 @@ jobs:
           assert restored["model"]=="LiquidAI/lfm2.5-1.2b-instruct", restored
           print("Nine-model catalogue, unauthenticated OpenAI model selection, MoE inference, and restore passed.")
           PY
-      - name: Start Cloudflare Quick Tunnel and verify DNS registration
+      - name: Start supervised Cloudflare API ingress
         run: |
           curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
           sudo dpkg -i /tmp/cloudflared.deb
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/cloudflared.pid"
-          # Match the previously working MatrixFlow Quick Tunnel startup:
-          # wait for both the generated hostname AND Cloudflare's registered connection.
-          for i in $(seq 1 90); do
-            API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
-            if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
-            if ! kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")" 2>/dev/null; then
-              cat "$RUNNER_TEMP/cloudflared.log"
-              echo "::error::cloudflared exited before registering its tunnel connection"
-              exit 1
+          nohup python3 runner-chat/api_ingress_watchdog.py \
+            --local-url http://127.0.0.1:8080 \
+            --state-file "$RUNNER_TEMP/matrixflow-api-ingress-state.json" \
+            --startup-timeout 180 \
+            --request-timeout 10 \
+            --check-interval 20 \
+            --restart-delay 3 \
+            --max-restarts 20 \
+            > "$RUNNER_TEMP/api-ingress-watchdog.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/api-ingress-watchdog.pid"
+          # Do not publish an endpoint until the public HTTPS health and model
+          # catalogue checks have both passed through Cloudflare.
+          for i in $(seq 1 240); do
+            if [ -f "$RUNNER_TEMP/matrixflow-api-ingress-state.json" ]; then
+              STATUS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$RUNNER_TEMP/matrixflow-api-ingress-state.json")
+              if [ "$STATUS" = "ready" ]; then break; fi
+              if [ "$STATUS" = "failed" ]; then
+                cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+                echo "::error::MatrixFlow API ingress watchdog exhausted its restart limit"
+                exit 1
+              fi
             fi
+            kill -0 "$(cat "$RUNNER_TEMP/api-ingress-watchdog.pid")" 2>/dev/null || {
+              cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+              echo "::error::MatrixFlow API ingress watchdog exited"
+              exit 1
+            }
             sleep 2
           done
-          test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; echo "::error::Cloudflare Quick Tunnel did not provide a URL"; exit 1; }
-          grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log" || {
-            cat "$RUNNER_TEMP/cloudflared.log"
-            echo "::error::Cloudflare Quick Tunnel never registered a connection"
+          test "${STATUS:-}" = "ready" || {
+            cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+            echo "::error::Public API ingress did not become healthy within eight minutes"
             exit 1
           }
+          API_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$RUNNER_TEMP/matrixflow-api-ingress-state.json")
           API_HOST="${API_URL#https://}"
           printf "%s\n" "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
           echo "MatrixFlow API hostname: $API_HOST"
           echo "Runner outbound IPv4 (not an inbound address): $(cat "$RUNNER_TEMP/runner-egress-ip.txt")"
+          echo "Public HTTPS /health: PASSED"
+          echo "Public HTTPS /v1/models: PASSED (9 models)"
           {
             echo "## MatrixFlow multi-model CPU API"
             echo ""
@@ -147,42 +165,40 @@ jobs:
             echo "- Health: $API_URL/health"
             echo "- Hostname: $API_HOST"
             echo "- Runner outbound IPv4 (egress only, not directly connectable): $(cat "$RUNNER_TEMP/runner-egress-ip.txt")"
+            echo "- Public HTTPS health and nine-model catalogue: verified through Cloudflare."
+            echo "- Ingress watchdog automatically restarts failed Quick Tunnels and publishes replacement hostnames."
             echo "- Nine selectable models; one model loaded in RAM at a time."
-            echo "- Default: LiquidAI/lfm2.5-1.2b-instruct"
             echo "- No API key required for OpenAI-compatible inference."
             echo "- Public endpoint; use test data only."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=MatrixFlow API endpoint::$API_URL/v1"
-          # Registration is the tunnel startup criterion, as in the earlier working workflow.
-          # DNS propagation is reported separately; it must not block a registered tunnel.
-          echo "Cloudflare tunnel connection registered."
-          echo "Public DNS may take a short time to propagate; use the hostname, not the runner egress IP."
-          echo "- Cloudflare tunnel registration: PASSED" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Public DNS/HTTPS: checked continuously while the runner remains active" >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep API online and continuously publish tunnel IP
+      - name: Keep API online and follow ingress generations
         run: |
-          API_URL=$(cat "$RUNNER_TEMP/matrixflow-api-url.txt")
-          API_HOST="${API_URL#https://}"
-          LAST_IPS=""
+          LAST_GENERATION=0
           while true; do
             curl -fsS http://127.0.0.1:8080/health >/dev/null
-            kill -0 "$(cat "$RUNNER_TEMP/cloudflared.pid")"
-            EDGE_IPS=$(getent ahostsv4 "$API_HOST" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, - || true)
-            if [ -z "$EDGE_IPS" ]; then
-              DNS_JSON=$(curl -fsS --max-time 8 -H 'accept: application/dns-json' "https://cloudflare-dns.com/dns-query?name=$API_HOST&type=A" || true)
-              EDGE_IPS=$(printf '%s' "$DNS_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(",".join(x["data"] for x in d.get("Answer",[]) if x.get("type")==1))' 2>/dev/null || true)
+            kill -0 "$(cat "$RUNNER_TEMP/api-ingress-watchdog.pid")"
+            STATE="$RUNNER_TEMP/matrixflow-api-ingress-state.json"
+            STATUS=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status",""))' "$STATE")
+            if [ "$STATUS" = "failed" ]; then
+              cat "$RUNNER_TEMP/api-ingress-watchdog.log"
+              echo "::error::MatrixFlow API ingress recovery exhausted"
+              exit 1
             fi
-            if [ -n "$EDGE_IPS" ] && [ "$EDGE_IPS" != "$LAST_IPS" ]; then
-              echo "Cloudflare shared edge IPv4: $EDGE_IPS"
-              echo "- Latest Cloudflare edge IPv4: $EDGE_IPS" >> "$GITHUB_STEP_SUMMARY"
-              LAST_IPS="$EDGE_IPS"
+            if [ "$STATUS" = "ready" ]; then
+              GENERATION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["generation"])' "$STATE")
+              if [ "$GENERATION" != "$LAST_GENERATION" ]; then
+                API_URL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$STATE")
+                API_HOST="${API_URL#https://}"
+                printf "%s\n" "$API_URL" > "$RUNNER_TEMP/matrixflow-api-url.txt"
+                echo "MatrixFlow API ingress generation $GENERATION: $API_URL/v1"
+                echo "- Active API generation $GENERATION: $API_URL/v1" >> "$GITHUB_STEP_SUMMARY"
+                EDGE_IPS=$(getent ahostsv4 "$API_HOST" 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, - || true)
+                [ -z "$EDGE_IPS" ] || echo "Cloudflare shared edge IPv4: $EDGE_IPS"
+                LAST_GENERATION="$GENERATION"
+              fi
             fi
-            if [ -n "$EDGE_IPS" ] && curl -fsS --connect-timeout 10 --max-time 20 "$API_URL/health" -o "$RUNNER_TEMP/public-health.json"; then
-              echo "Public tunnel OK; edge IPv4=$EDGE_IPS"
-            else
-              echo "Tunnel still running; public DNS/HTTPS is not yet healthy."
-            fi
-            sleep 30
+            sleep 20
           done
       - name: Upload diagnostics
         if: always()
@@ -192,7 +208,8 @@ jobs:
           path: |
             ${{ runner.temp }}/ollama.log
             ${{ runner.temp }}/matrixflow-gateway.log
-            ${{ runner.temp }}/cloudflared.log
+            ${{ runner.temp }}/api-ingress-watchdog.log
+            ${{ runner.temp }}/matrixflow-api-ingress-state.json
             ${{ runner.temp }}/matrixflow-api-url.txt
             ${{ runner.temp }}/runner-egress-ip.txt
           retention-days: 7
