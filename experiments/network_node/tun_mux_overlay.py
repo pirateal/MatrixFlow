@@ -1461,7 +1461,7 @@ def worker_main(args):
                     "detail": str(exc)[:160],
                 }), flush=True)
                 time.sleep(min(3.0, 0.5 * attempt))
-        finally:
+    finally:
         os.close(tun_fd)
     print(json.dumps({
         "event": "WORKER_ALL_GENERATIONS_COMPLETE",
