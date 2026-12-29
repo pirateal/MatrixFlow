@@ -148,7 +148,7 @@ class FP4DistributedOverlayTests(unittest.TestCase):
                 modes=("alu4",), work_scales=(1,),
                 report_path=str(report),
             )
-            self.assertEqual(len(cases), 3)
+            self.assertEqual(cases["case_count"], 3)
             saved = json.loads(report.read_text(encoding="utf-8"))
             self.assertTrue(saved["all_hashes_match"])
             remote = [
