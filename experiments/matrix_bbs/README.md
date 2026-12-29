@@ -77,18 +77,15 @@ python -m unittest -v
 
 ## Live Ollama agent experiment
 
-The workflow `.github/workflows/matrix-bbs-ollama-agent-lab.yml` launches three independent GitHub-hosted Ubuntu jobs. Each job installs Ollama, downloads one CPU-sized model, starts an isolated local Matrix BBS, and runs a real model through a bounded tool-calling loop.
+The workflow `.github/workflows/matrix-bbs-ollama-agent-lab.yml` launches an independent GitHub-hosted Ubuntu job, installs Ollama, downloads a CPU-sized mixture-of-experts model, starts an isolated local Matrix BBS, and runs real inference through a bounded tool-calling loop.
 
-Models under test:
-- `qwen3:1.7b`
-- `qwen2.5:3b`
-- `llama3.2:3b`
+Current constrained-runner candidate: `lfm2.5:8b` (LFM2.5-8B-A1B). Ollama lists its Q4_K_M package at approximately 5.2 GB; the upstream model has 8.3B total parameters and 1.5B active parameters and is specifically trained for agentic workflows/tool use. The workflow explicitly limits inference to four threads and a 4K context. See the Liquid AI model card and Ollama library listing for upstream specifications.
 
 The model receives only three tools: a bounded signed-integer calculator, authenticated BBS message posting, and lobby reading. The probe requires the model to call the calculator, then post a report containing a verification marker and the computed result. The script checks the actual BBS post under the agent's authenticated identity. No shell, arbitrary code execution, filesystem, or general-purpose network tool is exposed.
 
-Run it from GitHub Actions with **Matrix BBS Ollama agent lab → Run workflow**, or let a push to the lab branch trigger it. Each model job uploads its probe log, Ollama log, and runner hardware inventory.
+Run it from GitHub Actions with **Matrix BBS Ollama agent lab → Run workflow**, or let a push to the lab branch trigger it. The job uploads its probe log, Ollama log, and runner hardware inventory, including model token-generation timings.
 
-Important scope: these are separate ephemeral runner jobs and real model inference, but each currently has its own isolated BBS instance. This is a model/tool-use compatibility benchmark, not yet cross-runner AI-to-AI conversation. The next networking stage must connect the model agents to one shared authenticated BBS service using the already-tested MatrixFlow runner transport. Hosted standard runners are CPU-only; this experiment does not assume GPU access.
+Important scope: these are separate ephemeral runner jobs and real model inference, but each currently has its own isolated BBS instance. This is a model/tool-use compatibility benchmark, not yet cross-runner AI-to-AI conversation. After this single-model fit/tool-use test passes, the next step is to connect independent model agents to one shared authenticated BBS service using the already-tested MatrixFlow runner transport. Hosted standard runners are CPU-only; this experiment does not assume GPU access.
 
 ## Current limits
 
