@@ -1,0 +1,122 @@
+name: MatrixFlow Fractal Model Storage Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-fractal-model-storage-lab-v1
+    paths:
+      - "Architecture.png"
+      - "experiments/fractal_storage/**"
+      - ".github/workflows/matrixflow-fractal-model-storage-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-fractal-model-storage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  architecture-benchmark:
+    name: "Fractal storage / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout experiment and real MatrixFlow image
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            Architecture.png
+            experiments/fractal_storage
+
+      - name: Set up Python and deterministic numerical libraries
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NumPy and Pillow
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check numpy==2.2.6 Pillow==11.2.1
+
+      - name: Record architecture and compile exact Mandelbrot decoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cc -O3 -std=c11 -fPIC -shared -fno-fast-math -ffp-contract=off \
+            experiments/fractal_storage/mandelbrot_kernel.c \
+            -o "$RUNNER_TEMP/libmatrixflow_mandelbrot.so"
+          python - <<'PY'
+          import platform
+          import numpy
+          import PIL
+          print("ARCH:", platform.machine())
+          print("NUMPY:", numpy.__version__)
+          print("PILLOW:", PIL.__version__)
+          PY
+
+      - name: Test deterministic inverse-fractal codec
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/fractal_storage/test_fractal_model_storage.py
+
+      - name: Generate 8K algorithm descriptor and encode real image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p fractal-results
+          python experiments/fractal_storage/fractal_model_storage.py \
+            --input-image Architecture.png \
+            --output-dir fractal-results \
+            --label "${{ matrix.profile }}" \
+            --kernel-library "$RUNNER_TEMP/libmatrixflow_mandelbrot.so" \
+            --kernel-source experiments/fractal_storage/mandelbrot_kernel.c
+          python -m json.tool "fractal-results/fractal-report-${{ matrix.profile }}.json" > /dev/null
+          python experiments/fractal_storage/validate_report.py \
+            "fractal-results/fractal-report-${{ matrix.profile }}.json"
+
+      - name: Upload model, reconstruction, residual and report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-fractal-${{ matrix.profile }}
+          path: fractal-results/*
+          if-no-files-found: error
+          retention-days: 14
+
+  cross-architecture:
+    name: Cross-architecture deterministic model validation
+    needs: architecture-benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout validators
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/fractal_storage
+      - name: Download x86-64 and ARM64 model artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-fractal-*
+          path: artifacts
+          merge-multiple: true
+      - name: Compare exact 8K and inverse-fractal signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/fractal_storage/validate_cross_arch.py \
+            artifacts/fractal-report-ubuntu-x64.json \
+            artifacts/fractal-report-ubuntu-arm64.json
