@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - matrix-bbs-foundation-v1
+      - matrix-bbs-ollama-agent-lab-v1
     paths:
       - "experiments/matrix_bbs/**"
       - ".github/workflows/matrix-bbs-tests.yml"
