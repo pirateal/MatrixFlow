@@ -207,6 +207,13 @@ def main():
             else:
                 raise RuntimeError("No public HTTPS ingress for " + name + ": " + str(last_error))
 
+        # Replace local-only links with the independently qualified remote endpoints.
+        from pathlib import Path
+        index_path = Path(__file__).with_name("index.html")
+        page = index_path.read_text(encoding="utf-8")
+        page = page.replace("http://127.0.0.1:3001", urls["desktop"])
+        page = page.replace("http://127.0.0.1:8443", urls["code"])
+        index_path.write_text(page, encoding="utf-8")
         ciphertext = encrypted_password(args.password, args.public_key)
         print("ACCESS_PASSWORD_CIPHERTEXT=" + ciphertext, flush=True)
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
