@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   deployments: write
+  statuses: write
 
 concurrency:
   group: matrixflow-ops-console-live
@@ -95,7 +96,12 @@ jobs:
             -f environment_url="$URL" \
             -f log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             -f description="Temporary read-only preview hosted on GitHub Actions runner" >/dev/null
-          echo "Published temporary URL as GitHub deployment: $DEPLOYMENT_ID"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" \
+            -f state=success \
+            -f target_url="$URL" \
+            -f context="matrixflow/ops-console-live-preview" \
+            -f description="Temporary read-only dashboard is online on a GitHub-hosted runner" >/dev/null
+          echo "Published temporary URL in deployment and commit status: $DEPLOYMENT_ID"
 
           for i in $(seq 1 20000); do
             if ! kill -0 "$(cat /tmp/matrixflow-cloudflared.pid)" 2>/dev/null; then
