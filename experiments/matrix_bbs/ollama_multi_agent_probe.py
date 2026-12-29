@@ -185,6 +185,15 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         "tool": call["name"],
         "request_seconds": round(elapsed, 3),
         "eval_count": response.get("eval_count"),
+        "prompt_eval_count": response.get("prompt_eval_count"),
+        "model_load_seconds": (
+            round(response["load_duration"] / 1e9, 3)
+            if response.get("load_duration") else None
+        ),
+        "prompt_eval_tokens_per_second": (
+            round(response["prompt_eval_count"] / (response["prompt_eval_duration"] / 1e9), 2)
+            if response.get("prompt_eval_count") and response.get("prompt_eval_duration") else None
+        ),
         "eval_tokens_per_second": (
             round(response["eval_count"] / (response["eval_duration"] / 1e9), 2)
             if response.get("eval_count") and response.get("eval_duration") else None
@@ -216,6 +225,7 @@ def require_post(posts: list[dict], author: str, marker: str,
 
 
 def main() -> int:
+    experiment_started = time.perf_counter()
     agent1 = BBSAgent(os.environ["MATRIX_AGENT_01_TOKEN"])
     agent2 = BBSAgent(os.environ["MATRIX_AGENT_02_TOKEN"])
     if agent1.me.get("name") != "AGENT-01" or agent2.me.get("name") != "AGENT-02":
@@ -295,9 +305,16 @@ def main() -> int:
     if int(verified1["id"]) != post1_id or int(verified2["id"]) != post2_id:
         raise RuntimeError("BBS_POST_ID_MISMATCH")
 
+    ollama_version = http_json(OLLAMA_URL.rstrip("/") + "/api/version")
+    ollama_processes = http_json(OLLAMA_URL.rstrip("/") + "/api/ps")
     report = {
         "status": "passed",
         "model": MODEL,
+        "runner_label": os.getenv("MATRIX_RUNNER_LABEL", "unspecified"),
+        "runner_arch": os.getenv("RUNNER_ARCH", "unknown"),
+        "ollama_version": ollama_version.get("version"),
+        "ollama_loaded_models": ollama_processes.get("models", []),
+        "total_wall_seconds": round(time.perf_counter() - experiment_started, 3),
         "runner_threads": NUM_THREAD,
         "context_tokens": NUM_CTX,
         "agents": ["AGENT-01", "AGENT-02"],
