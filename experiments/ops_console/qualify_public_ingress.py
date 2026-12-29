@@ -30,7 +30,9 @@ URL_PATTERNS = {
     # Pinggy free SSH currently advertises both free.pinggy.net and
     # run.pinggy-free.link endpoints; accept either published HTTPS host.
     "pinggy": re.compile(r"https://(?:[A-Za-z0-9.-]*\.free\.pinggy\.net|[A-Za-z0-9.-]*\.run\.pinggy-free\.link)"),
-    "localhost.run": re.compile(r"https://[A-Za-z0-9.-]+\.localhost\.run"),
+    # localhost.run currently announces a rotating app.lhr.life tunnel hostname.
+    # Do not mistake documentation links such as admin.localhost.run for a tunnel.
+    "localhost.run": re.compile(r"https://[A-Za-z0-9-]+\\.app\\.lhr\\.life"),
 }
 
 
