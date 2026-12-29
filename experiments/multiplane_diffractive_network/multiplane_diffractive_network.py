@@ -11,10 +11,10 @@ def propagate(field,wavelength=532e-9,spacing=8e-6,distance=0.008):
  h=np.exp(2j*np.pi*distance*np.sqrt(np.maximum(q,0))); h[q<0]=0
  return np.fft.ifft2(np.fft.fft2(field)*h)
 
-def make_inputs(n=32):
+def make_inputs(n=32,angles=(-6.,-4.,-2.,2.,4.,6.)):
  x=(np.arange(n)-n//2)/n; xx,yy=np.meshgrid(x,x,indexing="xy")
  ap=np.exp(-(xx**2+yy**2)/(2*0.19**2))
- return np.asarray([ap*np.exp(1j*2*np.pi*np.sin(np.deg2rad(a))*xx*1.5e6) for a in (-6.,-4.,-2.,2.,4.,6.)])
+ return np.asarray([ap*np.exp(1j*2*np.pi*np.sin(np.deg2rad(a))*xx*1.5e6) for a in angles])
 
 def detector_masks(n=32):
  yy,xx=np.mgrid[:n,:n]; centers=[(n//2,n//2-8),(n//2,n//2),(n//2,n//2+8)]
@@ -75,13 +75,13 @@ def robustness(inputs,masks,labels,phases,rng,trials=24):
  return result
 
 def run(output:Path,iterations=160):
- start=time.perf_counter(); inputs=make_inputs(); masks=detector_masks(); labels=np.asarray([0,0,1,1,2,2]); experiments=[]
+ start=time.perf_counter(); inputs=make_inputs(); heldout=make_inputs(angles=(-5.,-3.,-1.,1.,3.,5.)); masks=detector_masks(); labels=np.asarray([0,0,1,1,2,2]); experiments=[]
  for planes,seed in ((2,20261230),(3,20261231)):
   base,phases=optimize(inputs,masks,labels,planes,iterations,seed); trained=objective(forward(inputs,phases),masks,labels)
   experiments.append({"phase_planes":planes,"propagation_gaps":planes+1,"iterations":iterations,
    "baseline":{"cross_entropy":base[0],"routing_accuracy":base[1],"detector_scores":base[2],"target_detector_share":base[3]},
    "optimized":{"cross_entropy":trained[0],"routing_accuracy":trained[1],"detector_scores":trained[2],"target_detector_share":trained[3]},
-   "robustness_sweep":robustness(inputs,masks,labels,phases,np.random.default_rng(seed+1000)),
+   "robustness_sweep":robustness(inputs,masks,labels,phases,np.random.default_rng(seed+1000)),\n   "heldout_intermediate_angles":{"angles_deg":[-5.,-3.,-1.,1.,3.,5.],\n    "full_precision":dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),objective(forward(heldout,phases),masks,labels))),\n    "3_bit_quantized":dict(zip(("cross_entropy","routing_accuracy","detector_scores","target_detector_share"),objective(forward(heldout,quantize(phases,8)),masks,labels)))},
    "optimizer":"deterministic SPSA","best_loss_improved":bool(trained[0]<base[0])})
  report={"schema":"matrixflow-multiplane-diffractive-network-v2",
   "environment":{"machine":platform.machine(),"python":sys.version.split()[0],"numpy":np.__version__},
