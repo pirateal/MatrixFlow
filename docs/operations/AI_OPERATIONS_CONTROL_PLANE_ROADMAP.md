@@ -144,3 +144,64 @@ These are candidate adapters to benchmark on the actual x86_64 and aarch64 worke
 - **Tool calling:** a model's advertised tool capability is only metadata. Run a real schema-constrained tool-call round trip through MatrixFlow's broker and record the exact model/template/runtime. OpenCode's own tools and MatrixFlow's tools must remain separate permission domains.
 
 The first MoE comparison should distinguish four architectures: one model on one host; replicated full models with request routing; model-native expert routing across workers; and any tensor/pipeline-parallel implementation supported by the runtime. Only the third is a true expert-sharded MoE. Include network overhead and a single-host baseline in every result.
+
+
+## Hardware-reserved service swarm — Ollama is a first-class runtime
+
+Ollama is an explicitly supported model-serving runtime alongside llama.cpp and other adapters. It is not a replacement for the MatrixFlow scheduler or policy broker.
+
+### Placement model
+
+The controller maintains a resource inventory for each worker:
+- CPU topology: logical CPUs, physical cores, SMT siblings, NUMA nodes and cache hierarchy/capacity where discoverable.
+- Memory: total/available RAM, configured service budget and observed peak resident memory.
+- Accelerators: GPU type, VRAM, backend/runtime and current allocation where available.
+- Architecture/OS, network RTT/bandwidth, worker health, lease expiry and service capabilities.
+- Existing reservations and unallocated headroom.
+
+A service placement is a durable lease over a worker resource allocation, not just a label. A placement record contains service ID, worker ID, runtime, CPU set, memory budget, optional accelerator allocation, concurrency limit, model residency policy, priority, expiry/renewal, health and failover policy.
+
+### Reservation guarantees and limits
+
+- The scheduler must reject an allocation that overlaps another managed exclusive CPU set or exceeds the worker's available memory budget.
+- On Linux, enforce CPU sets and memory limits with cgroup v2/systemd resource controls. Verify effective CPU sets at runtime; CPU affinity by itself is not an exclusive reservation.
+- Reserve physical cores rather than arbitrary SMT siblings when isolation is required. Keep IRQs, kernel housekeeping and OS services out of latency-critical cores where the host permits.
+- Memory limits are hard ceilings, not promises that the process will have that much free memory. Keep host/OS headroom and avoid overcommit.
+- Ollama settings such as `OLLAMA_MAX_LOADED_MODELS`, `OLLAMA_NUM_PARALLEL`, `OLLAMA_MAX_QUEUE` and `OLLAMA_KEEP_ALIVE` are managed per service based on the assigned memory budget and latency objective. Model residency must be monitored, not assumed.
+- For GPU services, reserve VRAM and verify the runtime's actual device placement. CPU affinity cannot reserve GPU resources.
+- A service can have a dedicated machine (strongest isolation), dedicated physical cores on a shared machine, or a best-effort shared placement. The dashboard must show which guarantee level applies.
+- The scheduler cannot promise absolute compute speed: thermal throttling, firmware, kernel activity, memory bandwidth, cache sharing, storage and network contention remain measurable factors. State the guarantee precisely as resource reservation/isolation, not guaranteed tokens per second.
+
+### Initial service classes
+
+| Service class | Preferred placement | Isolation policy |
+|---|---|---|
+| Ollama LLM inference | Dedicated worker where possible | Reserved cores, RAM budget, bounded parallelism, warm model policy |
+| OpenCode agent | Separate control/agent worker | Small bounded CPU/RAM pool; tool calls go through broker |
+| STT (Whisper) | Dedicated CPU worker | Reserved cores and bounded audio-job queue |
+| TTS (Piper/Kokoro) | Dedicated CPU worker | Reserved cores, bounded synthesis queue |
+| MatrixFlow FP4/cache workloads | Cache-characterized worker | Physical-core/cache locality; avoid colocating noisy inference by default |
+| Controller/router | Small reliable host or reserved cores | High priority, low resource budget, warm standby |
+
+This table is a placement policy proposal, not a claim that all services are deployed.
+
+### Ollama runtime adapter
+
+The Ollama adapter should:
+1. Discover the local Ollama version, `/api/tags`, `/api/ps` and `/api/version` on the worker itself.
+2. Report model name/digest, size, quantization, family, parameter count, context configuration, loaded state and GPU/CPU residency where available.
+3. Use `/api/chat` and `/api/generate` for inference through the authenticated model gateway; never expose port 11434 publicly.
+4. Set per-host `OLLAMA_MAX_LOADED_MODELS`, `OLLAMA_NUM_PARALLEL`, `OLLAMA_MAX_QUEUE` and keep-alive policy according to the measured budget. Do not blindly raise parallelism: context/KV memory grows with concurrent requests.
+5. Test actual structured tool calls with the exact model template and runtime; advertise tool support only after a successful broker round trip.
+6. Support drain, model unload, warm-up, health, bounded request timeout and cancellation where the runtime/API supports it.
+7. Keep the Ollama model store local to its worker unless an explicit shared-storage experiment is approved; do not make network filesystem latency a hidden inference dependency.
+
+### Scheduler acceptance tests
+
+- Two services cannot receive overlapping exclusive CPU sets.
+- A request that exceeds free CPU/RAM/VRAM is rejected or queued, never silently overcommitted.
+- Restart/reboot restores the intended systemd/cgroup allocation and reports the effective allocation.
+- A worker loss expires its leases; failover is only assigned to a worker with real spare capacity.
+- A model service is not marked ready until the model is loaded and a small real inference health probe succeeds.
+- Measure baseline and reserved execution: CPU pressure, context switches, cache misses where counters are available, memory pressure, p50/p95 latency, throughput, temperature/throttling and network overhead.
+- Compare dedicated-host, dedicated-core and shared best-effort placements to quantify the benefit of isolation.
