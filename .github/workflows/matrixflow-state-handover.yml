@@ -3,8 +3,6 @@ name: MatrixFlow Cross-Architecture State Handover
 on:
   push:
     branches: [matrixflow-resource-handover-v1]
-    paths:
-      - ".github/workflows/matrixflow-state-handover.yml"
   workflow_dispatch:
 
 permissions:
