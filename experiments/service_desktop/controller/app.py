@@ -40,6 +40,15 @@ class JobCreate(BaseModel):
     max_attempts: int = Field(default=3, ge=1, le=10)
 
 
+
+class FP4BatchCreate(BaseModel):
+    total_count: int = Field(ge=1, le=16_777_216)
+    shard_count: int = Field(default=4, ge=1, le=64)
+    seed: int = Field(default=1, ge=0, le=0xFFFFFFFF)
+    repetitions: int = Field(default=1, ge=1, le=64)
+    mode: Literal["alu4", "lut2"] = "alu4"
+    max_attempts: int = Field(default=3, ge=1, le=10)
+
 class JobComplete(BaseModel):
     success: bool
     result: dict = Field(default_factory=dict)
@@ -349,6 +358,73 @@ def create_app(
         db.add(job)
         db.commit()
         return {"created": True, "job": job_view(job)}
+
+
+    @app.post("/api/v1/jobs/fp4-batches")
+    def create_fp4_batch(payload: FP4BatchCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
+        if payload.shard_count > payload.total_count:
+            raise HTTPException(status_code=422, detail="shard_count cannot exceed total_count")
+        base_count, remainder = divmod(payload.total_count, payload.shard_count)
+        work_budget = 1_048_576 if payload.mode == "lut2" else 4_194_304
+        if any((base_count + (1 if index < remainder else 0)) * payload.repetitions > work_budget
+               for index in range(payload.shard_count)):
+            raise HTTPException(status_code=422, detail="FP4 batch shard exceeds mode-specific work budget")
+        batch_id = str(uuid.uuid4())
+        jobs = []
+        start = 0
+        now = datetime.now(timezone.utc)
+        for index in range(payload.shard_count):
+            count = base_count + (1 if index < remainder else 0)
+            job = Job(
+                job_id=str(uuid.uuid4()),
+                job_type="matrixflow.fp4_shard",
+                payload={
+                    "batch_id": batch_id,
+                    "shard_index": index,
+                    "shard_count": payload.shard_count,
+                    "start": start,
+                    "count": count,
+                    "seed": payload.seed,
+                    "repetitions": payload.repetitions,
+                    "mode": payload.mode,
+                },
+                status="PENDING",
+                attempts=0,
+                max_attempts=payload.max_attempts,
+                created_at=now,
+            )
+            db.add(job)
+            jobs.append(job)
+            start += count
+        db.commit()
+        return {"created": True, "batch_id": batch_id, "total_count": payload.total_count,
+                "shard_count": payload.shard_count, "jobs": [job_view(job) for job in jobs]}
+
+    @app.get("/api/v1/jobs/fp4-batches/{batch_id}")
+    def get_fp4_batch(batch_id: str, _operator=Depends(require_operator), db: Session = Depends(db_session)):
+        rows = db.scalars(
+            select(Job).where(Job.job_type == "matrixflow.fp4_shard").order_by(Job.created_at, Job.job_id)
+        ).all()
+        shards = [row for row in rows if (row.payload or {}).get("batch_id") == batch_id]
+        if not shards:
+            raise HTTPException(status_code=404, detail="FP4 batch not found")
+        counts = {}
+        for row in shards:
+            counts[row.status] = counts.get(row.status, 0) + 1
+        total_elements = sum(int((row.payload or {}).get("count", 0)) for row in shards)
+        completed_elements = sum(
+            int((row.payload or {}).get("count", 0))
+            for row in shards if row.status == "SUCCEEDED"
+        )
+        return {
+            "batch_id": batch_id,
+            "shard_count": len(shards),
+            "status_counts": counts,
+            "total_elements": total_elements,
+            "completed_elements": completed_elements,
+            "complete": len(shards) > 0 and all(row.status in ("SUCCEEDED", "FAILED") for row in shards),
+            "shards": [job_view(row) for row in shards],
+        }
 
     @app.get("/api/v1/jobs")
     def list_jobs(_operator=Depends(require_operator), db: Session = Depends(db_session)):
