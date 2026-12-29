@@ -16,6 +16,10 @@ REQUIRED_KEYS = {
     "bbs_post_message": {"body"},
     "bbs_reply_to_parent": {"body"},
     "bbs_read_messages": set(),
+    "task_claim": set(),
+    "task_execute": set(),
+    "task_heartbeat": set(),
+    "task_submit_result": set(),
 }
 OPTIONAL_KEYS = {
     "bbs_post_message": {"parent_id"},
