@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from computational_wave_optics import (
+    fragment_reconstruction,
     holographic_lens,
     make_object_field,
     matched_filter_score,
@@ -37,17 +38,18 @@ def test_propagation_preserves_energy_for_bandlimited_field() -> None:
     assert relative < 1e-10
 
 
-def test_fragment_still_reconstructs_full_extent_but_with_less_energy() -> None:
-    n, wavelength, spacing = 64, 532e-9, 8e-6
-    obj = make_object_field(n)
+def test_hologram_fragment_reconstructs_full_scene_with_lower_fidelity() -> None:
+    n, wavelength, spacing, distance = 64, 532e-9, 8e-6, 0.006
+    scene = make_object_field(n)
+    hologram_plane = propagate(scene, wavelength, spacing, distance)
     ref = reference_wave(n, spacing, wavelength)
-    full = tuple(record_intensity(obj, ref * np.exp(1j*p))
-                 for p in (0, np.pi/2, np.pi, 3*np.pi/2))
-    half_mask = np.zeros((n,n)); half_mask[n//4:3*n//4,n//4:3*n//4] = 1
-    half = tuple(v * half_mask for v in full)
-    recovered = reconstruct_four_phase(half, ref)
-    assert np.count_nonzero(abs(recovered) > 1e-12) > 0
-    assert np.count_nonzero(abs(recovered) > 1e-12) < np.count_nonzero(abs(obj) > 1e-12)
+    full, full_fidelity = fragment_reconstruction(
+        hologram_plane, ref, 1.0, wavelength, spacing, distance, scene)
+    half, half_fidelity = fragment_reconstruction(
+        hologram_plane, ref, 0.5, wavelength, spacing, distance, scene)
+    assert full_fidelity > 0.999999
+    assert np.count_nonzero(np.abs(half) > 1e-12) > np.count_nonzero(np.abs(scene) > 1e-12)
+    assert half_fidelity < full_fidelity
 
 
 def test_phase_lens_changes_propagated_field_and_correlation_selects_match() -> None:
@@ -63,6 +65,6 @@ def test_phase_lens_changes_propagated_field_and_correlation_selects_match() -> 
 if __name__ == "__main__":
     test_four_phase_recovers_complex_object_and_removes_twin()
     test_propagation_preserves_energy_for_bandlimited_field()
-    test_fragment_still_reconstructs_full_extent_but_with_less_energy()
+    test_hologram_fragment_reconstructs_full_scene_with_lower_fidelity()
     test_phase_lens_changes_propagated_field_and_correlation_selects_match()
     print("Computational wave-optics tests passed.")
