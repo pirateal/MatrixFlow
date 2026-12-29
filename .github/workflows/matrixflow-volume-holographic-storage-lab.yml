@@ -97,7 +97,21 @@ jobs:
             --output-dir holo-results --label "${{ matrix.profile }}" --depth 64
           python experiments/volume_holographic_storage/validate_spatial_report.py \
             "holo-results/holo-spatial-report-${{ matrix.profile }}.json"
-      - name: Upload measured reports
+      - name: Test PSK packing and fixed-area density layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/volume_holographic_storage/test_density_holographic_channel.py
+      - name: Run 1x / 2x / 3x file-density and reconstruction sweep
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/volume_holographic_storage/density_holographic_channel.py \
+            --output-dir holo-results --label "${{ matrix.profile }}" --depth 64 \
+            --severity mild --noise-sigma 0.25
+          python experiments/volume_holographic_storage/validate_density_report.py \
+            "holo-results/holo-density-report-${{ matrix.profile }}.json"
+      - name: Upload measured reports and reconstructed files
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-holo-${{ matrix.profile }}
@@ -121,7 +135,7 @@ jobs:
           pattern: matrixflow-holo-*
           path: artifacts
           merge-multiple: true
-      - name: Compare exact recovery and MatrixFlow signatures
+      - name: Compare exact recovery, density and MatrixFlow signatures
         shell: bash
         run: |
           set -euo pipefail
@@ -131,3 +145,6 @@ jobs:
           python experiments/volume_holographic_storage/validate_spatial_cross_arch.py \
             artifacts/holo-spatial-report-ubuntu-x64.json \
             artifacts/holo-spatial-report-ubuntu-arm64.json
+          python experiments/volume_holographic_storage/validate_density_cross_arch.py \
+            artifacts/holo-density-report-ubuntu-x64.json \
+            artifacts/holo-density-report-ubuntu-arm64.json
