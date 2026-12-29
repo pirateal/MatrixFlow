@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MatrixFlow rolling runner handoff pilot; issue #526 carries synthetic test data only."""
+"""MatrixFlow rolling runner handoff pilot; issue #526 carries synthetic test data only. Poll conservatively to protect the Actions API quota."""
 import argparse, base64, hashlib, json, os, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 
@@ -7,9 +7,9 @@ API = "https://api.github.com"
 ISSUE = 526
 MARKER = "<!-- MFRH_NODE -->"
 SESSION = "matrixflow-rolling-handoff-v1"
-POLL = 8
-HEARTBEAT = 20
-CHECKPOINT_INTERVAL = 30
+POLL = 30
+HEARTBEAT = 120
+CHECKPOINT_INTERVAL = 120
 HANDOFF_WAIT = 18 * 60
 TERMINAL_HOLD = 12 * 60
 
