@@ -37,7 +37,7 @@ Stage 5 begins with these integer transforms:
 4. byte reversal;
 5. causal FP4-inspired integer lattice prediction residual.
 
-The first search enumerates ordered chains of one, two and three distinct transforms per 4 KiB tile, then compares against raw and direct zlib. This is a research baseline, not yet a production codec. The phrase "double/triple wind" does not imply repeated information gain: transforms may be redundant or harmful, so measurements decide.
+The first search enumerates ordered chains of one, two and three distinct transforms per 4 KiB tile, including bit-plane transpose, then compares against raw and direct zlib. This is a research baseline, not yet a production codec. The phrase "double/triple wind" does not imply repeated information gain: transforms may be redundant or harmful, so measurements decide.
 
 ## Research tracks
 
