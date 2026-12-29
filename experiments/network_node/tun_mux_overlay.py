@@ -366,6 +366,8 @@ class OverlayController:
         self.lock = threading.RLock()
         self.ready = threading.Event()
         self.done = threading.Event()
+        self.generation_failed = threading.Event()
+        self.generation_failure = None
         self.closed = False
         self.connection_slots = threading.BoundedSemaphore(8)
         owner = self
@@ -478,6 +480,9 @@ class OverlayController:
                                 gen=generation.generation, ep=generation.epoch:
                                 self._handle_generation_open(source, metadata, gen, ep),
                             stream_id_start=1,
+                            on_failure=lambda exc, source=worker,
+                                gen=generation.generation, ep=generation.epoch:
+                                self._on_mux_failure(source, gen, ep, exc),
                         )
                     if not self.generation_fence.mark_ready(
                             generation.generation, generation.epoch):
@@ -518,6 +523,19 @@ class OverlayController:
                         self.generation_fence.release(
                             node_id, generation.generation, generation.epoch
                         )
+
+    def _on_mux_failure(self, worker, generation, epoch, exc):
+        """Fence a READY generation as soon as any established mux fails."""
+        if self.generation_fence.degrade(
+                generation, epoch,
+                f"{worker}: {type(exc).__name__}: {str(exc)[:120]}):
+            self.generation_failure = {
+                "worker": worker, "generation": generation, "epoch": epoch,
+                "error": type(exc).__name__, "detail": str(exc)[:160],
+            }
+            self.generation_failed.set()
+            print(json.dumps({"event": "OVERLAY_GENERATION_DEGRADED",
+                              **self.generation_failure}), flush=True)
 
     def _handle_generation_open(self, worker, metadata, generation, epoch):
         current = self.generation_fence.snapshot()
@@ -1071,6 +1089,8 @@ def controller_main(args):
             "reports": controller.router.reports,
             "router_stats": controller.router.stats(),
         }, sort_keys=True), flush=True)
+        if controller.generation_failed.is_set():
+            raise RuntimeError("overlay generation degraded during qualification")
         if args.slurm_timeout:
             print("SLURM_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
             if not controller.router.slurm_done.wait(args.slurm_timeout):
