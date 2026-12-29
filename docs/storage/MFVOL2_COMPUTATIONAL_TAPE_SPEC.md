@@ -168,3 +168,19 @@ Stage 2A adds an independently tested representation candidate; it does not yet 
 - Exact reconstruction is checked before a candidate is returned. SHA-256 values are reported for source and reconstructed bytes.
 
 The Stage 2A test corpus covers formula-only data, sparse modifications, deterministic random data, raw fallback, unknown formula IDs and malformed residuals. This stage proves a bounded codec candidate, not yet its integration into MFVOL2 record framing, generation history or controller navigation. The next gate is to add a typed computed-block record whose dependencies are self-contained and whose reads pass through the existing controller API.
+
+
+## 14. Stage 2B — computed records in the controller
+
+The controller now recognizes two committed block record kinds:
+
+- `RAW_BLOCK`: payload bytes are the exact logical block.
+- `COMPUTED_BLOCK`: payload is the bounded Stage 2A envelope; reads invoke only the closed formula registry and exact residual decoder.
+
+Both kinds share the same six-dimensional address, generation history, sequence, SHA-256 payload integrity and commit trailer. The directory indexes both kinds, and `read_block` hides the physical representation from callers. `verify` reconstructs every committed generation, not just the latest.
+
+The write API accepts `representation="raw"`, `"auto"`, or `"computed"`. Auto-selection uses a supplied seed and chooses computed only when its complete encoded payload is smaller than raw; without a seed it remains raw. Forced computed mode requires an explicit 256-byte seed and is intended for experiments where a larger representation may still be useful to measure. Random data should normally remain raw.
+
+The scanner rejects unknown record kinds and nonconsecutive per-address generations. Physical append order remains distinct from logical coordinate navigation: the current cursor traverses sorted logical addresses, while record sequence preserves physical append history.
+
+This integration stage is covered by controller tests for computed/raw selection, remount, exact reads and preservation of prior computed generations. Cross-architecture CI is the acceptance gate; do not treat the implementation as validated until both native architectures and the cross-architecture job pass.
