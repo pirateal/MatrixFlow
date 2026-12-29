@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Coordinated, authenticated direct-UDP NAT traversal probe.
+"""Coordinated direct-UDP NAT traversal probe for two hosted MatrixFlow workers.
 
-This is a diagnostic only. It does not forward application traffic or replace
-the TLS-protected MatrixFlow relay. Public endpoint rendezvous is sealed with
-AES-GCM; probe/ack packets use a run-scoped HMAC and contain synthetic payloads.
+Workers exchange ephemeral X25519 public keys through run-scoped GitHub issue
+comments. They derive a pairwise key locally with HKDF-SHA256, seal the STUN
+candidate records with AES-256-GCM, and coordinate a synchronized UDP punch.
+Only synthetic probe/ack packets are sent over UDP. No application traffic is
+forwarded and the established TLS relay remains the required fallback.
 """
 import argparse
 import base64
@@ -16,13 +18,18 @@ import secrets
 import socket
 import struct
 import time
-import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric.x25519 import (
+    X25519PrivateKey, X25519PublicKey,
+)
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 API = "https://api.github.com"
 ISSUE = 526
@@ -53,8 +60,29 @@ def api(method, url, token, data=None):
         return json.loads(raw) if raw else {}
 
 
+def public_key_b64(private_key):
+    raw = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return base64.b64encode(raw).decode("ascii")
+
+
+def derive_peer_key(private_key, peer_public_b64, session):
+    """Derive a 256-bit pairwise key; no shared key is passed through Actions."""
+    peer_raw = base64.b64decode(peer_public_b64, validate=True)
+    peer_public = X25519PublicKey.from_public_bytes(peer_raw)
+    shared_secret = private_key.exchange(peer_public)
+    ordered_peers = ",".join(sorted(PEERS))
+    salt = hashlib.sha256(
+        f"MatrixFlow/{session}/{ordered_peers}".encode("utf-8")
+    ).digest()
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        info=b"MatrixFlow/direct-udp/pairwise-key/v2",
+    ).derive(shared_secret)
+
+
 def seal(obj, key):
-    """AES-256-GCM envelope: version byte || 96-bit nonce || ciphertext+tag."""
     if not isinstance(key, bytes) or len(key) != 32:
         raise ValueError("rendezvous key must be exactly 32 bytes")
     nonce = secrets.token_bytes(12)
@@ -71,9 +99,8 @@ def unseal(value, key):
     raw = base64.b64decode(value, validate=True)
     if len(raw) < 1 + 12 + 16 or raw[0] != 2:
         raise ValueError("invalid AES-GCM rendezvous envelope")
-    nonce, ciphertext = raw[1:13], raw[13:]
     try:
-        plaintext = AESGCM(key).decrypt(nonce, ciphertext, RENDEZVOUS_AAD)
+        plaintext = AESGCM(key).decrypt(raw[1:13], raw[13:], RENDEZVOUS_AAD)
     except InvalidTag as exc:
         raise ValueError("rendezvous authentication failed") from exc
     return json.loads(plaintext.decode("utf-8"))
@@ -101,12 +128,10 @@ def stun_discover(sock):
             value = data[pos + 4:pos + 4 + size]
             if len(value) != size:
                 break
-            if attr == 0x0020 and size >= 8:
-                family = value[1]
+            if attr == 0x0020 and size >= 8 and value[1] == 0x01:
                 port = struct.unpack("!H", value[2:4])[0] ^ (MAGIC >> 16)
-                if family == 0x01:
-                    ip_bytes = bytes(a ^ b for a, b in zip(value[4:8], COOKIE))
-                    return socket.inet_ntop(socket.AF_INET, ip_bytes), port
+                ip_bytes = bytes(a ^ b for a, b in zip(value[4:8], COOKIE))
+                return socket.inet_ntop(socket.AF_INET, ip_bytes), port
             if attr == 0x0001 and size >= 8 and value[1] == 0x01:
                 port = struct.unpack("!H", value[2:4])[0]
                 return socket.inet_ntop(socket.AF_INET, value[4:8]), port
@@ -114,7 +139,7 @@ def stun_discover(sock):
     raise TimeoutError("STUN server did not return a mapped IPv4 endpoint")
 
 
-def comment_payload(comment, key, session, worker):
+def announcement_payload(comment, session, worker):
     if comment.get("user", {}).get("login") != "github-actions[bot]":
         return None
     body = comment.get("body", "")
@@ -123,20 +148,51 @@ def comment_payload(comment, key, session, worker):
     if start < 0:
         return None
     try:
-        return unseal(body[start + len(marker):].strip(), key)
+        value = json.loads(body[start + len(marker):].strip())
     except (ValueError, TypeError, json.JSONDecodeError):
         return None
+    if value.get("version") != 2 or value.get("session") != session or value.get("worker") != worker:
+        return None
+    if not isinstance(value.get("public_key"), str):
+        return None
+    return value
+
+
+def publish_state(root, token, comment_id, session, worker, public_key, shared_key,
+                  endpoint_state=None):
+    announcement = {
+        "version": 2,
+        "session": session,
+        "worker": worker,
+        "public_key": public_key,
+        "sealed_endpoint": seal(endpoint_state, shared_key)
+            if endpoint_state is not None and shared_key is not None else None,
+    }
+    marker = f"{RENDEZVOUS_MARKER}run={session} worker={worker} -->"
+    body = marker + "\n" + json.dumps(
+        announcement, sort_keys=True, separators=(",", ":")
+    )
+    if comment_id is None:
+        created = api("POST", root + f"/issues/{ISSUE}/comments", token, {"body": body})
+        return created["id"]
+    api("PATCH", f"{root}/issues/comments/{comment_id}", token, {"body": body})
+    return comment_id
+
+
+def percentile(values, p):
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, int(round((len(ordered) - 1) * p))))
+    return round(ordered[index], 3)
 
 
 def make_packet(key, session, source, destination, sequence, kind, ack_sequence=None):
     if kind not in ("probe", "ack"):
         raise ValueError("unsupported probe packet type")
-    if kind == "probe":
-        payload = hashlib.sha256(
-            f"MatrixFlow direct UDP {session} {source} {sequence}".encode()
-        ).digest() * 8
-    else:
-        payload = b""
+    payload = hashlib.sha256(
+        f"MatrixFlow direct UDP {session} {source} {sequence}".encode()
+    ).digest() * 8 if kind == "probe" else b""
     record = {
         "version": 2,
         "kind": kind,
@@ -148,8 +204,8 @@ def make_packet(key, session, source, destination, sequence, kind, ack_sequence=
         "payload": base64.b64encode(payload).decode("ascii"),
         "sha256": hashlib.sha256(payload).hexdigest(),
     }
-    raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    record["hmac"] = hmac.new(key, raw, hashlib.sha256).hexdigest()
+    canonical = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    record["hmac"] = hmac.new(key, canonical, hashlib.sha256).hexdigest()
     return json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
@@ -174,24 +230,6 @@ def verify_packet(raw, key, session, expected_source, expected_destination):
         return False, {}
 
 
-def publish_state(root, token, comment_id, session, worker, state):
-    marker = f"{RENDEZVOUS_MARKER}run={session} worker={worker} -->"
-    body = marker + "\n" + seal(state, bytes.fromhex(os.environ["MF_RENDEZVOUS_KEY"]))
-    if comment_id is None:
-        created = api("POST", root + f"/issues/{ISSUE}/comments", token, {"body": body})
-        return created["id"]
-    api("PATCH", f"{root}/issues/comments/{comment_id}", token, {"body": body})
-    return comment_id
-
-
-def percentile(values, p):
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, int(round((len(ordered) - 1) * p))))
-    return round(ordered[index], 3)
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker-id", required=True, choices=sorted(PEERS))
@@ -201,9 +239,6 @@ def main():
     if not 5 <= args.duration_seconds <= 60:
         parser.error("--duration-seconds must be in 5..60")
 
-    key = bytes.fromhex(os.environ["MF_RENDEZVOUS_KEY"])
-    if len(key) != 32:
-        raise ValueError("MF_RENDEZVOUS_KEY must contain 32 bytes of hex")
     token = os.environ["GITHUB_TOKEN"]
     repo = os.environ["GITHUB_REPOSITORY"]
     run_id = os.environ["GITHUB_RUN_ID"]
@@ -216,99 +251,117 @@ def main():
     out = Path("direct-udp-output")
     out.mkdir(exist_ok=True)
 
-    # Keep one UDP socket bound from STUN discovery through the punch attempt;
-    # changing sockets can change the NAT mapping.
+    # One socket stays bound from STUN discovery through the NAT punch.
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", 0))
-    local = sock.getsockname()
+    private_key = X25519PrivateKey.generate()
+    own_public_b64 = public_key_b64(private_key)
     mapped_ip, mapped_port = stun_discover(sock)
-    endpoint = {"ip": mapped_ip, "port": mapped_port}
     inventory = {
         "worker": worker, "session": session, "utc": utc(),
         "os": platform.platform(), "machine": platform.machine(),
-        "logical_cpus": os.cpu_count(), "local_udp": list(local),
-        "stun_mapped_udp": endpoint, "stun_server": f"{STUN_HOST}:{STUN_PORT}",
+        "logical_cpus": os.cpu_count(), "stun_server": f"{STUN_HOST}:{STUN_PORT}",
+        "candidate_family": "IPv4",
     }
     (out / f"{worker}-inventory.json").write_text(json.dumps(inventory, indent=2))
-    state = {
-        "version": 2, "session": session, "worker": worker, "utc": utc(),
-        "endpoint": endpoint, "inventory": inventory, "phase": "candidate",
-        "punch_at": None,
-    }
     comment_id = None
-    deadline = time.monotonic() + 60
-    peer_state = None
+    deadline = time.monotonic() + 180
 
     try:
-        comment_id = publish_state(root, token, comment_id, session, worker, state)
-        print(json.dumps({"event": "stun_candidate_published", "worker": worker}), flush=True)
+        # Publish only the ephemeral public key. No shared secret or public
+        # endpoint is placed in a job output, log, or plaintext issue comment.
+        comment_id = publish_state(
+            root, token, comment_id, session, worker, own_public_b64, None, None
+        )
+        print(json.dumps({"event": "ephemeral_peer_key_published", "worker": worker}), flush=True)
 
-        # Exchange candidates over the existing HTTPS control plane.
+        peer_announcement = None
         while time.monotonic() < deadline:
             for comment in api("GET", comments_url, token):
-                candidate = comment_payload(comment, key, session, peer)
-                if candidate and candidate.get("session") == session and candidate.get("worker") == peer:
-                    peer_state = candidate
+                candidate = announcement_payload(comment, session, peer)
+                if candidate:
+                    peer_announcement = candidate
                     break
-            if peer_state:
+            if peer_announcement:
                 break
             time.sleep(1)
-        if peer_state is None:
-            raise TimeoutError("peer STUN candidate was not published")
+        if peer_announcement is None:
+            raise TimeoutError("peer ephemeral public key was not published")
 
-        # worker-x64 coordinates a future simultaneous UDP opening over the
-        # encrypted rendezvous; the ARM peer explicitly acknowledges the same
-        # punch time before either side starts transmitting.
+        shared_key = derive_peer_key(private_key, peer_announcement["public_key"], session)
+        endpoint_state = {
+            "version": 2, "session": session, "worker": worker,
+            "endpoint": {"ip": mapped_ip, "port": mapped_port},
+            "inventory": inventory, "phase": "candidate", "punch_at": None,
+        }
+        comment_id = publish_state(
+            root, token, comment_id, session, worker,
+            own_public_b64, shared_key, endpoint_state,
+        )
+
+        def read_peer_state():
+            for item in api("GET", comments_url, token):
+                candidate = announcement_payload(item, session, peer)
+                if not candidate or not candidate.get("sealed_endpoint"):
+                    continue
+                try:
+                    state = unseal(candidate["sealed_endpoint"], shared_key)
+                except (ValueError, TypeError):
+                    continue
+                if state.get("session") == session and state.get("worker") == peer:
+                    return state
+            return None
+
+        # The x64 peer proposes a future punch instant; ARM acknowledges that
+        # exact instant over the encrypted rendezvous before probes begin.
+        peer_state = None
         if worker == "ubuntu-x64":
-            punch_at = round(time.time() + 15, 3)
-            state.update({"phase": "ready", "punch_at": punch_at})
-            comment_id = publish_state(root, token, comment_id, session, worker, state)
+            peer_state = None
+            while time.monotonic() < deadline and peer_state is None:
+                peer_state = read_peer_state()
+                if peer_state is None:
+                    time.sleep(1)
+            if peer_state is None:
+                raise TimeoutError("peer encrypted UDP candidate was not published")
+            punch_at = round(time.time() + 20, 3)
+            endpoint_state.update({"phase": "ready", "punch_at": punch_at})
+            comment_id = publish_state(
+                root, token, comment_id, session, worker,
+                own_public_b64, shared_key, endpoint_state,
+            )
             print(json.dumps({"event": "udp_punch_scheduled", "worker": worker,
                               "punch_at": punch_at}), flush=True)
             acknowledged = False
             while time.monotonic() < deadline:
-                for comment in api("GET", comments_url, token):
-                    candidate = comment_payload(comment, key, session, peer)
-                    if (candidate and candidate.get("session") == session
-                            and candidate.get("worker") == peer
-                            and candidate.get("phase") == "ready"
-                            and candidate.get("punch_at") == punch_at):
-                        peer_state = candidate
-                        acknowledged = True
-                        break
-                if acknowledged:
+                peer_state = read_peer_state()
+                if (peer_state and peer_state.get("phase") == "ready"
+                        and peer_state.get("punch_at") == punch_at):
+                    acknowledged = True
                     break
                 time.sleep(1)
             if not acknowledged:
                 raise TimeoutError("peer did not acknowledge synchronized UDP punch")
         else:
-            punch_at = None
-            acknowledged = False
-            while time.monotonic() < deadline:
-                for comment in api("GET", comments_url, token):
-                    candidate = comment_payload(comment, key, session, peer)
-                    if (candidate and candidate.get("session") == session
-                            and candidate.get("worker") == peer
-                            and candidate.get("phase") == "ready"
-                            and isinstance(candidate.get("punch_at"), (int, float))):
-                        peer_state = candidate
-                        punch_at = float(candidate["punch_at"])
-                        acknowledged = True
-                        break
-                if acknowledged:
-                    break
-                time.sleep(1)
-            if not acknowledged:
-                raise TimeoutError("no synchronized UDP punch time was published")
-            state.update({"phase": "ready", "punch_at": punch_at})
-            comment_id = publish_state(root, token, comment_id, session, worker, state)
+            peer_state = None
+            while time.monotonic() < deadline and peer_state is None:
+                peer_state = read_peer_state()
+                if peer_state is None or peer_state.get("phase") != "ready":
+                    peer_state = None
+                    time.sleep(1)
+            if peer_state is None:
+                raise TimeoutError("controller did not schedule synchronized UDP punch")
+            punch_at = float(peer_state["punch_at"])
+            endpoint_state.update({"phase": "ready", "punch_at": punch_at})
+            comment_id = publish_state(
+                root, token, comment_id, session, worker,
+                own_public_b64, shared_key, endpoint_state,
+            )
             print(json.dumps({"event": "udp_punch_acknowledged", "worker": worker,
                               "punch_at": punch_at}), flush=True)
 
-        peer_endpoint = (peer_state["endpoint"]["ip"], int(peer_state["endpoint"]["port"]))
-        print(json.dumps({"event": "peer_stun_candidate", "worker": worker,
-                          "peer": peer, "endpoint": list(peer_endpoint),
-                          "scheduled_start": punch_at}), flush=True)
+        peer_endpoint = (
+            peer_state["endpoint"]["ip"], int(peer_state["endpoint"]["port"])
+        )
         wait = punch_at - time.time()
         if wait > 0:
             time.sleep(wait)
@@ -324,20 +377,22 @@ def main():
         next_send = start
         sock.settimeout(0.025)
 
-        # Both endpoints send probes at the same time to open their NAT
-        # mappings. A valid probe is immediately acknowledged to its observed
-        # source endpoint; this also tests the reverse direction.
+        # Both endpoints send simultaneously to open their outbound NAT
+        # mappings. A valid probe is acknowledged to the observed source tuple.
         while time.monotonic() < duration_end:
             now = time.monotonic()
             if now >= next_send and sent < 100:
                 sent += 1
                 sent_times[sent] = now
-                datagram = make_packet(key, session, worker, peer, sent, "probe")
-                sock.sendto(datagram, peer_endpoint)
+                sock.sendto(
+                    make_packet(key=shared_key, session=session, source=worker,
+                                destination=peer, sequence=sent, kind="probe"),
+                    peer_endpoint,
+                )
                 next_send = now + 0.2
             try:
                 raw, source = sock.recvfrom(2048)
-                valid, record = verify_packet(raw, key, session, peer, worker)
+                valid, record = verify_packet(raw, shared_key, session, peer, worker)
                 if not valid:
                     invalid_packets += 1
                     continue
@@ -345,7 +400,7 @@ def main():
                     sequence = int(record["sequence"])
                     received_probes.add(sequence)
                     ack = make_packet(
-                        key, session, worker, peer, sequence, "ack",
+                        shared_key, session, worker, peer, sequence, "ack",
                         ack_sequence=sequence,
                     )
                     sock.sendto(ack, source)
@@ -357,22 +412,21 @@ def main():
             except socket.timeout:
                 pass
 
-        consecutive_jitter = [
-            abs(rtts_ms[i] - rtts_ms[i - 1]) for i in range(1, len(rtts_ms))
-        ]
+        jitter = [abs(rtts_ms[i] - rtts_ms[i - 1]) for i in range(1, len(rtts_ms))]
         summary = {
             "worker": worker, "peer": peer, "session": session,
-            "stun_endpoint": endpoint, "peer_stun_endpoint": peer_endpoint,
+            "candidate_family": "IPv4", "stun_server": STUN_HOST,
             "sent_probes": sent, "received_peer_probes": len(received_probes),
             "received_acks": len(received_acks), "invalid_packets": invalid_packets,
-            "probe_loss_percent": round(100.0 * (1 - len(received_acks) / sent), 2) if sent else 100.0,
+            "probe_loss_percent": round(100.0 * (1 - len(received_acks) / sent), 2)
+                if sent else 100.0,
             "rtt_ms_p50": percentile(rtts_ms, 0.50),
             "rtt_ms_p95": percentile(rtts_ms, 0.95),
-            "jitter_ms_mean_abs": round(sum(consecutive_jitter) / len(consecutive_jitter), 3)
-                if consecutive_jitter else None,
+            "jitter_ms_mean_abs": round(sum(jitter) / len(jitter), 3) if jitter else None,
             "direct_udp_success": bool(received_probes and received_acks),
-            "transport": "synchronized direct UDP probe after STUN candidate exchange",
+            "transport": "synchronized direct UDP probe after X25519/AES-GCM rendezvous",
             "rendezvous_used_for_datagrams": False,
+            "endpoint_disclosed_to_public_logs": False,
             "duration_seconds": round(time.monotonic() - start, 2),
         }
         (out / f"{worker}-summary.json").write_text(json.dumps(summary, indent=2))
