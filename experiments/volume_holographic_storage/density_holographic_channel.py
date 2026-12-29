@@ -389,6 +389,36 @@ def run_experiment(output_dir: Path, label: str, severity: str,
                              depth, output_dir, label)
         for bits in (1, 2, 3)
     ]
+
+    # Fill every available reference channel with a distinct page, keeping
+    # the same fixed detector geometry and per-page symbol budget.
+    full_depth_capacity = []
+    for bits in (1, 2, 3):
+        capacity_bytes = BASE_PAYLOAD_BYTES * bits * depth
+        capacity_source = deterministic_file_bytes(capacity_bytes)
+        capacity_source_path = output_dir / (
+            f"density-capacity-source-{bits}bit-{label}.bin"
+        )
+        capacity_source_path.write_bytes(capacity_source)
+        capacity_result = measure_density_mode(
+            capacity_source, bits, severity, noise_sigma, depth, output_dir,
+            f"{label}-full{depth}-{bits}bit",
+        )
+        capacity_result["source_file"] = capacity_source_path.name
+        full_depth_capacity.append(capacity_result)
+
+    # Isolate 8-PSK's detector-noise operating margin under the same mild
+    # spatial transform. The full-file SHA is checked at each noise point.
+    noise_robustness_sweep = []
+    if severity == "mild":
+        for sigma in (0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30):
+            result = measure_density_mode(
+                source_file, 3, severity, sigma, depth, output_dir,
+                f"{label}-noise-{sigma:0.2f}",
+            )
+            result["noise_sigma"] = sigma
+            noise_robustness_sweep.append(result)
+
     report = {
         "schema": SCHEMA,
         "label": label,
@@ -413,10 +443,14 @@ def run_experiment(output_dir: Path, label: str, severity: str,
             "detector_noise_sigma": noise_sigma,
             "quantization_bits_per_complex_component": 12,
             "constellations": ["BPSK", "Gray-coded QPSK", "Gray-coded 8-PSK"],
+            "full_depth_capacity": "all reference channels populated; one distinct page per depth bin",
+            "noise_robustness_profile": [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30] if severity == "mild" else [],
         },
         "source_file": source_path.name,
         "source_sha256": sha256(source_file),
         "modes": modes,
+        "full_depth_capacity_sweep": full_depth_capacity,
+        "8psk_noise_robustness_sweep": noise_robustness_sweep,
         "elapsed_seconds": time.perf_counter() - started,
     }
     report_path = output_dir / f"holo-density-report-{label}.json"
