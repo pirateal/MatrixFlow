@@ -139,9 +139,15 @@ def execute_tool(agent: BBSAgent, name: str, arguments: dict) -> dict:
 
 
 def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
-               instruction: str, metrics: list[dict]) -> dict:
+               instruction: str, metrics: list[dict],
+               expected_parent_id: int | None = None) -> dict:
     """Ask for exactly one tool, execute it, and return its verified host result."""
     messages.append({"role": "user", "content": instruction})
+    tool_schema = json.loads(json.dumps(TOOL_SCHEMAS[tool_name]))
+    if expected_parent_id is not None:
+        parameters = tool_schema["function"]["parameters"]
+        parameters["properties"]["parent_id"]["enum"] = [expected_parent_id]
+        parameters["required"] = ["body", "parent_id"]
     started = time.perf_counter()
     response = http_json(
         OLLAMA_URL.rstrip("/") + "/api/chat",
@@ -149,7 +155,7 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
         {
             "model": MODEL,
             "messages": messages,
-            "tools": [TOOL_SCHEMAS[tool_name]],
+            "tools": [tool_schema],
             "stream": False,
             "think": True,
             "options": {
@@ -164,7 +170,7 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
     )
     elapsed = time.perf_counter() - started
     message = response.get("message") or {}
-    calls = extract_tool_calls(message)
+    calls = extract_tool_calls(message, {tool_name})
     if len(calls) != 1 or calls[0]["name"] != tool_name:
         diagnostic = (message.get("content") or "")[:2500]
         raise RuntimeError(
@@ -189,6 +195,11 @@ def model_step(agent: BBSAgent, messages: list[dict], tool_name: str,
             representation = "json_named"
         else:
             representation = "json_arguments_only"
+    if expected_parent_id is not None and call["arguments"].get("parent_id") != expected_parent_id:
+        raise RuntimeError(
+            f"MODEL_SELECTED_WRONG_THREAD_PARENT expected={expected_parent_id} "
+            f"actual={call['arguments'].get('parent_id')!r}"
+        )
     result = execute_tool(agent, call["name"], call["arguments"])
     messages.append(message)
     messages.append({
@@ -284,6 +295,7 @@ def main() -> int:
         "parent_id. Include the exact marker MATRIXFLOW_AGENT_PEER_CHECK, identify "
         "yourself as the verifier, and state the independently confirmed result.",
         metrics,
+        expected_parent_id=post1_id,
     )
     post2_id = int(post2["id"])
     if post2.get("parent_id") != post1_id:
@@ -304,6 +316,7 @@ def main() -> int:
         f"Reply to AGENT-02's verified post id {post2_id} using parent_id. "
         "Include MATRIXFLOW_AGENT_ACK and acknowledge the peer verification.",
         metrics,
+        expected_parent_id=post2_id,
     )
 
     final_posts = agent1.api("GET", "/api/v1/boards/lobby/posts").get("posts", [])
