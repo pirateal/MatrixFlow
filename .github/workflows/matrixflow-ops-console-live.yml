@@ -89,7 +89,6 @@ jobs:
             -f ref="$GITHUB_SHA" \
             -f environment="matrixflow-ops-console-preview" \
             -F auto_merge=false \
-            -F required_contexts='[]' \
             -F production_environment=false --jq '.id')"
           gh api --method POST "repos/$GITHUB_REPOSITORY/deployments/$DEPLOYMENT_ID/statuses" \
             -f state=success \
