@@ -35,6 +35,7 @@ jobs:
       - name: Compile and run provider-mocked Dynamic DNS tests
         run: |
           python -m py_compile experiments/network_node/dynamic_dns.py experiments/network_node/dynamic_dns_test.py experiments/network_node/dynamic_dns_agent.py experiments/network_node/dynamic_dns_agent_test.py experiments/network_node/tunnel_probe_server.py
+          sudo useradd --system --no-create-home matrixflow-ddns 2>/dev/null || true
           systemd-analyze verify experiments/network_node/systemd/matrixflow-ddns.service
           cd experiments/network_node
           python -m unittest -v dynamic_dns_test dynamic_dns_agent_test
@@ -213,12 +214,12 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
             sha: 4c704c92df6eeea8a3b08d0de4fd3c44343095a20136b3b6cf334f98d2f174ab
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -227,8 +228,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/gost" "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_\${{ matrix.arch }}.tar.gz" -o "$RUNNER_TEMP/gost.tgz"
-          echo "\${{ matrix.sha }}  $RUNNER_TEMP/gost.tgz" | sha256sum -c -
+          curl -fsSL "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_${{ matrix.arch }}.tar.gz" -o "$RUNNER_TEMP/gost.tgz"
+          echo "${{ matrix.sha }}  $RUNNER_TEMP/gost.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/gost.tgz" -C "$RUNNER_TEMP/gost"
           GOST_BIN=$(find "$RUNNER_TEMP/gost" -type f -name gost | head -n1)
           test -n "$GOST_BIN"
@@ -313,7 +314,7 @@ jobs:
                 (len(packets), len(all_data), hashlib.sha256(all_data).hexdigest(), elapsed))
           PY
           {
-            echo "## GOST local forwarding lab (\${{ matrix.arch }})"
+            echo "## GOST local forwarding lab (${{ matrix.arch }})"
             echo "- GOST 3.3.3 checksum verified."
             echo "- TCP forwarding: 1 MiB pinned-HTTPS response and SHA-256 matched."
             echo "- UDP forwarding: 128 independently verified datagrams, 153,600 payload bytes."
