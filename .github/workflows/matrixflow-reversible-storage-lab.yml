@@ -205,5 +205,3 @@ jobs:
           python experiments/reversible_storage/compare_parallel_pair_cube.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/parallel-pair-cube-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/parallel-pair-cube-report.json
-            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/cube-routing-report.json \
-            artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/cube-routing-report.json
