@@ -6,6 +6,7 @@ on:
       - matrixflow-internal-network-secure-v1
     paths:
       - 'experiments/network_node/ingress_watchdog.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
       - 'experiments/network_node/ingress_watchdog_test.py'
       - 'experiments/network_node/tun_mux_overlay.py'
       - 'experiments/network_node/tun_mux_overlay_test.py'
@@ -37,7 +38,7 @@ jobs:
           python-version: "3.12"
       - name: Compile and test TLS, mux, packet routing and ingress restart logic
         run: |
-          python -m py_compile experiments/network_node/ingress_watchdog.py experiments/network_node/ingress_watchdog_test.py experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tun_mux_overlay.py
+          python -m py_compile experiments/network_node/ingress_watchdog.py experiments/network_node/ingress_watchdog_test.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tun_mux_overlay.py
           python experiments/network_node/ingress_watchdog_test.py
           python experiments/network_node/secure_tls_stream_test.py
           python experiments/network_node/tcp_mux_test.py
@@ -90,6 +91,8 @@ jobs:
             --local-port 8766 \
             --state-file "$STATE_FILE" \
             --startup-timeout 90 \
+            --health-timeout 60 \
+            --health-interval 1 \
             --restart-delay 2 \
             --max-restarts 5 \
             --drop-after-seconds 420 \
@@ -102,14 +105,9 @@ jobs:
           }
           trap cleanup EXIT
 
-          python - "$STATE_FILE" <<'PY'
-          import sys
-          sys.path.insert(0, "experiments/network_node")
-          from ingress_watchdog import read_ready_state
-          state = read_ready_state(sys.argv[1], timeout=120)
-          print("MATRIXFLOW_INGRESS_INITIAL_READY", state, flush=True)
-          PY
-
+          # Start the controller immediately: it binds the origin listener before
+          # waiting for ingress_watchdog's end-to-end WebSocket health probe.
+          # Waiting for the watchdog here would deadlock the probe on a closed origin.
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
             --workers worker-01,worker-02,worker-03,worker-04 \
