@@ -284,6 +284,15 @@ class OverlayRouter:
             closed_end.close()
             return mux_end
 
+        if kind == "mandelbrot_start":
+            if source_node != "worker-01" or metadata != {
+                    "kind": "mandelbrot_start", "node_id": "worker-01"}:
+                raise PermissionError("Mandelbrot start is restricted to worker-01")
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            print("MANDELBROT_START_BARRIER_ACCEPTED worker-01", flush=True)
+            return mux_end
+
         if kind == "mandelbrot_complete":
             if source_node != "worker-01" or metadata.get("node_id") != source_node:
                 raise PermissionError("only worker-01 may report Mandelbrot completion")
@@ -915,7 +924,23 @@ def _worker_main_once(args):
             node_id, rendezvous["tls_fingerprint"],
             rendezvous["generation"], rendezvous["epoch"], args.timeout
         )
-        mux = MuxTunnel(ws, on_open=None, stream_id_start=2)
+        mandelbrot_start_event = threading.Event()
+
+        def worker_stream_open(metadata):
+            if (args.mandelbrot_test and node_id == "worker-01" and
+                    metadata == {"kind": "mandelbrot_start", "node_id": "worker-01"}):
+                mandelbrot_start_event.set()
+                mux_end, closed_end = socket.socketpair()
+                closed_end.close()
+                print("MANDELBROT_START_BARRIER_RECEIVED worker-01", flush=True)
+                return mux_end
+            raise PermissionError("worker-side stream OPEN is not allowlisted")
+
+        mux = MuxTunnel(
+            ws,
+            on_open=worker_stream_open if args.mandelbrot_test and node_id == "worker-01" else None,
+            stream_id_start=2,
+        )
         stream = mux.open_stream({
             "kind": "tun_link", "node_id": node_id,
             "virtual_ip": virtual_ip, "mtu": MTU,
@@ -1165,7 +1190,17 @@ def _worker_main_once(args):
                 status = "done"
                 detail = ""
                 try:
-                    report = run_distributed_mandelbrot(NODE_IPS)
+                    # The coordinator is released only after the controller
+                    # has received peer-probe reports from all four workers.
+                    if not mandelbrot_start_event.wait(args.timeout + args.test_timeout + 120):
+                        raise TimeoutError("controller did not release Mandelbrot start barrier")
+                    print("MANDELBROT_START_BARRIER_RELEASED worker-01", flush=True)
+                    report = run_distributed_mandelbrot(
+                        NODE_IPS,
+                        image_width=int(os.getenv("MATRIXFLOW_MANDELBROT_WIDTH", "320")),
+                        image_height=int(os.getenv("MATRIXFLOW_MANDELBROT_HEIGHT", "240")),
+                        max_iter=int(os.getenv("MATRIXFLOW_MANDELBROT_MAX_ITER", "96")),
+                    )
                     print("MATRIXFLOW_MANDELBROT_DISTRIBUTED_PASS " +
                           json.dumps(report, sort_keys=True), flush=True)
                 except Exception as exc:
@@ -1454,6 +1489,16 @@ def controller_main(args):
                 raise RuntimeError(f"generation {generation} degraded during qualification")
 
             if args.mandelbrot_timeout:
+                # Do not start compute until every worker has completed its
+                # own peer probes and the controller has validated all reports.
+                worker_mux = controller.muxes.get("worker-01")
+                if worker_mux is None:
+                    raise RuntimeError("worker-01 MuxTunnel is unavailable for compute start")
+                start_stream = worker_mux.open_stream({
+                    "kind": "mandelbrot_start", "node_id": "worker-01",
+                }, timeout=20)
+                start_stream.close()
+                print("MANDELBROT_START_BARRIER_SENT worker-01", flush=True)
                 print("MANDELBROT_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
                 if not controller.router.mandelbrot_done.wait(args.mandelbrot_timeout):
                     raise TimeoutError("worker-01 did not report Mandelbrot completion")
