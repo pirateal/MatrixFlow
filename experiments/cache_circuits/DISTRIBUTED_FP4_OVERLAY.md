@@ -47,3 +47,21 @@ The secure four-runner workflow is
 contains 108 case records (2 modes × 6 working sets × 3 work scales × 3 worker
 counts), per-worker shard counts, CPU compute time, RPC counts, byte totals,
 matched full-path timing ratios and exact output hashes.
+
+## Persistent stream and recovery semantics
+
+The coordinator keeps a thread-local authenticated Mux stream per remote worker.
+Each worker execution slot reuses its stream for successive shard requests; the
+worker-side TCP handler accepts multiple newline-framed JSON requests and
+length-bounded binary responses on that same stream. Each response is bound to
+the requested worker, task ID, mode, start lane and lane count, and the binary
+payload length and SHA-256 are checked before reassembly.
+
+If the stream fails during send or receive, the client discards that stream and
+reopens one authenticated Mux stream once, then replays the exact same task.
+This is safe for the current deterministic, stateless FP4 kernel; it may repeat
+compute if the first response was lost, but it cannot duplicate a state change.
+Malformed metadata, worker rejection, quota violations and integrity failures
+are not retried. The report records the reconnect count for each successful
+shard. This does not by itself recover a failed controller ingress or rebuild
+the underlying controller-to-worker MuxTunnel session.
