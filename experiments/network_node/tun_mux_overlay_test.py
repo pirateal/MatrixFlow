@@ -4,11 +4,13 @@ import ipaddress
 import json
 import socket
 import struct
+import threading
+import time
 import unittest
 
 from tun_mux_overlay import (
     MTU, OverlayRouter, await_worker_welcome, recv_ip_packet,
-    recv_ip_packet_or_shutdown, validate_ipv4,
+    recv_ip_packet_or_shutdown, validate_ipv4, wait_for_generation_drain,
 )
 
 
@@ -37,6 +39,45 @@ class FakeFrameSocket:
         result = bytes(self.buffer[:size])
         del self.buffer[:size]
         return result
+
+
+class ControllerHandlerLifecycleTests(unittest.TestCase):
+    def test_worker_failure_does_not_release_other_handlers_before_drain(self):
+        done = threading.Event()
+        drained = threading.Event()
+        failure = threading.Event()
+        result = []
+        thread = threading.Thread(
+            target=lambda: result.append(
+                wait_for_generation_drain(done, drained, poll_interval=0.01)
+            )
+        )
+        thread.start()
+        # A MuxTunnel failure is a controller wake-up only. The handler must
+        # retain its socket until the supervisor explicitly completes drain.
+        failure.set()
+        time.sleep(0.05)
+        self.assertTrue(thread.is_alive())
+        self.assertEqual(result, [])
+        drained.set()
+        thread.join(1)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, ["generation_drained"])
+
+    def test_final_controller_shutdown_releases_handler(self):
+        done = threading.Event()
+        drained = threading.Event()
+        result = []
+        thread = threading.Thread(
+            target=lambda: result.append(
+                wait_for_generation_drain(done, drained, poll_interval=0.01)
+            )
+        )
+        thread.start()
+        done.set()
+        thread.join(1)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, ["controller_closed"])
 
 
 class WorkerShutdownTests(unittest.TestCase):
