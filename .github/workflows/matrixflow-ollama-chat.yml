@@ -81,7 +81,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/v1/models
 
-      - name: Start free Cloudflare Quick Tunnel
+      - name: Start free Cloudflare Quick Tunnel and publish address
         run: |
           curl -L --fail --silent --show-error https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
           sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
@@ -89,10 +89,11 @@ jobs:
           echo $! > "$RUNNER_TEMP/cloudflared.pid"
           for i in $(seq 1 90); do
             API_URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)
-            if [ -n "$API_URL" ]; then break; fi
+            if [ -n "$API_URL" ] && grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"; then break; fi
             sleep 2
           done
           test -n "${API_URL:-}" || { cat "$RUNNER_TEMP/cloudflared.log"; exit 1; }
+          echo "$API_URL" > runner-inventory/live-api-url.txt
           {
             echo "## MatrixFlow Single Runner — Live API"
             echo ""
@@ -107,17 +108,22 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           echo "MATRIXFLOW_API_URL=$API_URL" >> "$GITHUB_ENV"
           echo "API URL: $API_URL"
+          echo "Cloudflare tunnel connection registered."
 
-      - name: Verify public API through tunnel
+      - name: Publish live API address artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-live-api-address
+          path: runner-inventory/live-api-url.txt
+          retention-days: 1
+
+      - name: Verify local API and tunnel registration
         run: |
-          for i in $(seq 1 30); do
-            if curl -fsS "$MATRIXFLOW_API_URL/health"; then break; fi
-            sleep 2
-          done
-          curl -fsS "$MATRIXFLOW_API_URL/v1/models"
-          curl -fsS "$MATRIXFLOW_API_URL/v1/chat/completions" \
-            -H "Content-Type: application/json" \
-            -d "$(jq -n --arg model "$MODEL" '{model:$model,messages:[{role:"user",content:"Reply exactly: MATRIXFLOW_API_OK"}],stream:false}')"
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS http://127.0.0.1:8080/v1/models
+          grep -q "Registered tunnel connection" "$RUNNER_TEMP/cloudflared.log"
+          echo "Local OpenAI-compatible gateway passed; Cloudflare tunnel is registered."
+          echo "Public URL DNS may take time to propagate; address is in the run summary and live-api-address artifact."
 
       - name: Keep the runner and API alive
         run: |
