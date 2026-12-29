@@ -1,3 +1,6 @@
+import importlib.util
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -177,3 +180,26 @@ def test_failed_job_is_requeued_until_attempt_limit(client):
         json={"success": False, "error": "second failure"},
     )
     assert failed_again.json()["status"] == "FAILED"
+
+
+def test_worker_daemon_builtin_tasks_are_bounded_and_deterministic():
+    worker_path = Path(__file__).resolve().parents[1] / "worker" / "matrixflow_worker.py"
+    spec = importlib.util.spec_from_file_location("matrixflow_worker", worker_path)
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+
+    digest = worker.execute_job({"job_type": "matrixflow.sha256", "payload": {"data": "hello"}})
+    assert digest == {"sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", "bytes": 5}
+
+    primes = worker.execute_job({"job_type": "matrixflow.cpu_primes", "payload": {"limit": 100}})
+    assert primes["prime_count"] == 25
+
+    truth = worker.execute_job({"job_type": "matrixflow.fp4_truth_table", "payload": {}})
+    assert truth["function_count"] == 16
+    assert truth["truth_tables"][0]["outputs"] == [0, 0, 0, 0]
+    assert truth["truth_tables"][15]["outputs"] == [1, 1, 1, 1]
+
+    with pytest.raises(ValueError):
+        worker.execute_job({"job_type": "matrixflow.cpu_primes", "payload": {"limit": 999999999}})
+    with pytest.raises(ValueError):
+        worker.execute_job({"job_type": "unknown.shell", "payload": {"command": "id"}})
