@@ -294,6 +294,33 @@ jobs:
         working-directory: network-src
         run: |
           set -euo pipefail
+
+          # GitHub Actions cleans up background processes at the end of each step.
+          # Re-launch the BBS in this long-lived step so it stays alive while the
+          # remote agents authenticate and exchange messages.
+          if [ "${{ matrix.role }}" = "bbs-host" ]; then
+            BBS_DB="$RUNNER_TEMP/matrixflow-cross-runner.sqlite3"
+            python "$GITHUB_WORKSPACE/matrixflow/experiments/matrix_bbs/bbs.py" serve \
+              --db "$BBS_DB" --host 10.239.0.11 --port 8787 \
+              > "$RUNNER_TEMP/matrix-bbs-server.log" 2>&1 &
+            echo $! > "$RUNNER_TEMP/bbs-server.pid"
+            BBS_READY=0
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent --show-error --connect-timeout 2 --max-time 3 \
+                http://10.239.0.11:8787/health >/dev/null 2>&1; then
+                BBS_READY=1
+                echo "MATRIXFLOW_BBS_SERVER_READY_IN_AGENT_STEP=true"
+                break
+              fi
+              sleep 1
+            done
+            if [ "$BBS_READY" -ne 1 ]; then
+              cat "$RUNNER_TEMP/matrix-bbs-server.log"
+              echo "MATRIXFLOW_BBS_SERVER_START_FAILED"
+              exit 1
+            fi
+          fi
+
           PYTHON="$(command -v python)"
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
             "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
