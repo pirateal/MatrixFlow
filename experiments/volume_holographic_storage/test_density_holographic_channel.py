@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from spatial_holographic_channel import blur_image
+
 from density_holographic_channel import (
     AVAILABLE_DATA_CELLS,
     BASE_PAYLOAD_BYTES,
@@ -14,6 +16,7 @@ from density_holographic_channel import (
     deterministic_file_bytes,
     density_page_layout,
     DensityVirtualVolume,
+    unblur_page,
     values_to_bits,
 )
 
@@ -68,9 +71,23 @@ def test_half_degree_registration_refines_the_coarse_grid() -> None:
     assert abs(registration["correction_dx"] + impairment["dx"]) < 1e-9
     assert abs(registration["correction_dy"] + impairment["dy"]) < 1e-9
 
+
+
+def test_inverse_blur_reconstructs_writer_kernel_including_edges() -> None:
+    rng = np.random.default_rng(0xB10A)
+    source = (
+        rng.normal(size=(160, 160)) +
+        1j * rng.normal(size=(160, 160))
+    ).astype(np.complex64)
+    blurred = blur_image(source, 1)
+    restored = unblur_page(blurred, 1)
+    max_error = float(np.max(np.abs(restored - source)))
+    assert max_error < 2e-5, max_error
+
 if __name__ == "__main__":
     test_gray_psk_mapping_is_reversible_for_every_symbol()
     test_fixed_page_area_carries_same_number_of_data_cells()
     test_same_test_file_is_divisible_into_all_density_modes()
     test_half_degree_registration_refines_the_coarse_grid()
-    print("Density symbol-packing and refined-registration tests passed.")
+    test_inverse_blur_reconstructs_writer_kernel_including_edges()
+    print("Density packing, registration and inverse-blur tests passed.")
