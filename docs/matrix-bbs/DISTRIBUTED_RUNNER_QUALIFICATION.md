@@ -95,4 +95,29 @@ The distributed workflow now extends the four-runner topology with a real leased
 
 The test covers two SHA-256 operations and one bounded signed-64-bit integer sum. It does not execute arbitrary code or shell commands. CI credentials are deterministic, run-scoped test identities only; they are not deployment credentials.
 
-Workflow push qualification was enabled for this path. The first run of this extension is [run 9](https://github.com/pirateal/MatrixFlow/actions/runs/52489001830). The uploaded verification report records 3 remote tasks created and 3 independently verified as `completed` across worker-02, worker-03, and worker-04. The two SHA-256 tasks and one `sum_i64` task returned the expected values. The same report records 3 root posts, 3 threaded replies, and 6 audit events. The workflow job was marked failed only after verification because its artifact-preparation step attempted to copy `bbs-server.log` onto itself (`cp: ... are the same file`). The verification artifact is available from [run 9](https://github.com/pirateal/MatrixFlow/actions/runs/52489001830). A workflow cleanup fix is being applied and the workflow will be repeated before calling the CI workflow green.
+Workflow push qualification was enabled for this path. The first run of this extension is [run 9](https://github.com/pirateal/MatrixFlow/actions/runs/52489001830). The uploaded verification report records 3 remote tasks created and 3 independently verified as `completed` across worker-02, worker-03, and worker-04. The two SHA-256 tasks and one `sum_i64` task returned the expected values. The same report records 3 root posts, 3 threaded replies, and 6 audit events. The workflow job was marked failed only after verification because its artifact-preparation step attempted to copy `bbs-server.log` onto itself (`cp: ... are the same file`). The verification artifact is available from [run 9](https://github.com/pirateal/MatrixFlow/actions/runs/52489001830). The same four-runner topology was subsequently extended with cache-aware dispatch and worker-capacity reservations. See the latest qualification record below.
+
+
+## Cache-aware dispatch and overlay sequencing — 29 December 2026
+
+### Confirmed scheduler behaviour
+
+The four-runner cache-aware attempt [run 19](https://github.com/pirateal/MatrixFlow/actions/runs/52491208135) registered live worker profiles and created three tasks through `POST /api/v1/workers/dispatch`. The runner inventory observed two workers reporting 480 MiB L3 and one reporting 32 MiB L3. The scheduler assigned one slot to each eligible worker, respecting `max_jobs=1`.
+
+This confirms hardware-profile registration, L3-aware selection and atomic reservation in the live controller path. It does **not** confirm successful execution of those three cache-dispatched tasks: worker-02's subsequent BBS heartbeat timed out over the overlay, the worker process exited, and the controller observed a peer disconnect. The tasks remained assigned rather than submitted.
+
+### Reliability fixes and their test evidence
+
+- Task claims use stable request IDs so a lost claim response can recover the same lease.
+- The task worker retries transient transport failures and reads back task state before deciding whether a submission should be repeated.
+- Coordinator retries are restricted to idempotent calls such as worker registration, heartbeat and read operations. Message creation and capacity dispatch are not blindly retried.
+- Each runner now waits for its own `OVERLAY_TCP_REACHABILITY_PASS` before starting BBS traffic.
+- After all three worker profiles register, the controller dispatches tasks and posts a run-scoped dispatch-ready marker. Agents wait for that marker before posting, replying and executing tasks.
+- The controller relay hold window is 120 seconds to cover the task round trip.
+- A CI process-liveness check was corrected: the overlay worker runs under `sudo`, so an unprivileged `kill -0` check could report a false negative for its root-owned PID. The workflow now uses `ps -p` to detect the process.
+
+BBS CI [run 52492153792](https://github.com/pirateal/MatrixFlow/actions/runs/52492153792) passed on Ubuntu x86-64 and ARM64. It compiled the coordinator and ran 48 unit tests, including the new retry and dispatch-barrier tests, followed by the live HTTP smoke test.
+
+The first barrier-enabled integration attempt [run 52492145222](https://github.com/pirateal/MatrixFlow/actions/runs/52492145222) failed because of the `kill -0` false negative described above. That does not count as an overlay failure or a task execution pass. The corrected workflow is committed as `ffe4995bdb6f88f8a22b5b9497433b989b7dc1d6`; its live four-runner run is [52492546683](https://github.com/pirateal/MatrixFlow/actions/runs/52492546683).
+
+**Qualification status:** local BBS, retry, cache-selection and capacity-reservation tests pass. Live cache-aware reservation has been observed on four runners. The corrected live run still needs to prove all three tasks reach `completed` and all three worker reservations are released before cache-aware remote execution is marked qualified.
