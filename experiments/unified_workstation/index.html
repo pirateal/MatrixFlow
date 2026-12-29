@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>MatrixFlow Unified Workstation</title>
+<style>
+:root{color-scheme:dark;--bg:#07111b;--side:#091724;--panel:#0d1e2d;--panel2:#10283a;--line:#244257;--text:#e8f2fa;--muted:#91a9bb;--cyan:#48d7e7;--green:#57d69a;--amber:#f1bc62;--red:#ff717d;--blue:#63aaff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 65% -20%,#163c55 0,transparent 50%),var(--bg);color:var(--text);font:14px/1.5 Inter,ui-sans-serif,system-ui,"Segoe UI",sans-serif}
+button,input,select,textarea{font:inherit}button{cursor:pointer}.top{height:68px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;border-bottom:1px solid var(--line);background:#081522f2;position:sticky;top:0;z-index:10}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.08em}.mark{width:37px;height:37px;border:1px solid var(--cyan);border-radius:11px;display:grid;place-items:center;color:var(--cyan);font-weight:900;box-shadow:0 0 24px #48d7e722}.sub{font-size:10px;color:var(--muted);letter-spacing:.15em;font-weight:500}
+.topright{display:flex;align-items:center;gap:9px}.pill{border:1px solid var(--line);border-radius:999px;padding:6px 11px;color:var(--muted);font-size:11px}.pill.good{color:var(--green);border-color:#2d7858}.pill.warn{color:var(--amber);border-color:#765b2f}.pill.bad{color:var(--red);border-color:#7b3943}
+.layout{display:grid;grid-template-columns:226px minmax(0,1fr);min-height:calc(100vh - 68px)}aside{background:linear-gradient(180deg,#091724,#07131e);border-right:1px solid var(--line);padding:20px 13px}.section-label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#657f92;padding:11px 13px 6px}nav{display:grid;gap:4px}nav button{border:1px solid transparent;background:transparent;color:var(--muted);text-align:left;padding:11px 12px;border-radius:9px;display:flex;gap:12px;align-items:center}nav button b{width:19px;color:#6eafc4;font-weight:600;text-align:center}nav button:hover,nav button.active{background:#132d42;border-color:#25485f;color:var(--text)}nav button.active b{color:var(--cyan)}
+.sidebar-note{margin:26px 8px 0;border-top:1px solid var(--line);padding:14px 5px;color:var(--muted);font-size:11px}
+main{padding:26px;max-width:1700px;width:100%;margin:0 auto}.page{display:none}.page.active{display:block}.heading{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-bottom:20px}.eyebrow{font-size:10px;letter-spacing:.16em;color:var(--cyan);text-transform:uppercase}.heading h1{font-size:26px;line-height:1.2;margin:4px 0 2px}.muted{color:var(--muted)}.small{font-size:12px;color:var(--muted)}
+.grid{display:grid;gap:14px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}.card{min-width:0;background:linear-gradient(145deg,#102638,#0b1a28);border:1px solid var(--line);border-radius:13px;padding:17px;box-shadow:0 12px 32px #00000013}.card h2{font-size:14px;margin:0 0 12px}.metric{font-size:27px;font-weight:750;letter-spacing:-.04em;margin:6px 0}.metric-sub{font-size:11px;color:var(--muted)}.two{grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr)}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.btn{border:1px solid #326078;background:#14364a;color:#e7f6ff;padding:9px 13px;border-radius:8px;font-weight:650;font-size:12px}.btn:hover{filter:brightness(1.15)}.btn.primary{background:linear-gradient(100deg,#12647b,#177d87);border-color:#36b9c4}.btn.soft{background:#11283a;border-color:var(--line);color:var(--muted)}.btn.danger{background:#3a1c27;border-color:#823e4c;color:#ffb5bc}.btn:disabled{opacity:.45;cursor:not-allowed}
+.service-row,.model-row,.file-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid #203b4e}.service-row:last-child,.model-row:last-child,.file-row:last-child{border:0}.state{font-size:10px;letter-spacing:.08em}.state.running{color:var(--green)}.state.stopped{color:var(--amber)}.state.error{color:var(--red)}
+.launch-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.launch{min-height:170px;display:flex;flex-direction:column;justify-content:space-between}.launch-icon{font-size:25px;color:var(--cyan)}.launch h2{margin:10px 0 4px}.notice{background:#2c2518;border:1px solid #715a30;color:#f5dba5;padding:11px 13px;border-radius:9px;font-size:12px;margin-bottom:14px}.notice.safe{background:#10291f;border-color:#285a43;color:#b6eed1}
+select,input,textarea{background:#081725;border:1px solid #2a4b60;color:var(--text);border-radius:8px;padding:9px 11px;outline:none}select:focus,input:focus,textarea:focus{border-color:var(--cyan)}textarea{width:100%;min-height:126px;resize:vertical;line-height:1.5}.formgrid{display:grid;grid-template-columns:200px minmax(0,1fr);gap:10px}.response{min-height:160px;background:#071521;border:1px solid #1e3c50;border-radius:9px;padding:14px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;color:#d7e8f2}.expert{margin:12px 0;padding:13px;background:#0a1a28;border:1px solid var(--line);border-radius:10px}.expert-head{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:9px}.expert pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:12px/1.6 ui-monospace,Consolas,monospace}
+.table{width:100%;border-collapse:collapse}.table td,.table th{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:12px}.table th{color:var(--muted);font-weight:500}.file-list{max-height:400px;overflow:auto}.file-row button{border:0;background:transparent;color:var(--cyan);text-align:left;overflow-wrap:anywhere}
+pre.code{min-height:250px;max-height:520px;overflow:auto;background:#06131e;border:1px solid var(--line);padding:14px;border-radius:9px;color:#cce3f2;font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre}
+.footer{text-align:center;padding:22px;color:#718b9f;font-size:10px}
+@media(max-width:1040px){.layout{grid-template-columns:1fr}aside{border:0;border-bottom:1px solid var(--line);padding:8px 12px}nav{display:flex;overflow:auto}nav button{white-space:nowrap}.section-label,.sidebar-note{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){main{padding:16px}.top{padding:0 14px}.topright .pill:nth-child(2){display:none}.heading{align-items:flex-start;flex-direction:column}.two,.three,.launch-grid{grid-template-columns:1fr}.formgrid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading h1{font-size:23px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><div class="mark">MF</div><div>MATRIXFLOW<div class="sub">UNIFIED AI WORKSTATION</div></div></div>
+  <div class="topright"><span id="apiState" class="pill warn">CONNECTING</span><span class="pill">LOCAL CONTROL</span></div>
+</header>
+<div class="layout">
+<aside>
+  <div class="section-label">Workstation</div>
+  <nav id="nav">
+    <button class="active" data-page="overview"><b>◈</b>Overview</button>
+    <button data-page="desktop"><b>▣</b>Linux desktop</button>
+    <button data-page="agents"><b>✳</b>Expert agents</button>
+    <button data-page="workspaces"><b>⌘</b>Agent workspaces</button>
+    <button data-page="models"><b>◉</b>Models & inference</button>
+  </nav>
+  <div class="sidebar-note">Loopback-bound control plane<br>Private persistent local storage<br>Human-reviewed code promotion</div>
+</aside>
+<main>
+<section id="page-overview" class="page active">
+  <div class="heading"><div><div class="eyebrow">System status</div><h1>Workstation overview</h1><div class="small">Live host and service information — no simulated worker telemetry.</div></div><button class="btn soft" onclick="refreshAll()">Refresh status</button></div>
+  <div class="grid metrics">
+    <div class="card"><div class="small">Logical CPU threads</div><div class="metric" id="cpuCount">—</div><div class="metric-sub" id="cpuArch">Waiting for host</div></div>
+    <div class="card"><div class="small">Memory available</div><div class="metric" id="ramFree">—</div><div class="metric-sub" id="ramTotal">Host memory</div></div>
+    <div class="card"><div class="small">Agent workspaces</div><div class="metric" id="workspaceCount">6</div><div class="metric-sub">Persistent folders</div></div>
+    <div class="card"><div class="small">Local services</div><div class="metric" id="serviceCount">—</div><div class="metric-sub" id="serviceSummary">Docker status</div></div>
+  </div>
+  <div class="grid two">
+    <div class="card"><h2>Host machine</h2><div id="hostInfo" class="small">Waiting for telemetry…</div></div>
+    <div class="card"><h2>Desktop and editor services</h2><div id="serviceList"><div class="small">Checking Docker Compose…</div></div><div class="actions" style="margin-top:12px"><button class="btn primary" onclick="control('start')">Start system</button><button class="btn" onclick="control('restart')">Restart</button><button class="btn danger" onclick="control('shutdown')">Shutdown</button></div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h2>Architecture at a glance</h2><div class="grid three">
+    <div><div class="eyebrow">01 / Desktop</div><strong>Ubuntu XFCE</strong><p class="small">Full browser-based Linux desktop, private local port 3001.</p></div>
+    <div><div class="eyebrow">02 / Development</div><strong>Code workspace</strong><p class="small">VS Code in browser with shared, persistent agent folders.</p></div>
+    <div><div class="eyebrow">03 / Agent layer</div><strong>Tool-calling experts</strong><p class="small">Role-specialised agents can inspect code and write proposals in isolated workspaces.</p></div>
+  </div></div>
+  <div class="notice" style="margin-top:14px">The six expert workspaces are local folders, not six remote machines. The separate GitHub Actions validation experiment uses eight independent hosted runner jobs; those machines are temporary and stop when the workflow completes.</div>
+</section>
+
+<section id="page-desktop" class="page">
+  <div class="heading"><div><div class="eyebrow">Interactive environment</div><h1>Linux desktop & code</h1><div class="small">Private local services with persistent storage.</div></div></div>
+  <div class="notice safe">Both services listen on 127.0.0.1 only. Their passwords are generated locally and stored in the ignored .env file. Do not publish these ports through a public tunnel.</div>
+  <div class="grid launch-grid">
+    <div class="card launch"><div><div class="launch-icon">▣</div><h2>Ubuntu XFCE desktop</h2><p class="small">Full Linux desktop with browser, terminal and file manager. Shared agent workspaces are mounted at /workspace.</p></div><div class="actions"><a class="btn primary" href="http://127.0.0.1:3001" target="_blank" rel="noopener">Open Linux desktop ↗</a></div></div>
+    <div class="card launch"><div><div class="launch-icon">⌘</div><h2>Code-server</h2><p class="small">Browser IDE. Opens the shared /config/workspace folder so you can inspect agent files and write code.</p></div><div class="actions"><a class="btn primary" href="http://127.0.0.1:8443" target="_blank" rel="noopener">Open code workspace ↗</a></div></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h2>Service lifecycle</h2><p class="small">Shutdown stops the desktop and editor containers. The small loopback control process stays alive so you can start them again from this page.</p><div class="actions"><button class="btn primary" onclick="control('start')">Start desktop & editor</button><button class="btn" onclick="control('restart')">Restart services</button><button class="btn danger" onclick="control('shutdown')">Shutdown services</button></div><div id="controlResult" class="small" style="margin-top:12px"></div></div>
+  <div class="card" style="margin-top:14px"><h2>Storage layout</h2><pre class="code">state/
+  webtop/          XFCE settings and user files
+  code-server/     editor settings and extensions
+  workspaces/
+    coordinator/   coordinator agent files
+    architect/     architecture drafts
+    planner/        execution plans
+    coder/          proposed source files
+    reviewer/       independent reviews
+    operations/     runbooks and diagnostics</pre></div>
+</section>
+
+<section id="page-agents" class="page">
+  <div class="heading"><div><div class="eyebrow">Mixture-of-experts style routing</div><h1>Expert agent room</h1><div class="small">Specialist prompts, Ollama tool calling and isolated role workspaces.</div></div></div>
+  <div class="notice">This is a role-routed agent council using tool-calling models, not a claim that the underlying model is itself a sparse MoE network. Tools can read repository text, inspect status, run a bounded reference benchmark and write files only into the active agent's own workspace.</div>
+  <div class="card">
+    <div class="formgrid">
+      <select id="agentRole">
+        <option value="coordinator">Coordinator — task decomposition</option>
+        <option value="architect">Architect — system design</option>
+        <option value="planner">Planner — milestones and tests</option>
+        <option value="coder">Coder — proposed implementation</option>
+        <option value="reviewer">Reviewer — independent review</option>
+        <option value="operations">Operations — Linux and networking</option>
+      </select>
+      <select id="agentModel"><option value="">Checking installed models…</option></select>
+    </div>
+    <textarea id="agentPrompt" style="margin-top:12px" placeholder="Describe the engineering task. Example: inspect the MatrixFlow cache-aware FP4 code and draft a portable benchmark plan."></textarea>
+    <div class="actions" style="margin-top:11px"><button id="runAgent" class="btn primary" onclick="runAgent()">Run selected expert</button><button id="runCouncil" class="btn" onclick="runCouncil()">Run four-agent council</button><button class="btn soft" onclick="document.getElementById('agentPrompt').value=''">Clear prompt</button><span id="agentState" class="small" style="align-self:center"></span></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h2>Agent output</h2><div id="agentOutput" class="small">The selected expert's response and tool-call count will appear here.</div></div>
+  <div class="grid three" style="margin-top:14px">
+    <div class="card"><div class="eyebrow">Coordinator</div><strong>Break down tasks</strong><p class="small">Structures goals, dependencies and evidence.</p></div>
+    <div class="card"><div class="eyebrow">Architect / planner</div><strong>Design and schedule</strong><p class="small">Creates interfaces, implementation plans and acceptance criteria.</p></div>
+    <div class="card"><div class="eyebrow">Coder / reviewer</div><strong>Propose and inspect</strong><p class="small">Writes drafts in isolated folders and reviews other agents' output.</p></div>
+  </div>
+</section>
+
+<section id="page-workspaces" class="page">
+  <div class="heading"><div><div class="eyebrow">Persistent agent storage</div><h1>Agent workspaces</h1><div class="small">Browse the files produced by each expert and open them in Code-server.</div></div><button class="btn soft" onclick="loadWorkspaces()">Refresh files</button></div>
+  <div class="grid two">
+    <div class="card"><h2>Workspace files</h2><div id="workspaceFiles" class="file-list"><div class="small">Loading…</div></div></div>
+    <div class="card"><h2 id="fileTitle">File preview</h2><pre id="filePreview" class="code">Select a workspace file to preview it here.</pre><div class="actions" style="margin-top:10px"><a class="btn primary" href="http://127.0.0.1:8443" target="_blank" rel="noopener">Open in Code-server ↗</a></div></div>
+  </div>
+</section>
+
+<section id="page-models" class="page">
+  <div class="heading"><div><div class="eyebrow">Local inference</div><h1>Models & inference</h1><div class="small">Use your existing host Ollama instance where possible; this can use the host GPU.</div></div><button class="btn soft" onclick="loadModels()">Refresh models</button></div>
+  <div id="modelConnection" class="notice">Checking local Ollama API…</div>
+  <div class="card"><h2>Approved model catalogue</h2><div id="modelList"><div class="small">Loading model inventory…</div></div></div>
+  <div class="card" style="margin-top:14px"><h2>Recommended setup</h2><p class="small">Start with Qwen3 4B for general tool calling and Qwen2.5-Coder 3B for code tasks. Larger Qwen3 8B is optional. The bundled Docker Ollama profile is CPU-only; your existing Windows Ollama service is preferred to access the RTX 3060.</p></div>
+</section>
+<div class="footer">MATRIXFLOW · local-first workstation · no public control endpoints · human approval before repository promotion</div>
+</main>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+async function getJSON(path){const r=await fetch(path,{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||("HTTP "+r.status));return d}
+async function postJSON(path,data){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});const d=await r.json();if(!r.ok)throw new Error(d.error||d.detail||("HTTP "+r.status));return d}
+function page(name){document.querySelectorAll(".page").forEach(x=>x.classList.toggle("active",x.id==="page-"+name));document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("active",x.dataset.page===name))}
+document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click",()=>page(b.dataset.page)));
+function human(n){if(n===null||n===undefined)return "n/a";let v=n;for(const u of ["B","KB","MB","GB","TB"]){if(v<1024||u==="TB")return v.toFixed(1)+" "+u;v/=1024}return n}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function renderServices(data){const box=$("serviceList");if(!data.available){box.textContent="Docker unavailable: "+(data.detail||"Start Docker Desktop.");$("serviceCount").textContent="—";$("serviceSummary").textContent="Docker unavailable";return}const rows=data.services||[];$("serviceCount").textContent=rows.length;$("serviceSummary").textContent=rows.filter(x=>x.state==="running").length+" running";box.innerHTML=rows.length?rows.map(s=>'<div class="service-row"><div><strong>'+esc(s.service||s.name)+'</strong><div class="small">'+esc(s.status)+'</div></div><span class="state '+(s.state==="running"?"running":"stopped")+'">'+esc(s.state.toUpperCase())+'</span></div>').join(""):'<div class="small">No containers found yet. Start the system to create the desktop and code services.</div>'}
+async function refreshAll(){try{const s=await getJSON("/api/status");$("apiState").textContent="API ONLINE";$("apiState").className="pill good";const h=s.host||{};$("cpuCount").textContent=h.logical_cpus??"—";$("cpuArch").textContent=(h.architecture||"unknown")+" · "+(h.os||"");$("ramFree").textContent=human(h.memory_available_bytes);$("ramTotal").textContent="of "+human(h.memory_total_bytes)+" total";$("workspaceCount").textContent=Object.keys(groupFiles(s.workspaces||[])).length||6;$("hostInfo").textContent=[h.hostname,h.os,h.architecture,"Python "+h.python,"Disk free "+human(h.disk_free_bytes)].filter(Boolean).join("\n");renderServices(s.containers||{});renderModelState(s.models||{});renderWorkspaceRows(s.workspaces||[])}catch(e){$("apiState").textContent="API OFFLINE";$("apiState").className="pill bad";$("hostInfo").textContent=e.message}}
+function groupFiles(files){const g={};files.forEach(f=>(g[f.role]??=[]).push(f));return g}
+function renderModelState(s){const online=!!s.online;$("modelConnection").textContent=online?"Ollama connected at "+s.base_url:"Ollama offline: "+(s.error||"Start Ollama on the host or use the bundled fallback.");$("modelConnection").className=online?"notice safe":"notice";const installed=(s.models||[]).filter(x=>x.installed);$("agentModel").innerHTML=(s.models||[]).map(m=>'<option value="'+esc(m.name)+'" '+(m.installed?"":"disabled")+ '>'+esc(m.name+(m.installed?" · ready":" · not installed"))+'</option>').join("")||'<option value="">No model available</option>';if(installed.length)$("agentModel").value=installed.some(x=>x.name==="qwen3:4b")?"qwen3:4b":installed[0].name}
+function renderWorkspaceRows(files){const box=$("workspaceFiles");if(!box)return;box.innerHTML=files.length?files.map(f=>'<div class="file-row"><div><strong>'+esc(f.path)+'</strong><div class="small">'+human(f.bytes)+'</div></div><button onclick="previewFile(\''+encodeURIComponent(f.path)+'\')">Preview</button></div>').join(""):'<div class="small">No agent files yet. Ask an agent to save a plan or source proposal.</div>'}
+async function loadWorkspaces(){try{const d=await getJSON("/api/workspaces");renderWorkspaceRows(d.files||[])}catch(e){$("workspaceFiles").textContent=e.message}}
+async function previewFile(path){try{const d=await getJSON("/api/workspace/file?path="+path);$("fileTitle").textContent=d.path;$("filePreview").textContent=d.content}catch(e){$("filePreview").textContent=e.message}}
+async function loadModels(){try{renderModelState(await getJSON("/api/models"))}catch(e){$("modelConnection").textContent=e.message}}
+async function control(action){if(action==="shutdown"&&!confirm("Stop the Linux desktop, code-server and bundled model service? The control page will remain available so you can start them again."))return;const target=$("controlResult");if(target)target.textContent="Sending "+action+" request…";try{const d=await postJSON("/api/control",{action});if(target)target.textContent=d.output||action+" complete";await refreshAll()}catch(e){if(target)target.textContent=e.message;alert("Control action failed: "+e.message)}}
+function expertCard(r){const box=document.createElement("div");box.className="expert";const head=document.createElement("div");head.className="expert-head";const label=document.createElement("strong");label.textContent=r.role+" · "+r.model;const meta=document.createElement("span");meta.className="small";meta.textContent=(r.tool_calls||0)+" tool calls · workspace "+r.workspace;head.append(label,meta);const pre=document.createElement("pre");pre.textContent=r.content||"(No text response)";box.append(head,pre);return box}
+async function runAgent(){const prompt=$("agentPrompt").value.trim(),role=$("agentRole").value,model=$("agentModel").value;if(!prompt)return alert("Enter a task first.");if(!model)return alert("Install a model in Models & inference first.");$("runAgent").disabled=true;$("runCouncil").disabled=true;$("agentState").textContent="Expert working…";$("agentOutput").textContent="Calling local model and tools. This can take a few minutes on CPU.";try{const d=await postJSON("/api/agents/run",{role,model,prompt});$("agentOutput").replaceChildren(expertCard(d.result));await loadWorkspaces()}catch(e){$("agentOutput").textContent="ERROR: "+e.message}finally{$("runAgent").disabled=false;$("runCouncil").disabled=false;$("agentState").textContent=""}}
+async function runCouncil(){const prompt=$("agentPrompt").value.trim(),model=$("agentModel").value;if(!prompt)return alert("Enter a task first.");if(!model)return alert("Install a model in Models & inference first.");$("runAgent").disabled=true;$("runCouncil").disabled=true;$("agentState").textContent="Four experts working sequentially…";$("agentOutput").textContent="Planner → Architect → Coder → Reviewer. Outputs are saved in separate workspaces.";try{const d=await postJSON("/api/agents/council",{model,prompt});$("agentOutput").replaceChildren(...d.results.map(expertCard));await loadWorkspaces()}catch(e){$("agentOutput").textContent="ERROR: "+e.message}finally{$("runAgent").disabled=false;$("runCouncil").disabled=false;$("agentState").textContent=""}}
+async function pullModel(model,button){button.disabled=true;button.textContent="Downloading…";try{await postJSON("/api/models/pull",{model});await loadModels();button.textContent="Installed"}catch(e){button.textContent="Retry";alert(e.message)}finally{button.disabled=false}}
+async function loadModelCards(){try{const s=await getJSON("/api/models");const box=$("modelList");box.replaceChildren();(s.models||[]).forEach(m=>{const row=document.createElement("div");row.className="model-row";const info=document.createElement("div");const title=document.createElement("strong");title.textContent=m.name;const desc=document.createElement("div");desc.className="small";desc.textContent=m.label;info.append(title,desc);const button=document.createElement("button");button.className="btn "+(m.installed?"soft":"primary");button.textContent=m.installed?"Ready":"Pull model";button.disabled=!!m.installed;button.addEventListener("click",()=>pullModel(m.name,button));row.append(info,button);box.append(row)})}catch(e){$("modelList").textContent=e.message}}
+setInterval(refreshAll,10000);refreshAll();loadWorkspaces();loadModelCards();
+</script>
+</body>
+</html>
