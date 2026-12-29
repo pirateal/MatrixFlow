@@ -1,0 +1,6 @@
+.env
+state/
+__pycache__/
+*.pyc
+*.log
+worker-results/
