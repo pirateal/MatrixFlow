@@ -1,0 +1,110 @@
+name: MatrixFlow Volume-Holographic Storage Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-volume-holographic-storage-lab-v1
+    paths:
+      - "experiments/volume_holographic_storage/**"
+      - "docs/storage/MATRIXFLOW_VOLUME_HOLOGRAPHIC_STORAGE_RESULTS_2026-12-30.md"
+      - ".github/workflows/matrixflow-volume-holographic-storage-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-volume-holographic-storage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  holographic-channel:
+    name: "Virtual holographic channel / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout experiment
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/volume_holographic_storage
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned numerical dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python -c "import platform, numpy; print('ARCH:', platform.machine()); print('NUMPY:', numpy.__version__)"
+      - name: Exhaustive FP4, ECC and page-channel tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/volume_holographic_storage/test_volume_holographic.py
+      - name: Compile and exhaustively test the MatrixFlow read-head RTL
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+          iverilog -g2012 -o "$RUNNER_TEMP/mf-holo-rtl" \
+            experiments/volume_holographic_storage/mf_holo_read_head.sv \
+            experiments/volume_holographic_storage/tb_mf_holo_read_head.sv
+          vvp "$RUNNER_TEMP/mf-holo-rtl"
+      - name: Run multiplexing, calibration and capacity sweeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p holo-results
+          python experiments/volume_holographic_storage/virtual_holographic_channel.py \
+            --output-dir holo-results --label "${{ matrix.profile }}" --depth 64
+          python experiments/volume_holographic_storage/validate_report.py \
+            "holo-results/holo-report-${{ matrix.profile }}.json"
+      - name: Upload measured reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-holo-${{ matrix.profile }}
+          path: holo-results/*
+          if-no-files-found: error
+          retention-days: 14
+
+  cross-architecture:
+    name: x86-64 / ARM64 deterministic comparison
+    needs: holographic-channel
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout validators
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/volume_holographic_storage
+      - name: Download both architecture reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-holo-*
+          path: artifacts
+          merge-multiple: true
+      - name: Compare exact recovery and MatrixFlow signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/volume_holographic_storage/validate_cross_arch.py \
+            artifacts/holo-report-ubuntu-x64.json \
+            artifacts/holo-report-ubuntu-arm64.json
