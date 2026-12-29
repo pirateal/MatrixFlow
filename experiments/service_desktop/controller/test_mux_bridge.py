@@ -162,7 +162,6 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
 
         # Drop one established worker session; the daemon must reconnect with
         # its individual identity while the other three sessions stay live.
- the daemon must reconnect with
         # its individual identity while the other three sessions stay usable.
         assert clients[0].mux is not None
         clients[0].mux.close()
