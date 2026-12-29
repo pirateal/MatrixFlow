@@ -120,6 +120,24 @@ class TaskAPITest(unittest.TestCase):
         self.assertEqual(lease["worker_name"], "AGENT-01")
         self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 1)
 
+    def test_admin_can_release_reserved_worker_capacity_after_verification(self):
+        profile = {
+            "name": "AGENT-01", "architecture": "x86_64", "llc_bytes": 512 * 1024**2,
+            "memory_bytes": 32 * 1024**3, "physical_cores": 16, "max_jobs": 1,
+            "capabilities": {"task_sha256": True, "task_sum_i64": True},
+        }
+        self.app.handle("POST", "/api/v1/workers/register", self.agent1, profile)
+        lease = self.app.handle("POST", "/api/v1/workers/dispatch", self.admin,
+                                {"job_id": "verified-task-1",
+                                 "required_capabilities": ["task_sha256"]})["lease"]
+        self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 1)
+        released = self.app.handle(
+            "POST", f"/api/v1/workers/leases/{lease['lease_id']}/release",
+            self.admin, {"lease_token": lease["lease_token"]},
+        )
+        self.assertEqual(released["status"], "released")
+        self.assertEqual(self.app.workers.get("AGENT-01")["active_jobs"], 0)
+
     def test_agent_cannot_create_task(self):
         with self.assertRaises(PermissionError):
             self.app.handle("POST", "/api/v1/tasks", self.agent1,
