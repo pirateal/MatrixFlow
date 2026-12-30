@@ -71,3 +71,7 @@ A two-source, four-bit multiplexer is now composed from the same LUT2 AND and OR
 The fabric now includes an unsigned 4-bit comparator operating independently on both packed FP4 lanes. It emits per-lane less-than/equal/greater-than flags and a selector bit. The selector drives the existing LUT-composed 2:1 mux.
 
 A three-stage example composes the existing modulo-16 ADD4, the comparator, and the mux: calculate A+B, then select the sum when A<B or B otherwise. The validator exhaustively checks all 65,536 packed input-byte pairs (two independent FP4 lanes) against a scalar reference. These are logical/software circuit semantics; they do not imply physical FPGA hardware.
+
+## ARM64 ADD4 implementation comparison
+
+A separate packed-arithmetic candidate computes the low and high FP4 lanes with independent masked byte additions. It is compared with the existing LUT-composed carry network at 256 KiB, 4 MiB and 16 MiB. Each size uses seven randomized-order repetitions, checks byte-for-byte equality and checksum equality, and reports candidate speedup. The candidate remains a benchmark-only alternative until cross-allocation x86-64 and ARM64 results justify a backend decision.
