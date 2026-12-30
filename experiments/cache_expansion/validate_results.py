@@ -4,7 +4,7 @@ rows=[json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.s
 checks=[r for r in rows if r.get("type")=="correctness"]
 benches=[r for r in rows if r.get("type")=="bench"]
 assert len(checks)==1 and checks[0]["status"]=="PASS"
-assert checks[0]["truth_tables"]==16 and checks[0]["input_pairs"]==65536
+assert checks[0]["truth_tables"]==16 and checks[0]["input_pairs"]==65536\nassert checks[0]["composed_adder_pairs"]==65536
 assert len(benches)==30, len(benches)
 sizes=sorted({r["working_set_bytes"] for r in benches})
 assert sizes==[256*1024,1024*1024,4*1024*1024,16*1024*1024,64*1024*1024]
