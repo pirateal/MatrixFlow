@@ -81,9 +81,16 @@ class WireGuardReconciler:
         return peers
 
     def _run(self, args: Sequence[str], *, capture: bool = False):
-        return self.runner(list(args), check=True, text=True,
-                           stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
-                           stderr=subprocess.PIPE if capture else subprocess.DEVNULL)
+        try:
+            return self.runner(list(args), check=True, text=True,
+                               stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                               stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or "").strip()[:400]
+            raise ReconcileError(
+                f"command failed ({exc.returncode}): {' '.join(args)}"
+                + (f": {detail}" if detail else "")
+            ) from exc
 
     def reconcile(self, snapshot: dict, *, include_standby: bool = False) -> dict:
         peers = self.validate_snapshot(snapshot)
@@ -99,7 +106,16 @@ class WireGuardReconciler:
             peer = desired[key]
             self._run(["wg", "set", self.interface, "peer", key,
                        "allowed-ips", peer.overlay_ip + "/32"])
-        self._run(["ip", "route", "replace", str(NETWORK), "dev", self.interface])
+        # An address configured as /24 already creates a connected route.
+        # Preserve it when correct; replace only a missing or misdirected route.
+        route = self._run(["ip", "route", "show", "exact", str(NETWORK)], capture=True)
+        route_lines = [line.split() for line in route.stdout.splitlines() if line.strip()]
+        route_is_correct = any(
+            len(parts) >= 3 and parts[1] == "dev" and parts[2] == self.interface
+            for parts in route_lines
+        )
+        if not route_is_correct:
+            self._run(["ip", "route", "replace", str(NETWORK), "dev", self.interface])
         self._run(["sysctl", "-q", "-w", "net.ipv4.ip_forward=1"])
         return {
             "generation": snapshot["generation"],
