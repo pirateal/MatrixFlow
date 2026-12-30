@@ -32,8 +32,6 @@ services:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       TZ: ${TZ:-Australia/Sydney}
-      PASSWORD: ${CODE_SERVER_PASSWORD:?Run setup_local.py to create a private editor password}
-      SUDO_PASSWORD: ${CODE_SERVER_PASSWORD}
       DEFAULT_WORKSPACE: /config/workspace
       TITLE: MatrixFlow Agent Workspaces
     volumes:
