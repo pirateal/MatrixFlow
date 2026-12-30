@@ -77,9 +77,12 @@ jobs:
           CRED_DIR="$RUNNER_TEMP/matrixflow-pgprobe/encrypted"
           mkdir -p "$COORD_DIR" "$CRED_DIR" /tmp/matrixflow-pgprobe
           artifact_id() {
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
-              --jq ".artifacts[]? | select(.name == \"$1\" and .expired == false) | .id" \
-              2>/dev/null | head -n1 || true
+            local name="$1" response
+            response="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" 2>&1)" || {
+              echo "::warning::Artifact API request failed for $name: $response"
+              return 0
+            }
+            printf '%s\n' "$response" | jq -r --arg name "$name" '.artifacts[]? | select(.name == $name and .expired == false) | .id' | head -n1
           }
           FOUND=0
           for attempt in $(seq 1 180); do
@@ -280,7 +283,7 @@ jobs:
             for attempt in $(seq 1 120); do
               ID="$(artifact_id "mf-pgprobe-key-$slot")"
               if [ -n "$ID" ] && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
-                --name "mf-pgprobe-key-$slot" --dir "$KEYS_DIR/$slot" >/dev/null 2>&1; then
+                --name "mf-pgprobe-key-$slot" --dir "$KEYS_DIR/$slot"; then
                 FOUND=1
                 break
               fi
