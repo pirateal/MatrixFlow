@@ -219,7 +219,7 @@ jobs:
             sleep 2
           done
           test "$READY" -eq 1
-          DATABASE_URL='postgresql+psycopg://matrixflow_admin:'"$ADMIN_PASSWORD"'@127.0.0.1:5432/'"$PG_DATABASE_NAME"'?sslmode=verify-ca&sslrootcert=%2Ftmp%2Fmatrixflow-pgprobe%2Fserver-ca.crt'
+          DATABASE_URL='postgresql+psycopg://matrixflow_admin:'"$ADMIN_PASSWORD"'@127.0.0.1:5432/'"$PG_DATABASE_NAME"'?sslmode=verify-ca&sslrootcert=/tmp/matrixflow-pgprobe/server-ca.crt'
           echo "::add-mask::$DATABASE_URL"
           printf 'DATABASE_URL=%s\n' "$DATABASE_URL" >> "$GITHUB_ENV"
           export DATABASE_URL
