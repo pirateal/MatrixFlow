@@ -32,7 +32,8 @@ ip link add "$BRIDGE" type bridge
 ip link set "$BRIDGE" up
 
 attach_ns() {
-  local name="$1" address="$2" hostdev="mf-host-$1" nsdev="mf-ns-$1"
+  local name="$1" address="$2" suffix="$3"
+  local hostdev="vh-$suffix" nsdev="vn-$suffix"
   ip link add "$hostdev" type veth peer name "$nsdev"
   ip link set "$hostdev" master "$BRIDGE"
   ip link set "$hostdev" up
@@ -41,9 +42,9 @@ attach_ns() {
   ip -n "$name" addr add "$address/24" dev "$nsdev"
   ip -n "$name" link set "$nsdev" up
 }
-attach_ns "$ROUTER" 192.0.2.1
-attach_ns "$WORKER_A" 192.0.2.2
-attach_ns "$WORKER_B" 192.0.2.3
+attach_ns "$ROUTER" 192.0.2.1 r
+attach_ns "$WORKER_A" 192.0.2.2 a
+attach_ns "$WORKER_B" 192.0.2.3 b
 
 wg genkey > "$TMP/router.key"
 wg genkey > "$TMP/a.key"
