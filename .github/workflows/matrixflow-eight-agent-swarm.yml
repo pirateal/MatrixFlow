@@ -1,7 +1,5 @@
 name: MatrixFlow Eight-Agent Swarm
 on:
-  push:
-    branches: [matrixflow-eight-agent-swarm-v1]
   workflow_dispatch:
 permissions:
   contents: read
