@@ -67,3 +67,25 @@ and ARM64.
 This milestone does not yet start controller processes on GitHub-hosted
 runners, renew leases from live controllers, or automatically launch
 successor cohorts.
+
+
+## Controller lease HTTP API
+
+When MATRIXFLOW_CONTROLLER_TOKEN is configured (minimum 32 characters), the
+Service Desktop API exposes authenticated controller lease operations:
+
+- POST /api/v1/controller/lease/acquire with owner
+- POST /api/v1/controller/lease/renew with owner and generation
+- POST /api/v1/controller/lease/release with owner and generation
+- GET /api/v1/controller/lease for the authenticated lease view
+
+All operations use the SQL-backed lease store and return HTTP 409 for a
+competing active controller or stale generation. The bearer credential is
+compared in constant time and is never stored in the lease table. Set
+MATRIXFLOW_CONTROLLER_LEASE_TTL_SECONDS to tune the lease duration.
+
+The API is now testable as part of Service Desktop. It still depends on the
+controller's configured shared database and the 0007 migration being applied.
+A GitHub-hosted runner can use this API as its election point once the shared
+database endpoint and controller credential are provisioned. No claim is made
+that hosted runner jobs are already running a continuous controller loop.

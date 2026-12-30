@@ -18,6 +18,7 @@ def client(tmp_path):
         admin_password="test-operator-password",
         session_secret="test-session-secret-that-is-long-enough-32",
         enrollment_token="test-worker-enrollment-token-123456",
+        controller_token="test-controller-token-12345678901234567890",
         cookie_secure=False,
         create_schema=True,
         storage_root=str(tmp_path / "storage"),
@@ -599,3 +600,55 @@ def test_network_status_requires_operator_and_reports_disabled_mux(client):
     assert data["peer_route_bytes_target_to_source"] == 0
     assert data["peer_routes_completed"] == 0
     assert data["peer_routes_failed"] == 0
+
+
+
+def test_controller_lease_api_persists_and_fences_standby(client):
+    headers = {"Authorization": "Bearer test-controller-token-12345678901234567890"}
+    denied = client.post("/api/v1/controller/lease/acquire", json={"owner": "primary"})
+    assert denied.status_code == 401
+
+    acquired = client.post(
+        "/api/v1/controller/lease/acquire", headers=headers, json={"owner": "primary"}
+    )
+    assert acquired.status_code == 200
+    first = acquired.json()
+    assert first["generation"] == 1
+
+    standby = client.post(
+        "/api/v1/controller/lease/acquire", headers=headers, json={"owner": "standby"}
+    )
+    assert standby.status_code == 409
+
+    renewed = client.post(
+        "/api/v1/controller/lease/renew", headers=headers,
+        json={"owner": "primary", "generation": first["generation"]},
+    )
+    assert renewed.status_code == 200
+    assert renewed.json()["generation"] == first["generation"]
+
+    released = client.post(
+        "/api/v1/controller/lease/release", headers=headers,
+        json={"owner": "primary", "generation": first["generation"]},
+    )
+    assert released.status_code == 200
+
+    promoted = client.post(
+        "/api/v1/controller/lease/acquire", headers=headers, json={"owner": "standby"}
+    )
+    assert promoted.status_code == 200
+    assert promoted.json()["generation"] == first["generation"] + 1
+
+    stale_renewal = client.post(
+        "/api/v1/controller/lease/renew", headers=headers,
+        json={"owner": "primary", "generation": first["generation"]},
+    )
+    assert stale_renewal.status_code == 409
+
+
+def test_controller_lease_api_rejects_missing_generation(client):
+    headers = {"Authorization": "Bearer test-controller-token-12345678901234567890"}
+    response = client.post(
+        "/api/v1/controller/lease/renew", headers=headers, json={"owner": "primary"}
+    )
+    assert response.status_code == 422

@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import Base, make_engine
-from models import Job, ResourceFile, Worker
+from models import ControllerLease, Job, ResourceFile, Worker
+from runner_lease import ControllerLeaseManager, SQLAlchemyLeaseStore
 from github_oidc import GitHubOIDCError, validate_github_actions_token
 
 
@@ -83,6 +84,11 @@ class JobComplete(BaseModel):
     error: str | None = Field(default=None, max_length=1000)
 
 
+class ControllerLeaseRequest(BaseModel):
+    owner: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+    generation: int | None = Field(default=None, ge=1)
+
+
 def _credential_hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
@@ -93,6 +99,7 @@ def create_app(
     admin_password: str | None = None,
     session_secret: str | None = None,
     enrollment_token: str | None = None,
+    controller_token: str | None = None,
     cookie_secure: bool | None = None,
     create_schema: bool = False,
     storage_root: str | None = None,
@@ -100,6 +107,7 @@ def create_app(
     password = admin_password if admin_password is not None else os.getenv("MATRIXFLOW_ADMIN_PASSWORD", "")
     secret = session_secret if session_secret is not None else os.getenv("MATRIXFLOW_SESSION_SECRET", "")
     enroll_secret = enrollment_token if enrollment_token is not None else os.getenv("MATRIXFLOW_WORKER_ENROLLMENT_TOKEN", "")
+    control_secret = controller_token if controller_token is not None else os.getenv("MATRIXFLOW_CONTROLLER_TOKEN", "")
     secure_cookie = cookie_secure if cookie_secure is not None else os.getenv("MATRIXFLOW_COOKIE_SECURE", "true").lower() == "true"
 
     if not secret or len(secret) < 32:
@@ -173,6 +181,70 @@ def create_app(
         if request.session.get("operator") is not True:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="operator login required")
         return True
+
+    def require_controller_token(authorization: str | None):
+        if not control_secret or len(control_secret) < 32:
+            raise HTTPException(status_code=503, detail="controller lease API is not configured")
+        expected = "Bearer " + control_secret
+        if not authorization or not hmac.compare_digest(authorization, expected):
+            raise HTTPException(status_code=401, detail="controller authentication required")
+
+    def controller_lease_manager():
+        try:
+            ttl = float(os.getenv("MATRIXFLOW_CONTROLLER_LEASE_TTL_SECONDS", "45"))
+            return ControllerLeaseManager(SQLAlchemyLeaseStore(local_session), ttl_seconds=ttl)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="controller lease storage is unavailable: " + str(exc))
+
+    @app.post("/api/v1/controller/lease/acquire")
+    def acquire_controller_lease(
+        payload: ControllerLeaseRequest,
+        authorization: str | None = Header(default=None),
+    ):
+        require_controller_token(authorization)
+        lease = controller_lease_manager().acquire(payload.owner, datetime.now(timezone.utc).timestamp())
+        if lease is None:
+            raise HTTPException(status_code=409, detail="another controller holds the active lease")
+        return {"acquired": True, "owner": lease.owner, "generation": lease.generation,
+                "expires_at": lease.expires_at}
+
+    @app.post("/api/v1/controller/lease/renew")
+    def renew_controller_lease(
+        payload: ControllerLeaseRequest,
+        authorization: str | None = Header(default=None),
+    ):
+        require_controller_token(authorization)
+        if payload.generation is None:
+            raise HTTPException(status_code=422, detail="generation is required for renewal")
+        lease = controller_lease_manager().renew(
+            payload.owner, payload.generation, datetime.now(timezone.utc).timestamp()
+        )
+        if lease is None:
+            raise HTTPException(status_code=409, detail="controller lease is expired, stale or owned by another controller")
+        return {"renewed": True, "owner": lease.owner, "generation": lease.generation,
+                "expires_at": lease.expires_at}
+
+    @app.post("/api/v1/controller/lease/release")
+    def release_controller_lease(
+        payload: ControllerLeaseRequest,
+        authorization: str | None = Header(default=None),
+    ):
+        require_controller_token(authorization)
+        if payload.generation is None:
+            raise HTTPException(status_code=422, detail="generation is required for release")
+        released = controller_lease_manager().release(
+            payload.owner, payload.generation, datetime.now(timezone.utc).timestamp()
+        )
+        if not released:
+            raise HTTPException(status_code=409, detail="controller lease is not owned by this generation")
+        return {"released": True, "owner": payload.owner, "generation": payload.generation}
+
+    @app.get("/api/v1/controller/lease")
+    def read_controller_lease(authorization: str | None = Header(default=None)):
+        require_controller_token(authorization)
+        lease = controller_lease_manager().store.read()
+        return {"owner": lease.owner, "generation": lease.generation, "expires_at": lease.expires_at,
+                "active": bool(lease.owner and lease.expires_at > datetime.now(timezone.utc).timestamp())}
 
     @app.get("/healthz")
     def health():
