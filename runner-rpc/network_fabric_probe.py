@@ -3,9 +3,13 @@
 from __future__ import annotations
 import argparse, concurrent.futures, hashlib, http.client, json, pathlib, statistics, threading, time, urllib.parse
 
-SIZES = [64, 1024, 16384, 65536, 262144, 1048576, 4194304, 16777216]
-STREAMS = [1, 4, 8]
+SIZES = [64, 1024, 16384, 65536, 262144, 1048576, 4194304]
+STREAMS = [1, 2, 4]
 REPEATS = 2
+# Bound aggregate relay load across all seven workers; per-node pools alone
+# otherwise allow 7 x 8 = 56 simultaneous TCP streams.
+GLOBAL_CONNECTION_LIMIT = 12
+CONNECTION_LIMIT = threading.BoundedSemaphore(GLOBAL_CONNECTION_LIMIT)
 BLOCK = bytes((i * 29 + 7) & 255 for i in range(65536))
 
 def payload(length: int) -> bytes:
@@ -15,7 +19,13 @@ def one_transfer(node, size, direction):
     data = payload(size) if direction == "put" else None
     digest = hashlib.sha256(data).hexdigest() if data is not None else None
     u = urllib.parse.urlsplit(node["url"])
-    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=120)
+    # Acquire before opening the socket so queued tasks do not create idle
+    # connections that consume relay state while waiting for a slot.
+    with CONNECTION_LIMIT:
+        return _one_transfer_limited(node, size, direction, data, digest, u)
+
+def _one_transfer_limited(node, size, direction, data, digest, u):
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=180)
     try:
         headers = {"Authorization": "Bearer " + node["token"]}
         if data is not None:
