@@ -12,11 +12,16 @@ import argparse
 import concurrent.futures
 import json
 import os
+import sys
 import select
 import socket
 import threading
 import time
 from pathlib import Path
+
+NETWORK_NODE_DIR = Path(__file__).resolve().parents[1] / "network_node"
+if str(NETWORK_NODE_DIR) not in sys.path:
+    sys.path.insert(0, str(NETWORK_NODE_DIR))
 
 from tcp_mux import MuxTunnel
 from reverse_tcp_bridge import find_rendezvous, publish_rendezvous
