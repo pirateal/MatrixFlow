@@ -38,6 +38,20 @@ class PostgresProbeCryptoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decrypt_payload(self.private, self.envelope, self.decrypted, "other-run", self.slot)
 
+
+    def test_two_runner_workflow_materializes_each_matrix_slot(self):
+        workflow = (
+            Path(__file__).resolve().parents[3]
+            / ".github"
+            / "workflows"
+            / "matrixflow-two-runner-postgres-failover.yml"
+        )
+        source = workflow.read_text(encoding="utf-8")
+        self.assertNotIn("__SLOT__", source)
+        self.assertIn("CONTROLLER_SLOT: ${{ matrix.slot }}", source)
+        self.assertIn("mf-pgprobe-key-${{ matrix.slot }}", source)
+        self.assertIn("mf-pgprobe-result-${{ matrix.slot }}", source)
+
     def test_ciphertext_tampering_is_rejected(self):
         create_keypair(self.private, self.public, self.run_id, self.slot)
         self.payload.write_text('{"password":"temporary"}')
