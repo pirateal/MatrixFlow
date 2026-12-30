@@ -86,3 +86,20 @@ Workflow: `.github/workflows/matrixflow-high-cache-round-robin-acquire.yml`
 This is a targeted use of the already demonstrated Cache Hunter method. On 2026-12-27, Cache Hunter verified 20 distinct 6975P-C / 480 MiB guest-visible L3 runner VMs active together (9,600 MiB aggregate). That proves the allocation pattern can find this hardware; it does not guarantee a fresh cohort on every run. The new four-worker workflow must still complete its own run before we claim four workers acquired together.
 
 The four-node target is 4 × 480 MiB = 1,920 MiB (1.875 GiB) of separate VM-visible L3 capacity. This is not one shared/coherent cache and does not establish physical-host cache independence. Once acquired, the live networking phase must attach the authenticated MatrixFlow overlay to these selected workers rather than to arbitrary first-come candidates.
+
+
+## Default deployment model: four primary + four backup
+
+The default target is now an eight-worker high-cache fabric organised as two independently qualified cohorts:
+
+- **Primary pool:** four Intel Xeon 6975P-C workers, each reporting exactly 480 MiB guest-visible L3.
+- **Backup pool:** a separate four-worker cohort meeting the same CPU and L3 requirement. Do not count a primary worker twice or reuse primary artifacts as backup evidence.
+- **Combined capacity target:** 3,840 MiB (3.75 GiB) of aggregate VM-visible L3 across eight separate cache domains. This is not shared cache and does not prove that the VMs occupy distinct physical hosts.
+- **Acquisition method:** round-robin probing, immediate release of non-matches, short-lived qualification artifacts, unique runner-ID checks, and a common-overlap assertion.
+- **Communications target:** once both cohorts have been qualified, attach the selected workers to the authenticated MatrixFlow internal network. Test bidirectional payload integrity, peer discovery, routing, reconnect, queueing, controller failover and throughput. Keep external Cloudflare exposure out of this phase.
+
+The primary cohort was verified in run [52709470622](https://github.com/pirateal/MatrixFlow/actions/runs/52709470622): five exact-target reports, five distinct runner IDs, four selected workers, 76 seconds of common overlap, and 1,920 MiB aggregate L3. The fifth candidate is an extra qualified observation, not a substitute for the separately acquired backup cohort.
+
+The backup cohort has its own workflow, run and artifact namespace: `.github/workflows/matrixflow-high-cache-backup-acquire.yml`. Its coordinator must independently pass the same four-worker assertion before it is called a backup pool.
+
+**Runner lifetime limitation:** GitHub-hosted runners are ephemeral. A successful acquisition workflow releases its VMs when its jobs finish; it does not create a permanent server reservation. The eventual eight-worker live-fabric workflow must reacquire and hold the selected primary/backup workers while network and cache workloads run. The 4+4 acquisition records establish the hardware target and repeatability, not continuous availability between runs.
