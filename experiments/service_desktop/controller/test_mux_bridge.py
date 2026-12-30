@@ -221,11 +221,11 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
             "messages": [{"role": "user", "content": "peer route"}],
         }).encode("utf-8")
         ollama_request = (
-            b"POST /api/chat HTTP/1.1\\r\\n"
-            b"Host: worker-target\\r\\n"
-            b"Content-Type: application/json\\r\\n"
-            + b"Content-Length: " + str(len(ollama_request_body)).encode("ascii") + b"\\r\\n"
-            + b"Connection: close\\r\\n\\r\\n" + ollama_request_body
+            b"POST /api/chat HTTP/1.1\r\n"
+            b"Host: worker-target\r\n"
+            b"Content-Type: application/json\r\n"
+            + b"Content-Length: " + str(len(ollama_request_body)).encode("ascii") + b"\r\n"
+            + b"Connection: close\r\n\r\n" + ollama_request_body
         )
         with clients[0].open_peer_stream("worker-mux-integration-1", service="ollama_api") as peer:
             peer.settimeout(20)
