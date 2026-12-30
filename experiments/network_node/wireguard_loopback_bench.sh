@@ -57,9 +57,25 @@ ip -n "$ROUTER" link add wg0 type wireguard
 ip -n "$WORKER_A" link add wg0 type wireguard
 ip -n "$WORKER_B" link add wg0 type wireguard
 
-ip netns exec "$ROUTER" wg set wg0 private-key "$TMP/router.key" listen-port 51820 \
-  peer "$A_PUB" allowed-ips 10.240.0.2/32 \
-  peer "$B_PUB" allowed-ips 10.240.0.3/32
+ip netns exec "$ROUTER" wg set wg0 private-key "$TMP/router.key" listen-port 51820
+
+# Build the same durable-registry snapshot consumed by the MatrixFlow runtime.
+python3 - "$TMP/router-snapshot.json" "$A_PUB" "$B_PUB" <<'PY'
+import json,sys
+path,a,b=sys.argv[1:]
+snapshot={"generation":1,"nodes":[
+    {"node_id":"worker-a","role":"primary","public_key":a,
+     "overlay_ip":"10.240.0.2","active":True},
+    {"node_id":"worker-b","role":"primary","public_key":b,
+     "overlay_ip":"10.240.0.3","active":True},
+]}
+with open(path,"w",encoding="utf-8") as stream:
+    json.dump(snapshot,stream)
+PY
+# Apply the router peer allow-list and forwarding route through MatrixFlow's
+# reconciler inside the router namespace, not through hand-written wg peers.
+ip netns exec "$ROUTER" python3 experiments/network_node/wireguard_runtime.py \
+  --snapshot "$TMP/router-snapshot.json" --interface wg0 --include-standby
 ip netns exec "$WORKER_A" wg set wg0 private-key "$TMP/a.key" listen-port 51821 \
   peer "$R_PUB" endpoint 192.0.2.1:51820 allowed-ips 10.240.0.0/24 persistent-keepalive 1
 ip netns exec "$WORKER_B" wg set wg0 private-key "$TMP/b.key" listen-port 51822 \
