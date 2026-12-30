@@ -98,7 +98,7 @@ jobs:
           set -euo pipefail
           set +e
           timeout --foreground --signal=TERM --kill-after=10s 1260s \
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+            python -u experiments/petals-native/run_server_ipfs.py "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
               --dht_prefix "$DHT_PREFIX" \
               --public_name "matrixflow-${{ matrix.worker }}" \
