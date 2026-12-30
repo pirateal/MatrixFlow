@@ -28,7 +28,7 @@ permissions:
 # Scheduled operation is opt-in to protect hosted-runner minutes.
 jobs:
   controller-agent:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.MATRIXFLOW_RUNNER_POOL_ENABLED == 'true') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || ((github.event_name == 'schedule' || github.event_name == 'push') && vars.MATRIXFLOW_RUNNER_POOL_ENABLED == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -70,6 +70,33 @@ jobs:
             postgresql://*|postgresql+psycopg://*) ;;
             *) echo "::error::Runner controller pool requires PostgreSQL."; exit 1 ;;
           esac
+      - name: Verify shared PostgreSQL schema and controller epoch row
+        working-directory: experiments/service_desktop/controller
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, inspect, text
+          engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+          inspector = inspect(engine)
+          tables = set(inspector.get_table_names())
+          required = {"controller_leases", "desktop_jobs", "workers"}
+          if not required.issubset(tables):
+              raise SystemExit(f"shared database is missing required tables: {sorted(required - tables)}")
+          columns = {column["name"] for column in inspector.get_columns("desktop_jobs")}
+          if "controller_generation" not in columns:
+              raise SystemExit("shared database is missing migration 0008 controller_generation")
+          with engine.connect() as connection:
+              lease = connection.execute(
+                  text("SELECT owner, generation, expires_at FROM controller_leases WHERE lease_id = 1")
+              ).first()
+          if lease is None:
+              raise SystemExit("shared database is missing the seeded controller lease row from migration 0007")
+          print("MATRIXFLOW_SHARED_POSTGRES_SCHEMA_PASS", {
+              "tables": sorted(required), "controller_generation": True,
+              "lease_generation": lease.generation,
+          })
+          engine.dispose()
+          PY
       - name: Build native CPU FP4 worker kernel
         run: |
           cc -O3 -std=c11 -fPIC -shared -DMATRIXFLOW_FP4_LIBRARY -o "$RUNNER_TEMP/libmatrixflow_fp4.so" experiments/cache_circuits/fp4_logic_fabric.c

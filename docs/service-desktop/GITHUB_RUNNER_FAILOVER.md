@@ -259,3 +259,17 @@ agents for the same job, then verifies that a controller takeover during
 another task prevents the old generation from committing. Live production
 execution still requires the shared PostgreSQL secret and migrations 0007
 and 0008 on that database, plus jobs submitted through Service Desktop.
+
+
+### Development-branch activation
+
+The hosted pool now permits a push-triggered cohort on
+`matrixflow-service-desktop-v1` when the repository variable
+`MATRIXFLOW_RUNNER_POOL_ENABLED=true`. This avoids needing to merge the
+workflow to the default branch merely to exercise a branch-scoped cohort.
+The same variable also gates scheduled runs; GitHub scheduled workflows still
+execute from the default branch only. A manually dispatched run remains an
+explicit override. Before starting, each runner verifies that the shared
+PostgreSQL endpoint is reachable and migrations 0007/0008 have created and
+seeded the controller lease row and generation column. Missing database
+configuration or migrations fails in preflight before the agent starts.
