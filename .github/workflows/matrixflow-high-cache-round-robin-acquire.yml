@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check whether 20 exact machines have already been retained
+      - name: Check whether four exact machines have already been retained
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,7 +81,7 @@ jobs:
           GH_API_URL: ${{ github.api_url }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
-          TARGET_COUNT: ${{ inputs.target_count || '20' }}
+          TARGET_COUNT: ${{ inputs.target_count || '4' }}
           MAX_WAIT_SECONDS: ${{ inputs.max_wait_seconds || '900' }}
         run: |
           set -euo pipefail
@@ -117,14 +117,14 @@ jobs:
           GH_API_URL: ${{ github.api_url }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
-          TARGET_COUNT: ${{ inputs.target_count || '20' }}
+          TARGET_COUNT: ${{ inputs.target_count || '4' }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import json, os, pathlib, urllib.request
           from datetime import datetime
 
-          target = int(os.environ.get("TARGET_COUNT", "20"))
+          target = int(os.environ.get("TARGET_COUNT", "4"))
           reports_dir = pathlib.Path("reports")
           reports = [json.loads(p.read_text()) for p in sorted(reports_dir.glob("*.json"))]
           print(f"qualified_artifact_reports={len(reports)} target={target}")
