@@ -282,6 +282,26 @@ def create_app(
         path.unlink(missing_ok=True)
         return {"deleted": True, "file_id": file_id}
 
+    @app.get("/api/v1/network/status")
+    def network_status(_operator=Depends(require_operator)):
+        bridge = app.state.mux_bridge
+        if bridge is None:
+            return {
+                "mux_enabled": False,
+                "listener_state": "DISABLED",
+                "transport": "MatrixFlow Mux over TLS",
+                "tls_minimum_version": "TLSv1.3",
+                "negotiated_tls_versions": [],
+                "listener_port": None,
+                "connected_workers": [],
+                "connected_count": 0,
+                "max_concurrent_open_streams_per_session": 64,
+                "controller_routes": ["service_desktop_api"],
+                "worker_services": ["ollama_api"],
+                "routing_mode": "controller-relayed",
+            }
+        return bridge.status()
+
     @app.get("/api/v1/workers")
     def list_workers(
         _operator=Depends(require_operator),
@@ -301,6 +321,7 @@ def create_app(
                 "display_name": row.display_name,
                 "architecture": row.architecture,
                 "state": state,
+                "mux_connected": bool(app.state.mux_bridge and app.state.mux_bridge.has_worker(row.worker_id)),
                 "capabilities": row.capabilities,
                 "telemetry": row.telemetry or {},
                 "daemon_version": row.daemon_version,

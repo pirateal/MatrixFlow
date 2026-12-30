@@ -10,6 +10,7 @@ type Worker = {
   heartbeat_age_seconds?: number;
   registered_at: string;
   last_seen_at: string;
+  mux_connected?: boolean;
 };
 
 type Summary = {
@@ -21,6 +22,21 @@ type Summary = {
 
 type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };
 type Model = { model: string; worker_id: string; size_bytes: number; worker_state: string; ollama_state: string; available: boolean; mux_connected: boolean };
+
+type NetworkStatus = {
+  mux_enabled: boolean;
+  listener_state: string;
+  transport: string;
+  tls_minimum_version: string;
+  negotiated_tls_versions: string[];
+  listener_port: number | null;
+  connected_workers: string[];
+  connected_count: number;
+  max_concurrent_open_streams_per_session: number;
+  controller_routes: string[];
+  worker_services: string[];
+  routing_mode: string;
+};
 
 type SharedFile = { file_id: string; name: string; size_bytes: number; sha256: string; created_at: string };
 type FileQuota = { used_bytes: number; quota_bytes: number; max_file_bytes: number };
@@ -44,7 +60,7 @@ const apps = [
   ["▦", "Machines", "machines", "Available"],
   ["✧", "AI Laboratory", "planned-ai", "Available · Authenticated worker models"],
   ["◎", "Agent Swarm", "planned-agents", "Planned · Stage 3"],
-  ["⌁", "Network Manager", "planned-network", "Stage 2 · In progress"],
+  ["⌁", "Network Manager", "planned-network", "Available · TLS 1.3 Mux status"],
   ["▣", "Remote Desktop", "planned-desktop", "Planned · Stage 6"],
   ["⌘", "Development Studio", "planned-development", "Planned · Stage 4"],
   ["▤", "Compute Laboratory", "planned-compute", "Available · Distributed jobs"],
@@ -63,6 +79,12 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [workers, setWorkers] = useState<Worker[]>([]);
+  const [networkStatus, setNetworkStatus] = useState<NetworkStatus>({
+    mux_enabled: false, listener_state: "UNKNOWN", transport: "MatrixFlow Mux over TLS",
+    tls_minimum_version: "TLSv1.3", negotiated_tls_versions: [], listener_port: null,
+    connected_workers: [], connected_count: 0, max_concurrent_open_streams_per_session: 64,
+    controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed"
+  });
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
   const [jobs, setJobs] = useState<Job[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -90,6 +112,12 @@ export default function App() {
     setWorkers(data.workers ?? []);
     const metrics = await fetch("/api/v1/metrics/summary", { credentials: "same-origin" });
     if (metrics.ok) setSummary(await metrics.json());
+  }, []);
+
+  const loadNetwork = useCallback(async () => {
+    const response = await fetch("/api/v1/network/status", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Could not load network transport status");
+    setNetworkStatus(await response.json());
   }, []);
 
   const loadModels = useCallback(async () => {
@@ -129,23 +157,24 @@ export default function App() {
       .then(async (data) => {
         setAuthenticated(Boolean(data.authenticated));
         setCsrf(data.csrf_token ?? "");
-        if (data.authenticated) { await loadWorkers(); await loadJobs(); await loadServices(); await loadModels(); await loadFiles(); }
+        if (data.authenticated) { await loadWorkers(); await loadNetwork(); await loadJobs(); await loadServices(); await loadModels(); await loadFiles(); }
       })
       .catch(() => setNotice("Controller API is not reachable. Check the local deployment."))
       .finally(() => setLoading(false));
-  }, [loadWorkers, loadJobs, loadServices, loadModels, loadFiles]);
+  }, [loadWorkers, loadNetwork, loadJobs, loadServices, loadModels, loadFiles]);
 
   useEffect(() => {
     if (!authenticated) return;
     const timer = window.setInterval(() => {
       loadWorkers().catch(() => setNotice("Live worker refresh failed."));
+      loadNetwork().catch(() => setNotice("Network transport refresh failed."));
       loadJobs().catch(() => setNotice("Job list refresh failed."));
       loadServices().catch(() => setNotice("Service inventory refresh failed."));
       loadModels().catch(() => setNotice("Model inventory refresh failed."));
       if (page === "planned-files" || page === "planned-compute") loadFiles().catch(() => setNotice("Shared file refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [authenticated, loadWorkers, loadJobs, loadServices, loadModels, loadFiles, page]);
+  }, [authenticated, loadWorkers, loadNetwork, loadJobs, loadServices, loadModels, loadFiles, page]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -165,6 +194,7 @@ export default function App() {
     setAuthenticated(true);
     setPassword("");
     await loadWorkers();
+    await loadNetwork();
     await loadJobs();
     await loadServices();
     await loadModels();
@@ -180,6 +210,12 @@ export default function App() {
     setAuthenticated(false);
     setCsrf("");
     setWorkers([]);
+    setNetworkStatus({
+      mux_enabled: false, listener_state: "UNKNOWN", transport: "MatrixFlow Mux over TLS",
+      tls_minimum_version: "TLSv1.3", negotiated_tls_versions: [], listener_port: null,
+      connected_workers: [], connected_count: 0, max_concurrent_open_streams_per_session: 64,
+      controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed"
+    });
     setJobs([]);
     setServices([]);
     setModels([]);
@@ -289,11 +325,12 @@ export default function App() {
   async function refresh() {
     try {
       await loadWorkers();
+      await loadNetwork();
       await loadJobs();
       await loadServices();
       await loadModels();
       await loadFiles();
-      setNotice("Worker, service, model, file and job inventory refreshed.");
+      setNotice("Worker, network, service, model, file and job inventory refreshed.");
     } catch {
       setNotice("Worker inventory refresh failed.");
     }
@@ -358,9 +395,26 @@ export default function App() {
           </div></section>
           <section className="panel"><div className="panel-heading"><div><h2>System status</h2><p className="muted">Live controller and worker telemetry</p></div></div><div className="status-list"><div><span>Operator session</span><b className="good">Authenticated</b></div><div><span>Controller API</span><b className="good">Connected</b></div><div><span>Persistent database</span><b>Configured by deployment</b></div><div><span>Worker fabric</span><b>{summary.online_workers} online · {summary.registered_workers - summary.online_workers} not online</b></div></div></section>
         </>}
+        {page === "planned-network" && <><div className="page-heading"><div><p className="eyebrow">PRIVATE WORKER TRANSPORT</p><h1>Network Manager</h1><p className="muted">Live status for the persistent controller-routed TLS 1.3 Mux fabric.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
+          <div className="metric-grid">
+            <Metric label="Mux listener" value={networkStatus.mux_enabled ? networkStatus.listener_state : "DISABLED"} detail={networkStatus.mux_enabled ? "TCP " + networkStatus.listener_port : "Enable MATRIXFLOW_MUX_ENABLED on the controller"} />
+            <Metric label="Connected Mux workers" value={String(networkStatus.connected_count)} detail={summary.registered_workers + " registered worker(s)"} />
+            <Metric label="Transport security" value={networkStatus.negotiated_tls_versions.length ? networkStatus.negotiated_tls_versions.join(", ") : networkStatus.tls_minimum_version + " minimum"} detail="Worker certificate validation and individual HMAC identity proof" />
+            <Metric label="Routing" value="Controller relay" detail="Outbound persistent worker connections" />
+          </div>
+          <section className="panel"><div className="panel-heading"><div><h2>Worker link status</h2><p className="muted">Heartbeat and Mux session are reported separately. A heartbeat alone does not mean the Mux data path is connected.</p></div></div>
+            {workers.length === 0 ? <p className="muted">No workers registered. Enroll Ubuntu x86-64 or ARM64 machines with the worker daemon.</p> : <div className="status-list">{workers.map((worker) => <div key={worker.worker_id}><span><b>{worker.display_name}</b><small className="muted"> · {worker.worker_id} · {worker.architecture} · heartbeat {worker.heartbeat_age_seconds ?? "—"}s</small></span><b>{worker.mux_connected ? "MUX LINK UP" : worker.state === "ONLINE" ? "HEARTBEAT ONLY" : worker.state}</b></div>)}</div>}
+          </section>
+          <section className="panel"><h2>Current routing boundary</h2><div className="status-list">
+            <div><span>Worker API route</span><b>{networkStatus.controller_routes.join(", ") || "—"}</b></div>
+            <div><span>Named worker service route</span><b>{networkStatus.worker_services.join(", ") || "—"}</b></div>
+            <div><span>Stream admission cap</span><b>{networkStatus.max_concurrent_open_streams_per_session} concurrent opens per worker session</b></div>
+            <div><span>Transport mode</span><b>{networkStatus.routing_mode}</b></div>
+          </div><p className="muted">This view reports the persistent Service Desktop Mux relay. It does not claim that the separate GitHub-runner TUN overlay or experimental direct QUIC path is attached to this controller.</p></section>
+        </>}
         {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Live inventory with heartbeat and hardware telemetry. Refreshes every 15 seconds.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
           {workers.length === 0 ? <section className="empty panel"><div className="empty-icon">▦</div><h2>No workers registered yet</h2><p className="muted">Enroll a worker with the MatrixFlow worker daemon. Online status appears after its first authenticated heartbeat.</p></section> :
-            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>CPU / RAM available</span><b>{String(worker.telemetry?.cpu_count ?? worker.capabilities.cpu_count ?? "—")} cores / {worker.telemetry?.ram_available_mb ? (Number(worker.telemetry.ram_available_mb) / 1024).toFixed(1) + " GiB free" : "—"}</b></div><div><span>Heartbeat age</span><b>{worker.heartbeat_age_seconds ?? "—"} sec</b></div><div><span>Last seen</span><b>{new Date(worker.last_seen_at).toLocaleString()}</b></div></div></section>)}</div>}
+            <div className="worker-grid">{workers.map((worker) => <section className="panel worker-card" key={worker.worker_id}><div className="worker-head"><span className="app-icon">▣</span><span className="tag">{worker.state}</span></div><h2>{worker.display_name}</h2><p className="muted">{worker.worker_id}</p><div className="status-list"><div><span>Architecture</span><b>{worker.architecture}</b></div><div><span>Capabilities</span><b>{Object.keys(worker.capabilities).length} reported</b></div><div><span>CPU / RAM available</span><b>{String(worker.telemetry?.cpu_count ?? worker.capabilities.cpu_count ?? "—")} cores / {worker.telemetry?.ram_available_mb ? (Number(worker.telemetry.ram_available_mb) / 1024).toFixed(1) + " GiB free" : "—"}</b></div><div><span>Heartbeat age</span><b>{worker.heartbeat_age_seconds ?? "—"} sec</b></div><div><span>Secure Mux link</span><b>{worker.mux_connected ? "CONNECTED · TLS 1.3" : "Not connected"}</b></div><div><span>Last seen</span><b>{new Date(worker.last_seen_at).toLocaleString()}</b></div></div></section>)}</div>}
         </>}
         {page === "planned-compute" && <><div className="page-heading"><div><p className="eyebrow">DISTRIBUTED EXECUTION</p><h1>Compute Laboratory</h1><p className="muted">Submit bounded jobs to the durable worker queue. Enrolled workers claim tasks independently.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
           <section className="panel"><h2>Submit a distributed job</h2><div className="status-list"><div><label htmlFor="job-type">Task type</label><select id="job-type" value={jobType} onChange={(e) => setJobType(e.target.value)}><option value="matrixflow.cpu_primes">CPU prime-count benchmark</option><option value="matrixflow.sha256">SHA-256 integrity task</option><option value="matrixflow.fp4_truth_table">FP4 16-function truth table</option><option value="matrixflow.fp4_shard">Native FP4 logic fabric batch</option><option value="matrixflow.resource_verify">Shared resource integrity check</option><option value="system.inventory">Worker hardware inventory</option></select></div>{(jobType === "matrixflow.cpu_primes" || jobType === "matrixflow.sha256" || jobType === "matrixflow.fp4_shard") && <div><label htmlFor="job-input">{jobType === "matrixflow.cpu_primes" ? "Prime search limit (2–2,000,000)" : jobType === "matrixflow.fp4_shard" ? "FP4 shard elements (1–1,048,576)" : "Text to hash (max 1 MiB)"}</label><input id="job-input" value={jobInput} onChange={(e) => setJobInput(e.target.value)} /></div>}{jobType === "matrixflow.fp4_shard" && <div><label htmlFor="fp4-mode">FP4 fabric mode</label><select id="fp4-mode" value={fp4Mode} onChange={(e) => setFp4Mode(e.target.value)}><option value="alu4">Four-bit ALU</option><option value="lut2">All 16 LUT2 functions</option></select><small className="muted">Runs the native C FP4 fabric on worker CPUs and returns deterministic SHA-256 results.</small><label htmlFor="fp4-shards">Parallel shards (1–64)</label><input id="fp4-shards" type="number" min="1" max="64" value={fp4ShardCount} onChange={(e) => setFp4ShardCount(e.target.value)} /></div>}{jobType === "matrixflow.resource_verify" && <div className="resource-pick-list"><label>Shared files to stage on the worker</label>{sharedFiles.length === 0 ? <p className="muted">No shared files available. Upload files in Shared Files first.</p> : sharedFiles.map((file) => <label className="resource-pick" key={file.file_id}><input type="checkbox" checked={selectedResourceIds.includes(file.file_id)} onChange={(event) => setSelectedResourceIds((current) => event.target.checked ? [...current, file.file_id] : current.filter((id) => id !== file.file_id))} /><span>{file.name}<small className="muted"> · {formatBytes(file.size_bytes)} · SHA-256 {file.sha256.slice(0, 12)}…</small></span></label>)}</div>}<div><span>Execution policy</span><b>3 attempts · 120-second lease · allowlisted task only</b></div></div><button className="primary" disabled={jobType === "matrixflow.resource_verify" && selectedResourceIds.length === 0} onClick={submitJob}>Submit job</button></section>
@@ -375,7 +429,7 @@ export default function App() {
           <section className="panel"><div className="panel-heading"><div><h2>Stored files</h2><p className="muted">{sharedFiles.length} file(s) listed · latest 500</p></div></div>{sharedFiles.length === 0 ? <div className="empty"><div className="empty-icon">▧</div><h2>No shared files yet</h2><p className="muted">Upload a file to place it in the controller's persistent shared storage.</p></div> : <div className="shared-file-list">{sharedFiles.map((file) => <div className="shared-file-row" key={file.file_id}><div className="shared-file-main"><span className="app-icon">▤</span><div><strong>{file.name}</strong><small className="muted">{formatBytes(file.size_bytes)} · {new Date(file.created_at).toLocaleString()}</small><small className="file-hash" title={file.sha256}>SHA-256: {file.sha256}</small></div></div><div className="file-actions"><button className="secondary" onClick={() => downloadSharedFile(file)}>Download</button><button className="ghost danger" onClick={() => deleteSharedFile(file)}>Delete</button></div></div>)}</div>}</section>
         </>}
         {page === "planned-monitoring" && <><div className="page-heading"><div><p className="eyebrow">OBSERVABILITY</p><h1>Monitoring</h1><p className="muted">Live inventory from authenticated worker heartbeats.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><div className="metric-grid"><Metric label="Online workers" value={String(summary.online_workers)} detail="Heartbeat age ≤ 90 seconds" /><Metric label="Registered workers" value={String(summary.registered_workers)} detail="Persistent inventory" /><Metric label="CPU cores" value={String(summary.reported_cpu_count)} detail="Reported by online workers" /><Metric label="RAM" value={(summary.reported_ram_total_mb / 1024).toFixed(1) + " GiB"} detail="Total installed RAM reported" /></div><section className="panel"><h2>Worker telemetry</h2><p className="muted">Detailed per-worker measurements are available in Machines. Data refreshes every 15 seconds.</p><button className="secondary" onClick={() => setPage("machines")}>View machine details</button></section></>}
-        {selected && page !== "overview" && page !== "machines" && page !== "planned-ai" && page !== "planned-monitoring" && page !== "planned-compute" && page !== "planned-services" && page !== "planned-files" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
+        {selected && page !== "overview" && page !== "machines" && page !== "planned-ai" && page !== "planned-monitoring" && page !== "planned-compute" && page !== "planned-services" && page !== "planned-files" && page !== "planned-network" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
       </main>
     </div>
     <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{summary.online_workers}/{summary.registered_workers} worker(s) online · Private control plane</span><span>Stage 2</span></footer>

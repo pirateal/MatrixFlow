@@ -235,6 +235,18 @@ The controller now provides a first shared-file service for the operator desktop
 
 The operator desktop integration is implemented. This is not yet a complete multi-user ACL/share-link system. Agent API identities and role-based resource permissions will be layered on the same resource IDs before agents receive access. Workers never receive direct controller filesystem access.
 
+## Stage 2.1.1 — persistent Mux Network Manager visibility
+
+The Service Desktop now exposes authenticated live transport status for its persistent worker Mux listener.
+
+- `GET /api/v1/network/status` is operator-authenticated and returns listener state, listener port, the TLS minimum, observed negotiated TLS versions, connected worker IDs, and bounded route names. It does not expose certificates, credentials or filesystem paths.
+- `GET /api/v1/workers` now includes `mux_connected` separately from heartbeat state, so an ONLINE worker using the HTTPS fallback is not misreported as Mux-connected.
+- The Network Manager screen displays listener readiness, actual connected Mux sessions, per-worker heartbeat age and Mux link state, TLS status and the currently permitted named service routes.
+- The view is deliberately scoped to the persistent Service Desktop Mux relay. The separate GitHub Actions TUN overlay and pair-only direct QUIC experiment are not presented as attached to this persistent controller.
+- The persistent controller and worker continue to use the same repository `experiments/network_node/tcp_mux.py` stream protocol, TLS 1.3 and the Service Desktop's enrolled worker credentials. GitHub Actions OIDC admission remains confined to the ephemeral hosted-runner fabric.
+
+This is operational visibility, not a general-purpose VPN interface. The Mux listener remains private-interface-only and must be firewall-restricted to trusted worker networks. Independent-host deployment and routing acceptance remain required.
+
 ## Stage 2.3 — lease-scoped worker resource staging
 
 Shared files can now be attached explicitly to a `matrixflow.resource_verify` job. The worker only receives a resource when it claims that job and obtains its current lease token.

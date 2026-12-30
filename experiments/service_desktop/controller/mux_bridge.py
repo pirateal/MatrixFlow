@@ -171,6 +171,37 @@ class MuxBridgeServer:
             raise ConnectionError("worker Mux session is unavailable")
         return mux.open_stream(metadata, timeout=timeout)
 
+    def status(self):
+        """Return non-secret listener and live-session state for the operator UI."""
+        with self.lock:
+            sessions = list(self.sessions.items())
+        connected_workers = []
+        negotiated_versions = set()
+        for worker_id, mux in sessions:
+            if mux is None or mux._closed.is_set():
+                continue
+            connected_workers.append(worker_id)
+            try:
+                version = mux.transport.version()
+            except (OSError, AttributeError):
+                version = None
+            if version:
+                negotiated_versions.add(version)
+        return {
+            "mux_enabled": True,
+            "listener_state": "LISTENING",
+            "transport": "MatrixFlow Mux over TLS",
+            "tls_minimum_version": "TLSv1.3",
+            "negotiated_tls_versions": sorted(negotiated_versions),
+            "listener_port": int(self.address[1]),
+            "connected_workers": sorted(connected_workers),
+            "connected_count": len(connected_workers),
+            "max_concurrent_open_streams_per_session": 64,
+            "controller_routes": ["service_desktop_api"],
+            "worker_services": ["ollama_api"],
+            "routing_mode": "controller-relayed",
+        }
+
     def close(self):
         self.server.shutdown()
         self.server.server_close()

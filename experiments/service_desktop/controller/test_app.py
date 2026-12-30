@@ -581,3 +581,17 @@ def test_shared_files_reject_path_names_and_empty_content(client):
     headers = {"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"}
     assert client.post("/api/v1/files?name=..%2Fsecret", headers=headers, content=b"x").status_code == 422
     assert client.post("/api/v1/files?name=empty", headers=headers, content=b"").status_code == 422
+
+
+def test_network_status_requires_operator_and_reports_disabled_mux(client):
+    assert client.get("/api/v1/network/status").status_code == 401
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    assert login.status_code == 200
+    status = client.get("/api/v1/network/status")
+    assert status.status_code == 200
+    data = status.json()
+    assert data["mux_enabled"] is False
+    assert data["listener_state"] == "DISABLED"
+    assert data["tls_minimum_version"] == "TLSv1.3"
+    assert data["connected_workers"] == []
+    assert data["connected_count"] == 0

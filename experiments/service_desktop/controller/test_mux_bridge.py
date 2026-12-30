@@ -151,6 +151,18 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
 
         login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
         csrf = login.json()["csrf_token"]
+        network_status = client.get("/api/v1/network/status")
+        assert network_status.status_code == 200
+        network_data = network_status.json()
+        assert network_data["mux_enabled"] is True
+        assert network_data["listener_state"] == "LISTENING"
+        assert network_data["tls_minimum_version"] == "TLSv1.3"
+        assert network_data["connected_count"] == 4
+        assert set(network_data["connected_workers"]) == {
+            "worker-mux-integration-0", "worker-mux-integration-1",
+            "worker-mux-integration-2", "worker-mux-integration-3",
+        }
+        assert network_data["negotiated_tls_versions"] == ["TLSv1.3"]
         model_inventory = client.get("/api/v1/models")
         assert model_inventory.status_code == 200
         assert len(model_inventory.json()["models"]) == 4
