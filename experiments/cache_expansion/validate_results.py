@@ -14,7 +14,8 @@ for size in sizes:
     assert len(rows_for_size)==6
     assert len({r["checksum"] for r in rows_for_size})==1
     for r in rows_for_size:
-        assert r["repetitions"]==7 and r["order"]=="randomized"\n        assert r["flat_ms"]>0 and r["blocked_ms"]>0 and r["tiled_ms"]>0
+        assert r["repetitions"]==7 and r["order"]=="randomized"
+        assert r["flat_ms"]>0 and r["blocked_ms"]>0 and r["tiled_ms"]>0
         assert r["flat_GB_s"]>0 and r["blocked_GB_s"]>0 and r["tiled_GB_s"]>0
         assert r["blocked_speedup"]>0 and r["fused_speedup"]>0
 print("PASS: exhaustive FP4 LUTs; 5 working sets x 6 tile sizes; flat, blocked and fused outputs match.")
