@@ -126,3 +126,38 @@ integration is to make the elected controller claim durable MatrixFlow jobs,
 publish worker heartbeats and route/checkpoint work. CI tests cover the
 agent state transitions; a real multi-runner PostgreSQL election requires
 the shared database secret and a hosted workflow execution.
+
+
+## Active-controller queue and worker recovery
+
+The hosted controller process now includes controller_reconciler.py. While
+(and only while) its owner/generation lease remains valid, the agent performs
+bounded maintenance passes against the Service Desktop SQL database:
+
+- Workers in ONLINE, ENROLLED or REGISTERED state with no heartbeat for
+  90 seconds are marked OFFLINE. A later authenticated heartbeat may restore
+  ONLINE status.
+- RUNNING jobs whose 120-second worker lease has expired are recovered:
+  attempts below max_attempts are returned to PENDING; exhausted jobs become
+  FAILED. In both cases the worker assignment and job lease token are cleared.
+- Each pass is bounded (default 250 workers and 250 jobs) to limit transaction
+  time and database load.
+
+The reconciler locks the singleton controller lease row and verifies the exact
+owner, generation and expiry in the same SQL transaction as queue maintenance.
+A standby cannot modify queue state. After promotion, the old generation is
+rejected before it can sweep jobs. The SQL transaction serializes competing
+takeover with any in-flight maintenance pass. This does not make an already
+executing worker task exactly-once; it provides bounded at-least-once recovery,
+so task handlers must remain idempotent and results remain protected by the
+worker job-lease token.
+
+Tests now cover active-controller cleanup, stale-worker detection, retry versus
+attempt exhaustion, bounded batches, standby rejection and stale-generation
+fencing on SQLite for both hosted runner architectures. PostgreSQL is the
+required shared backend for real multi-runner operation.
+
+The shared PostgreSQL secret is still an activation dependency. A passing
+SQLite-backed CI test validates reconciliation logic, not a live PostgreSQL
+deployment. The hosted controller workflow stays opt-in until the shared
+database URL and migration are configured.
