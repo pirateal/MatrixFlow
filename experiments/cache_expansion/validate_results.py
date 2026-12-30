@@ -12,5 +12,8 @@ for size in sizes:
     rows_for_size=[r for r in benches if r["working_set_bytes"]==size]
     assert len(rows_for_size)==6
     assert len({r["checksum"] for r in rows_for_size})==1
-    assert all(r["flat_ms"]>0 and r["tiled_ms"]>0 and r["flat_GB_s"]>0 and r["tiled_GB_s"]>0 for r in rows_for_size)
-print("PASS: exhaustive FP4 LUTs; 5 working sets x 6 tile sizes; all 30 outputs match.")
+    for r in rows_for_size:
+        assert r["flat_ms"]>0 and r["blocked_ms"]>0 and r["tiled_ms"]>0
+        assert r["flat_GB_s"]>0 and r["blocked_GB_s"]>0 and r["tiled_GB_s"]>0
+        assert r["blocked_speedup"]>0 and r["fused_speedup"]>0
+print("PASS: exhaustive FP4 LUTs; 5 working sets x 6 tile sizes; flat, blocked and fused outputs match.")
