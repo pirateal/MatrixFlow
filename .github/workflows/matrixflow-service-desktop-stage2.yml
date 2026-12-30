@@ -6,7 +6,7 @@ on:
     paths:
       - "experiments/service_desktop/**"
       - "docs/service-desktop/**"
-      - ".github/workflows/matrixflow-service-desktop-stage2.yml"
+      - "deployments/controller/**"
       - ".github/workflows/matrixflow-service-desktop-stage2.yml"
   pull_request:
     paths:
@@ -53,6 +53,31 @@ jobs:
           python -m py_compile experiments/service_desktop/worker/matrixflow_worker.py experiments/service_desktop/worker/mux_client.py experiments/service_desktop/controller/mux_bridge.py
           bash -n experiments/service_desktop/worker/install_worker.sh
           python -m py_compile experiments/network_node/tcp_mux.py
+      - name: Validate deployment templates and worker Mux publication
+        run: |
+          set -euo pipefail
+          bash -n deployments/controller/install_controller.sh
+          python - <<'PY'
+          from pathlib import Path
+          env_files = [
+              Path("experiments/service_desktop/.env.example"),
+              Path("experiments/service_desktop/worker/worker.env.example"),
+          ]
+          for path in env_files:
+              content = path.read_text()
+              assert "\\n" not in content, f"literal escaped newline found in {path}"
+              for line in content.splitlines():
+                  if line and not line.lstrip().startswith("#"):
+                      assert "=" in line, f"invalid environment line in {path}: {line!r}"
+          compose = Path("experiments/service_desktop/docker-compose.yml").read_text()
+          assert "MATRIXFLOW_MUX_HOST_BIND" in compose
+          assert "MATRIXFLOW_MUX_HOST_PORT" in compose
+          assert ":9445:9445" in compose
+          worker = Path("experiments/service_desktop/worker/matrixflow_worker.py").read_text()
+          assert 'handle.write(credential + "\\n")' in worker
+          print("SERVICE_DESKTOP_MUX_DEPLOYMENT_CONFIG_PASS")
+          PY
+          docker compose --env-file experiments/service_desktop/.env.example -f experiments/service_desktop/docker-compose.yml config --quiet
       - name: Run API and heartbeat tests
         working-directory: experiments/service_desktop/controller
         run: pytest -q
