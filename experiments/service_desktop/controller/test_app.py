@@ -559,10 +559,10 @@ def test_worker_stages_resource_and_rejects_bad_sha256(monkeypatch, tmp_path):
     monkeypatch.setattr(
         worker.urllib.request,
         "urlopen",
-        lambda *_args, **_kwargs: FakeResponse(b"tampered bytes", digest),
+        lambda *_args, **_kwargs: FakeResponse(b"X" * len(content), digest),
     )
     bad_target = tmp_path / "tampered-resource"
-    with pytest.raises(ValueError, match="size mismatch|SHA-256 mismatch"):
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
         worker.stage_job_resource(
             "https://controller.example",
             "worker-secret",
