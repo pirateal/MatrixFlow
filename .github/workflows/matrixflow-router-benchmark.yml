@@ -1,0 +1,53 @@
+name: MatrixFlow Hub Router and Transport Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-router-benchmark-v1]
+    paths:
+      - 'experiments/network_node/router_benchmark.py'
+      - '.github/workflows/matrixflow-router-benchmark.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-router-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-router-benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned QUIC implementation
+        run: python -m pip install --disable-pip-version-check "aioquic==1.10.0"
+      - name: Compile and run MatrixFlow hub-router integration tests
+        run: |
+          set -euo pipefail
+          python -m py_compile network-source/experiments/network_node/tcp_mux.py network-source/experiments/network_node/tcp_mux_fabric.py network-source/experiments/network_node/direct_quic_transport.py project/experiments/network_node/router_benchmark.py
+          python network-source/experiments/network_node/tcp_mux_fabric_test.py
+          python network-source/experiments/network_node/direct_quic_transport_test.py
+      - name: Benchmark direct TCP, MatrixFlow TLS-Mux hub routing and QUIC
+        run: |
+          set -euo pipefail
+          python project/experiments/network_node/router_benchmark.py \
+            --network-source network-source/experiments/network_node \
+            --output router-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-router-benchmark-${{ github.run_id }}
+          path: router-benchmark.json
+          if-no-files-found: warn
+          retention-days: 30
