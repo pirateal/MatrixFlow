@@ -79,12 +79,7 @@ jobs:
             -addext "extendedKeyUsage=serverAuth"
           chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
           chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
-      - name: Install Cloudflare fallback client
-        run: |
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
-          chmod +x "$RUNNER_TEMP/cloudflared"
-          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
-      - name: Supervise Pinggy ingress and run three-generation recovery qualification
+      - name: Supervise Pinggy TCP ingress and run Pinggy-only recovery qualification
         shell: bash
         run: |
           set -euo pipefail
@@ -101,9 +96,7 @@ jobs:
             --health-check-timeout 12 \
             --restart-delay 2 \
             --max-restarts 5 \
-            --fallback-provider cloudflare \
-            --fallback-on-injected-drop \
-            --drop-after-seconds 420 \
+            --drop-after-seconds 120 \
             > "$WATCHDOG_LOG" 2>&1 &
           WATCHDOG_PID=$!
           cleanup() {
@@ -131,7 +124,7 @@ jobs:
 
   workers:
     needs: preflight
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     permissions:
       contents: read
@@ -142,18 +135,26 @@ jobs:
       matrix:
         include:
           - node_id: worker-01
+            runner: ubuntu-24.04
+            architecture: x86_64
             virtual_ip: 10.239.0.11/24
             probe_delay: 15
             inject_disconnect: true
           - node_id: worker-02
+            runner: ubuntu-24.04-arm
+            architecture: aarch64
             virtual_ip: 10.239.0.12/24
             probe_delay: 30
             inject_disconnect: false
           - node_id: worker-03
+            runner: ubuntu-24.04
+            architecture: x86_64
             virtual_ip: 10.239.0.13/24
             probe_delay: 0
             inject_disconnect: false
           - node_id: worker-04
+            runner: ubuntu-24.04-arm
+            architecture: aarch64
             virtual_ip: 10.239.0.14/24
             probe_delay: 45
             inject_disconnect: false
@@ -166,6 +167,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Verify selected x86 and ARM64 hosted runner
+        run: |
+          set -euo pipefail
+          ACTUAL="$(uname -m)"
+          echo "MATRIXFLOW_RUNNER_ARCH=$ACTUAL"
+          test "$ACTUAL" = "${{ matrix.architecture }}"
       - name: Create private TUN and connect through Pinggy TCP
         shell: bash
         run: |
