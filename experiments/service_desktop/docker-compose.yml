@@ -37,6 +37,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    ports:
+      # Publish only the worker Mux listener. Default is loopback-only; set
+      # MATRIXFLOW_MUX_HOST_BIND to the controller private-interface IP for workers.
+      - "${MATRIXFLOW_MUX_HOST_BIND:-127.0.0.1}:${MATRIXFLOW_MUX_HOST_PORT:-9445}:9445"
     expose:
       - "8000"
 
