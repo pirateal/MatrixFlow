@@ -6,7 +6,7 @@ import unittest
 import asyncio
 
 from mfnf_protocol import (
-    ACK, DATA, MAX_PAYLOAD, Frame, ProtocolError, decode_frame, encode_frame,
+    ACK, DATA, HEADER, MAX_PAYLOAD, Frame, ProtocolError, decode_frame, encode_frame,
     issue_worker_ticket, verify_worker_ticket, read_frame, write_frame,
 )
 
@@ -135,7 +135,7 @@ class StreamFramingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_rejects_oversized_header_before_body(self):
         async def handler(reader, writer):
-            header = b"MFNF" + bytes([1, DATA]) + b"\\x00\\x00" + (1).to_bytes(4, "big") + (MAX_PAYLOAD + 1).to_bytes(4, "big")
+            header = HEADER.pack(b"MFNF", 1, DATA, 0, 1, MAX_PAYLOAD + 1)
             writer.write(header)
             await writer.drain()
             writer.close()
