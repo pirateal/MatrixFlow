@@ -71,7 +71,7 @@ const T=W.timeline||[];
 const byId=Object.fromEntries(W.factions.map(f=>[f.id,f]));
 const fmt=n=>Number(n||0).toLocaleString();
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const colors=W.factions.map(f=>new THREE.Color(f.color));
+const colors=window.THREE?W.factions.map(f=>new THREE.Color(f.color)) : [];
 const cohort=document.getElementById("cohort");
 cohort.textContent=(W.mesh.worker_count||0)+"/16 workers · "+((W.mesh.verified_directed_edges||0)+"/240 routes");
 cohort.style.color=W.mesh.worker_count===16&&W.mesh.verified_directed_edges===240?"#9cf0dc":"#ffd18a";
