@@ -573,8 +573,10 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
             "faction_assignment": FACTIONS[WORKERS.index(worker) % 3]["id"],
             "status": "verified",
         })
-    primary_count = sum(1 for task in chosen_shards.values() if task["worker_id"] in WORKERS and task["assignment"] == "primary")
-    replicated_count = TILE_COUNT - primary_count
+    selected_replica_count = sum(
+        1 for shard in chosen_shards.values() if shard["assignment"] == "replica"
+    )
+    redundant_copy_count = TILE_COUNT
     owners = [cell[5] for cell in grid]
     heights = [cell[0] for cell in grid]
     biome = [0 if cell[1] < 650 else 1 if cell[1] < 1350 else 2 for cell in grid]
@@ -612,7 +614,8 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
             "tiles": TILE_COUNT,
             "replication_factor": REPLICATION_FACTOR,
             "primary_tiles": primary_count,
-            "redundant_tile_copies": replicated_count,
+            "redundant_tile_copies": redundant_copy_count,
+            "selected_replica_results": selected_replica_count,
             "cells": GRID_SIZE * GRID_SIZE,
             "cells_per_second_estimate": None,
             "execution_model": "FP4-inspired deterministic state encoding and cache-aware tile partitioning; native C FP4 kernel integration is a next-stage adapter.",
