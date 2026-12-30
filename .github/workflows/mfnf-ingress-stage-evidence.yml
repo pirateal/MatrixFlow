@@ -1,0 +1,29 @@
+name: MFNF Offline Ingress Stage Evidence
+
+on:
+  push:
+    branches:
+      - mfnf-ingress-stage-evidence-v1
+    paths:
+      - "experiments/network_node/mfnf_ingress_stage_evidence.py"
+      - "experiments/network_node/test_mfnf_ingress_stage_evidence.py"
+      - ".github/workflows/mfnf-ingress-stage-evidence.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and run offline tests
+        run: |
+          python -m py_compile experiments/network_node/mfnf_ingress_stage_evidence.py
+          cd experiments/network_node
+          python -m unittest -v test_mfnf_ingress_stage_evidence.py
