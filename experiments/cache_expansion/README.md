@@ -53,3 +53,5 @@ The workflow now launches three fresh x86-64 allocations and three fresh ARM64 a
 The same LUT primitives now compose a four-operation FP4 ALU: modulo-16 addition, XOR, AND and OR. Each byte carries two independent FP4 lanes. The ALU is exhaustively checked for all 65,536 packed input pairs per operation (262,144 operation/input-pair checks total).
 
 A separate throughput comparison measures the LUT-composed implementation against a direct native-integer reference at 256 KiB, 4 MiB and 16 MiB working sets. Each operation/size pair uses seven randomized-order repetitions. This is a software implementation cost comparison, not a claim that a physical gate fabric should be slower or faster than native CPU arithmetic.
+
+The ALU benchmark emits 12 additional records (four operations across three working-set sizes) per runner allocation. The validator requires all 12 records and verifies their randomized seven-repetition metadata and positive timing values.
