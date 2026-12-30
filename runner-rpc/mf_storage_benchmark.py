@@ -427,3 +427,5 @@ if __name__ == "__main__":
 # Storage benchmark harness: versioned for the four-layout cross-runner experiment.
 
 # Keep this harness commit on a Contents API push so Actions dispatches the run.
+
+# Short 8 MiB full-layout pass: intended to complete before scaling the stress size.
