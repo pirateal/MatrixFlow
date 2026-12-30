@@ -750,7 +750,7 @@ class OverlayController:
                           generation.generation, generation.epoch),
                     name=f"overlay-wait-{node_id}", daemon=True
                 ).start()
-            if not self.ready.wait(240):
+            if not self.ready.wait(600):
                 raise TimeoutError(f"all {len(self.router.node_ips)} workers did not authenticate")
             # Do not return merely because another worker failed. Returning
             # would make socketserver close this handler's socket, creating
