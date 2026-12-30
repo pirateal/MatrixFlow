@@ -106,8 +106,6 @@ jobs:
 
       - name: Resume the previous session on this replacement runner
         timeout-minutes: 10
-        env:
-          PATH: /home/runner/.opencode/bin:${{ env.PATH }}
         run: |
           set -euo pipefail
           SID="$(cat results/session-id.txt)"
