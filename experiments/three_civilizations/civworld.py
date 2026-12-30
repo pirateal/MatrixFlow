@@ -613,7 +613,7 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
         "compute": {
             "tiles": TILE_COUNT,
             "replication_factor": REPLICATION_FACTOR,
-            "primary_tiles": primary_count,
+            "primary_tiles": len(chosen_shards),
             "redundant_tile_copies": redundant_copy_count,
             "selected_replica_results": selected_replica_count,
             "cells": GRID_SIZE * GRID_SIZE,
