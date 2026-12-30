@@ -43,3 +43,7 @@ A 4-bit ripple-carry adder is now built from the same 2-input truth-table gates 
 The three strategies are now warmed and then measured in randomized order for seven rounds per tile. The reported time is the median of those seven measurements. This reduces systematic order bias, though it does not remove VM scheduling or frequency noise.
 
 A separate policy script reads the guest-visible L2 cache size from sysfs and selects the swept tile nearest to one quarter of that L2 instance. It reports the measured result for that candidate while retaining the complete tile sweep as the control. This is an experimental heuristic, not an assumed universal optimum.
+
+## Cross-allocation repeatability
+
+The workflow now launches three fresh x86-64 allocations and three fresh ARM64 allocations. Each allocation runs the seven-round randomized sweep independently and uploads its own hardware inventory, raw measurements and topology-policy report. Compare medians and spread across allocations before promoting a tile policy.
