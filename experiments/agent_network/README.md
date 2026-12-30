@@ -96,3 +96,37 @@ The default endpoint is loopback only. Keep the inference server bound to
 `127.0.0.1` for this first test. Do not expose the unauthenticated local
 inference endpoint to the public internet. Remote workers and authenticated
 transport are a later milestone.
+
+
+## 7. Ollama and coding-agent runner experiments
+
+The workflow `.github/workflows/matrixflow-ollama-agent-qualification.yml`
+runs isolated Ubuntu jobs on GitHub Actions. Dispatch it from the Actions tab.
+Choose a model (2B, 4B, or 9B) for the direct Ollama benchmark and optionally
+run the OpenCode and Claude Code CLI smoke tests against a local Ollama
+`qwen3.5:4b` instance.
+
+The direct benchmark records Ollama's own prompt/decode token counters,
+wall-clock latency, model load time, and a bounded native function-call test.
+The function-call test exposes only one fixed harmless harness function; it
+does not grant the model shell, repository-write, or network access. A tool
+qualification passes only if the model emits the expected function call,
+the harness validates and executes the fixed function, and the model responds
+to the returned result.
+
+The agent jobs ask OpenCode and Claude Code to inspect repository documentation
+without editing files. Their reports and runtime logs are uploaded as
+14-day Actions artifacts. This is a smoke test of the CLI-to-local-Ollama
+integration, not proof of autonomous coding ability or production reliability.
+
+GitHub-hosted Ubuntu runners are CPU-only for this workflow. Their throughput
+is a hosted-runner baseline, not a substitute for measuring MatrixFlow's
+cache-ranked x86/ARM workers. Compare the same model, quantization, context,
+runner class, and agent task. Record model pull/load time separately from
+warm decode speed. Do not publish an unauthenticated Ollama port; these tests
+keep Ollama on loopback.
+
+Ollama supports native function calling and exposes prompt/decode timing
+counters in its API. OpenCode can discover a local Ollama server, and Claude
+Code can use Ollama's Anthropic-compatible local endpoint. Aider is another
+candidate for a later matrix once the first two CLI integrations are stable.
