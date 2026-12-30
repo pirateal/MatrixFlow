@@ -197,7 +197,7 @@ jobs:
           grep -E "Starting RPC server|endpoint|Devices:|CPU" "$LOG" | tail -12
           echo "MF_RPC_LOCAL_SERVER=READY node=${{ matrix.node }} threads=$CPU_THREADS"
 
-      - name: Runner 0 creates encrypted bootstrap identity and HTTPS rendezvous
+      - name: Runner 0 creates encrypted bootstrap identity and Pinggy TCP rendezvous
         if: matrix.node == 0
         env:
           GH_TOKEN: ${{ github.token }}
@@ -207,23 +207,35 @@ jobs:
           mkdir -p bridge-bootstrap
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /tmp/mf-rpc-bootstrap-private.pem
           openssl pkey -in /tmp/mf-rpc-bootstrap-private.pem -pubout -out bridge-bootstrap/bootstrap-public.pem
-          curl -L --fail --silent --show-error \
-            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
-            -o /tmp/cloudflared.deb
-          sudo dpkg -i /tmp/cloudflared.deb
-          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:9000 \
-            >/tmp/mf-rpc-cloudflared.log 2>&1 &
+          # Use the previously qualified Pinggy raw-TCP ingress. This avoids
+          # the ephemeral trycloudflare hostname/DNS dependency entirely.
+          # Pinggy allocates a public TCP endpoint and forwards it to loopback:9000.
+          nohup ssh -T \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=accept-new \
+            -o ExitOnForwardFailure=yes \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            -p 443 -R0:localhost:9000 tcp@free.pinggy.io \
+            >/tmp/mf-rpc-pinggy.log 2>&1 &
+          echo $! >/tmp/mf-rpc-pinggy.pid
           for i in $(seq 1 90); do
-            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
-              /tmp/mf-rpc-cloudflared.log | head -n1 || true)
-            if [ -n "$URL" ]; then
-              printf '%s\n' "$URL" > bridge-bootstrap/rendezvous-url.txt
+            TCP_URL=$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' \
+              /tmp/mf-rpc-pinggy.log | head -n1 || true)
+            if [ -n "$TCP_URL" ]; then
+              HOST_PORT="${TCP_URL#tcp://}"
+              printf 'http://%s\\n' "$HOST_PORT" > bridge-bootstrap/rendezvous-url.txt
               break
+            fi
+            if ! kill -0 "$(cat /tmp/mf-rpc-pinggy.pid)" 2>/dev/null; then
+              cat /tmp/mf-rpc-pinggy.log
+              exit 1
             fi
             sleep 2
           done
           test -s bridge-bootstrap/rendezvous-url.txt
-          echo "Chisel rendezvous ready; RPC ports remain loopback-only."
+          echo "Pinggy TCP rendezvous ready; Chisel SSH encryption/authentication remains enabled; RPC ports remain loopback-only."
+          cat /tmp/mf-rpc-pinggy.log
 
       - name: Publish run-scoped public bootstrap
         if: matrix.node == 0
@@ -550,7 +562,7 @@ jobs:
           cp /tmp/mf-rpc-memory-${{ matrix.node }}.csv worker-output/ 2>/dev/null || true
           cp /tmp/mf-rpc-chisel-client.log worker-output/ 2>/dev/null || true
           cp /tmp/mf-rpc-chisel-server.log worker-output/ 2>/dev/null || true
-          cp /tmp/mf-rpc-cloudflared.log worker-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-pinggy.log worker-output/ 2>/dev/null || true
           cp /tmp/mf-rpc-rendezvous-body.txt worker-output/ 2>/dev/null || true
 
       - name: Upload remote worker evidence
