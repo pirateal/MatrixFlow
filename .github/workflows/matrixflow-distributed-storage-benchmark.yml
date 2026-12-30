@@ -21,7 +21,7 @@ on:
       - "runner-rpc/hardware_inventory.py"
       - "runner-rpc/download_run_artifact.py"
 permissions:
-  actions: write
+  actions: read
   contents: read
 concurrency:
   group: matrixflow-distributed-storage-benchmark-v1
