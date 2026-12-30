@@ -1,0 +1,82 @@
+name: MatrixFlow Agent World — Live Runner Host
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-world-live
+  cancel-in-progress: true
+
+jobs:
+  host-world:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Check out MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Start world server
+        run: |
+          python3 experiments/agent-world/server.py > world-server.log 2>&1 &
+          echo $! > world-server.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/api/health >/dev/null; then
+              echo "World server is responding."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat world-server.log
+          exit 1
+
+      - name: Install Cloudflare quick-tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: Open temporary browser URL
+        run: |
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > cloudflared.log 2>&1 &
+          echo $! > cloudflared.pid
+          for i in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' cloudflared.log | head -n 1 || true)
+            if [ -n "$URL" ]; then
+              {
+                echo "## MatrixFlow Agent World is online"
+                echo
+                echo "**Open the live 3D world:** $URL"
+                echo
+                echo "This temporary URL works while this GitHub Actions job is running."
+                echo "The current world state is read-only demo data; no live model agents are attached yet."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "WORLD_URL=$URL" >> "$GITHUB_ENV"
+              echo "World URL: $URL"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat cloudflared.log
+          exit 1
+
+      - name: Keep runner-hosted world alive
+        run: |
+          echo "The world remains available while this job is active."
+          echo "GitHub-hosted runners are ephemeral; this session ends when the job ends."
+          for i in $(seq 1 20400); do
+            if ! kill -0 "$(cat world-server.pid)" 2>/dev/null; then
+              echo "World server stopped unexpectedly."
+              cat world-server.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+      - name: Stop services
+        if: always()
+        run: |
+          [ ! -f cloudflared.pid ] || kill "$(cat cloudflared.pid)" || true
+          [ ! -f world-server.pid ] || kill "$(cat world-server.pid)" || true
