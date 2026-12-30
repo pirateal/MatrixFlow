@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - matrixflow-agent-harness-qualification-v1
-    paths:
-      - ".github/workflows/matrixflow-ollama-model-lab.yml"
-      - "scripts/run_agent_harness_matrix.py"
   workflow_dispatch:
 
 permissions:
