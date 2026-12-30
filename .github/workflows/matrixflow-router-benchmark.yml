@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-router-benchmark-${{ github.ref }}
+  group: matrixflow-router-benchmark-v2-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
