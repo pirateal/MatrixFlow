@@ -94,7 +94,7 @@ jobs:
       - name: Compile controller and worker daemon
         run: |
           python -m compileall -q experiments/service_desktop/controller
-          python -m py_compile experiments/service_desktop/worker/matrixflow_worker.py experiments/service_desktop/worker/mux_client.py experiments/service_desktop/worker/check_mux_connection.py experiments/service_desktop/worker/verify_peer_mesh_reports.py experiments/service_desktop/controller/mux_bridge.py
+          python -m py_compile experiments/service_desktop/worker/matrixflow_worker.py experiments/service_desktop/worker/mux_client.py experiments/service_desktop/worker/check_mux_connection.py experiments/service_desktop/worker/verify_peer_mesh_reports.py experiments/service_desktop/controller/mux_bridge.py experiments/service_desktop/ci/run_independent_mesh_acceptance.py
           bash -n experiments/service_desktop/worker/install_worker.sh
           python -m py_compile experiments/network_node/tcp_mux.py
       - name: Validate deployment templates and worker Mux publication

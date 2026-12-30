@@ -48,7 +48,11 @@ def configure_expected_run(monkeypatch):
 def test_accepts_oidc_for_exact_worker_run(monkeypatch):
     claims = configure_expected_run(monkeypatch)
     monkeypatch.setattr(github_oidc, "_jwks_client", lambda: FakeJwkClient())
-    monkeypatch.setattr(github_oidc.jwt, "decode", lambda *args, **kwargs: claims)
+    def fake_decode(token, key, algorithms, audience, issuer, **kwargs):
+        if claims.get("aud") != audience or claims.get("iss") != issuer:
+            raise github_oidc.jwt.InvalidTokenError("audience or issuer mismatch")
+        return claims
+    monkeypatch.setattr(github_oidc.jwt, "decode", fake_decode)
     token = "x." + ("a" * 180) + ".y"
     assert github_oidc.validate_github_actions_token(token, "ci-x86_64") == claims
 
@@ -57,7 +61,11 @@ def test_accepts_oidc_for_exact_worker_run(monkeypatch):
 def test_worker_identity_is_bound_to_oidc_audience_and_allowlist(monkeypatch, worker_id):
     claims = configure_expected_run(monkeypatch)
     monkeypatch.setattr(github_oidc, "_jwks_client", lambda: FakeJwkClient())
-    monkeypatch.setattr(github_oidc.jwt, "decode", lambda *args, **kwargs: claims)
+    def fake_decode(token, key, algorithms, audience, issuer, **kwargs):
+        if claims.get("aud") != audience or claims.get("iss") != issuer:
+            raise github_oidc.jwt.InvalidTokenError("audience or issuer mismatch")
+        return claims
+    monkeypatch.setattr(github_oidc.jwt, "decode", fake_decode)
     token = "x." + ("a" * 180) + ".y"
     with pytest.raises(github_oidc.GitHubOIDCError):
         github_oidc.validate_github_actions_token(token, worker_id)
@@ -67,7 +75,11 @@ def test_rejects_token_from_another_run(monkeypatch):
     claims = configure_expected_run(monkeypatch)
     claims["run_id"] = "another-run"
     monkeypatch.setattr(github_oidc, "_jwks_client", lambda: FakeJwkClient())
-    monkeypatch.setattr(github_oidc.jwt, "decode", lambda *args, **kwargs: claims)
+    def fake_decode(token, key, algorithms, audience, issuer, **kwargs):
+        if claims.get("aud") != audience or claims.get("iss") != issuer:
+            raise github_oidc.jwt.InvalidTokenError("audience or issuer mismatch")
+        return claims
+    monkeypatch.setattr(github_oidc.jwt, "decode", fake_decode)
     token = "x." + ("a" * 180) + ".y"
     with pytest.raises(github_oidc.GitHubOIDCError, match="run_id"):
         github_oidc.validate_github_actions_token(token, "ci-x86_64")
@@ -77,7 +89,11 @@ def test_rejects_unapproved_workflow_ref(monkeypatch):
     claims = configure_expected_run(monkeypatch)
     claims["workflow_ref"] = "pirateal/MatrixFlow/.github/workflows/other.yml@refs/heads/main"
     monkeypatch.setattr(github_oidc, "_jwks_client", lambda: FakeJwkClient())
-    monkeypatch.setattr(github_oidc.jwt, "decode", lambda *args, **kwargs: claims)
+    def fake_decode(token, key, algorithms, audience, issuer, **kwargs):
+        if claims.get("aud") != audience or claims.get("iss") != issuer:
+            raise github_oidc.jwt.InvalidTokenError("audience or issuer mismatch")
+        return claims
+    monkeypatch.setattr(github_oidc.jwt, "decode", fake_decode)
     token = "x." + ("a" * 180) + ".y"
     with pytest.raises(github_oidc.GitHubOIDCError, match="workflow_ref"):
         github_oidc.validate_github_actions_token(token, "ci-x86_64")
@@ -87,7 +103,11 @@ def test_rejects_non_public_repo_or_wrong_event(monkeypatch):
     claims = configure_expected_run(monkeypatch)
     claims["event_name"] = "pull_request"
     monkeypatch.setattr(github_oidc, "_jwks_client", lambda: FakeJwkClient())
-    monkeypatch.setattr(github_oidc.jwt, "decode", lambda *args, **kwargs: claims)
+    def fake_decode(token, key, algorithms, audience, issuer, **kwargs):
+        if claims.get("aud") != audience or claims.get("iss") != issuer:
+            raise github_oidc.jwt.InvalidTokenError("audience or issuer mismatch")
+        return claims
+    monkeypatch.setattr(github_oidc.jwt, "decode", fake_decode)
     token = "x." + ("a" * 180) + ".y"
     with pytest.raises(github_oidc.GitHubOIDCError, match="event"):
         github_oidc.validate_github_actions_token(token, "ci-x86_64")

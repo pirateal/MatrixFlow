@@ -1,0 +1,353 @@
+name: MatrixFlow Service Desktop — Independent Host Mesh via Pinggy
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - ".github/workflows/matrixflow-service-desktop-independent-mesh.yml"
+      - "experiments/service_desktop/ci/**"
+      - "experiments/service_desktop/controller/app.py"
+      - "experiments/service_desktop/controller/mux_bridge.py"
+      - "experiments/service_desktop/controller/github_oidc.py"
+      - "experiments/service_desktop/controller/requirements.txt"
+      - "experiments/service_desktop/worker/matrixflow_worker.py"
+      - "experiments/service_desktop/worker/mux_client.py"
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-independent-host-mesh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  controller:
+    name: ephemeral-controller
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: matrixflow_ci
+          POSTGRES_USER: matrixflow
+          POSTGRES_PASSWORD: matrixflow-ci-postgres-password
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U matrixflow -d matrixflow_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://matrixflow:matrixflow-ci-postgres-password@127.0.0.1:5432/matrixflow_ci
+      MATRIXFLOW_COOKIE_SECURE: "false"
+      MATRIXFLOW_MUX_ENABLED: "true"
+      MATRIXFLOW_MUX_BIND: 127.0.0.1
+      MATRIXFLOW_MUX_PORT: "9445"
+      MATRIXFLOW_MUX_CERT: /tmp/matrixflow-ci/server.crt
+      MATRIXFLOW_MUX_KEY: /tmp/matrixflow-ci/server.key
+      MATRIXFLOW_GITHUB_OIDC_ENABLED: "true"
+      MATRIXFLOW_GITHUB_OIDC_AUDIENCE_PREFIX: matrixflow-service-desktop-mesh-v1:
+      MATRIXFLOW_GITHUB_OIDC_REPOSITORY: ${{ github.repository }}
+      MATRIXFLOW_GITHUB_OIDC_REPOSITORY_ID: ${{ github.repository_id }}
+      MATRIXFLOW_GITHUB_OIDC_REF: ${{ github.ref }}
+      MATRIXFLOW_GITHUB_OIDC_WORKFLOW_REF: ${{ github.repository }}/.github/workflows/matrixflow-service-desktop-independent-mesh.yml@${{ github.ref }}
+      MATRIXFLOW_GITHUB_OIDC_RUN_ID: ${{ github.run_id }}
+      MATRIXFLOW_GITHUB_OIDC_RUN_ATTEMPT: ${{ github.run_attempt }}
+      MATRIXFLOW_GITHUB_OIDC_RUNNER_ENVIRONMENT: github-hosted
+      MATRIXFLOW_GITHUB_OIDC_ALLOWED_WORKERS: ci-x86_64,ci-aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: experiments/service_desktop/controller/requirements.txt
+      - name: Install controller and relay tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openssh-client sshpass curl jq netcat-openbsd
+          pip install -r experiments/service_desktop/controller/requirements.txt
+      - name: Create short-lived controller credentials and TLS certificate
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p /tmp/matrixflow-ci/coordinates /tmp/matrixflow-ci/results
+          ADMIN_PASSWORD="$(openssl rand -hex 32)"
+          SESSION_SECRET="$(openssl rand -hex 48)"
+          INTERNAL_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$ADMIN_PASSWORD"
+          echo "::add-mask::$SESSION_SECRET"
+          echo "::add-mask::$INTERNAL_ENROLLMENT_TOKEN"
+          {
+            printf 'MATRIXFLOW_ADMIN_PASSWORD=%s\n' "$ADMIN_PASSWORD"
+            printf 'MATRIXFLOW_SESSION_SECRET=%s\n' "$SESSION_SECRET"
+            printf 'MATRIXFLOW_WORKER_ENROLLMENT_TOKEN=%s\n' "$INTERNAL_ENROLLMENT_TOKEN"
+          } >> "$GITHUB_ENV"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout /tmp/matrixflow-ci/server.key \
+            -out /tmp/matrixflow-ci/server.crt \
+            -subj "/CN=matrixflow-ci-controller" \
+            -addext "subjectAltName=DNS:matrixflow-ci-controller" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,digitalSignature,keyCertSign,keyEncipherment"
+          cp /tmp/matrixflow-ci/server.crt /tmp/matrixflow-ci/coordinates/controller-ca.crt
+          chmod 0600 /tmp/matrixflow-ci/server.key
+      - name: Migrate database and start loopback-only controller services
+        working-directory: experiments/service_desktop/controller
+        run: |
+          set -euo pipefail
+          alembic upgrade head
+          nohup env \
+            DATABASE_URL="$DATABASE_URL" \
+            MATRIXFLOW_ADMIN_PASSWORD="$MATRIXFLOW_ADMIN_PASSWORD" \
+            MATRIXFLOW_SESSION_SECRET="$MATRIXFLOW_SESSION_SECRET" \
+            MATRIXFLOW_WORKER_ENROLLMENT_TOKEN="$MATRIXFLOW_WORKER_ENROLLMENT_TOKEN" \
+            MATRIXFLOW_COOKIE_SECURE=false \
+            MATRIXFLOW_MUX_ENABLED=true \
+            MATRIXFLOW_MUX_BIND=127.0.0.1 \
+            MATRIXFLOW_MUX_PORT=9445 \
+            MATRIXFLOW_MUX_CERT=/tmp/matrixflow-ci/server.crt \
+            MATRIXFLOW_MUX_KEY=/tmp/matrixflow-ci/server.key \
+            MATRIXFLOW_GITHUB_OIDC_ENABLED=true \
+            MATRIXFLOW_GITHUB_OIDC_AUDIENCE_PREFIX="$MATRIXFLOW_GITHUB_OIDC_AUDIENCE_PREFIX" \
+            MATRIXFLOW_GITHUB_OIDC_REPOSITORY="$MATRIXFLOW_GITHUB_OIDC_REPOSITORY" \
+            MATRIXFLOW_GITHUB_OIDC_REPOSITORY_ID="$MATRIXFLOW_GITHUB_OIDC_REPOSITORY_ID" \
+            MATRIXFLOW_GITHUB_OIDC_REF="$MATRIXFLOW_GITHUB_OIDC_REF" \
+            MATRIXFLOW_GITHUB_OIDC_WORKFLOW_REF="$MATRIXFLOW_GITHUB_OIDC_WORKFLOW_REF" \
+            MATRIXFLOW_GITHUB_OIDC_RUN_ID="$MATRIXFLOW_GITHUB_OIDC_RUN_ID" \
+            MATRIXFLOW_GITHUB_OIDC_RUN_ATTEMPT="$MATRIXFLOW_GITHUB_OIDC_RUN_ATTEMPT" \
+            MATRIXFLOW_GITHUB_OIDC_RUNNER_ENVIRONMENT="$MATRIXFLOW_GITHUB_OIDC_RUNNER_ENVIRONMENT" \
+            MATRIXFLOW_GITHUB_OIDC_ALLOWED_WORKERS="$MATRIXFLOW_GITHUB_OIDC_ALLOWED_WORKERS" \
+            python -m uvicorn app:app --host 127.0.0.1 --port 8000 \
+            > /tmp/matrixflow-ci/controller.log 2>&1 &
+          echo $! > /tmp/matrixflow-ci/controller.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:8000/healthz >/dev/null; then
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/matrixflow-ci/controller.pid)" 2>/dev/null; then
+              tail -80 /tmp/matrixflow-ci/controller.log || true
+              exit 1
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:8000/healthz
+          nc -z 127.0.0.1 9445
+      - name: Create temporary Pinggy raw TCP relay
+        run: |
+          set -euo pipefail
+          (tail -f /dev/null | sshpass -p '' ssh -tt -p 443 \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile=/tmp/matrixflow-ci/pinggy_known_hosts \
+            -o ServerAliveInterval=25 \
+            -o ServerAliveCountMax=3 \
+            -o ExitOnForwardFailure=yes \
+            -R 0:127.0.0.1:9445 \
+            tcp@free.pinggy.io) >/tmp/matrixflow-ci/pinggy.log 2>&1 &
+          echo $! > /tmp/matrixflow-ci/pinggy.pid
+          ENDPOINT=""
+          for attempt in $(seq 1 60); do
+            ENDPOINT="$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' /tmp/matrixflow-ci/pinggy.log | tail -n1 | sed 's#^tcp://##' || true)"
+            if [ -n "$ENDPOINT" ]; then break; fi
+            if ! kill -0 "$(cat /tmp/matrixflow-ci/pinggy.pid)" 2>/dev/null; then
+              tail -80 /tmp/matrixflow-ci/pinggy.log || true
+              echo "::error::Pinggy tunnel exited before assigning a TCP endpoint."
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ -z "$ENDPOINT" ]; then
+            tail -80 /tmp/matrixflow-ci/pinggy.log || true
+            echo "::error::No Pinggy TCP endpoint was assigned."
+            exit 1
+          fi
+          MUX_HOST="${ENDPOINT%:*}"
+          MUX_PORT="${ENDPOINT##*:}"
+          for attempt in $(seq 1 20); do
+            if nc -z -w 5 "$MUX_HOST" "$MUX_PORT"; then break; fi
+            sleep 2
+          done
+          jq -n --arg host "$MUX_HOST" --argjson port "$MUX_PORT" \
+            --arg server_name "matrixflow-ci-controller" \
+            '{mux_host:$host,mux_port:$port,server_name:$server_name}' \
+            > /tmp/matrixflow-ci/coordinates/controller.json
+          echo "Pinggy TCP relay ready; TLS remains end-to-end between worker and controller."
+      - name: Publish public-only connection coordinates
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mesh-coordinates
+          path: /tmp/matrixflow-ci/coordinates/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for real workers and execute the full directed mesh
+        run: |
+          set -euo pipefail
+          python experiments/service_desktop/ci/run_independent_mesh_acceptance.py \
+            --base-url http://127.0.0.1:8000 \
+            --admin-password "$MATRIXFLOW_ADMIN_PASSWORD" \
+            --worker-ids ci-x86_64 ci-aarch64 \
+            --expected-architectures x86_64 aarch64 \
+            --bytes 1048576 --seed 20261230 \
+            --worker-timeout 420 --mesh-timeout 420 \
+            --output /tmp/matrixflow-ci/results/result.json
+      - name: Publish mesh result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mesh-result
+          path: /tmp/matrixflow-ci/results/result.json
+          if-no-files-found: warn
+          retention-days: 1
+      - name: Stop temporary tunnel and controller
+        if: always()
+        run: |
+          set +e
+          if [ -f /tmp/matrixflow-ci/pinggy.pid ]; then kill "$(cat /tmp/matrixflow-ci/pinggy.pid)" 2>/dev/null || true; fi
+          if [ -f /tmp/matrixflow-ci/controller.pid ]; then kill "$(cat /tmp/matrixflow-ci/controller.pid)" 2>/dev/null || true; fi
+
+  workers:
+    name: independent-worker (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            worker_id: ci-x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            worker_id: ci-aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 22
+    env:
+      GH_TOKEN: ${{ github.token }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download public controller coordinates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          COORD_DIR="$RUNNER_TEMP/matrixflow-coordinates"
+          mkdir -p "$COORD_DIR"
+          FOUND=0
+          for attempt in $(seq 1 90); do
+            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq '.artifacts[]? | select(.name == "matrixflow-mesh-coordinates" and .expired == false) | .id' \
+              2>/dev/null | head -n1 || true)"
+            if [ -n "$ARTIFACT_ID" ]; then
+              if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                --name matrixflow-mesh-coordinates --dir "$COORD_DIR" >/dev/null 2>&1; then
+                FOUND=1
+                break
+              fi
+            fi
+            sleep 4
+          done
+          if [ "$FOUND" -ne 1 ]; then
+            echo "::error::Controller did not publish Pinggy connection coordinates."
+            exit 1
+          fi
+          test -s "$COORD_DIR/controller.json"
+          test -s "$COORD_DIR/controller-ca.crt"
+      - name: Request worker-specific GitHub OIDC token
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+        run: |
+          set -euo pipefail
+          AUDIENCE="matrixflow-service-desktop-mesh-v1:$WORKER_ID"
+          OIDC_URL="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=$AUDIENCE"
+          OIDC_TOKEN="$(curl --fail --silent --show-error \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$OIDC_URL" | jq -r '.value')"
+          if [ -z "$OIDC_TOKEN" ] || [ "$OIDC_TOKEN" = "null" ]; then
+            echo "::error::Could not obtain the worker-specific GitHub OIDC token."
+            exit 1
+          fi
+          echo "::add-mask::$OIDC_TOKEN"
+          printf 'MATRIXFLOW_WORKER_ENROLLMENT_TOKEN=%s\n' "$OIDC_TOKEN" >> "$GITHUB_ENV"
+      - name: Compile native FP4 worker and connect through Pinggy TLS relay
+        env:
+          WORKER_ID: ${{ matrix.worker_id }}
+          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64|amd64) ACTUAL_ARCH=x86_64 ;;
+            aarch64|arm64) ACTUAL_ARCH=aarch64 ;;
+            *) echo "::error::Unsupported worker CPU architecture."; exit 1 ;;
+          esac
+          test "$ACTUAL_ARCH" = "$EXPECTED_ARCHITECTURE"
+          cc -O3 -std=c11 -fPIC -shared -DMATRIXFLOW_FP4_LIBRARY \
+            -o "$RUNNER_TEMP/libmatrixflow_fp4.so" experiments/cache_circuits/fp4_logic_fabric.c
+          export MATRIXFLOW_FP4_LIBRARY="$RUNNER_TEMP/libmatrixflow_fp4.so"
+          COORD_DIR="$RUNNER_TEMP/matrixflow-coordinates"
+          MUX_HOST="$(jq -r '.mux_host' "$COORD_DIR/controller.json")"
+          MUX_PORT="$(jq -r '.mux_port' "$COORD_DIR/controller.json")"
+          SERVER_NAME="$(jq -r '.server_name' "$COORD_DIR/controller.json")"
+          WORKER_DIR="$RUNNER_TEMP/matrixflow-worker"
+          mkdir -p "$WORKER_DIR"
+          python experiments/service_desktop/worker/matrixflow_worker.py \
+            --controller https://matrixflow-ci-controller.invalid \
+            --worker-id "$WORKER_ID" \
+            --display-name "GitHub hosted $EXPECTED_ARCHITECTURE" \
+            --credential-file "$WORKER_DIR/worker.token" \
+            --interval 10 --job-poll-interval 0.5 \
+            --mux-controller "$MUX_HOST" --mux-port "$MUX_PORT" \
+            --mux-ca "$COORD_DIR/controller-ca.crt" \
+            --mux-server-name "$SERVER_NAME" \
+            > "$WORKER_DIR/worker.log" 2>&1 &
+          echo $! > "$WORKER_DIR/worker.pid"
+          cleanup() {
+            if [ -f "$WORKER_DIR/worker.pid" ]; then
+              kill -TERM "$(cat "$WORKER_DIR/worker.pid")" 2>/dev/null || true
+              wait "$(cat "$WORKER_DIR/worker.pid")" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          RESULT_DIR="$RUNNER_TEMP/matrixflow-result"
+          mkdir -p "$RESULT_DIR"
+          FOUND=0
+          for attempt in $(seq 1 180); do
+            ARTIFACT_ID="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq '.artifacts[]? | select(.name == "matrixflow-mesh-result" and .expired == false) | .id' \
+              2>/dev/null | head -n1 || true)"
+            if [ -n "$ARTIFACT_ID" ]; then
+              if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                --name matrixflow-mesh-result --dir "$RESULT_DIR" >/dev/null 2>&1; then
+                FOUND=1
+                break
+              fi
+            fi
+            sleep 5
+          done
+          if [ "$FOUND" -ne 1 ]; then
+            tail -80 "$WORKER_DIR/worker.log" || true
+            echo "::error::Controller did not publish an independent mesh result before timeout."
+            exit 1
+          fi
+          test -s "$RESULT_DIR/result.json"
+          jq -e '.status == "PASS"' "$RESULT_DIR/result.json" >/dev/null || {
+            cat "$RESULT_DIR/result.json"
+            echo "::error::Independent host mesh acceptance failed."
+            exit 1
+          }
+          echo "Worker $WORKER_ID completed its real Mux peer work."

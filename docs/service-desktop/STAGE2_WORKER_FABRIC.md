@@ -175,6 +175,14 @@ The aggregator requires one supported host report per worker and every directed 
 
 Run this on every independent host before qualifying heartbeats, job claims, resource staging and reconnect behaviour across the host cohort.
 
+### Real independent-host acceptance through Pinggy
+
+The workflow `.github/workflows/matrixflow-service-desktop-independent-mesh.yml` launches three separate GitHub-hosted machines in one run: a PostgreSQL-backed controller, an Ubuntu x86-64 worker and an Ubuntu ARM64 worker. The controller binds both its HTTP API and TLS Mux listener to loopback. Pinggy forwards one dynamically assigned raw TCP endpoint to the Mux listener only; TLS 1.3 remains end-to-end from each worker to the controller. The operator API and browser desktop are not exposed by this workflow.
+
+Workers authenticate with individual GitHub Actions OIDC JWTs. The controller validates GitHub's signing keys and requires the exact repository and repository ID, branch, workflow file, workflow run and attempt, GitHub-hosted runner environment, allowlisted worker ID and a worker-specific audience. OIDC tokens are neither uploaded as artifacts nor written to logs. The rendezvous artifact contains only the temporary Pinggy host/port, TLS server name and public CA certificate. Its retention is one day; the live tunnel and controller are stopped when the run ends.
+
+The controller waits for both workers to enroll and establish authenticated Mux sessions, then queues a 1 MiB payload in every direction. The acceptance script requires both directed edges to finish with the expected byte count and SHA-256 and records per-edge duration/throughput in the result artifact. The test uses separate x86-64 and ARM64 GitHub-hosted VMs: it proves independent-host TCP/TLS/Mux operation across those hosted runners, not yet connectivity to a user's physical machines or a persistent production controller. It does not expose Cloudflare, SSH, the desktop UI, or generic worker ports.
+
 ### Full directed worker-mesh test
 
 The Network Manager exposes **Run full directed mesh test** when 2–9 workers have live Mux sessions and advertise `matrixflow_echo`. The controller validates every worker's fresh heartbeat, live Mux session and capability before creating any jobs. For `n` workers it creates exactly `n × (n − 1)` durable route jobs. Each job is pinned to its source worker, so another worker cannot claim it.

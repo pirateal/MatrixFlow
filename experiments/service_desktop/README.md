@@ -68,4 +68,6 @@ Review the deployment guide before enabling the systemd service.
 
 The Network Manager can queue a full directed peer-mesh acceptance run across 2–9 connected workers. It creates one source-pinned integrity job for every direction and reports each edge as it completes.
 
+For an end-to-end test across separate Ubuntu x86-64 and ARM64 GitHub-hosted machines, use `.github/workflows/matrixflow-service-desktop-independent-mesh.yml`. It starts a temporary loopback-only controller, forwards only the TLS Mux port through Pinggy, authenticates workers with run-scoped GitHub OIDC, and tears down the temporary infrastructure at the end.
+
 The local address is not a public service. Before Cloudflare publication, configure the existing domain, Cloudflare Access, origin restrictions, HTTPS, secret injection, backups and external acceptance tests. Do not expose worker enrollment, heartbeat, raw Ollama or arbitrary worker services to the public browser ingress.
