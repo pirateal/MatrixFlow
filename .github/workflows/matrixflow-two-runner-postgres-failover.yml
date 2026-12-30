@@ -40,7 +40,7 @@ jobs:
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
-      CONTROLLER_SLOT: __SLOT__
+      CONTROLLER_SLOT: ${{ matrix.slot }}
       RUN_ID: ${{ github.run_id }}
       RUN_ATTEMPT: ${{ github.run_attempt }}
     steps:
@@ -65,7 +65,7 @@ jobs:
       - name: Publish only the ephemeral public key
         uses: actions/upload-artifact@v4
         with:
-          name: mf-pgprobe-key-__SLOT__
+          name: mf-pgprobe-key-${{ matrix.slot }}
           path: ${{ runner.temp }}/matrixflow-pgprobe/public.json
           if-no-files-found: error
           retention-days: 1
@@ -130,7 +130,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mf-pgprobe-result-__SLOT__
+          name: mf-pgprobe-result-${{ matrix.slot }}
           path: ${{ runner.temp }}/matrixflow-pgprobe/result.json
           if-no-files-found: warn
           retention-days: 1
