@@ -26,6 +26,7 @@ if str(NETWORK_NODE_DIR) not in sys.path:
 from tcp_mux import MuxTunnel
 from reverse_tcp_bridge import find_rendezvous, publish_rendezvous
 from secure_tls_stream import certificate_sha256
+from ingress_watchdog import read_ready_state
 from tun_mux_overlay import (
     OverlayController,
     OverlayEchoServer,
@@ -296,8 +297,6 @@ def _run_distributed_world(controller: OverlayController, seed: int,
 
 def _controller(args: argparse.Namespace) -> int:
     token, repo, run_id, branch, head_sha = _identity_from_env()
-    if not args.public_url.startswith("wss://"):
-        raise ValueError("controller public URL must use wss://")
     controller = OverlayController(
         repo, run_id, branch, head_sha,
         certfile=args.tls_cert,
@@ -310,8 +309,17 @@ def _controller(args: argparse.Namespace) -> int:
     try:
         snapshot = controller.generation_fence.snapshot()
         fingerprint = certificate_sha256(args.tls_cert)
+        if args.ingress_state_file:
+            ingress = read_ready_state(args.ingress_state_file, timeout=args.ingress_timeout)
+            public_url = ingress["url"]
+            ingress_provider = ingress["provider"]
+        else:
+            public_url = args.public_url or ""
+            ingress_provider = "direct"
+        if not public_url.startswith(("wss://", "ws://")):
+            raise ValueError("controller ingress must be a validated WebSocket endpoint")
         publish_rendezvous(
-            args.public_url,
+            public_url,
             token,
             repo,
             run_id,
@@ -329,6 +337,8 @@ def _controller(args: argparse.Namespace) -> int:
             "worker_count": len(WORKERS),
             "generation": snapshot.generation,
             "tls_fingerprint": fingerprint,
+            "ingress_provider": ingress_provider,
+            "endpoint_scheme": "wss" if public_url.startswith("wss://") else "ws_with_pinned_inner_tls",
             "endpoint_path": "/mfrpc",
         }), flush=True)
 
@@ -400,6 +410,7 @@ def _controller(args: argparse.Namespace) -> int:
             "router_stats": controller.router.stats(),
             "worker_virtual_ips": NODE_IPS_16,
             "world": world_report,
+            "ingress_provider": ingress_provider,
             "security": {
                 "controller_tls_fingerprint_pinned": True,
                 "worker_github_job_identity_validated": True,
@@ -437,6 +448,7 @@ def _worker(args: argparse.Namespace) -> int:
     rendezvous = find_rendezvous(
         token, repo, run_id, args.issue_number, args.rendezvous_timeout,
         require_tls=True, return_record=True, require_generation=True,
+        allow_plain_ws=True,
     )
     if set(rendezvous.get("workers", [])) != set(WORKERS):
         raise PermissionError("rendezvous does not authorize the exact 16-worker cohort")
@@ -708,7 +720,9 @@ def main() -> None:
     sub = parser.add_subparsers(dest="mode", required=True)
     sub.add_parser("self-test")
     c = sub.add_parser("controller")
-    c.add_argument("--public-url", required=True)
+    c.add_argument("--public-url", default="")
+    c.add_argument("--ingress-state-file", default="")
+    c.add_argument("--ingress-timeout", type=int, default=180)
     c.add_argument("--tls-cert", required=True)
     c.add_argument("--tls-key", required=True)
     c.add_argument("--output", default="reports/live-overlay-16.json")
