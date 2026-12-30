@@ -126,3 +126,25 @@ Acceptance criteria: all four worker jobs succeed, at least one upstream worker 
 ### Contended repeat baseline
 
 Run [52741335582](https://github.com/pirateal/MatrixFlow/actions/runs/52741335582) completed all four BLOOM-560M workers and generated 16 tokens, but measured only 0.511 end-to-end tokens/s. Its decode-step times had large 1.1–4.1 second spikes while multiple other Petals and worker-pool workflows were active. Treat this as a contention-affected diagnostic run, not a clean model-speed comparison. It reinforces the need to serialize heavy benchmark cohorts and record runner contention.
+
+## 2026-12-30: Larger-model priority and integration safety
+
+### Model choice
+
+Prioritize `NousResearch/Hermes-3-Llama-3.1-8B` as the primary quality-oriented four-worker target. It is a Llama 3.1 8B model, uses the Llama architecture implemented by Petals, has 32 transformer blocks, and the existing four-worker workflow already validates its configuration, tokenizer, sharded weight index, and tool prompt. Its partition is 8 / 8 / 8 / 8 blocks. At FP32, raw parameter storage is roughly 32 GB total, or about 8 GB per equal shard before runtime overhead. The previous attempt did not produce a successful end-to-end generation; worker logs show transformer blocks did execute, but `_push_outputs` still reported `next_server_count=0`. Treat that run as a routing/transport failure, not proof that the model is unsupported.
+
+Use `bigscience/bloom-7b1` as the immediate large-model control because the dedicated four-worker FP32 workflow is already queued. Its first FP16 attempt failed because CPU PyTorch does not support that dtype on this runtime. Do not repeat FP16 on CPU.
+
+After the Llama/Hermes path is healthy, add `tiiuae/falcon-7b-instruct` as a second architecture comparison. Petals v2.2.0 added Falcon support, so this gives a useful test beyond BLOOM and Llama. First run a small preflight for model config, tokenizer, block count, weight shard map and CPU memory fit before launching four workers. Avoid Qwen2.5 or other architectures until Petals' model implementation compatibility is explicitly validated; a similar parameter count does not imply a supported Petals architecture.
+
+### Integration and merge status
+
+The current integration work remains on `cache-aware-matrixflow-lab`. A direct PR from this branch to `main` is unsafe: GitHub reports the branch has diverged substantially (811 commits ahead and 350 behind), and the comparison contains hundreds of unrelated networking, agent, storage and compute experiments. Do not merge that entire branch into `main`. Keep the Petals work together on the lab branch and later prepare a narrowly scoped integration branch/PR containing only the required Petals runtime, gateway, diagnostics, workflows and documentation.
+
+### Immediate execution order
+
+1. Let the dedicated four-worker BLOOM-560M S2S metadata bridge test finish and require actual nonzero downstream `next_servers` plus downstream `rpc_push` events.
+2. Let the four-worker BLOOM-7B1 FP32 run finish; confirm every worker loaded its assigned shard and the client generated tokens.
+3. Re-run Hermes 3 8B on four workers using the proven corrected forwarding path, not the old client-mediated path.
+4. Only after that compare Falcon 7B as an alternate Petals-supported architecture.
+5. Run one heavy Petals swarm at a time. Earlier concurrent experiments consumed worker slots while clients waited for peers, making the resulting throughput figures invalid.
