@@ -1,0 +1,165 @@
+name: MatrixFlow High-Cache Development Fabric
+on:
+  push:
+    branches: [matrixflow-high-cache-dev-fabric-v1]
+    paths:
+      - 'experiments/cache_fabric/**'
+      - 'experiments/mf_drp/**'
+      - 'experiments/mf_drp_graph/**'
+      - '.github/workflows/matrixflow-high-cache-dev-fabric.yml'
+      - 'docs/high_cache_dev_fabric/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: matrixflow-high-cache-dev-fabric-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate:
+    name: Candidate ${{ matrix.id }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        include:
+          - { id: 0, runner: ubuntu-24.04 }
+          - { id: 1, runner: ubuntu-24.04 }
+          - { id: 2, runner: ubuntu-24.04 }
+          - { id: 3, runner: ubuntu-24.04 }
+          - { id: 4, runner: ubuntu-24.04 }
+          - { id: 5, runner: ubuntu-24.04 }
+          - { id: 6, runner: ubuntu-24.04 }
+          - { id: 7, runner: ubuntu-24.04 }
+          - { id: 8, runner: ubuntu-24.04 }
+          - { id: 9, runner: ubuntu-24.04 }
+          - { id: 10, runner: ubuntu-24.04 }
+          - { id: 11, runner: ubuntu-24.04 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner identity
+        run: |
+          mkdir -p out
+          uname -a | tee out/uname.txt
+          lscpu | tee out/lscpu.txt
+          cat /proc/cpuinfo > out/cpuinfo.txt
+      - name: Compile cache topology and working-set probe
+        run: g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/cache_fabric/cache_probe_bench.cpp -o cache_probe_bench
+      - name: Measure cache working sets and dependent-load latency
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./cache_probe_bench 0.02 2>&1 | tee out/cache-probe.csv
+          grep -q '^CACHE_PROBE=PASS' out/cache-probe.csv
+      - name: Compile and validate MF-DRP runtime
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp/mf_drp.cpp -o mf_drp
+          ./mf_drp selftest | tee out/mf-drp-selftest.txt
+      - name: Compile and validate FP4 programmable graph
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -std=c++17 -Wall -Wextra -Wpedantic experiments/mf_drp_graph/mf_graph.cpp -o mf_graph
+          ./mf_graph graph-selftest | tee out/graph-selftest.txt
+          ./mf_graph run experiments/mf_drp_graph/examples/fp4_fanout_reduce.mfg out/fp4-graph-result.txt | tee out/fp4-graph-run.txt
+          sha256sum out/fp4-graph-result.txt | tee out/fp4-graph.sha256
+      - name: Extract unique shared L3 capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import csv, re
+          from pathlib import Path
+          lines = Path("out/cache-probe.csv").read_text(errors="replace").splitlines()
+          entries = set()
+          cpu = "unknown"
+          for line in lines:
+              if line.startswith("META,cpu_model,"):
+                  try: cpu = next(csv.reader([line]))[2]
+                  except Exception: pass
+              if line.startswith("CACHE,"):
+                  row = next(csv.reader([line]))
+                  if len(row) >= 6 and row[1] == "3":
+                      entries.add(tuple(row[1:6]))
+          def size_bytes(value):
+              m = re.fullmatch(r"([0-9.]+)\\s*([KMG]?)", value.strip(), re.I)
+              if not m: return 0
+              scale = {"":1, "K":1024, "M":1024**2, "G":1024**3}[m.group(2).upper()]
+              return int(float(m.group(1))*scale)
+          l3_bytes = sum(size_bytes(entry[2]) for entry in entries)
+          Path("out/candidate.txt").write_text(
+              f"candidate_id=${{matrix.id}}\\ncpu_model={cpu}\\nunique_l3_bytes={l3_bytes}\\n"
+              f"unique_l3_instances={len(entries)}\\n"
+              f"qualifies_256mib={'yes' if l3_bytes >= 256*1024**2 else 'no'}\\n"
+              f"preferred_480mib={'yes' if l3_bytes >= 480*1024**2 else 'no'}\\n"
+          )
+          print(Path("out/candidate.txt").read_text())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: high-cache-candidate-${{ matrix.id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  coordinator:
+    name: Rank candidates and verify common FP4 result
+    needs: candidate
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: high-cache-candidate-*
+          path: inbox
+          merge-multiple: false
+      - name: Rank candidates and publish acquisition report
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("inbox")
+          reports = []
+          checksums = []
+          for p in sorted(root.glob("high-cache-candidate-*/candidate.txt")):
+              fields = dict(line.split("=",1) for line in p.read_text().splitlines() if "=" in line)
+              candidate = p.parent.name.rsplit("-",1)[-1]
+              sha_file = p.parent/"fp4-graph.sha256"
+              checksum = sha_file.read_text().split()[0] if sha_file.exists() else "MISSING"
+              reports.append((int(fields.get("unique_l3_bytes","0")),candidate,fields.get("cpu_model","unknown"),fields.get("qualifies_256mib","no"),fields.get("preferred_480mib","no"),checksum))
+              checksums.append(checksum)
+          reports.sort(reverse=True)
+          Path("acquisition-report.txt").write_text(
+              "rank candidate unique_l3_bytes cpu_model qualifies_256mib preferred_480mib fp4_graph_sha256\\n"+
+              "".join(f"{i} {c} {v} {cpu} {q} {pref} {sha}\\n" for i,(v,c,cpu,q,pref,sha) in enumerate(reports,1))
+          )
+          qualified = [r for r in reports if r[0] >= 256*1024**2]
+          preferred = [r for r in reports if r[0] >= 480*1024**2]
+          valid = [s for s in checksums if s != "MISSING"]
+          same = bool(reports) and len(valid)==len(reports) and len(set(valid))==1
+          summary = [
+              f"candidate_count={len(reports)}",
+              f"qualified_256mib_count={len(qualified)}",
+              f"preferred_480mib_count={len(preferred)}",
+              f"four_worker_target={'PASS' if len(qualified)>=4 else 'NOT_MET'}",
+              f"four_preferred_node_target={'PASS' if len(preferred)>=4 else 'NOT_MET'}",
+              f"fp4_graph_checksum_consensus={'PASS' if same else 'FAIL'}",
+          ]
+          Path("acquisition-summary.txt").write_text("\\n".join(summary)+"\\n")
+          print(Path("acquisition-report.txt").read_text())
+          print(Path("acquisition-summary.txt").read_text())
+          if not same:
+              raise SystemExit("Candidate artifacts missing or FP4 graph checksums disagree")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-high-cache-acquisition-report
+          path: |
+            acquisition-report.txt
+            acquisition-summary.txt
+          if-no-files-found: error
+          retention-days: 14
