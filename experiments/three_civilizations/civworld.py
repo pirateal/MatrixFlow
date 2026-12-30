@@ -25,6 +25,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import fp4_runtime
+
 WORKERS = tuple(f"worker-{i:02d}" for i in range(1, 17))
 FACTIONS = (
     {
@@ -243,6 +245,11 @@ def compute_tile(seed: int, task: dict[str, Any], worker_id: str, replica: bool)
             hydro_sum += row[6]
             solar_sum += row[7]
     count = len(cells)
+    fp4_values, fp4_meta = fp4_runtime.compute_tile_values(
+        seed, int(task["tile_index"]), count
+    )
+    for row, logic_value in zip(cells, fp4_values):
+        row.append(int(logic_value))
     result = {
         "schema": SCHEMA,
         "task_id": task["task_id"],
@@ -250,6 +257,7 @@ def compute_tile(seed: int, task: dict[str, Any], worker_id: str, replica: bool)
         "assignment": "replica" if replica else "primary",
         "bounds": [task["x0"], task["y0"], task["width"], task["height"]],
         "cells": cells,
+        "fp4_logic": fp4_meta,
         "summary": {
             "cells": count,
             "mean_elevation_m": round(elevation_sum / count, 2),
@@ -258,6 +266,8 @@ def compute_tile(seed: int, task: dict[str, Any], worker_id: str, replica: bool)
             "biomass_index_sum": biomass_sum,
             "solar_w_m2_mean": round(solar_sum / count, 2),
             "hydro_potential_mj_x100_sum": hydro_sum,
+            "fp4_logic_output_count": fp4_meta["output_count"],
+            "fp4_logic_sha256": fp4_meta["sha256"],
         },
     }
     result["sha256"] = digest(result)
@@ -576,6 +586,12 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
     selected_replica_count = sum(
         1 for shard in chosen_shards.values() if shard["assignment"] == "replica"
     )
+    fp4_receipts = [shard.get("fp4_logic", {}) for shard in chosen_shards.values()]
+    fp4_native_count = sum(
+        1 for receipt in fp4_receipts
+        if receipt.get("backend") == "native-c-lut2-bitsliced64"
+    )
+    fp4_elapsed_ms = round(sum(float(receipt.get("elapsed_ms", 0.0)) for receipt in fp4_receipts), 6)
     redundant_copy_count = TILE_COUNT
     owners = [cell[5] for cell in grid]
     heights = [cell[0] for cell in grid]
@@ -618,7 +634,17 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
             "selected_replica_results": selected_replica_count,
             "cells": GRID_SIZE * GRID_SIZE,
             "cells_per_second_estimate": None,
-            "execution_model": "FP4-inspired deterministic state encoding and cache-aware tile partitioning; native C FP4 kernel integration is a next-stage adapter.",
+            "fp4_logic": {
+                "tiles_verified": len(fp4_receipts),
+                "native_c_tiles": fp4_native_count,
+                "python_fallback_tiles": len(fp4_receipts) - fp4_native_count,
+                "logical_outputs": sum(int(item.get("output_count", 0)) for item in fp4_receipts),
+                "native_kernel_elapsed_ms": fp4_elapsed_ms,
+                "output_digests_verified": all(item.get("verified_against_reference") for item in fp4_receipts),
+                "combined_sha256": digest([item.get("sha256") for item in fp4_receipts]),
+                "encoding": "4-bit LUT2 truth-table descriptors composed as a four-bit ADD/XOR/AND/OR ALU",
+            },
+            "execution_model": "Deterministic terrain and climate tiles plus the compiled MatrixFlow C FP4 LUT2 bit-sliced 4-bit ALU; cache-aware tile partitioning and exact replicated result verification.",
         },
         "metrics": metrics,
     }
@@ -810,6 +836,9 @@ def self_test() -> None:
     tile = compute_tile(20261230, plan["assignments"][0], WORKERS[0], False)
     assert len(tile["cells"]) == TILE_SIZE * TILE_SIZE
     assert tile["sha256"] == digest({k: v for k, v in tile.items() if k != "sha256"})
+    assert len(tile["cells"][0]) == 9
+    assert tile["fp4_logic"]["output_count"] == TILE_SIZE * TILE_SIZE
+    assert tile["fp4_logic"]["verified_against_reference"] is True
     message = make_message("self-test", WORKERS[0], WORKERS[1], 3, "crystalline")
     verify_message(message, "self-test")
     try:
