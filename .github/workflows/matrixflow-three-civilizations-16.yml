@@ -20,11 +20,11 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrixflow-three-civilizations-\${{ github.ref }}
+  group: matrixflow-three-civilizations-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  CIVWORLD_SEED: \${{ inputs.seed || '20261230' }}
+  CIVWORLD_SEED: ${{ inputs.seed || '20261230' }}
 
 jobs:
   preflight:
@@ -33,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -70,21 +70,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Capture this runner and execute its round-robin world shards
         run: |
           python experiments/three_civilizations/civworld.py run \
-            --worker-id "\${{ matrix.worker }}" \
+            --worker-id "${{ matrix.worker }}" \
             --seed "$CIVWORLD_SEED" \
             --run-id "$GITHUB_RUN_ID" \
             --output-dir .run/worker
       - name: Publish worker bundle and peer messages
         uses: actions/upload-artifact@v4
         with:
-          name: mf-civworld-bundle-\${{ matrix.worker }}
+          name: mf-civworld-bundle-${{ matrix.worker }}
           path: .run/worker/bundle/
           if-no-files-found: error
           retention-days: 2
@@ -93,7 +93,7 @@ jobs:
     needs:
       - preflight
       - workers
-    if: \${{ always() && needs.preflight.result == 'success' }}
+    if: ${{ always() && needs.preflight.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -120,7 +120,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -130,20 +130,20 @@ jobs:
           pattern: mf-civworld-bundle-*
           path: .run/bundles
           merge-multiple: false
-          github-token: \${{ github.token }}
-          repository: \${{ github.repository }}
-          run-id: \${{ github.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
       - name: Verify this worker's inbound messages, all active edges and world state
         run: |
           python experiments/three_civilizations/civworld.py verify \
-            --worker-id "\${{ matrix.worker }}" \
+            --worker-id "${{ matrix.worker }}" \
             --bundles-dir .run/bundles \
             --seed "$CIVWORLD_SEED" \
             --run-id "$GITHUB_RUN_ID" \
             --output-dir .run/report
           cat .run/report/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the 3D world observer and verified report
-        if: \${{ success() && matrix.worker == 'worker-01' }}
+        if: ${{ success() && matrix.worker == 'worker-01' }}
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-three-civilizations-dashboard
