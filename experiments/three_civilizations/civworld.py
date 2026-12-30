@@ -512,10 +512,10 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
         for j in range(i + 1, 3):
             left, right = faction_states[i], faction_states[j]
             noise = ((pair_noise_seed + i * 19 + j * 31) % 17) / 100.0
-            rivalry = 0.36 + abs(left["resources"]["ore_index"] - right["resources"]["ore_index"]) / 220.0
+            resource_contest = 0.20 + abs(left["resources"]["ore_index"] - right["resources"]["ore_index"]) / 400.0
             openness = (left["values"]["openness"] + right["values"]["openness"]) / 2
-            tension = min(0.95, max(0.05, (left["values"]["aggression"] + right["values"]["aggression"]) * 0.34 + rivalry * 0.45 + noise))
-            cooperation = min(0.95, max(0.05, openness * 0.72 + (1 - tension) * 0.28 - noise * 0.2))
+            tension = min(0.95, max(0.05, 0.32 + (left["values"]["aggression"] + right["values"]["aggression"]) * 0.35 + resource_contest + noise))
+            cooperation = min(0.95, max(0.05, openness * 0.78 + (1 - tension) * 0.18 + 0.04 - noise * 0.1))
             status = "trade and research pact" if cooperation >= 0.57 else "guarded relations" if tension < 0.65 else "strategic rivalry"
             relationship = {
                 "a": left["id"], "b": right["id"],
@@ -646,6 +646,9 @@ def verify_bundles(bundles_dir: Path, seed: int, run_id: str, output_dir: Path, 
     expected_edges = {(a, b) for a in WORKERS for b in WORKERS if a != b}
     if messages_seen != expected_edges:
         raise ValueError(f"mesh edge mismatch: expected {len(expected_edges)}, received {len(messages_seen)}")
+    incoming_count = sum(1 for sender, recipient in messages_seen if recipient == worker_id)
+    if incoming_count != len(WORKERS) - 1:
+        raise ValueError(f"{worker_id} did not receive all peer messages: {incoming_count}/15")
 
     task_candidates: dict[str, list[dict[str, Any]]] = {}
     for wid, bundle in bundles.items():
@@ -725,6 +728,7 @@ def verify_bundles(bundles_dir: Path, seed: int, run_id: str, output_dir: Path, 
         "worker_id": worker_id,
         "workers_verified": len(bundles),
         "directed_edges": len(messages_seen),
+        "incoming_messages_verified": incoming_count,
         "tiles": len(selected),
         "world_sha256": digest(world),
     })
