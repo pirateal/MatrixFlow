@@ -56,3 +56,8 @@ Do not report the local 2.07–2.14 Gbit/s result as throughput between separate
 3. Qualify whether a GitHub-hosted runner can be a directly reachable hub from the other cohort members. If not, stop and preserve the no-public-relay constraint rather than mislabeling a local test.
 4. Once a reachable hub is authorized and proven, acquire eight 6975P-C runners, use one as router and seven as workers, then measure 1 KiB–4 MiB payloads, bidirectional saturation, RTT percentiles, packet loss, CPU use and SHA-256 integrity.
 5. Add a second router and validate route convergence and worker reconnection after primary-router loss.
+
+
+## Detailed throughput and hardware record
+
+See [MatrixFlow routed WireGuard throughput and hardware](MATRIXFLOW_ROUTED_WIREGUARD_THROUGHPUT_AND_HARDWARE.md) for the benchmark topology, measured results, exact test scope, distinction from the eight-machine Xeon cache pool, and reproduction instructions.
