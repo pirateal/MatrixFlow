@@ -20,6 +20,7 @@ on:
 permissions:
   actions: read
   contents: read
+  issues: write
 
 concurrency:
   group: matrixflow-high-cache-round-robin-${{ github.ref }}
@@ -93,6 +94,34 @@ jobs:
             --final-benchmark-seconds 60 \
             --working-set-mib 256 \
             --result "acquisition-result-${{ matrix.candidate }}.json"
+
+      - name: Download the selected eight qualified runner records
+        if: steps.probe.outputs.target_qualified == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cache-hunter-6975-*
+          path: mesh-reports
+          merge-multiple: true
+
+      - name: Run authenticated direct UDP mesh across the eight high-cache runners
+        if: steps.probe.outputs.target_qualified == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKER_ID: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check "cryptography==46.0.3"
+          python3 experiments/high_cache_acquisition/direct_udp_mesh.py \
+            --worker-id "$WORKER_ID" --reports-dir mesh-reports --duration 12
+
+      - name: Publish direct mesh node result
+        if: always() && steps.probe.outputs.target_qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-hunter-direct-mesh-${{ matrix.candidate }}
+          path: direct-mesh-${{ matrix.candidate }}.json
+          if-no-files-found: warn
+          retention-days: 14
 
   coordinator:
     name: Verify eight distinct 6975P-C runners active together
