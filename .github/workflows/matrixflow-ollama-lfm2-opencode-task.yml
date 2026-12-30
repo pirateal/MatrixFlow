@@ -55,6 +55,44 @@ jobs:
           ollama show lfm2.5:8b > reports/model-info.txt
           ollama list | tee reports/ollama-models.txt
 
+      - name: Direct Ollama generation smoke test
+        id: ollama_smoke
+        continue-on-error: true
+        env:
+          OLLAMA_HOST: http://127.0.0.1:11434
+        run: |
+          set +e
+          start=$(date +%s)
+          curl --max-time 300 -sS http://127.0.0.1:11434/api/generate \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"lfm2.5:8b","prompt":"Reply with exactly: LFM2_OK","stream":false,"keep_alive":"5m"}' \
+            -o reports/ollama-generate.json
+          rc=$?
+          echo "$rc" > reports/ollama-generate-curl-exit.txt
+          end=$(date +%s)
+          echo "$((end-start))" > reports/ollama-generate-wall-seconds.txt
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("reports/ollama-generate.json")
+          try:
+              data = json.loads(p.read_text())
+              response = data.get("response", "")
+              pathlib.Path("reports/ollama-generate-summary.txt").write_text(
+                  f"response={response!r}\\n"
+                  f"total_duration_ns={data.get('total_duration')}\\n"
+                  f"eval_count={data.get('eval_count')}\\n"
+                  f"eval_duration_ns={data.get('eval_duration')}\\n"
+              )
+              print(response)
+          except Exception as exc:
+              pathlib.Path("reports/ollama-generate-summary.txt").write_text(
+                  f"JSON parse/response error: {exc}\\n"
+              )
+              raise
+          PY
+          journalctl -u ollama --no-pager -n 250 > reports/ollama-service.log 2>&1 || true
+          exit "$rc"
+
       - name: Prepare isolated coding task
         run: |
           mkdir -p task-workspace
@@ -82,6 +120,7 @@ jobs:
           MD
 
       - name: Run OpenCode against local Ollama model
+        if: steps.ollama_smoke.outcome == 'success'
         id: agent
         continue-on-error: true
         env:
