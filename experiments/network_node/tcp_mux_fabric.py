@@ -29,6 +29,28 @@ from tcp_mux import MuxTunnel
 MAX_CONTROL_FRAME = 1 << 20
 
 
+def tune_tcp_socket(sock):
+    """Apply low-latency TCP settings before TLS wraps the socket.
+
+    TCP_NODELAY avoids Nagle delays for small OPEN/ACK/heartbeat frames.
+    Keepalive is a secondary dead-peer detector; Mux PING remains authoritative.
+    Unsupported platform-specific keepalive knobs are safely skipped.
+    """
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for option, value in (
+        ("TCP_KEEPIDLE", 30),
+        ("TCP_KEEPINTVL", 10),
+        ("TCP_KEEPCNT", 3),
+    ):
+        number = getattr(socket, option, None)
+        if number is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, number, value)
+            except OSError:
+                pass
+
+
 def send_frame(sock, obj):
     raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
     if not raw or len(raw) > MAX_CONTROL_FRAME:
@@ -182,6 +204,7 @@ class FabricController:
         node_id = None
         entry = None
         try:
+            tune_tcp_socket(raw)
             tls = self.context.wrap_socket(raw, server_side=True)
             tls.settimeout(15)
             hello = recv_frame(tls)
@@ -325,7 +348,7 @@ def run_worker(args):
         mux = None
         try:
             raw = socket.create_connection((args.controller, args.port), timeout=15)
-            raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            tune_tcp_socket(raw)
             context = ssl.create_default_context(cafile=args.ca)
             tls = context.wrap_socket(
                 raw, server_hostname=args.server_name or args.controller
