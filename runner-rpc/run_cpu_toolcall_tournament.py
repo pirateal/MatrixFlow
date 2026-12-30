@@ -53,7 +53,7 @@ def http_json(path, payload=None, timeout=240):
 def rss_kib(pid):
     try:
         s=pathlib.Path(f"/proc/{pid}/status").read_text()
-        m=re.search(r"VmRSS:\\s+(\\d+)",s)
+        m=re.search(r"VmRSS:\s+(\d+)",s)
         return int(m.group(1)) if m else 0
     except Exception: return 0
 
