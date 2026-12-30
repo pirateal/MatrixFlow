@@ -113,9 +113,10 @@ def main():
     reports = [json.loads(p.read_text()) for p in sorted(Path(args.reports_dir).glob("*.json"))]
     selected = sorted({str(x["worker_id"]) for x in reports
         if x.get("acquisition_target", {}).get("qualified")})[:8]
-    primary = selected[:4]
-    if len(selected) != 8 or args.worker_id not in primary:
-        raise RuntimeError(f"expected eight selected reports and a primary worker; selected={selected}")
+    requested_primary = [x.strip() for x in os.environ.get("MF_PRIMARY_WORKERS", "").split(",") if x.strip()]
+    primary = requested_primary or selected[:4]
+    if len(selected) != 8 or len(primary) != 4 or len(set(primary)) != 4 or any(x not in selected for x in primary) or args.worker_id not in primary:
+        raise RuntimeError(f"expected eight selected reports and a valid four-worker primary list; selected={selected} primary={primary}")
     index = primary.index(args.worker_id)
     overlay_ip = f"10.240.0.{index + 1}"
     is_hub = index == 0
