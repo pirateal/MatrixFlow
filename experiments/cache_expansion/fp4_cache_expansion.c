@@ -72,19 +72,22 @@ static int check_composed_adder(void) {
     return 1;
 }
 /* Reuse the packed LUT2 primitive directly for bitwise ALU operations. */
+/* Lower the four ALU descriptors to their minimal byte-wide gate expressions. */
 static uint8_t packed_alu_gate(uint8_t a,uint8_t b,unsigned op) {
     if(op==0u) return packed_adder_byte(a,b);
-    uint8_t truth=(op==1u)?0x6u:(op==2u)?0x8u:0xEu;
-    return packed_lut2(a,b,truth);
+    if(op==1u) return (uint8_t)(a^b);
+    if(op==2u) return (uint8_t)(a&b);
+    return (uint8_t)(a|b);
 }
 static uint8_t packed_alu_native(uint8_t a,uint8_t b,unsigned op) {
+    if(op==1u) return (uint8_t)(a^b);
+    if(op==2u) return (uint8_t)(a&b);
+    if(op==3u) return (uint8_t)(a|b);
     uint8_t out=0;
     for(unsigned lane=0;lane<2;lane++) {
         uint8_t av=(uint8_t)((a>>(lane*4u))&15u);
         uint8_t bv=(uint8_t)((b>>(lane*4u))&15u);
-        uint8_t value=op==0u?(uint8_t)((av+bv)&15u):
-                      op==1u?(uint8_t)(av^bv):
-                      op==2u?(uint8_t)(av&bv):(uint8_t)(av|bv);
+        uint8_t value=(uint8_t)((av+bv)&15u);
         out|=(uint8_t)(value<<(lane*4u));
     }
     return out;
