@@ -22,6 +22,25 @@ select,input,textarea{background:#081725;border:1px solid #2a4b60;color:var(--te
 .table{width:100%;border-collapse:collapse}.table td,.table th{padding:10px 8px;text-align:left;border-bottom:1px solid var(--line);font-size:12px}.table th{color:var(--muted);font-weight:500}.file-list{max-height:400px;overflow:auto}.file-row button{border:0;background:transparent;color:var(--cyan);text-align:left;overflow-wrap:anywhere}
 pre.code{min-height:250px;max-height:520px;overflow:auto;background:#06131e;border:1px solid var(--line);padding:14px;border-radius:9px;color:#cce3f2;font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre}
 .footer{text-align:center;padding:22px;color:#718b9f;font-size:10px}
+.swarm-agents{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.swarm-agent{padding:12px;border:1px solid var(--line);border-radius:10px;background:#0a1a28;min-width:0}
+.swarm-agent.running{border-color:#36b9c4;box-shadow:0 0 18px #48d7e71a}
+.swarm-agent.failed{border-color:#823e4c}
+.swarm-agent b{display:block;text-transform:capitalize;margin-bottom:5px}
+.swarm-agent .state-line{font-size:10px;letter-spacing:.1em;color:var(--muted)}
+.swarm-agent .agent-stats{font-size:11px;color:var(--muted);margin-top:7px}
+.swarm-schedule{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.swarm-step{background:#102b40;border:1px solid #28516a;border-radius:7px;padding:7px 9px;font-size:11px}
+.swarm-step.current{border-color:var(--cyan);color:var(--cyan)}
+.handover{border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:8px 0;background:#091a28}
+.handover summary{cursor:pointer;color:var(--text);font-size:12px}
+.handover pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto;background:#06131e;padding:12px;border-radius:8px;font:11px/1.6 ui-monospace,Consolas,monospace}
+.tech-card{display:block;padding:16px;border:1px solid var(--line);border-radius:11px;background:#0a1a28;color:var(--text);text-decoration:none}
+.tech-card:hover{border-color:var(--cyan);background:#10283a}
+.tech-card strong{display:block;margin:5px 0}
+.tech-card .small{display:block}
+@media(max-width:900px){.swarm-agents{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.swarm-agents{grid-template-columns:1fr}}
 @media(max-width:1040px){.layout{grid-template-columns:1fr}aside{border:0;border-bottom:1px solid var(--line);padding:8px 12px}nav{display:flex;overflow:auto}nav button{white-space:nowrap}.section-label,.sidebar-note{display:none}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){main{padding:16px}.top{padding:0 14px}.topright .pill:nth-child(2){display:none}.heading{align-items:flex-start;flex-direction:column}.two,.three,.launch-grid{grid-template-columns:1fr}.formgrid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading h1{font-size:23px}}
 </style>
@@ -38,6 +57,8 @@ pre.code{min-height:250px;max-height:520px;overflow:auto;background:#06131e;bord
     <button class="active" data-page="overview"><b>◈</b>Overview</button>
     <button data-page="desktop"><b>▣</b>Linux desktop</button>
     <button data-page="agents"><b>✳</b>Expert agents</button>
+    <button data-page="swarm"><b>⇄</b>Swarm & handover</button>
+    <button data-page="fabric"><b>▦</b>MatrixFlow fabric</button>
     <button data-page="workspaces"><b>⌘</b>Agent workspaces</button>
     <button data-page="models"><b>◉</b>Models & inference</button>
   </nav>
@@ -110,6 +131,48 @@ pre.code{min-height:250px;max-height:520px;overflow:auto;background:#06131e;bord
   </div>
 </section>
 
+<section id="page-swarm" class="page">
+  <div class="heading"><div><div class="eyebrow">Distributed intelligence / scheduler</div><h1>Agent swarm control</h1><div class="small">Six specialists, explicit checkpoint transfer, rotating round-robin ownership.</div></div><span class="pill" id="swarmRunState">IDLE</span></div>
+  <div class="notice">The six specialists run sequentially through one selected model to keep model memory bounded. Every agent receives the original task plus the complete previous agent output. Each handover retains the full payload, byte count and SHA-256 receipt. The starting role rotates on each run.</div>
+  <div class="grid metrics">
+    <div class="card"><div class="small">Runs started</div><div class="metric" id="swarmRuns">0</div><div class="metric-sub">persistent counter</div></div>
+    <div class="card"><div class="small">Tasks completed</div><div class="metric" id="swarmCompleted">0</div><div class="metric-sub">specialist turns</div></div>
+    <div class="card"><div class="small">Full handovers</div><div class="metric" id="swarmHandoversN">0</div><div class="metric-sub">digest receipts</div></div>
+    <div class="card"><div class="small">Tool calls</div><div class="metric" id="swarmToolCalls">0</div><div class="metric-sub">allowlisted actions</div></div>
+  </div>
+  <div class="card">
+    <h2>Launch a six-agent round</h2>
+    <div class="formgrid">
+      <label class="small" for="swarmModel">Ollama model</label><select id="swarmModel"><option value="">Checking installed models…</option></select>
+      <label class="small" for="swarmPrompt">Swarm task</label>
+      <textarea id="swarmPrompt">Inspect MatrixFlow and prepare an integrated report covering FP4 logic, cache-aware compute, multidimensional lattices, authenticated networking, checkpoint handover, and the desktop/tool-calling agent layer. Build on every full handover, use repository evidence, and distinguish validated results from proposals.</textarea>
+    </div>
+    <div class="actions" style="margin-top:12px"><button id="runSwarm" class="btn primary" onclick="runSwarm()">Launch six-agent swarm</button><button class="btn soft" onclick="loadSwarmStatus()">Refresh swarm stats</button><span id="swarmMessage" class="small" style="align-self:center"></span></div>
+  </div>
+  <div class="grid two" style="margin-top:14px">
+    <div class="card"><h2>Agent fleet</h2><div id="swarmAgents" class="swarm-agents"><div class="small">Loading agent state…</div></div></div>
+    <div class="card"><h2>Round-robin ownership</h2><div class="small">Last run schedule</div><div id="swarmSchedule" class="swarm-schedule" style="margin:12px 0">No run yet.</div><div class="small">Next starting agent</div><strong id="swarmNextAgent">coordinator</strong><div class="small" style="margin-top:12px">Queue depth</div><strong id="swarmQueueDepth">0</strong><div class="small" style="margin-top:12px">Current owner</div><strong id="swarmCurrentAgent">None</strong><div class="small" style="margin-top:12px">Average turn latency</div><strong id="swarmAverageLatency">—</strong><div class="small" style="margin-top:12px">Turns per active minute</div><strong id="swarmThroughput">—</strong></div>
+  </div>
+  <div class="card" style="margin-top:14px"><h2>Task assignments & execution</h2><div style="overflow-x:auto"><table class="table"><thead><tr><th>Turn</th><th>Agent</th><th>State</th><th>Latency</th><th>Tool calls</th><th>Output bytes</th></tr></thead><tbody id="swarmTaskRows"><tr><td colspan="6" class="small">No swarm tasks recorded.</td></tr></tbody></table></div></div>
+  <div class="card" style="margin-top:14px"><h2>Full handover journal</h2><div class="small">Expand any entry to inspect the exact payload transferred to the recipient and its SHA-256 receipt.</div><div id="swarmHandoverRows" style="margin-top:10px"><div class="small">No handovers yet.</div></div></div>
+  <div class="card" style="margin-top:14px"><h2>Specialist outputs</h2><div id="swarmOutputs"><div class="small">Each completed agent's full output will appear here.</div></div></div>
+</section>
+
+<section id="page-fabric" class="page">
+  <div class="heading"><div><div class="eyebrow">Compute / transport / memory / agents</div><h1>MatrixFlow technology fabric</h1><div class="small">Implementation and qualification map across the project.</div></div></div>
+  <div class="notice">These links expose source and validation records; they do not claim every subsystem is running in this one workstation session. The live session runs the desktop, local model and tool-calling swarm. Distributed fabrics and circuit experiments remain separately qualified components.</div>
+  <div class="grid two">
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/blob/matrixflow-unified-swarm-demo-v1/experiments/cache_circuits/FP4_LOGIC_FABRIC_RESULTS_2026-12-28.md" target="_blank" rel="noopener"><div class="eyebrow">01 / Logic fabric</div><strong>FP4 programmable logic</strong><span class="small">Four-bit truth-table descriptors, all 16 two-input Boolean functions, composed logic and netlist implementation.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open validation record ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/tree/matrixflow-unified-swarm-demo-v1/experiments/cache_compute" target="_blank" rel="noopener"><div class="eyebrow">02 / Cache compute</div><strong>Cache-resident execution</strong><span class="small">CPU-cache-aware worksets, fused FP4 pipelines and measurements across cache-local layouts.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open experiments ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/tree/matrixflow-unified-swarm-demo-v1/experiments/moe_expert_v1" target="_blank" rel="noopener"><div class="eyebrow">03 / Multidimensional state</div><strong>GF(16) and reversible lattices</strong><span class="small">FP4 finite-field and reversible multidimensional state experiments.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open lattice work ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/tree/matrixflow-unified-swarm-demo-v1/experiments/network_node" target="_blank" rel="noopener"><div class="eyebrow">04 / Internal networking</div><strong>Authenticated worker fabric</strong><span class="small">TLS-protected Mux streams, routed worker overlays, reconnect/recovery and multi-runner transfer code.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open networking source ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/blob/matrixflow-unified-swarm-demo-v1/experiments/network_node/ROLLING_HANDOVER_INTEGRATION.md" target="_blank" rel="noopener"><div class="eyebrow">05 / Resource continuity</div><strong>Checkpoint and owner handover</strong><span class="small">Transfer state, verify integrity, advance fencing ownership and promote a replacement safely.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open handover protocol ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/tree/matrixflow-unified-swarm-demo-v1/experiments/agent_network" target="_blank" rel="noopener"><div class="eyebrow">06 / Agent network</div><strong>Tool-calling and distributed agents</strong><span class="small">Agent protocol, policy, dispatcher, workers and model-cycle benchmarks.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open agent implementation ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/tree/matrixflow-unified-swarm-demo-v1/experiments/unified_workstation" target="_blank" rel="noopener"><div class="eyebrow">07 / Human interface</div><strong>Desktop, IDE and operator console</strong><span class="small">Ubuntu desktop, shared Code-server workspace, model control and bounded local tool broker.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open workstation source ↗</span></a>
+    <a class="tech-card" href="https://github.com/pirateal/MatrixFlow/tree/matrixflow-unified-swarm-demo-v1/experiments/cache_circuits" target="_blank" rel="noopener"><div class="eyebrow">08 / Event-driven fabric</div><strong>Asynchronous FP4 / SRAM research</strong><span class="small">Event-driven tiles, guarded SRAM interfaces, completion detection and RTL prototypes.</span><span class="small" style="margin-top:9px;color:var(--cyan)">Open circuit collection ↗</span></a>
+  </div>
+</section>
+
 <section id="page-workspaces" class="page">
   <div class="heading"><div><div class="eyebrow">Persistent agent storage</div><h1>Agent workspaces</h1><div class="small">Browse the files produced by each expert and open them in Code-server.</div></div><button class="btn soft" onclick="loadWorkspaces()">Refresh files</button></div>
   <div class="grid two">
@@ -138,7 +201,7 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
 function renderServices(data){const box=$("serviceList");if(!data.available){box.textContent="Docker unavailable: "+(data.detail||"Start Docker Desktop.");$("serviceCount").textContent="—";$("serviceSummary").textContent="Docker unavailable";return}const rows=data.services||[];$("serviceCount").textContent=rows.length;$("serviceSummary").textContent=rows.filter(x=>x.state==="running").length+" running";box.innerHTML=rows.length?rows.map(s=>'<div class="service-row"><div><strong>'+esc(s.service||s.name)+'</strong><div class="small">'+esc(s.status)+'</div></div><span class="state '+(s.state==="running"?"running":"stopped")+'">'+esc(s.state.toUpperCase())+'</span></div>').join(""):'<div class="small">No containers found yet. Start the system to create the desktop and code services.</div>'}
 async function refreshAll(){try{const s=await getJSON("/api/status");$("apiState").textContent="API ONLINE";$("apiState").className="pill good";const h=s.host||{};$("cpuCount").textContent=h.logical_cpus??"—";$("cpuArch").textContent=(h.architecture||"unknown")+" · "+(h.os||"");$("ramFree").textContent=human(h.memory_available_bytes);$("ramTotal").textContent="of "+human(h.memory_total_bytes)+" total";$("workspaceCount").textContent=Object.keys(groupFiles(s.workspaces||[])).length||6;$("hostInfo").textContent=[h.hostname,h.os,h.architecture,"Python "+h.python,"Disk free "+human(h.disk_free_bytes)].filter(Boolean).join("\n");renderServices(s.containers||{});renderModelState(s.models||{});renderWorkspaceRows(s.workspaces||[])}catch(e){$("apiState").textContent="API OFFLINE";$("apiState").className="pill bad";$("hostInfo").textContent=e.message}}
 function groupFiles(files){const g={};files.forEach(f=>(g[f.role]??=[]).push(f));return g}
-function renderModelState(s){const online=!!s.online;$("modelConnection").textContent=online?"Ollama connected at "+s.base_url:"Ollama offline: "+(s.error||"Start Ollama on the host or use the bundled fallback.");$("modelConnection").className=online?"notice safe":"notice";const installed=(s.models||[]).filter(x=>x.installed);$("agentModel").innerHTML=(s.models||[]).map(m=>'<option value="'+esc(m.name)+'" '+(m.installed?"":"disabled")+ '>'+esc(m.name+(m.installed?" · ready":" · not installed"))+'</option>').join("")||'<option value="">No model available</option>';if(installed.length)$("agentModel").value=installed.some(x=>x.name==="qwen3:4b")?"qwen3:4b":installed[0].name}
+function renderModelState(s){const online=!!s.online;$("modelConnection").textContent=online?"Ollama connected at "+s.base_url:"Ollama offline: "+(s.error||"Start Ollama on the host or use the bundled fallback.");$("modelConnection").className=online?"notice safe":"notice";const models=s.models||[],installed=models.filter(x=>x.installed);for(const id of ["agentModel","swarmModel"]){const select=$(id),previous=select.value;select.innerHTML=models.map(m=>'<option value="'+esc(m.name)+'" '+(m.installed?"":"disabled")+ '>'+esc(m.name+(m.installed?" · ready":" · not installed"))+'</option>').join("")||'<option value="">No model available</option>';if(installed.length)select.value=installed.some(x=>x.name===previous)?previous:(installed.some(x=>x.name==="qwen3:4b")?"qwen3:4b":installed[0].name)}}
 function renderWorkspaceRows(files){const box=$("workspaceFiles");if(!box)return;box.innerHTML=files.length?files.map(f=>'<div class="file-row"><div><strong>'+esc(f.path)+'</strong><div class="small">'+human(f.bytes)+'</div></div><button onclick="previewFile(\''+encodeURIComponent(f.path)+'\')">Preview</button></div>').join(""):'<div class="small">No agent files yet. Ask an agent to save a plan or source proposal.</div>'}
 async function loadWorkspaces(){try{const d=await getJSON("/api/workspaces");renderWorkspaceRows(d.files||[])}catch(e){$("workspaceFiles").textContent=e.message}}
 async function previewFile(path){try{const d=await getJSON("/api/workspace/file?path="+path);$("fileTitle").textContent=d.path;$("filePreview").textContent=d.content}catch(e){$("filePreview").textContent=e.message}}
@@ -149,7 +212,44 @@ async function runAgent(){const prompt=$("agentPrompt").value.trim(),role=$("age
 async function runCouncil(){const prompt=$("agentPrompt").value.trim(),model=$("agentModel").value;if(!prompt)return alert("Enter a task first.");if(!model)return alert("Install a model in Models & inference first.");$("runAgent").disabled=true;$("runCouncil").disabled=true;$("agentState").textContent="Four experts working sequentially…";$("agentOutput").textContent="Planner → Architect → Coder → Reviewer. Outputs are saved in separate workspaces.";try{const d=await postJSON("/api/agents/council",{model,prompt});$("agentOutput").replaceChildren(...d.results.map(expertCard));await loadWorkspaces()}catch(e){$("agentOutput").textContent="ERROR: "+e.message}finally{$("runAgent").disabled=false;$("runCouncil").disabled=false;$("agentState").textContent=""}}
 async function pullModel(model,button){button.disabled=true;button.textContent="Downloading…";try{await postJSON("/api/models/pull",{model});await loadModels();await loadModelCards();button.textContent="Installed"}catch(e){button.textContent="Retry";alert(e.message)}finally{button.disabled=false}}
 async function loadModelCards(){try{const s=await getJSON("/api/models");const box=$("modelList");box.replaceChildren();(s.models||[]).forEach(m=>{const row=document.createElement("div");row.className="model-row";const info=document.createElement("div");const title=document.createElement("strong");title.textContent=m.name;const desc=document.createElement("div");desc.className="small";desc.textContent=m.label;info.append(title,desc);const button=document.createElement("button");button.className="btn "+(m.installed?"soft":"primary");button.textContent=m.installed?"Ready":"Pull model";button.disabled=!!m.installed;button.addEventListener("click",()=>pullModel(m.name,button));row.append(info,button);box.append(row)})}catch(e){$("modelList").textContent=e.message}}
-setInterval(refreshAll,10000);refreshAll();loadWorkspaces();loadModelCards();
+
+function renderSwarm(s){
+  const stats=s.stats||{},agents=s.agents||{},roles=s.role_order||[];
+  $("swarmRuns").textContent=stats.runs_started??0;
+  $("swarmCompleted").textContent=stats.tasks_completed_total??0;
+  $("swarmHandoversN").textContent=stats.handover_total??0;
+  $("swarmToolCalls").textContent=stats.tool_calls_total??0;
+  $("swarmRunState").textContent=(s.status||"idle").toUpperCase();
+  $("swarmRunState").className="pill "+(s.active?"warn":s.status==="failed"?"bad":"");
+  $("swarmQueueDepth").textContent=stats.queue_depth??0;
+  $("swarmCurrentAgent").textContent=s.current_agent||"None";
+  $("swarmNextAgent").textContent=roles.length?roles[(s.round_robin_cursor||0)%roles.length]:"—";
+  const tasks=s.tasks||[],done=tasks.filter(t=>t.elapsed_seconds!==null&&t.elapsed_seconds!==undefined);
+  const avg=done.length?done.reduce((a,t)=>a+Number(t.elapsed_seconds||0),0)/done.length:0;
+  $("swarmAverageLatency").textContent=done.length?avg.toFixed(2)+" s":"—";
+  const seconds=Number(stats.total_agent_seconds||0),completed=Number(stats.tasks_completed_total||0);
+  $("swarmThroughput").textContent=seconds>0?(completed/seconds*60).toFixed(1)+" turns/min":"—";
+  $("swarmAgents").innerHTML=roles.map(role=>{const a=agents[role]||{},state=a.state||"idle";return '<div class="swarm-agent '+esc(state)+'"><b>'+esc(role)+'</b><div class="state-line">'+esc(state.toUpperCase())+'</div><div class="agent-stats">'+(a.tasks_completed||0)+' completed · '+(a.tool_calls||0)+' tool calls<br>'+Number(a.total_seconds||0).toFixed(2)+' s cumulative</div></div>'}).join("");
+  $("swarmSchedule").innerHTML=tasks.length?tasks.map((t,i)=>'<span class="swarm-step '+(t.state==="running"?"current":"")+'">'+(i+1)+'. '+esc(t.role)+'</span>').join('<span class="small">→</span>'):"No run yet.";
+  $("swarmTaskRows").innerHTML=tasks.length?tasks.map(t=>'<tr><td>'+t.sequence+'</td><td>'+esc(t.role)+'</td><td>'+esc((t.state||"").toUpperCase())+'</td><td>'+(t.elapsed_seconds==null?"—":Number(t.elapsed_seconds).toFixed(2)+" s")+'</td><td>'+(t.tool_calls??0)+'</td><td>'+(t.output_bytes??0)+'</td></tr>').join(""):'<tr><td colspan="6" class="small">No swarm tasks recorded.</td></tr>';
+  const handovers=s.handovers||[];
+  $("swarmHandoverRows").innerHTML=handovers.length?handovers.map(h=>'<details class="handover"><summary>#'+h.sequence+' · '+esc(h.from_agent)+' → '+esc(h.to_agent)+' · '+h.payload_bytes+' bytes · SHA-256 '+esc(h.payload_sha256)+'</summary><div class="small" style="margin:9px 0">Packet '+esc(h.handover_id)+' · '+esc(h.payload_kind)+' · full payload preserved: '+(h.full_payload?"yes":"no")+'</div><pre>'+esc(h.payload)+'</pre></details>').join(""):'<div class="small">No handovers yet.</div>';
+  $("swarmOutputs").innerHTML=tasks.filter(t=>t.output).map(t=>'<details class="handover"><summary>'+esc(t.role)+' · turn '+t.sequence+' · '+(t.output_bytes||0)+' bytes</summary><pre>'+esc(t.output)+'</pre></details>').join("")||'<div class="small">No completed specialist outputs yet.</div>';
+  $("swarmMessage").textContent=s.error||((s.status==="completed")?"Last round completed.":"");
+}
+async function loadSwarmStatus(){try{renderSwarm(await getJSON("/api/swarm/status"))}catch(e){$("swarmMessage").textContent="Swarm status unavailable: "+e.message}}
+async function runSwarm(){
+  const prompt=$("swarmPrompt").value.trim(),model=$("swarmModel").value,button=$("runSwarm");
+  if(!prompt)return alert("Enter a swarm task first.");
+  if(!model)return alert("Install a model in Models & inference first.");
+  button.disabled=true;$("swarmMessage").textContent="Starting round-robin dispatch…";
+  const poll=setInterval(loadSwarmStatus,1800);
+  try{const d=await postJSON("/api/swarm/run",{model,prompt});if(d.state)renderSwarm(d.state);$("swarmMessage").textContent="Six specialist turns completed. Full handovers recorded.";await loadWorkspaces()}
+  catch(e){$("swarmMessage").textContent="Swarm run failed: "+e.message;await loadSwarmStatus()}
+  finally{clearInterval(poll);button.disabled=false;await loadSwarmStatus()}
+}
+
+setInterval(refreshAll,10000);refreshAll();loadWorkspaces();loadModelCards();loadSwarmStatus();setInterval(loadSwarmStatus,2500);
 </script>
 </body>
 </html>
