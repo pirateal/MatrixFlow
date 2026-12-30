@@ -51,7 +51,12 @@ jobs:
           EOF
           sed -i "s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env
           mkdir -p state/workspaces/{coordinator,architect,planner,coder,reviewer,operations}
-          mkdir -p state/webtop state/code-server
+          mkdir -p state/webtop state/code-server/.config/code-server
+          cat > state/code-server/.config/code-server/config.yaml <<'EOF'
+          bind-addr: 0.0.0.0:8443
+          auth: none
+          cert: false
+          EOF
           sudo chown -R "$(id -u):$(id -g)" state
           chmod 600 .env
           echo "Session grant generated and masked. No username or password is required."
@@ -193,7 +198,8 @@ jobs:
             test "$BOOTSTRAP" = "302"
             DENIED="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/" || true)"
             test "$DENIED" = "404"
-            STATUS="$(curl --silent --show-error --cookie "matrixflow_access=$SESSION_ACCESS_TOKEN" --output "/tmp/mf-local-$port.html" --write-out '%{http_code}' "http://127.0.0.1:$port/" || true)"
+            STATUS="$(curl --silent --show-error --location --max-redirs 5 --cookie "matrixflow_access=$SESSION_ACCESS_TOKEN" --output "/tmp/mf-local-$port.html" --write-out '%{http_code}' "http://127.0.0.1:$port/" || true)"
+            echo "Valid-cookie final HTTP=$STATUS for port=$port"
             test "$STATUS" = "200"
             echo "Passwordless session gate port=$port: bootstrap=$BOOTSTRAP no-cookie=$DENIED valid-cookie=$STATUS"
           done
