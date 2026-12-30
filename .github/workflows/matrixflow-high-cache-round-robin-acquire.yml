@@ -111,6 +111,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check "cryptography==46.0.3"
+          python3 -m py_compile experiments/high_cache_acquisition/hub_spoke_probe.py
           python3 experiments/high_cache_acquisition/hub_spoke_probe.py \
             --worker-id "$WORKER_ID" --reports-dir mesh-reports --duration 75
 
