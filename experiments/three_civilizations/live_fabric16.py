@@ -97,6 +97,8 @@ def _dispatch_world_tile(mux: MuxTunnel, worker_id: str, task: dict,
     if not raw:
         raise ConnectionError(f"{worker_id} returned an empty tile result")
     result = json.loads(raw.decode("utf-8"))
+    if "error" in result:
+        raise RuntimeError(f"remote worker {worker_id} tile error: {result.get('error')}: {result.get('detail')}")
     body = {key: value for key, value in result.items() if key != "sha256"}
     if result.get("sha256") != civworld.digest(body):
         raise ValueError(f"remote tile SHA-256 mismatch: {task['task_id']} / {worker_id}")
@@ -493,6 +495,25 @@ def _worker(args: argparse.Namespace) -> int:
                 raise ValueError("world tile bounds are invalid")
             endpoint, closed = socket.socketpair()
             closed.close()
+            endpoint.setblocking(False)
+
+            def send_payload(payload: bytes) -> None:
+                view = memoryview(payload)
+                deadline = time.monotonic() + 30
+                while view:
+                    try:
+                        sent = endpoint.send(view)
+                        if sent <= 0:
+                            raise ConnectionError("world tile response socket closed")
+                        view = view[sent:]
+                    except BlockingIOError:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("world tile response backpressure timeout")
+                        _, writable, _ = select.select([], [endpoint], [], remaining)
+                        if not writable:
+                            raise TimeoutError("world tile response socket remained blocked")
+                endpoint.shutdown(socket.SHUT_WR)
 
             def compute_and_reply():
                 started = time.perf_counter()
@@ -505,8 +526,7 @@ def _worker(args: argparse.Namespace) -> int:
                     payload = json.dumps(result, separators=(",", ":")).encode("utf-8")
                     if len(payload) > (1 << 20):
                         raise ValueError("world tile response exceeds one MiB")
-                    endpoint.sendall(payload)
-                    endpoint.shutdown(socket.SHUT_WR)
+                    send_payload(payload)
                     print(json.dumps({
                         "event": "MATRIXFLOW_WORLD_TILE_COMPUTED",
                         "worker": args.node_id,
@@ -518,11 +538,12 @@ def _worker(args: argparse.Namespace) -> int:
                     }), flush=True)
                 except BaseException as exc:
                     try:
-                        endpoint.sendall(json.dumps({
+                        error_payload = json.dumps({
                             "error": type(exc).__name__,
                             "detail": str(exc)[:240],
-                        }).encode("utf-8"))
-                    except OSError:
+                        }).encode("utf-8")
+                        send_payload(error_payload)
+                    except (OSError, ConnectionError, TimeoutError):
                         pass
                 finally:
                     endpoint.close()
