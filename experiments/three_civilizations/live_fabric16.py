@@ -546,7 +546,13 @@ def _worker(args: argparse.Namespace) -> int:
                     except (OSError, ConnectionError, TimeoutError):
                         pass
                 finally:
-                    endpoint.close()
+                    # The socket is owned by MuxTunnel's stream pump. Half-close
+                    # our write direction, but do not close its shared descriptor
+                    # before the pump has forwarded buffered response bytes.
+                    try:
+                        endpoint.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
 
             threading.Thread(
                 target=compute_and_reply,
