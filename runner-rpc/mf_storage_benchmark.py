@@ -159,13 +159,20 @@ def read_layout(manifest: dict, nodes: list[dict], unavailable: set[int] | None 
             candidates = [int(n) for n in record["replicas"] if int(n) not in unavailable]
             if not candidates:
                 raise OSError(f"mirror2: both copies unavailable for chunk {record['index']}")
-            jobs.append((int(record["index"]), candidates[0], record["key"], record["sha256"]))
+            jobs.append((int(record["index"]), candidates, record["key"], record["sha256"]))
         def get_mirror(job):
-            index, node_index, key, expected = job
-            payload = request(nodes[node_index], key, "GET")
-            if sha256(payload) != expected:
-                raise ValueError(f"mirror checksum mismatch for chunk {index}")
-            return index, payload
+            index, candidates, key, expected = job
+            last_error = None
+            for node_index in candidates:
+                try:
+                    payload = request(nodes[node_index], key, "GET")
+                except (OSError, TimeoutError) as exc:
+                    last_error = exc
+                    continue
+                if sha256(payload) != expected:
+                    raise ValueError(f"mirror checksum mismatch for chunk {index}")
+                return index, payload
+            raise OSError(f"both mirror copies unreachable for chunk {index}: {last_error}")
         for index, payload in parallel_map(get_mirror, jobs):
             result_chunks[index] = payload
 
@@ -182,7 +189,10 @@ def read_layout(manifest: dict, nodes: list[dict], unavailable: set[int] | None 
                     jobs.append((stripe, node_index, key, record["sha256_by_node"][str(node_index)]))
         def get_parity(job):
             stripe, node_index, key, expected = job
-            payload = request(nodes[node_index], key, "GET")
+            try:
+                payload = request(nodes[node_index], key, "GET")
+            except (OSError, TimeoutError):
+                return stripe, node_index, None
             if sha256(payload) != expected:
                 raise ValueError(f"parity checksum mismatch stripe={stripe} node={node_index}")
             return stripe, node_index, payload
@@ -194,10 +204,11 @@ def read_layout(manifest: dict, nodes: list[dict], unavailable: set[int] | None 
             parity_node = int(record["parity_node"])
             data_nodes = [int(n) for n in record["data_nodes"]]
             expected_nodes = data_nodes + [parity_node]
-            missing = [n for n in expected_nodes if n in unavailable]
+            missing = [n for n in expected_nodes
+                       if n in unavailable or fetched.get((stripe, n)) is None]
             if len(missing) > 1:
                 raise OSError(f"parity stripe {stripe}: more than one shard unavailable")
-            shards = {n: fetched[(stripe, n)] for n in expected_nodes if n not in unavailable}
+            shards = {n: fetched[(stripe, n)] for n in expected_nodes if n not in missing}
             if missing:
                 lost = missing[0]
                 recovered = xor_parts(list(shards.values()), int(manifest["chunk_size"]))
@@ -283,6 +294,7 @@ def main():
         results["throughput"][layout] = {
             "logical_bytes": len(restored), "physical_write_bytes": physical_written,
             "write_seconds": round(write_seconds, 4), "read_seconds": round(read_seconds, 4),
+            "write_amplification": round(physical_written / len(restored), 3),
             "write_mib_per_second": round(logical_mib / write_seconds, 2) if write_seconds else None,
             "read_mib_per_second": round(logical_mib / read_seconds, 2) if read_seconds else None,
             "physical_write_mib_per_second": round(physical_written / (1024 * 1024) / write_seconds, 2) if write_seconds else None,
@@ -297,7 +309,10 @@ def main():
         for failed_node in range(len(nodes)):
             start = time.perf_counter()
             try:
-                restored = read_layout(manifest, nodes, {failed_node})
+                failed_nodes = [dict(node) for node in nodes]
+                # Force a real connection refusal through this node's endpoint.
+                failed_nodes[failed_node]["url"] = "http://127.0.0.1:1"
+                restored = read_layout(manifest, failed_nodes)
                 elapsed = time.perf_counter() - start
                 passed = sha256(restored) == failover_hash
                 outcomes.append({"failed_node": failed_node, "recovered": passed,
