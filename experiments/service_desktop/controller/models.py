@@ -34,6 +34,7 @@ class Job(Base):
     job_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     job_type: Mapped[str] = mapped_column(String(64), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    resource_file_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="PENDING")
     assigned_worker_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
     result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
