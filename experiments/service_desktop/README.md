@@ -33,6 +33,7 @@ Stop with `docker compose down`. PostgreSQL data is stored in the named Compose 
 - Worker-local Ollama health and installed-model discovery, shown in Service Manager.
 - Optional persistent authenticated MatrixFlow Mux transport for worker API traffic, using the shared network-node `tcp_mux.py` implementation.
 - Native C FP4 logic-fabric execution and controller fan-out of one FP4 workload into independently leased shards.
+- Lease-scoped shared-file staging: files attached to a job are downloaded only by its assigned worker, then size and SHA-256 are checked in a temporary directory before the bounded resource-verification task runs.
 - Worker daemon executes only allowlisted built-in tasks; no remote shell or arbitrary command execution.
 
 See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) for enrollment, daemon installation, distributed jobs and security boundaries. See [persistent controller deployment](../../deployments/controller/README.md) for systemd startup and PostgreSQL backups, and [Cloudflare deployment](../../deployments/cloudflare/README.md) for the existing-domain tunnel and Access setup.
