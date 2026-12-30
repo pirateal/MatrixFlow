@@ -47,3 +47,9 @@ A separate policy script reads the guest-visible L2 cache size from sysfs and se
 ## Cross-allocation repeatability
 
 The workflow now launches three fresh x86-64 allocations and three fresh ARM64 allocations. Each allocation runs the seven-round randomized sweep independently and uploads its own hardware inventory, raw measurements and topology-policy report. Compare medians and spread across allocations before promoting a tile policy.
+
+## Four-operation FP4 ALU
+
+The same LUT primitives now compose a four-operation FP4 ALU: modulo-16 addition, XOR, AND and OR. Each byte carries two independent FP4 lanes. The ALU is exhaustively checked for all 65,536 packed input pairs per operation (262,144 operation/input-pair checks total).
+
+A separate throughput comparison measures the LUT-composed implementation against a direct native-integer reference at 256 KiB, 4 MiB and 16 MiB working sets. Each operation/size pair uses seven randomized-order repetitions. This is a software implementation cost comparison, not a claim that a physical gate fabric should be slower or faster than native CPU arithmetic.
