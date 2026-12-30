@@ -1,6 +1,11 @@
+import json
+import os
+import subprocess
 import tempfile
 import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 from sqlalchemy import create_engine
@@ -9,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from database import Base
 from models import Job, Worker
 from runner_lease import ControllerLeaseManager, SQLAlchemyLeaseStore
-from runner_sql_worker import SQLWorkerAgent, ControllerUnavailable
+from runner_sql_worker import SQLWorkerAgent, ControllerUnavailable, load_worker_runtime
 
 
 class SQLWorkerAgentTests(unittest.TestCase):
@@ -110,6 +115,64 @@ class SQLWorkerAgentTests(unittest.TestCase):
         with self.sessions() as session:
             self.assertEqual(session.get(Job, "resource-job").status, "PENDING")
             self.assertEqual(session.get(Job, "targeted-job").status, "PENDING")
+
+
+    def test_existing_worker_runtime_executes_native_fp4_shard_through_sql_queue(self):
+        source = Path(__file__).resolve().parents[3] / "experiments" / "cache_circuits" / "fp4_logic_fabric.c"
+        with tempfile.TemporaryDirectory() as temporary:
+            library = Path(temporary) / "libmatrixflow_fp4.so"
+            subprocess.run(
+                ["cc", "-O3", "-std=c11", "-fPIC", "-shared",
+                 "-DMATRIXFLOW_FP4_LIBRARY", "-o", str(library), str(source)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            runtime = load_worker_runtime()
+            runtime.load_fp4_library.cache_clear()
+            try:
+                with patch.dict(os.environ, {"MATRIXFLOW_FP4_LIBRARY": str(library)}):
+                    fp4_agent = self.make_agent("gha-fp4-worker", runtime.execute_job)
+                    try:
+                        self.add_job(
+                            "fp4-native-job",
+                            job_type="matrixflow.fp4_shard",
+                            payload={
+                                "start": 0, "count": 262144, "seed": 12345,
+                                "repetitions": 16, "mode": "alu4",
+                            },
+                        )
+                        outcome = fp4_agent.run_once()
+                    finally:
+                        fp4_agent.close()
+            finally:
+                runtime.load_fp4_library.cache_clear()
+
+        self.assertTrue(outcome["accepted"])
+        self.assertEqual(outcome["status"], "SUCCEEDED")
+        with self.sessions() as session:
+            job = session.get(Job, "fp4-native-job")
+            self.assertEqual(job.status, "SUCCEEDED")
+            self.assertEqual(job.result["mode"], "alu4")
+            self.assertEqual(job.result["output_bytes"], 262144)
+            self.assertEqual(len(job.result["output_sha256"]), 64)
+            elapsed = job.result["elapsed_seconds"]
+        work_units = 262144 * 16
+        throughput = work_units / elapsed if elapsed > 0 else 0.0
+        print(
+            "MATRIXFLOW_HOSTED_FP4_BENCH",
+            json.dumps({
+                "architecture": self.agent.architecture,
+                "mode": "alu4",
+                "elements": 262144,
+                "repetitions": 16,
+                "work_units": work_units,
+                "elapsed_seconds": elapsed,
+                "work_units_per_second": round(throughput, 2),
+                "output_sha256": job.result["output_sha256"],
+            }, sort_keys=True),
+            flush=True,
+        )
 
     def test_shutdown_marks_worker_offline_and_revokes_credential(self):
         self.assertTrue(self.agent.close())
