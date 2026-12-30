@@ -110,7 +110,7 @@ def main():
     while time.monotonic()<deadline:
         for c in comments(root,token,since):
             x=parse(c,session)
-            if x and x[0]==hub and x[1].get("endpoint"): hub_state=x[1]; break
+            if x and x[0]==hub and x[1].get("endpoint") and x[1].get("ready") is True: hub_state=x[1]; break
         if hub_state: break
         time.sleep(.75)
     if not hub_state: raise TimeoutError("elected router endpoint was not published")
@@ -125,7 +125,7 @@ def main():
                 if x and x[0] in chosen and x[0]!=hub:
                     peer_keys[x[0]]=derive(priv,x[1]["pub"],session,x[0],hub)
             time.sleep(.5)
-        print(f"HUB_READY endpoint={endpoint[0]}:{endpoint[1]} discovered_peers={len(peer_keys)}",flush=True)
+        state["ready"]=True; state["peer_count"]=len(peer_keys)\n        own=publish(root,token,session,hub,state,own)\n        print(f"HUB_READY endpoint={endpoint[0]}:{endpoint[1]} discovered_peers={len(peer_keys)}",flush=True)
         end=time.monotonic()+a.duration; accepted=0; rejected=0
         while time.monotonic()<end:
             try: raw,addr=sock.recvfrom(65535)
