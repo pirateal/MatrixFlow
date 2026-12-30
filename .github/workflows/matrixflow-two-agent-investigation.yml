@@ -1,0 +1,115 @@
+name: MatrixFlow — Two-agent failure investigation
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: GitHub Actions run ID to investigate
+        required: true
+        default: '52743970583'
+        type: string
+      focus:
+        description: Investigation focus
+        required: false
+        default: 'civworld.py replica recovery self-test assertion'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-agent-investigation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  opencode:
+    name: OpenCode independent diagnosis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install OpenCode CLI
+        run: npm install --global @opencode/cli
+      - name: Investigate the failed MatrixFlow recovery test
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TARGET_RUN_ID: ${{ inputs.run_id }}
+          INVESTIGATION_FOCUS: ${{ inputs.focus }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p agent-reports
+          if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+            echo "ANTHROPIC_API_KEY repository secret is not configured." | tee agent-reports/opencode.txt
+            exit 0
+          fi
+          opencode run --standalone --agent plan --model anthropic/claude-sonnet-5-5 \
+            --format json \
+            "You are the OpenCode diagnostic agent for MatrixFlow. READ ONLY: do not edit files, commit, push, or change workflows. Investigate this exact failure: GitHub Actions run ${TARGET_RUN_ID}; focus: ${INVESTIGATION_FOCUS}. Inspect experiments/three_civilizations/civworld.py, especially verify_bundles and self_test around replica_fallbacks/lost_primary_tiles. Reproduce the self-test locally if feasible. Explain the precise invariant mismatch, identify the smallest correct fix, propose regression tests, and distinguish proven facts from hypotheses. Return a concise engineering report." \
+            > agent-reports/opencode.json
+          python - <<'PY'
+          import json
+          p = "agent-reports/opencode.json"
+          try:
+              data = [json.loads(line) for line in open(p, encoding="utf-8") if line.strip()]
+              text = "\n".join(str(x.get("part", {}).get("text", x.get("text", ""))) for x in data)
+              if text.strip():
+                  open("agent-reports/opencode.txt", "w", encoding="utf-8").write(text)
+          except Exception:
+              pass
+          PY
+      - name: Upload OpenCode report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-opencode-diagnosis
+          path: agent-reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+  claude:
+    name: Claude Code independent diagnosis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Claude Code CLI
+        run: npm install --global @anthropic-ai/claude-code
+      - name: Investigate the failed MatrixFlow recovery test
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TARGET_RUN_ID: ${{ inputs.run_id }}
+          INVESTIGATION_FOCUS: ${{ inputs.focus }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p agent-reports
+          if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+            echo "ANTHROPIC_API_KEY repository secret is not configured." | tee agent-reports/claude.txt
+            exit 0
+          fi
+          claude -p \
+            --output-format text \
+            --max-turns 8 \
+            --allowedTools "Read,Glob,Grep" \
+            "You are the independent Claude Code reviewer for MatrixFlow. READ ONLY: do not edit files, commit, push, or change workflows. Investigate GitHub Actions run ${TARGET_RUN_ID}; focus: ${INVESTIGATION_FOCUS}. Inspect experiments/three_civilizations/civworld.py, especially verify_bundles and self_test around replica_fallbacks/lost_primary_tiles. Reproduce the self-test locally if feasible, but do not execute write operations. Explain the precise invariant mismatch, identify the smallest correct fix, propose regression tests, and challenge any assumptions in the current implementation. Clearly separate proven facts from hypotheses." \
+            | tee agent-reports/claude.txt
+      - name: Upload Claude Code report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-claude-diagnosis
+          path: agent-reports/
+          if-no-files-found: warn
+          retention-days: 14
