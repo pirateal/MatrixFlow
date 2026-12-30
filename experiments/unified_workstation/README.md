@@ -26,9 +26,8 @@ use the RTX 3060. The optional bundled Ollama container is CPU-only.
 
 1. Open experiments/unified_workstation in the repository.
 2. Double-click start-local.bat.
-3. On first start, setup creates separate random passwords for the desktop and Code-server. Save them from the console output.
-4. The dashboard opens at http://127.0.0.1:8765.
-5. The Linux desktop is at http://127.0.0.1:3001; the browser IDE is at http://127.0.0.1:8443.
+3. No username or password is required. The desktop and editor are reachable only from this PC because their ports bind to 127.0.0.1.
+4. The dashboard opens at http://127.0.0.1:8765. The desktop is at http://127.0.0.1:3001 and Code-server is at http://127.0.0.1:8443.
 6. In Models & inference, pull qwen3:4b and optionally qwen2.5-coder:3b. You can also use a previously installed model if it appears in the local Ollama inventory.
 
 On first start the script checks the existing host Ollama API at port 11434. If it is
@@ -88,10 +87,15 @@ The control plane invokes fixed argument arrays; it does not accept shell string
 The UI and control API bind to 127.0.0.1:8765 and reject non-loopback clients and
 cross-origin mutations. Desktop and IDE ports also bind to loopback.
 
-**Do not expose ports 8765, 3001, 8443 or 11434/11435 through a public Quick Tunnel.**
-A browser desktop and code editor are administrative access. A future remote deployment
-must use an owner-managed domain, authenticated access proxy, independent application
-authentication, durable host storage and verified restart/failover before being exposed.
+**Do not expose ports 8765, 3001, 8443 or 11434/11435 directly to the public internet.**
+The local desktop and code editor have no app-level login because they bind only to
+127.0.0.1. The hosted preview uses one random 192-bit session grant at the reverse
+proxy. Open the dashboard's one-click links for the desktop and editor; each link sets
+a Secure, HttpOnly browser cookie and redirects to the clean URL. No username or
+password prompt is shown. The token is never printed in public Actions logs or summaries.
+It is encrypted into a one-day handoff artifact, and the temporary runner stops on
+cancellation or at the end of the session. Treat the links as private; anyone holding
+one can access that temporary workstation while it remains online.
 
 ## Eight-runner experiment
 
@@ -143,5 +147,7 @@ records. It separates repository qualification evidence from components currentl
 running in a workstation session.
 
 The hosted demo workflow starts an Ubuntu desktop, Code-server, CPU Ollama and the
-workstation API behind authenticated HTTPS endpoints. The runner is temporary; it is
-not a persistent MatrixFlow worker pool.
+workstation API behind HTTPS endpoints protected by one shared passwordless session
+grant. Dashboard, desktop and editor are click-once links with no typed login. The
+grant is encrypted into a one-day artifact and omitted from public logs and summaries.
+The runner is temporary; it is not a persistent MatrixFlow worker pool.
