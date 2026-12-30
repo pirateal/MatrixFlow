@@ -220,7 +220,7 @@ def main():
             run(["sudo", "wg", "set", "wg0", "peer", hub["public_key"],
                  "endpoint", f'{hub["endpoint"]["ip"]}:{hub["endpoint"]["port"]}',
                  "allowed-ips", NETWORK, "persistent-keepalive", "5"])
-            run(["sudo", "ip", "route", "replace", NETWORK, "dev", "wg0"]))
+            run(["sudo", "ip", "route", "replace", NETWORK, "dev", "wg0"])
             # Wait for a cryptographic handshake, then test the routed overlay.
             handshake = False
             end = time.monotonic() + 25
