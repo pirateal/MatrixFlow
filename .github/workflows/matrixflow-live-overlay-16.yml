@@ -1,0 +1,162 @@
+name: MatrixFlow — Live 16-node authenticated overlay
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-civilizations-demo
+    paths:
+      - "experiments/three_civilizations/live_fabric16.py"
+      - "experiments/network_node/tun_mux_overlay.py"
+      - ".github/workflows/matrixflow-live-overlay-16.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-live-overlay16-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile the 16-node overlay and run registry checks
+        run: |
+          python -m py_compile experiments/network_node/tun_mux_overlay.py
+          python -m py_compile experiments/three_civilizations/live_fabric16.py
+          python experiments/three_civilizations/live_fabric16.py self-test
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create one-run controller certificate
+        run: |
+          mkdir -p .run reports
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout .run/controller-key.pem \
+            -out .run/controller-cert.pem \
+            -subj "/CN=matrixflow-overlay16-${{ github.run_id }}" \
+            -days 1
+          chmod 600 .run/controller-key.pem
+      - name: Install Cloudflare Quick Tunnel ingress
+        run: |
+          curl -L --fail --silent --show-error \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
+            -o .run/cloudflared.deb
+          sudo dpkg -i .run/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate \
+            --url http://127.0.0.1:8766 \
+            > .run/cloudflared.log 2>&1 &
+          echo $! > .run/cloudflared.pid
+          for i in $(seq 1 90); do
+            HOST=$(grep -Eo '[a-zA-Z0-9-]+\.trycloudflare\.com' .run/cloudflared.log | head -n 1 || true)
+            if [ -n "$HOST" ]; then break; fi
+            sleep 2
+          done
+          test -n "\${HOST:-}" || { cat .run/cloudflared.log; exit 1; }
+          echo "MATRIXFLOW_PUBLIC_URL=wss://$HOST/mfrpc" >> "$GITHUB_ENV"
+          echo "Allocated controller ingress hostname: $HOST"
+      - name: Run MatrixFlow 16-worker authenticated controller
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/three_civilizations/live_fabric16.py controller \
+            --public-url "$MATRIXFLOW_PUBLIC_URL" \
+            --tls-cert .run/controller-cert.pem \
+            --tls-key .run/controller-key.pem \
+            --output reports/live-overlay-16.json \
+            --timeout 600
+      - name: Publish live overlay qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-live-overlay16-report
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Collect controller diagnostics
+        if: always()
+        run: |
+          mkdir -p reports/debug
+          cp .run/cloudflared.log reports/debug/ 2>/dev/null || true
+          test ! -f reports/live-overlay-16.json || cat reports/live-overlay-16.json >> "$GITHUB_STEP_SUMMARY"
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    name: workers (${{ matrix.worker }}, live-mux16)
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        worker:
+          - worker-01
+          - worker-02
+          - worker-03
+          - worker-04
+          - worker-05
+          - worker-06
+          - worker-07
+          - worker-08
+          - worker-09
+          - worker-10
+          - worker-11
+          - worker-12
+          - worker-13
+          - worker-14
+          - worker-15
+          - worker-16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create the worker TUN interface
+        env:
+          WORKER_IP: ${{ matrix.worker == 'worker-01' && '10.239.0.11' || matrix.worker == 'worker-02' && '10.239.0.12' || matrix.worker == 'worker-03' && '10.239.0.13' || matrix.worker == 'worker-04' && '10.239.0.14' || matrix.worker == 'worker-05' && '10.239.0.15' || matrix.worker == 'worker-06' && '10.239.0.16' || matrix.worker == 'worker-07' && '10.239.0.17' || matrix.worker == 'worker-08' && '10.239.0.18' || matrix.worker == 'worker-09' && '10.239.0.19' || matrix.worker == 'worker-10' && '10.239.0.20' || matrix.worker == 'worker-11' && '10.239.0.21' || matrix.worker == 'worker-12' && '10.239.0.22' || matrix.worker == 'worker-13' && '10.239.0.23' || matrix.worker == 'worker-14' && '10.239.0.24' || matrix.worker == 'worker-15' && '10.239.0.25' || '10.239.0.26' }}
+        run: |
+          sudo modprobe tun
+          sudo ip tuntap add dev mftun0 mode tun
+          sudo ip addr add "$WORKER_IP/24" dev mftun0
+          sudo ip link set dev mftun0 mtu 1400 up
+          ip -brief address show dev mftun0
+      - name: Join authenticated MatrixFlow overlay and test every peer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          WORKER_IP=$(ip -4 -o addr show dev mftun0 | awk '{print $4}' | cut -d/ -f1)
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            python experiments/three_civilizations/live_fabric16.py worker \
+              --node-id "${{ matrix.worker }}" \
+              --virtual-ip "$WORKER_IP" \
+              --device mftun0 \
+              --timeout 600 \
+              --rendezvous-timeout 540 \
+              --peer-timeout 70
