@@ -140,3 +140,18 @@ This isolates protocol and controller forwarding overhead. It is explicitly **no
 7. Distributed FP4 workload with network time, queue time and compute time separated.
 
 Do not claim a networked 4+4 primary/standby pool until gates 2–6 pass on the actual eight acquired machines.
+
+## Benchmark update — WireGuard central hub now passes locally
+
+The follow-up hosted test [52715524096](https://github.com/pirateal/MatrixFlow/actions/runs/52715524096) created a three-namespace topology: one WireGuard router and two worker peers. Worker-to-worker traffic was routed through the router, not sent directly.
+
+- 5/5 pings succeeded; 0% packet loss.
+- Overlay RTT: 0.337 ms average on the same-host veth topology.
+- Four-stream iperf3 throughput: 2,084.816 Mbit/s A→B and 2,055.672 Mbit/s B→A.
+- The Linux kernel WireGuard interface and routed central-hub path both passed.
+
+This is the strongest local data-plane result so far. It does not represent WAN performance. The MatrixFlow TLS/Mux loopback echo benchmark reached approximately 706–855 Mbit/s for 8 MiB × 4 streams, but it uses a different transfer pattern; do not quote the two figures as a precise speedup comparison.
+
+**Updated recommendation:** implement MatrixFlow's controller around a WireGuard kernel hub as the primary IP data plane. Retain the TLS/Mux reverse-link fabric as a fallback. QUIC remains an application transport candidate until the current 512 KiB-per-stream timeout is resolved and larger transfers are qualified.
+
+The test still configures WireGuard peers directly through `wg`; the MatrixFlow-managed WireGuard controller, remote public-endpoint deployment, and eight-runner failover are not yet implemented or qualified.
