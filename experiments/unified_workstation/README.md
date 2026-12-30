@@ -118,3 +118,30 @@ jobs may queue.
 
 For a fresh installation, the system does not invent live worker counts. It shows only
 the local host and Docker service state that it can actually inspect.
+
+
+## Six-agent swarm and complete handover
+
+The **Swarm & handover** page runs all six specialist roles in one round:
+coordinator, architect, planner, coder, reviewer and operations. The first assigned role
+rotates on successive runs using a persistent round-robin cursor. Each specialist
+receives the original request and, after the first turn, the complete preceding agent
+output. Each handover record stores the full UTF-8 payload, sender, recipient, sequence,
+byte count and SHA-256 receipt. The page displays per-agent task counts, tool calls,
+cumulative execution time, queue depth, current owner, turn latency and overall turns
+per active minute.
+
+Inference is intentionally sequential: one selected model services the six roles in turn
+to avoid loading multiple large models into RAM/VRAM. This is a role-specialist agent
+orchestration swarm, not six simultaneous model processes. Each agent uses the existing
+bounded tool allowlist and writes only in its own isolated workspace. No GitHub push or
+merge is automatic.
+
+The **MatrixFlow fabric** page links to FP4 logic, cache compute, reversible lattice,
+authenticated network, checkpoint handover, agent-network and asynchronous circuit
+records. It separates repository qualification evidence from components currently
+running in a workstation session.
+
+The hosted demo workflow starts an Ubuntu desktop, Code-server, CPU Ollama and the
+workstation API behind authenticated HTTPS endpoints. The runner is temporary; it is
+not a persistent MatrixFlow worker pool.
