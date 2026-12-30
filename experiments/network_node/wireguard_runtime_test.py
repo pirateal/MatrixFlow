@@ -71,6 +71,27 @@ class WireGuardRuntimeTests(unittest.TestCase):
         with self.assertRaises(ReconcileError):
             WireGuardReconciler.validate_snapshot(bad)
 
+
+    def test_eight_node_pool_keeps_four_standby_off_data_plane_until_enabled(self):
+        nodes = []
+        for index in range(8):
+            nodes.append({
+                "node_id": f"worker-{index + 1:02d}",
+                "role": "primary" if index < 4 else "standby",
+                "public_key": key(index + 1),
+                "overlay_ip": f"10.240.0.{index + 2}",
+                "active": True,
+            })
+        pool = {"generation": 12, "nodes": nodes}
+        primary_runner = FakeRunner()
+        primary = WireGuardReconciler(runner=primary_runner).reconcile(pool)
+        self.assertEqual(primary["desired_peer_count"], 4)
+        self.assertEqual(len(primary_runner.peers), 4)
+        full_runner = FakeRunner()
+        full = WireGuardReconciler(runner=full_runner).reconcile(pool, include_standby=True)
+        self.assertEqual(full["desired_peer_count"], 8)
+        self.assertEqual(len(full_runner.peers), 8)
+
     def test_invalid_interface_is_rejected(self):
         with self.assertRaises(ReconcileError):
             WireGuardReconciler("bad/interface")
