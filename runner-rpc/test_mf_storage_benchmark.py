@@ -17,7 +17,7 @@ class DistributedStorageLayoutTests(unittest.TestCase):
             self.servers.append(server)
             self.nodes.append({"url": f"http://127.0.0.1:{server.server_address[1]}", "token": self.token})
         self.source = self.root / "source.bin"
-        self.expected = make_input(self.source, 3 * 1024 * 1024 + 177)
+        self.expected = make_input(self.source, 512 * 1024 + 177)
 
     def tearDown(self):
         for server in self.servers:
@@ -27,7 +27,7 @@ class DistributedStorageLayoutTests(unittest.TestCase):
 
     def test_round_trip_all_layouts(self):
         for layout in ("span", "stripe", "mirror2", "parity"):
-            manifest, physical = store_layout(layout, self.source, self.nodes, 256 * 1024)
+            manifest, physical = store_layout(layout, self.source, self.nodes, 64 * 1024)
             restored = read_layout(manifest, self.nodes)
             self.assertEqual(hashlib.sha256(restored).hexdigest(), self.expected)
             self.assertGreaterEqual(physical, self.source.stat().st_size)

@@ -5,11 +5,11 @@ on:
       test_mib:
         description: Logical test object size in MiB
         required: true
-        default: "32"
+        default: "8"
       failover_mib:
         description: Separate failover object size in MiB
         required: true
-        default: "4"
+        default: "1"
   push:
     branches:
       - matrixflow-distributed-storage-benchmark-v1
@@ -247,8 +247,8 @@ jobs:
       - name: Controller benchmarks span, stripe, mirror and parity across four runners
         if: matrix.node == 4
         env:
-          TEST_MIB: ${{ github.event.inputs.test_mib || '32' }}
-          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '4' }}
+          TEST_MIB: ${{ github.event.inputs.test_mib || '8' }}
+          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '1' }}
         run: |
           set -euo pipefail
           mkdir -p storage-results

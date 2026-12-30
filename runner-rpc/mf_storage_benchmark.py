@@ -72,6 +72,15 @@ def request(node: dict, key: str, method: str, payload: bytes | None = None) -> 
                 return body
             except RuntimeError:
                 raise
+            except ConnectionRefusedError as exc:
+                # A refused connect is a definitive node outage, not a transient
+                # stale keep-alive. Fail fast so mirror/parity can recover promptly.
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+                _NODE_CONNECTIONS.pop(base_url, None)
+                raise OSError(f"node refused connection: {base_url}") from exc
             except (OSError, TimeoutError, http.client.HTTPException, socket.timeout) as exc:
                 last_error = exc
                 try:
@@ -371,6 +380,7 @@ def main():
     failover_source = work / "failover-input.bin"
     failover_hash = make_input(failover_source, args.failover_mib * 1024 * 1024)
     for layout in layouts:
+        print(f"MF_STORAGE_PROGRESS phase=failover_start layout={layout}", flush=True)
         manifest, _ = store_layout(layout, failover_source, nodes, chunk_size)
         outcomes = []
         for failed_node in range(len(nodes)):
@@ -389,6 +399,7 @@ def main():
             except (OSError, urllib.error.URLError, TimeoutError) as exc:
                 outcomes.append({"failed_node": failed_node, "recovered": False,
                                  "error": f"{type(exc).__name__}: {exc}"})
+                print(f"MF_STORAGE_PROGRESS phase=failover layout={layout} failed_node={failed_node} recovered=False", flush=True)
         expected = layout in ("mirror2", "parity")
         if any(bool(x["recovered"]) != expected for x in outcomes):
             raise RuntimeError(f"{layout} failover outcomes unexpected: {outcomes}")
