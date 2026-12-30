@@ -1,0 +1,188 @@
+name: MatrixFlow Autonomous Product Pipeline
+on:
+  push:
+    branches:
+      - matrixflow-eight-agent-swarm-v1
+    paths:
+      - ".github/workflows/matrixflow-agent-product-pipeline.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: matrixflow-agent-product-pipeline
+  cancel-in-progress: false
+jobs:
+  architect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install local model and OpenCode
+        shell: bash
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama pull maternion/ling-3.0-tiny:8b
+          npm config set prefix "$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
+          npm install --global opencode-ai
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          mkdir -p .opencode agent-output
+          ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
+          cat > .opencode/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-agent",
+            "provider": {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
+              "options": {"baseURL": "http://127.0.0.1:11434/v1"},
+              "models": {"matrixflow-agent": {"name": "MatrixFlow Ling 8B", "tool_call": true,
+                "limit": {"context": 16384, "output": 4096}}}}},
+            "tools": {"bash": false, "read": true, "write": true, "edit": false,
+              "glob": true, "grep": true, "task": false, "todowrite": false,
+              "webfetch": false, "skill": false},
+            "permission": {"*": "deny", "read": "allow", "glob": "allow", "grep": "allow",
+              "write": {"agent-output/**": "allow"}}
+          }
+          JSON
+      - name: Produce engineering specification
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          opencode run --model ollama/matrixflow-agent --auto --format json             "You are the architect for a small deliverable called MatrixFlow FP4 Logic Demonstrator. Inspect the repository's existing FP4 logic documentation and code first. Write agent-output/PLAN.md containing a precise, self-contained specification for a standalone Python 3 program that represents all 16 Boolean functions of two inputs as 4-bit truth-table descriptors, evaluates all input pairs, exposes a small CLI, and includes exhaustive tests. Avoid duplicating or claiming to replace existing MatrixFlow components. Specify expected files, semantics, edge cases, and test commands. Do not write implementation code. Cite repository paths when relevant." > agent-output/architect.jsonl
+          test -s agent-output/PLAN.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-plan
+          path: agent-output/
+          retention-days: 14
+
+  engineer:
+    needs: architect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-agent-plan
+          path: incoming-plan
+      - name: Install model and OpenCode
+        shell: bash
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama pull maternion/ling-3.0-tiny:8b
+          npm config set prefix "$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
+          npm install --global opencode-ai
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          mkdir -p .opencode agent-output
+          ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
+          cat > .opencode/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-agent",
+            "provider": {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
+              "options": {"baseURL": "http://127.0.0.1:11434/v1"},
+              "models": {"matrixflow-agent": {"name": "MatrixFlow Ling 8B", "tool_call": true,
+                "limit": {"context": 16384, "output": 4096}}}}},
+            "tools": {"bash": false, "read": true, "write": true, "edit": false,
+              "glob": true, "grep": true, "task": false, "todowrite": false,
+              "webfetch": false, "skill": false},
+            "permission": {"*": "deny", "read": "allow", "glob": "allow", "grep": "allow",
+              "write": {"agent-output/**": "allow"}}
+          }
+          JSON
+          cp incoming-plan/PLAN.md agent-output/PLAN.md
+      - name: Implement the demonstrator
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          opencode run --model ollama/matrixflow-agent --auto --format json             "You are the implementation engineer. Read agent-output/PLAN.md and inspect relevant repository sources. Implement the specified standalone demonstrator only under agent-output/product/. Create source, exhaustive tests, and README. Do not modify existing repository files. Make the code correct, simple, documented, and runnable with Python 3 and pytest. Do not claim tests passed; a separate machine will test it." > agent-output/engineer.jsonl
+          test -d agent-output/product
+          test -n "$(find agent-output/product -type f -print -quit)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-product
+          path: agent-output/
+          retention-days: 14
+
+  verifier:
+    needs: engineer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-agent-product
+          path: delivered
+      - name: Run independent tests
+        shell: bash
+        run: |
+          python3 -m pip install --user pytest
+          export PATH="$HOME/.local/bin:$PATH"
+          find delivered/product -maxdepth 3 -type f -print
+          test -n "$(find delivered/product -type f -name 'test_*.py' -print -quit)"
+          pytest -q delivered/product
+          python3 -m compileall -q delivered/product
+          echo "INDEPENDENT_VERIFICATION=PASS" | tee delivered/VERIFICATION.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-verified-product
+          path: delivered/
+          retention-days: 30
+
+  reviewer:
+    needs: verifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-agent-verified-product
+          path: review-input
+      - name: Install reviewer model and OpenCode
+        shell: bash
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama pull maternion/ling-3.0-tiny:8b
+          npm config set prefix "$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
+          npm install --global opencode-ai
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          mkdir -p .opencode agent-output
+          ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
+          cat > .opencode/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-agent",
+            "provider": {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
+              "options": {"baseURL": "http://127.0.0.1:11434/v1"},
+              "models": {"matrixflow-agent": {"name": "MatrixFlow Ling 8B", "tool_call": true,
+                "limit": {"context": 16384, "output": 4096}}}}},
+            "tools": {"bash": false, "read": true, "write": true, "edit": false,
+              "glob": true, "grep": true, "task": false, "todowrite": false,
+              "webfetch": false, "skill": false},
+            "permission": {"*": "deny", "read": "allow", "glob": "allow", "grep": "allow",
+              "write": {"agent-output/**": "allow"}}
+          }
+          JSON
+          cp -R review-input/product agent-output/product
+          cp review-input/VERIFICATION.txt agent-output/VERIFICATION.txt
+      - name: Independent architecture and code review
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          opencode run --model ollama/matrixflow-agent --auto --format json             "You are an independent reviewer, not the implementer. Review agent-output/product/ and VERIFICATION.txt. Inspect code and tests. Identify correctness defects, missing edge cases, API usability problems, and whether the tests genuinely cover all 16 functions and all four input combinations. Write agent-output/REVIEW.md with PASS or NEEDS_WORK, evidence, and specific corrections. Do not modify product files." > agent-output/reviewer.jsonl
+          test -s agent-output/REVIEW.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-final-delivery
+          path: agent-output/
+          retention-days: 30
