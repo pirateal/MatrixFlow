@@ -181,3 +181,34 @@ If no endpoint is configured, or a request fails or returns an invalid policy, t
 - experiments/three_civilizations/evolution_dashboard_template.html — interactive 3D year-by-year observer.
 - .github/workflows/matrixflow-live-overlay-16.yml — controller and sixteen worker jobs.
 
+## Protected Fabric Iris observatory
+
+The evolution dashboard now contains a read-only **MatrixFlow Fabric Iris**. It is a visual inspection point inside the world: the nucleus represents the protected control-plane boundary, while the surrounding indicators expose run evidence for worker quorum, routed communications, replica agreement, integrity receipts and controller generation.
+
+The world agents may read the Iris telemetry. They have no mutation interface to the controller, transport configuration or Iris state. The diagram is an observability view, not a control panel.
+
+### What the Iris measures
+
+- Registered worker identities and worker inventory receipts.
+- Verified directed routes from the live overlay.
+- Primary/replica tile comparisons and replica fallback selections.
+- SHA-256-verified tile result counts.
+- Controller generation and degraded-generation indicator.
+- Storage and failover qualification boundaries.
+
+### Storage truth and recovery boundaries
+
+GitHub-hosted runners have ephemeral per-runner disks. The workflow's uploaded report/dashboard is a GitHub Actions artifact subject to its retention policy. Independent worker recomputation and SHA-256 comparison provide **task-level redundancy**; this is not block-level RAID and does not establish a physical RAID controller, shared disk array, or persistent backup volume.
+
+The Iris explicitly reports physical RAID as not provisioned/not claimed. A future durable storage stage should add a separately managed object store or persistent host, versioned manifests, replicated chunks, periodic restore drills and retention verification. Only after that should a storage layer be labelled RAID-like or durable backup.
+
+The current live overlay qualifies worker registration, authenticated routed communications and task replica selection. It does not yet qualify controller-process failover, durable in-flight task queues or automatic warm-standby promotion. Those remain explicit engineering gates, not inferred from the replica counters.
+
+### Latest integration files
+
+- experiments/three_civilizations/fabric_iris.py — protected evidence-backed telemetry model and self-test.
+- experiments/three_civilizations/evolution_dashboard_template.html — 3D world and Fabric Iris visual observatory.
+- experiments/three_civilizations/live_fabric16.py — attaches actual run telemetry to the world/report.
+- .github/workflows/matrixflow-live-overlay-16.yml — includes Iris preflight self-test and is manually dispatched to avoid repeatedly queuing 17-job cohorts on every source edit.
+
+To qualify this exact revision, manually dispatch the workflow on branch matrixflow-three-civilizations-demo. The earlier snapshot cohort and later live-overlay runs are separate evidence; neither should be treated as proof that this latest Iris-integrated revision has passed until its own workflow run completes.
