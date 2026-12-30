@@ -79,17 +79,11 @@ static int check_composed_adder(void) {
     }
     return 1;
 }
-static uint8_t alu4_gate(uint8_t a,uint8_t b,unsigned op) {
-    if(op==0u) return adder4_gate(a,b);
-    uint8_t out=0,truth=(op==1u)?0x6u:(op==2u)?0x8u:0xEu;
-    for(unsigned bit=0;bit<4;bit++)
-        out|=(uint8_t)(bit_lut2((uint8_t)((a>>bit)&1u),(uint8_t)((b>>bit)&1u),truth)<<bit);
-    return out;
-}
+/* Reuse the packed LUT2 primitive directly for bitwise ALU operations. */
 static uint8_t packed_alu_gate(uint8_t a,uint8_t b,unsigned op) {
-    uint8_t lo=alu4_gate((uint8_t)(a&15u),(uint8_t)(b&15u),op);
-    uint8_t hi=alu4_gate((uint8_t)(a>>4),(uint8_t)(b>>4),op);
-    return (uint8_t)(lo|(uint8_t)(hi<<4));
+    if(op==0u) return packed_adder_byte(a,b);
+    uint8_t truth=(op==1u)?0x6u:(op==2u)?0x8u:0xEu;
+    return packed_lut2(a,b,truth);
 }
 static uint8_t packed_alu_native(uint8_t a,uint8_t b,unsigned op) {
     uint8_t out=0;
