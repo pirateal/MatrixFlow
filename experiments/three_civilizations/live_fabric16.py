@@ -374,7 +374,18 @@ def _controller(args: argparse.Namespace) -> int:
                 seen_edges.add(edge)
         if seen_edges != expected_edges:
             raise ValueError("16-worker directed edge set is incomplete")
+        if not controller.router.inventories_ready.wait(args.timeout):
+            raise TimeoutError(
+                f"only {len(controller.router.inventories)}/16 hardware inventories arrived"
+            )
+        print("MATRIXFLOW_16_HARDWARE_INVENTORY_QUORUM_PASS", flush=True)
 
+        world_report = _run_distributed_world(
+            controller,
+            args.seed,
+            Path(args.dashboard_dir),
+            timeout=args.tile_timeout,
+        )
         report = {
             "schema": "matrixflow-live-overlay-16-v1",
             "status": "PASS",
@@ -386,6 +397,7 @@ def _controller(args: argparse.Namespace) -> int:
             "peer_reports": reports,
             "router_stats": controller.router.stats(),
             "worker_virtual_ips": NODE_IPS_16,
+            "world": world_report,
             "security": {
                 "controller_tls_fingerprint_pinned": True,
                 "worker_github_job_identity_validated": True,
@@ -402,6 +414,10 @@ def _controller(args: argparse.Namespace) -> int:
             "directed_edges": len(seen_edges),
             "total_packets": report["router_stats"]["total_packets"],
             "total_bytes": report["router_stats"]["total_bytes"],
+            "world_tiles": world_report["tiles"],
+            "world_tile_calls": world_report["tile_task_results"],
+            "world_dispatch_wall_ms": world_report["world_dispatch_wall_ms"],
+            "dashboard": str(Path(args.dashboard_dir) / "index.html"),
             "output": str(output),
         }, sort_keys=True), flush=True)
         return 0
@@ -603,7 +619,10 @@ def main() -> None:
     c.add_argument("--bind", default="127.0.0.1")
     c.add_argument("--port", type=int, default=8766)
     c.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
-    c.add_argument("--timeout", type=int, default=360)
+    c.add_argument("--timeout", type=int, default=600)
+    c.add_argument("--seed", type=int, default=20261230)
+    c.add_argument("--dashboard-dir", default="reports/dashboard")
+    c.add_argument("--tile-timeout", type=int, default=300)
     w = sub.add_parser("worker")
     w.add_argument("--node-id", required=True, choices=WORKERS)
     w.add_argument("--virtual-ip", required=True)
