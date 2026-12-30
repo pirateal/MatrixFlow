@@ -13,7 +13,7 @@ on:
         default: "128"
   push:
     branches:
-      - matrixflow-four-worker-moe-toolcall-v1
+      - matrixflow-lfm2-four-host-benchmark-v1
     paths:
       - ".github/workflows/matrixflow-lfm2-four-host-benchmark.yml"
       - "runner-rpc/run_lfm2_distributed_benchmark.py"
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-four-worker-moe-toolcall-v1
+  group: matrixflow-lfm2-four-host-benchmark-v1
   cancel-in-progress: true
 
 env:
