@@ -1,0 +1,61 @@
+name: MatrixFlow GPT-OSS MoE Second-Pass Tool-Call Benchmark
+on:
+  push:
+    branches:
+      - matrixflow-gptoss-toolcall-optimization-v1
+    paths:
+      - ".github/workflows/matrixflow-gptoss-moe-second-pass.yml"
+      - "runner-rpc/run_gptoss_moe_second_pass.py"
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-gptoss-moe-second-pass
+  cancel-in-progress: false
+jobs:
+  benchmark:
+    name: One Ubuntu CPU runner — GPT-OSS MoE optimization
+    runs-on: ubuntu-24.04
+    timeout-minutes: 220
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner inventory
+        run: |
+          set -euo pipefail
+          mkdir -p matrixflow-gptoss-results
+          uname -a | tee matrixflow-gptoss-results/runner.txt
+          lscpu | tee -a matrixflow-gptoss-results/runner.txt
+          free -h | tee -a matrixflow-gptoss-results/runner.txt
+          df -h . | tee -a matrixflow-gptoss-results/runner.txt
+          cat /sys/fs/cgroup/memory.max 2>/dev/null | tee -a matrixflow-gptoss-results/runner.txt || true
+      - name: Install CPU build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git libcurl4-openssl-dev libssl-dev pkg-config
+      - name: Build llama.cpp CPU server
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          git -C /tmp/llama.cpp rev-parse HEAD | tee matrixflow-gptoss-results/llama-cpp-commit.txt
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=ON -DGGML_CURL=ON -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON -DLLAMA_BUILD_SERVER=ON
+          cmake --build /tmp/llama.cpp/build --target llama-server -j2
+          echo "LLAMA_SERVER=/tmp/llama.cpp/build/bin/llama-server" >> "$GITHUB_ENV"
+      - name: Run GPT-OSS and MoE control tests
+        timeout-minutes: 175
+        env:
+          LLAMA_SERVER: /tmp/llama.cpp/build/bin/llama-server
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          LLAMA_ARG_N_GPU_LAYERS: "0"
+        run: python3 runner-rpc/run_gptoss_moe_second_pass.py
+      - name: Add report to job summary
+        if: always()
+        run: |
+          if [ -f matrixflow-gptoss-results/report.md ]; then cat matrixflow-gptoss-results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload logs and benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-gptoss-moe-second-pass
+          path: matrixflow-gptoss-results/
+          if-no-files-found: warn
+          retention-days: 30
