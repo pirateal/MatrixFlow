@@ -301,7 +301,7 @@ jobs:
         if: matrix.node == 7
         env:
           TEST_MIB: ${{ github.event.inputs.test_mib || '8' }}
-          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '1' }}
+          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '8' }}
         run: |
           set -euo pipefail
           mkdir -p storage-results
