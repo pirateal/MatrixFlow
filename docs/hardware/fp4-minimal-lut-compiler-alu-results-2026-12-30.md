@@ -1,7 +1,7 @@
 # FP4 minimal-LUT compiler and ALU results — 2026-12-30
 
-**Latest validation:** [run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)  
-**Commit tested:** `ea4af13277926ff1237b0912a7eb9185b9b60f55`  
+**Latest validation:** [run 52757683325](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325)  
+**Commit tested:** `f7c52915f16334c0b4887ddf808285e40bd9f2d3`  
 **Branch:** `matrixflow-cache-expansion-fp4-fabric-v2`  
 **Result:** all six jobs passed (three fresh x86-64 and three fresh ARM64 allocations).
 
