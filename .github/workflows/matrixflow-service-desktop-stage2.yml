@@ -119,6 +119,10 @@ jobs:
           assert "${MATRIXFLOW_MUX_HOST_PORT:-9445}:9445" in compose
           worker = Path("experiments/service_desktop/worker/matrixflow_worker.py").read_text()
           assert 'handle.write(credential + "\\n")' in worker
+          service = Path("experiments/service_desktop/worker/systemd/matrixflow-worker.service").read_text()
+          exec_start = next(line for line in service.splitlines() if line.startswith("ExecStart="))
+          assert "--enrollment-token=" not in exec_start, "bootstrap token must not be placed in process argv"
+          assert "MATRIXFLOW_WORKER_ENROLLMENT_TOKEN" not in exec_start, "bootstrap token must be read from the service environment"
           print("SERVICE_DESKTOP_MUX_DEPLOYMENT_CONFIG_PASS")
           PY
           docker compose --env-file experiments/service_desktop/.env.example -f experiments/service_desktop/docker-compose.yml config --quiet

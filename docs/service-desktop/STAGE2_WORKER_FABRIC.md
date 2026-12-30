@@ -50,8 +50,7 @@ First enrollment:
 python3 matrixflow_worker.py \
   --controller https://YOUR-CONTROLLER-HOST \
   --worker-id worker-01 \
-  --display-name "Ubuntu worker 01" \
-  --enrollment-token "$MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"
+  --display-name "Ubuntu worker 01"
 ```
 
 The daemon creates `~/.config/matrixflow/worker.token` with restrictive permissions. For now, the controller URL must be a private HTTPS origin reachable from the worker, not the public Cloudflare Access-protected browser hostname. Do not publish the heartbeat/enrollment routes through the public browser tunnel. The production worker transport will move onto the existing MatrixFlow authenticated Mux/TUN fabric in Stage 2.1. Subsequent starts can omit the enrollment token:
@@ -131,7 +130,7 @@ MATRIXFLOW_MUX_CA=/etc/matrixflow/mux-ca.crt
 MATRIXFLOW_MUX_SERVER_NAME=controller.internal
 ```
 
-The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start, the worker uses the enrollment token only to establish its bootstrap Mux session and enroll. It then saves its individual credential with mode 0600 and reconnects using that credential. Remove the enrollment token from the worker environment file after enrollment. The worker's API requests, heartbeats and job claims then travel through the authenticated Mux stream; its local proxy listens only on `127.0.0.1:18777`.
+The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start, the worker reads the enrollment token from its service environment, removes it from the process environment, and uses it only to establish its bootstrap Mux session and enroll. The systemd unit does not place the token in process arguments. It then saves its individual credential with mode 0600, clears the bootstrap token from memory and reconnects using that credential. Remove the enrollment token from the worker environment file after enrollment. The worker's API requests, heartbeats and job claims then travel through the authenticated Mux stream; its local proxy listens only on `127.0.0.1:18777`.
 
 ### Worker-side TLS/Mux preflight
 

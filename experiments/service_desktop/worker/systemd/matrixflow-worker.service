@@ -13,7 +13,7 @@ StateDirectoryMode=0750
 Environment=HOME=/var/lib/matrixflow-worker
 EnvironmentFile=/etc/matrixflow/worker.env
 WorkingDirectory=/var/lib/matrixflow-worker
-ExecStart=/usr/bin/python3 /opt/matrixflow/matrixflow_worker.py --controller=${MATRIXFLOW_CONTROLLER} --worker-id=${MATRIXFLOW_WORKER_ID} --credential-file=/var/lib/matrixflow-worker/worker.token --interval=20 --enrollment-token=${MATRIXFLOW_WORKER_ENROLLMENT_TOKEN} --mux-controller=${MATRIXFLOW_MUX_CONTROLLER} --mux-port=${MATRIXFLOW_MUX_PORT} --mux-ca=${MATRIXFLOW_MUX_CA} --mux-server-name=${MATRIXFLOW_MUX_SERVER_NAME}
+ExecStart=/usr/bin/python3 /opt/matrixflow/matrixflow_worker.py --controller=${MATRIXFLOW_CONTROLLER} --worker-id=${MATRIXFLOW_WORKER_ID} --credential-file=/var/lib/matrixflow-worker/worker.token --interval=20 --mux-controller=${MATRIXFLOW_MUX_CONTROLLER} --mux-port=${MATRIXFLOW_MUX_PORT} --mux-ca=${MATRIXFLOW_MUX_CA} --mux-server-name=${MATRIXFLOW_MUX_SERVER_NAME}
 Restart=always
 RestartSec=5
 TimeoutStopSec=15

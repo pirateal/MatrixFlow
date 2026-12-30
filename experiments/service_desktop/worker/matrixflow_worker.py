@@ -355,11 +355,16 @@ def process_one_job(base, credential, mux_client=None, worker_id=None):
     return True
 
 def main():
+    bootstrap_enrollment_token = os.environ.pop("MATRIXFLOW_WORKER_ENROLLMENT_TOKEN", None)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--controller", required=True, help="Controller origin, e.g. https://desktop.example.com")
     parser.add_argument("--worker-id", required=True)
     parser.add_argument("--display-name", default=socket.gethostname())
-    parser.add_argument("--enrollment-token", default=os.getenv("MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"))
+    parser.add_argument(
+        "--enrollment-token",
+        default=bootstrap_enrollment_token,
+        help="Bootstrap token (prefer MATRIXFLOW_WORKER_ENROLLMENT_TOKEN environment variable; avoid command-line secrets)",
+    )
     parser.add_argument("--credential-file", default=str(Path.home() / ".config/matrixflow/worker.token"))
     parser.add_argument("--interval", type=int, default=20)
     parser.add_argument("--job-poll-interval", type=float, default=2.0)
@@ -382,6 +387,9 @@ def main():
 
     mux_client = None
     mux_proxy = None
+    if credential:
+        args.enrollment_token = None
+
     if args.mux_controller:
         from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
         initial_mux_credential = credential or args.enrollment_token
@@ -415,6 +423,7 @@ def main():
             pass
         if mux_client is not None:
             mux_client.set_credential(credential)
+        args.enrollment_token = None
         print("WORKER_ENROLLED", args.worker_id, flush=True)
 
     import threading

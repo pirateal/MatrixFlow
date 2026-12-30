@@ -43,14 +43,13 @@ See [Stage 2 Worker Fabric](../../docs/service-desktop/STAGE2_WORKER_FABRIC.md) 
 
 ## Worker daemon quick start
 
-First enrollment (private HTTPS controller origin only; do not use the public Cloudflare Access browser hostname until the worker transport is integrated with MatrixFlow Mux/TUN):
+First enrollment (private HTTPS controller origin only; do not use the public Cloudflare Access browser hostname until the worker transport is integrated with MatrixFlow Mux/TUN). Set `MATRIXFLOW_WORKER_ENROLLMENT_TOKEN` in the process environment rather than passing it as a command-line argument; the worker removes it from its own environment after reading it.
 
 ```bash
 python3 worker/matrixflow_worker.py \
   --controller https://YOUR-CONTROLLER-HOST \
   --worker-id worker-01 \
-  --display-name "Ubuntu worker 01" \
-  --enrollment-token "$MATRIXFLOW_WORKER_ENROLLMENT_TOKEN"
+  --display-name "Ubuntu worker 01"
 ```
 
 Subsequent starts use the saved credential:
