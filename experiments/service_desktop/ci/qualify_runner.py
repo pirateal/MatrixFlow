@@ -52,5 +52,5 @@ if __name__ == "__main__":
         raise SystemExit(f"architecture mismatch: expected {expected}, got {profile['architecture']}")
     if profile["cpu_count"] < 2 or profile["memory_mb"] < 2048:
         raise SystemExit("runner below minimum CI qualification")
-    Path("runner-profile.json").write_text(json.dumps(profile, indent=2) + "\n")
+    Path("runner-profile-" + profile["worker_id"] + ".json").write_text(json.dumps(profile, indent=2) + "\n")
     print(json.dumps(profile, sort_keys=True))
