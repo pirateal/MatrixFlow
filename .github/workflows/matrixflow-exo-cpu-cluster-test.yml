@@ -6,6 +6,7 @@ on:
       - matrixflow-exo-cpu-cluster-test
     paths:
       - ".github/workflows/matrixflow-exo-cpu-cluster-test.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
