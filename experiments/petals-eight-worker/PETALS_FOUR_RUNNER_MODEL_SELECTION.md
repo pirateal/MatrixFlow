@@ -16,6 +16,19 @@ A dedicated single-model workflow now isolates TinyLlama 1.1B across exactly fou
 
 At ledger creation time, the run was queued/in progress because the separate Hermes 3 8B experiment was still consuming hosted runner capacity. No TinyLlama generation speed is claimed until the run completes.
 
+## Recovered higher-speed Petals result: BLOOM-560M on two peers
+
+Run [52077187339](https://github.com/pirateal/MatrixFlow/actions/runs/52077187339) completed with all 24 remote blocks served by two independent peers:
+- HTTP generation: 16 tokens, 9.571 s, **1.672 end-to-end tokens/s**, **1.739 decode-only tokens/s**.
+- WebSocket generation: 8 tokens, 4.881 s, **1.639 end-to-end tokens/s**, **1.775 decode-only tokens/s**.
+- Time to first token was approximately 0.54–0.55 s.
+
+This is the earlier higher-speed result the project should preserve as its proven fast Petals reference. It used two worker peers, not four.
+
+The four-peer BLOOM-560M run [52086577114](https://github.com/pirateal/MatrixFlow/actions/runs/52086577114) generated 8 tokens in 7.173 s (about **1.115 end-to-end tokens/s**) with all 24 blocks and all four workers confirmed. This directly shows that splitting this small model across four sequential peers reduced speed compared with two peers.
+
+For a four-runner deployment where token speed is the priority, the best evidence-backed topology is therefore two Petals worker peers plus two additional runners for client/controller and warm standby or replica capacity. If all four machines must be active model peers, test a larger model such as BLOOM-3B or TinyLlama 1.1B and compare sustained decode speed; do not assume more peers are faster.
+
 ## Existing proven four-worker baseline: BLOOM-3B
 
 Run [52095521857](https://github.com/pirateal/MatrixFlow/actions/runs/52095521857) completed a short distributed generation through four Petals CPU workers:
