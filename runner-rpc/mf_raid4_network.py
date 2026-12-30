@@ -107,7 +107,7 @@ def restore(nodes: list[str], token: str, manifest_path: pathlib.Path,
                 if node in missing_nodes:
                     shards.append(None)
                     continue
-                key = f"matrixflow/{manifest["object_id"]}/stripe-{stripe:08d}.bin"
+                key = f"matrixflow/{manifest['object_id']}/stripe-{stripe:08d}.bin"
                 try:
                     payload = request(shard_url(nodes[node], key), token, "GET")
                 except (urllib.error.URLError, TimeoutError, OSError):
