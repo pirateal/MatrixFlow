@@ -157,6 +157,8 @@ class OverlayRouter:
         self.links_ready = threading.Event()
         self.reports = {}
         self.reports_ready = threading.Event()
+        self.inventories = {}
+        self.inventories_ready = threading.Event()
         self.slurm_done = threading.Event()
         self.slurm_completion = None
         self.mandelbrot_done = threading.Event()
@@ -258,6 +260,41 @@ class OverlayRouter:
                 mux_end.close()
                 router_end.close()
                 raise
+            return mux_end
+
+        if kind == "node_inventory":
+            if metadata.get("node_id") != source_node:
+                raise PermissionError("inventory worker identity mismatch")
+            inventory = metadata.get("inventory")
+            if not isinstance(inventory, dict) or inventory.get("worker_id") != source_node:
+                raise ValueError("worker inventory identity is invalid")
+            host = inventory.get("host")
+            if not isinstance(host, dict):
+                raise ValueError("worker inventory host profile is missing")
+            architecture = host.get("architecture")
+            logical_cpus = host.get("logical_cpus")
+            l3_bytes = host.get("visible_l3_bytes")
+            memory_bytes = host.get("visible_memory_bytes")
+            weight = inventory.get("scheduler_weight")
+            if (not isinstance(architecture, str) or not architecture or len(architecture) > 64 or
+                    type(logical_cpus) is not int or not 1 <= logical_cpus <= 512 or
+                    type(l3_bytes) is not int or not 0 <= l3_bytes <= (16 * 1024**3) or
+                    type(memory_bytes) is not int or not 0 < memory_bytes <= (4 * 1024**5) or
+                    type(weight) is not int or not 1 <= weight <= 12):
+                raise ValueError("worker inventory fields are outside accepted bounds")
+            with self.lock:
+                if source_node in self.inventories:
+                    raise PermissionError("duplicate worker inventory")
+                self.inventories[source_node] = inventory
+                if len(self.inventories) == len(self.node_ips):
+                    self.inventories_ready.set()
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            print(json.dumps({"event": "worker_inventory_received",
+                              "worker": source_node,
+                              "architecture": architecture,
+                              "logical_cpus": logical_cpus,
+                              "visible_l3_bytes": l3_bytes}), flush=True)
             return mux_end
 
         if kind == "test_report":
@@ -578,6 +615,7 @@ class OverlayRouter:
                 "total_packets": self.total_packets,
                 "total_bytes": self.total_bytes,
                 "nodes": {key: dict(value) for key, value in self.node_stats.items()},
+                "inventories_received": len(self.inventories),
             }
 
     def close(self):
