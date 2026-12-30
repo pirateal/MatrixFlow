@@ -12,7 +12,8 @@ if [[ "$ROOT" != "/opt/MatrixFlow" ]]; then
 fi
 
 install -d -o root -g root -m 0700 /etc/matrixflow
-install -d -o root -g root -m 0750 /srv/matrixflow/data /srv/matrixflow/backups\ninstall -d -o root -g root -m 0700 /opt/MatrixFlow/experiments/service_desktop/secrets/mux
+install -d -o root -g root -m 0750 /srv/matrixflow/data /srv/matrixflow/backups
+install -d -o root -g root -m 0700 /opt/MatrixFlow/experiments/service_desktop/secrets/mux
 if [[ ! -f /etc/matrixflow/service-desktop.env ]]; then
   install -m 0600 "$ROOT/experiments/service_desktop/.env.example" /etc/matrixflow/service-desktop.env
   sed -i 's|^MATRIXFLOW_DATA_DIR=.*|MATRIXFLOW_DATA_DIR=/srv/matrixflow/data|' /etc/matrixflow/service-desktop.env
