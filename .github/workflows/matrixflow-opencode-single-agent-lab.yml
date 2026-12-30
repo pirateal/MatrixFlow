@@ -57,7 +57,7 @@ jobs:
           cat > opencode.json <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
-            "model": "ollama/matrixflow-ling",
+            "model": "ollama/matrixflow-ling:latest",
             "default_agent": "build",
             "providers": {
               "ollama": {
@@ -93,12 +93,20 @@ jobs:
           PATH: /home/runner/.opencode/bin:/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
         run: |
           set -euo pipefail
-          prompt='You are a software-building agent running in a disposable Ubuntu 24.04 workspace. Use your terminal and file tools, not just prose. Build a polished interactive 3D web page in agent-lab/three-d-world. Use Vite and Three.js. Create a visually impressive small sci-fi environment with a central animated 3D object, a floor/grid, lighting, shadows, orbit-style pointer interaction, responsive layout, and a small HUD with live FPS or render status. Include clear run instructions in README.md. Install dependencies and run the production build yourself. Then start the dev server bound to 127.0.0.1, curl the page, and report the HTTP result. Do not edit files outside agent-lab/three-d-world. Do not use git push or gh. Write a concise execution report to agent-lab/AGENT_REPORT.md including commands actually run, files created, build result, HTTP result, model used, and any limitations. Do not claim success unless verified.'
-          opencode run --model ollama/matrixflow-ling --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
+          prompt='You are a software-building agent running in a disposable Ubuntu 24.04 workspace. Use your terminal and file tools, not just prose. Build a polished interactive 3D web page in agent-lab/three-d-world. Use Vite and Three.js. Create a visually impressive small sci-fi environment with a central animated 3D object, a floor/grid, lighting, shadows, orbit-style pointer interaction, responsive layout, and a small HUD with live FPS or render status. Include clear run instructions in README.md. Install dependencies and run the production build yourself. Then start the dev server bound to 127.0.0.1, curl the page, and report the HTTP result. Do not edit files outside agent-lab/three-d-world. Do not use git push or gh. Write a concise execution report to agent-lab/three-d-world/AGENT_REPORT.md including commands actually run, files created, build result, HTTP result, model used, and any limitations. Do not claim success unless verified.'
+          opencode run --model ollama/matrixflow-ling:latest --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
           test -s agent-lab/three-d-world/index.html
           test -s agent-lab/three-d-world/package.json
-          test -s agent-lab/AGENT_REPORT.md
+          test -s agent-lab/three-d-world/AGENT_REPORT.md
           (cd agent-lab/three-d-world && npm run build) 2>&1 | tee agent-lab/independent-build-check.txt
+          npm --prefix agent-lab/three-d-world run dev -- --host 127.0.0.1 > /tmp/vite.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5173/ > agent-lab/http-smoke.html; then break; fi
+            sleep 2
+          done
+          test -s agent-lab/http-smoke.html
+          curl -sSI http://127.0.0.1:5173/ | tee agent-lab/http-status.txt
+          cp /tmp/vite.log agent-lab/vite-server.log
       - name: Capture final model and workspace state
         if: always()
         shell: bash
