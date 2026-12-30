@@ -78,7 +78,9 @@ def main():
     sizes=[64*1024,1024*1024,8*1024*1024]
     try:
         for size in sizes:
+            print(f"BENCH_STAGE=direct_tcp size={size} concurrency=1",flush=True)
             report["direct_tcp_loopback"].append(batch(ep_b[1],size,1,7))
+            print(f"BENCH_STAGE=direct_tcp size={size} concurrency=4",flush=True)
             report["direct_tcp_loopback"].append(batch(ep_b[1],size,4,7))
         with tempfile.TemporaryDirectory(prefix="mf-router-bench-") as td:
             cert=Path(td)/"cert.pem"; key=Path(td)/"key.pem"
@@ -115,6 +117,7 @@ def main():
                 for direction,port in (("a_to_b",proxy_a),("b_to_a",proxy_b)):
                     for size in sizes:
                         for concurrency in (1,4):
+                            print(f"BENCH_STAGE=tls_mux_hub direction={direction} size={size} concurrency={concurrency}",flush=True)
                             item=batch(port,size,concurrency,11)
                             item["direction"]=direction
                             report["tcp_mux_hub"].append(item)
@@ -129,7 +132,8 @@ def main():
         identity=quic.create_server_identity("matrixflow-router-bench",tempfile.mkdtemp(prefix="mf-quic-"))
         server_sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); server_sock.bind(("127.0.0.1",0))
         client_sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); client_sock.bind(("127.0.0.1",0))
-        quic.STREAM_COUNT=4; quic.BYTES_PER_STREAM=1024*1024
+        quic.STREAM_COUNT=4; quic.BYTES_PER_STREAM=512*1024
+        print("BENCH_STAGE=quic_loopback streams=4 bytes_per_stream=524288",flush=True)
         server_result={}; server_errors=[]
         def server():
             try:
