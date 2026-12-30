@@ -63,3 +63,13 @@ A distributed inference pass requires:
 5. Saved logs, memory traces, tunnel telemetry, and model checksum.
 
 No workflow validation emails are configured. Changes remain on this experiment branch; nothing is merged to `main`.
+
+
+### Network shard-store implementation
+
+The storage prototype now also includes:
+- `runner-rpc/mf_storage_node.py`: authenticated HTTP shard endpoint with a per-run bearer token, strict shard-key validation, bounded request size, checksum validation, and atomic writes.
+- `runner-rpc/mf_raid4_network.py`: coordinator-side 3+1 XOR striping and reconstruction over four node endpoints.
+- `runner-rpc/test_mf_storage_network.py`: loopback HTTP integration test covering round-trip reads and recovery with each of the four nodes unavailable in turn.
+
+The network service is intended to bind to loopback on each worker and be reached through the existing authenticated Chisel reverse tunnels. The integration test has been committed but still needs a GitHub runner result. It is not yet wired into the long model benchmark or presented as a production filesystem.
