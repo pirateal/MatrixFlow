@@ -2,11 +2,19 @@
 import json, sys
 rows=[json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
 checks=[r for r in rows if r.get("type")=="correctness"]
-benches=[r for r in rows if r.get("type")=="bench"]\nalu=[r for r in rows if r.get("type")=="alu_bench"]
+benches=[r for r in rows if r.get("type")=="bench"]
+alu=[r for r in rows if r.get("type")=="alu_bench"]
 assert len(checks)==1 and checks[0]["status"]=="PASS"
 assert checks[0]["truth_tables"]==16 and checks[0]["input_pairs"]==65536
-assert checks[0]["composed_adder_pairs"]==65536\nassert checks[0]["alu_ops"]==4 and checks[0]["alu_input_pairs"]==262144
-assert len(benches)==30, len(benches)\nassert len(alu)==12, len(alu)\nassert {r["op"] for r in alu}=={"ADD4","XOR4","AND4","OR4"}\nassert {r["working_set_bytes"] for r in alu}=={256*1024,4*1024*1024,16*1024*1024}\nfor r in alu:\n    assert r["repetitions"]==7 and r["order"]=="randomized"\n    assert r["gate_ms"]>0 and r["native_ms"]>0 and r["gate_speedup"]>0
+assert checks[0]["composed_adder_pairs"]==65536
+assert checks[0]["alu_ops"]==4 and checks[0]["alu_input_pairs"]==262144
+assert len(benches)==30, len(benches)
+assert len(alu)==12, len(alu)
+assert {r["op"] for r in alu}=={"ADD4","XOR4","AND4","OR4"}
+assert {r["working_set_bytes"] for r in alu}=={256*1024,4*1024*1024,16*1024*1024}
+for r in alu:
+    assert r["repetitions"]==7 and r["order"]=="randomized"
+    assert r["gate_ms"]>0 and r["native_ms"]>0 and r["gate_speedup"]>0
 sizes=sorted({r["working_set_bytes"] for r in benches})
 assert sizes==[256*1024,1024*1024,4*1024*1024,16*1024*1024,64*1024*1024]
 for size in sizes:
