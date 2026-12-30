@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
+from pathlib import Path\nfrom swarm import SwarmOrchestrator
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parents[1]
@@ -33,6 +33,9 @@ MAX_MODEL_RESPONSE = 2 * 1024 * 1024
 ALLOWED_ROLES = {
     "coordinator", "architect", "planner", "coder", "reviewer", "operations"
 }
+SWARM_ROLES = ("coordinator", "architect", "planner", "coder", "reviewer", "operations")
+SWARM = SwarmOrchestrator(STATE_DIR / "swarm-state.json", SWARM_ROLES)
+
 ROLE_PROMPTS = {
     "coordinator": "You are the MatrixFlow coordinator. Break the request into precise stages, identify dependencies and risks, and delegate by writing clear artifacts into your own workspace. Do not claim work was executed unless a tool result proves it.",
     "architect": "You are the MatrixFlow systems architect. Focus on interfaces, CPU/cache-aware design, Linux/x86-64/ARM64 portability, distributed routing, persistence and failure modes. Read project files when useful and write architecture notes into your own workspace.",
@@ -545,6 +548,8 @@ class Handler(BaseHTTPRequestHandler):
                              "models": model_status(), "workspaces": workspace_listing()})
         elif parsed.path == "/api/models":
             self._json(200, model_status())
+        elif parsed.path == "/api/swarm/status":
+            self._json(200, SWARM.snapshot())
         elif parsed.path == "/api/workspaces":
             self._json(200, {"files": workspace_listing()})
         elif parsed.path == "/api/workspace/file":
@@ -595,6 +600,18 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 try:
                     self._json(200, {"ok": True, "result": run_expert(role, model, prompt.strip())})
+                finally:
+                    AGENT_LOCK.release()
+            elif path == "/api/swarm/run":
+                role_prompt = data.get("prompt")
+                model = data.get("model")
+                if not isinstance(role_prompt, str) or not role_prompt.strip() or len(role_prompt) > 8000:
+                    raise ValueError("Enter a swarm task of at most 8000 characters.")
+                if not AGENT_LOCK.acquire(blocking=False):
+                    self._json(429, {"error": "The agent queue is busy. Wait for the current task."})
+                    return
+                try:
+                    self._json(200, SWARM.run(model, role_prompt.strip(), model_status, run_expert))
                 finally:
                     AGENT_LOCK.release()
             elif path == "/api/agents/council":
