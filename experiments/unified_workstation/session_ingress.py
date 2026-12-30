@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Allocate authenticated browser tunnels, publish an encrypted handoff, then keep alive."""
+"""Allocate one-click browser session links and keep their private grant active."""
 from __future__ import annotations
 
 import argparse
@@ -27,6 +27,27 @@ SERVICES = {
     "desktop": {"port": 8081, "marker": None},
     "code": {"port": 8082, "marker": None},
 }
+
+ACCESS_COOKIE = "matrixflow_access"
+ACCESS_TOKEN_HEX_LENGTH = 48
+
+
+def validate_access_token(access_token: str) -> None:
+    if not isinstance(access_token, str) or len(access_token) != ACCESS_TOKEN_HEX_LENGTH:
+        raise ValueError("A 48-character session access token is required.")
+    try:
+        int(access_token, 16)
+    except ValueError as exc:
+        raise ValueError("Session access token must be hexadecimal.") from exc
+
+
+def build_access_url(base_url: str, access_token: str) -> str:
+    """Build a one-click URL that exchanges the grant for an HttpOnly cookie."""
+    validate_access_token(access_token)
+    parts = urlsplit(base_url)
+    if parts.scheme != "https" or not parts.netloc or parts.username or parts.password:
+        raise ValueError("Session endpoint must be an HTTPS origin without embedded credentials.")
+    return base_url.rstrip("/") + "/?" + urlencode({"access": access_token})
 
 
 def launch_tunnel(name: str, port: int, provider: str, log_dir: Path):
@@ -114,14 +135,12 @@ def doh_has_address(host: str, endpoint: str) -> bool:
     return False
 
 
-def public_probe(url: str, name: str, password: str) -> tuple[bool, str]:
-    import base64 as _base64
+def public_probe(url: str, name: str, access_token: str) -> tuple[bool, str]:
+    validate_access_token(access_token)
     headers = {
         "User-Agent": "MatrixFlow-Unified-Workstation/1.0",
         "X-Pinggy-No-Screen": "1",
-        "Authorization": "Basic " + _base64.b64encode(
-            ("operator:" + password).encode("utf-8")
-        ).decode("ascii"),
+        "Cookie": ACCESS_COOKIE + "=" + access_token,
     }
     request = Request(url + "/", headers=headers)
     try:
@@ -137,7 +156,7 @@ def public_probe(url: str, name: str, password: str) -> tuple[bool, str]:
         return False, type(exc).__name__ + ": " + str(exc)[:180]
 
 
-def qualify(urls: list[str], name: str, password: str, timeout: int = 120) -> str:
+def qualify(urls: list[str], name: str, access_token: str, timeout: int = 120) -> str:
     last = "DNS or HTTPS not ready"
     for url in urls:
         host = urlsplit(url).hostname
@@ -152,7 +171,7 @@ def qualify(urls: list[str], name: str, password: str, timeout: int = 120) -> st
                 for provider, endpoint in RESOLVERS.items()
             }
             if all(dns.values()):
-                ok, detail = public_probe(url, name, password)
+                ok, detail = public_probe(url, name, access_token)
                 if ok:
                     print("SESSION_ENDPOINT_PASS service=" + name + " url=" + url,
                           flush=True)
@@ -173,18 +192,17 @@ def qualify(urls: list[str], name: str, password: str, timeout: int = 120) -> st
     raise RuntimeError(name + " public HTTPS qualification failed: " + last)
 
 
-def encrypted_password(password: str, public_key: str) -> str:
+def encrypted_access_token(access_token: str, public_key: str) -> str:
     result = subprocess.run([
         "openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey", public_key,
         "-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256",
-    ], input=password.encode("utf-8"), capture_output=True, check=True)
+    ], input=access_token.encode("ascii"), capture_output=True, check=True)
     return base64.b64encode(result.stdout).decode("ascii")
 
 
 def start_session(args) -> None:
-    password = args.password
-    if not password or len(password) < 32:
-        raise ValueError("A 32-character session password is required.")
+    access_token = args.access_token
+    validate_access_token(access_token)
     log_dir = Path(args.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
     state_path = Path(args.state_file)
@@ -209,7 +227,7 @@ def start_session(args) -> None:
                         + " count=" + str(len(candidates)),
                         flush=True,
                     )
-                    urls[name] = qualify(candidates, name, password)
+                    urls[name] = qualify(candidates, name, access_token)
                     providers[name] = provider
                     break
                 except Exception as exc:
@@ -226,17 +244,17 @@ def start_session(args) -> None:
         # Rewrite dashboard links on the runner to the external, qualified endpoints.
         index_path = Path(__file__).with_name("index.html")
         page = index_path.read_text(encoding="utf-8")
-        page = page.replace("http://127.0.0.1:3001", urls["desktop"])
-        page = page.replace("http://127.0.0.1:8443", urls["code"])
+        page = page.replace("http://127.0.0.1:3001", build_access_url(urls["desktop"], access_token))
+        page = page.replace("http://127.0.0.1:8443", build_access_url(urls["code"], access_token))
         index_path.write_text(page, encoding="utf-8")
 
-        ciphertext = encrypted_password(password, args.public_key)
+        ciphertext = encrypted_access_token(access_token, args.public_key)
         run_id = os.environ.get("GITHUB_RUN_ID", "unknown")
         bundle = {
             "service": "MatrixFlow Unified Workstation",
             "run_id": run_id,
-            "username": "operator",
-            "password_ciphertext_rsa_oaep_sha256": ciphertext,
+            "access": "passwordless-click-to-open",
+            "access_token_ciphertext_rsa_oaep_sha256": ciphertext,
             "endpoints": {
                 name: {"url": urls[name], "provider": providers[name]}
                 for name in SERVICES
@@ -258,14 +276,14 @@ def start_session(args) -> None:
         if summary:
             with open(summary, "a", encoding="utf-8") as handle:
                 handle.write("# MatrixFlow Unified Workstation — live runner\n\n")
-                handle.write("| Service | Provider | Authenticated HTTPS URL |\n|---|---|---|\n")
+                handle.write("| Service | Provider | HTTPS endpoint |\n|---|---|---|\n")
                 for name in SERVICES:
                     handle.write(
                         "| " + name.capitalize() + " | " + providers[name]
                         + " | " + urls[name] + " |\n"
                     )
                 handle.write(
-                    "\n**Login:** operator. A password handoff artifact is available for this run.\n"
+                    "\n**Login:** no username or password. Open the private one-click links; session grants are not printed in public logs.\n"
                 )
                 handle.write(
                     "All endpoints passed Cloudflare DoH + Google DoH and external HTTPS checks.\n"
@@ -275,8 +293,8 @@ def start_session(args) -> None:
                 )
         for name in SERVICES:
             print("SESSION_URL " + name + "=" + urls[name], flush=True)
-        print("SESSION_LOGIN username=operator", flush=True)
-        print("ACCESS_PASSWORD_CIPHERTEXT=" + ciphertext, flush=True)
+        print("SESSION_LOGIN passwordless-click-to-open", flush=True)
+        print("ACCESS_TOKEN_ENCRYPTED_IN_PRIVATE_HANDOFF=true", flush=True)
         print("SESSION_HANDOFF_ARTIFACT=" + str(bundle_path), flush=True)
         preserve = True
     finally:
@@ -286,9 +304,8 @@ def start_session(args) -> None:
 
 
 def keepalive_session(args) -> None:
-    password = args.password
-    if not password or len(password) < 32:
-        raise ValueError("Session password is missing.")
+    access_token = args.access_token
+    validate_access_token(access_token)
     state = json.loads(Path(args.state_file).read_text(encoding="utf-8"))
     pids = state["pids"]
     urls = state["urls"]
@@ -303,7 +320,7 @@ def keepalive_session(args) -> None:
                 os.kill(pid, 0)
             except OSError as exc:
                 raise RuntimeError("Ingress process exited for " + name) from exc
-            ok, detail = public_probe(urls[name], name, password)
+            ok, detail = public_probe(urls[name], name, access_token)
             if not ok:
                 raise RuntimeError("Public keepalive failed for " + name + ": " + detail)
         if count % 5 == 0:
@@ -320,7 +337,7 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--start-only", action="store_true")
     group.add_argument("--keepalive", action="store_true")
-    parser.add_argument("--password", default=os.environ.get("SESSION_PASSWORD"))
+    parser.add_argument("--access-token", default=os.environ.get("SESSION_ACCESS_TOKEN"))
     parser.add_argument("--public-key")
     parser.add_argument("--state-file", required=True)
     parser.add_argument("--bundle-file")
