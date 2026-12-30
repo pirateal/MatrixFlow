@@ -123,3 +123,60 @@ python -m py_compile experiments/three_civilizations/civworld.py
 ~~~
 
 The workflow runs these checks before acquiring the 16-worker cohort.
+
+## Integrated evolution build update — 2026-12-30
+
+The live 16-node workflow now includes a multi-year civilisation evolution phase after distributed world-tile computation.
+
+### Launch the 16-node live run
+
+Open [MatrixFlow — Live 16-node authenticated overlay](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-live-overlay-16.yml), select branch **matrixflow-three-civilizations-demo**, then choose **Run workflow**. Inputs:
+
+- seed: deterministic world seed (default 20261230).
+- years: simulated years (default 30, supported range 1–100).
+
+The hosted topology requests **17 concurrent jobs**: one controller plus sixteen active workers. GitHub may queue jobs according to the repository/account runner concurrency allowance.
+
+### Integrated computation and societies
+
+- 256 × 256 world field (65,536 cells).
+- 256 terrain tiles with primary and distinct-worker replica execution (512 tile task calls).
+- Simultaneous guest-visible worker inventory and cache-weighted smooth round-robin placement.
+- 16 authenticated worker sessions over pinned inner TLS 1.3, MatrixFlow MuxTunnel and a controller-routed IPv4 TUN overlay.
+- 240 separately verified directed worker-to-worker TCP route checks through the controller.
+- Three faction doctrines with their own pre-prompts: FP4/CCA/cache-local computation, conventional software/neural systems, and adaptive embodied/event-driven intelligence.
+- Fifteen specialist agents (five per faction) execute bounded annual roles across the replay. Thirty simulated years produce 450 structured specialist decisions.
+- Technology discovery, infrastructure growth, resource/supply changes, bilateral diplomacy and abstract fixed-step Newtonian vehicle engagements.
+- Interactive 3D terrain dashboard with year-by-year replay, faction metrics, agent actions, diplomacy, events and worker inventory.
+
+### Optional live model decisions
+
+The controller can use an OpenAI-compatible MatrixFlow model endpoint for bounded annual faction-budget decisions. Configure:
+
+- Actions variable MATRIXFLOW_MODEL_BASE_URL, pointing to an OpenAI-compatible /v1 API base URL.
+- Actions secret MATRIXFLOW_MODEL_TOKEN, if the endpoint requires bearer authentication.
+- Optional Actions variable MATRIXFLOW_MODEL_ALIAS.
+
+Each faction is queried on the first year and then every five years. Its own faction pre-prompt is used. The model may return only four numeric budget weights: research, infrastructure, diplomacy and resilience. The engine validates and normalises these weights; model output is not executable code and cannot invoke arbitrary tools. Every attempt is recorded with faction, year, backend and response digest or fallback reason.
+
+If no endpoint is configured, or a request fails or returns an invalid policy, the run uses the faction's deterministic structured policy and records the fallback. The dashboard/report distinguishes accepted model policies from the structured baseline. The first default run does not require a model secret.
+
+### Redundancy and transport boundaries
+
+- Every terrain tile has a primary and a distinct-worker replica. The controller verifies both results when both arrive and can select the valid replica when the primary result is unavailable.
+- This is task-level replicated computation and recovery, not a dedicated four-worker warm-standby pool.
+- The topology is one controller plus sixteen active workers. Controller-process failover and durable replay of in-flight state are not yet qualified.
+- Workers use a controller-routed logical overlay. The 240 directed checks do not represent a direct physical full mesh.
+- The dashboard is packaged as an interactive Actions artifact after the run. A persistent browser-facing live dashboard is a separate ingress milestone.
+- GitHub-hosted runners are ephemeral and time-limited. A completed run produces a replayable world; it does not leave a permanent civilisation running after the Actions jobs end.
+- Terrain/climate/resource fields and the abstract vehicle engagements are research models, not a scientific-grade CFD, planetary weather, rigid-body or materials solver.
+- The live model adapter is optional. When it is not configured, agents are structured-policy agents, not live LLM conversations.
+
+### Relevant implementation
+
+- experiments/three_civilizations/civworld.py — terrain, hardware inventory, tile partitioning, replication and initial faction state.
+- experiments/three_civilizations/live_fabric16.py — 16-node authenticated overlay and distributed tile execution.
+- experiments/three_civilizations/evolution_engine.py — bounded policy adapter and multi-year society simulation.
+- experiments/three_civilizations/evolution_dashboard_template.html — interactive 3D year-by-year observer.
+- .github/workflows/matrixflow-live-overlay-16.yml — controller and sixteen worker jobs.
+
