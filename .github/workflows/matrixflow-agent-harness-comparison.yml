@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: matrixflow-agent-harness-comparison-v1
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   compare:
@@ -204,7 +204,7 @@ jobs:
           cd agent-workspace
           PROMPT='Read INPUT.txt. Create answer.json containing exactly two keys: token (copy the token from INPUT.txt) and product (a multiplied by b). Then run exactly python3 verify.py. Do not use web search or other tools.'
           set +e
-          ANTHROPIC_BASE_URL=http://127.0.0.1:11434 ANTHROPIC_AUTH_TOKEN=ollama ANTHROPIC_API_KEY=""             claude -p "$PROMPT" --output-format stream-json --verbose --dangerously-skip-permissions             > ../results/claude-session.jsonl 2>&1
+          ANTHROPIC_BASE_URL=http://127.0.0.1:11434 ANTHROPIC_AUTH_TOKEN=ollama ANTHROPIC_API_KEY=""             claude -p "$PROMPT" --model "$MODEL" --output-format stream-json --verbose --dangerously-skip-permissions             > ../results/claude-session.jsonl 2>&1
           echo "$?" > ../results/harness-exit-code.txt
           set -e
 
@@ -214,7 +214,7 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
-          ollama launch dsh --model "$MODEL" --config | tee results/dsh-config.log
+          ollama launch dsh --model "$MODEL" --yes --config | tee results/dsh-config.log
           dsh --version | tee results/harness-version.txt
           cd agent-workspace
           PROMPT='Read INPUT.txt. Create answer.json containing exactly two keys: token (copy the token from INPUT.txt) and product (a multiplied by b). Then run exactly python3 verify.py. Use the workspace tools; do not merely describe the commands.'
