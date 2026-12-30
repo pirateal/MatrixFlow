@@ -9,7 +9,7 @@ on:
       failover_mib:
         description: Separate failover object size in MiB
         required: true
-        default: "1"
+        default: "8"
   push:
     branches:
       - matrixflow-distributed-storage-benchmark-v1
@@ -313,7 +313,7 @@ jobs:
             --output storage-results/storage-benchmark-results.json \
             --work-dir "$RUNNER_TEMP/mf-storage-benchmark" \
             --test-mib "$TEST_MIB" --failover-mib "$FAILOVER_MIB" \
-            --chunk-mib 4 --nominal-node-gb 100 --target-tb 1
+            --chunk-mib 1 --nominal-node-gb 100 --target-tb 1
 
       - name: Upload storage benchmark result and diagnostics
         if: always() && matrix.node == 4
