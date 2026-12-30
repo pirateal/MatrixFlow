@@ -182,6 +182,7 @@ jobs:
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS,MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES,MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS,MATRIXFLOW_OVERLAY_MAX_NODE_BYTES \
             python experiments/network_node/tun_mux_overlay.py worker \
             --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --issue-number 526 --timeout 300 --test-timeout 60 \
+            --allow-plain-ws \
             > runner-report/worker.log 2>&1 &
           echo $! > runner-report/worker.pid
 
