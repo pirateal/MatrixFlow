@@ -12,6 +12,7 @@ import struct
 import threading
 import sys
 from pathlib import Path
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
@@ -121,6 +122,21 @@ class MuxBridgeServer:
         upstream.settimeout(None)
         return upstream
 
+    def _target_service_allowed(self, worker_id, service):
+        """Require a fresh worker heartbeat and explicit capability advertisement."""
+        with self.session_factory() as db:
+            worker = db.get(Worker, worker_id)
+            if worker is None or worker.state != "ONLINE":
+                return False
+            seen = worker.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - seen).total_seconds() > 90:
+                return False
+            capabilities = worker.capabilities or {}
+            services = capabilities.get("peer_services", [])
+            return isinstance(services, list) and service in services
+
     def _open_worker_route(self, source_worker_id, metadata):
         """Resolve only authenticated worker IDs and fixed named services."""
         if metadata == {"kind": "service_desktop_api", "version": 1}:
@@ -137,6 +153,8 @@ class MuxBridgeServer:
             raise PermissionError("invalid or self-directed peer route")
         if service not in PEER_ROUTE_SERVICES:
             raise PermissionError("peer service is not allowlisted")
+        if not self._target_service_allowed(target_worker_id, service):
+            raise PermissionError("target worker has not advertised this service in a fresh heartbeat")
         with self.lock:
             source_mux = self.sessions.get(source_worker_id)
             target_mux = self.sessions.get(target_worker_id)
