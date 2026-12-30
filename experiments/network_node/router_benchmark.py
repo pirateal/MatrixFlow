@@ -7,9 +7,15 @@ from pathlib import Path
 
 class EchoHandler(socketserver.BaseRequestHandler):
     def handle(self):
+        # Buffer until FIN, then echo. This avoids a full-duplex benchmark
+        # deadlock when the client sends a payload larger than its receive
+        # window before it starts reading the echo response.
+        chunks=[]
         while True:
             data=self.request.recv(256*1024)
             if not data: break
+            chunks.append(data)
+        for data in chunks:
             self.request.sendall(data)
 
 class EchoServer(socketserver.ThreadingTCPServer):
