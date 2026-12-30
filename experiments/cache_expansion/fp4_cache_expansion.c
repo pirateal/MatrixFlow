@@ -118,9 +118,6 @@ static void tiled_pipeline(const uint8_t *a,const uint8_t *b,const uint8_t *c,
         }
     }
 }
-static double median3(double a,double b,double c) {
-    if(a>b){double t=a;a=b;b=t;} if(b>c){double t=b;b=c;c=t;} if(a>b)b=a; return b;
-}
 static void sort7(double v[7]) {
     for(unsigned i=1;i<7;i++) { double x=v[i]; unsigned j=i; while(j>0 && v[j-1]>x){v[j]=v[j-1];j--;} v[j]=x; }
 }
@@ -169,10 +166,10 @@ int main(void) {
             if(checksum(flat,n)!=flat_hash || checksum(blocked,n)!=flat_hash ||
                checksum(tiled,n)!=flat_hash || memcmp(flat,blocked,n)!=0 ||
                memcmp(flat,tiled,n)!=0) {
-                fprintf(stderr,"pipeline checksum mismatch size=%zu tile=%zu\\n",n,tile);return 3;
+                fprintf(stderr,"pipeline checksum mismatch size=%zu tile=%zu\n",n,tile);return 3;
             }
             double flat_s=median7(fs),blocked_s=median7(bs),tiled_s=median7(ts);
-            printf("{\\"type\\":\\"bench\\",\\"working_set_bytes\\":%zu,\\"tile_bytes\\":%zu,\\"repetitions\\":7,\\"order\\":\\"randomized\\",\\"flat_ms\\":%.6f,\\"blocked_ms\\":%.6f,\\"tiled_ms\\":%.6f,\\"flat_GB_s\\":%.3f,\\"blocked_GB_s\\":%.3f,\\"tiled_GB_s\\":%.3f,\\"blocked_speedup\\":%.4f,\\"fused_speedup\\":%.4f,\\"checksum\\":\\"%016" PRIx64 "\\"}\\n",
+            printf("{\"type\":\"bench\",\"working_set_bytes\":%zu,\"tile_bytes\":%zu,\"repetitions\":7,\"order\":\"randomized\",\"flat_ms\":%.6f,\"blocked_ms\":%.6f,\"tiled_ms\":%.6f,\"flat_GB_s\":%.3f,\"blocked_GB_s\":%.3f,\"tiled_GB_s\":%.3f,\"blocked_speedup\":%.4f,\"fused_speedup\":%.4f,\"checksum\":\"%016" PRIx64 "\"}\n",
                 n,tile,flat_s*1000.0,blocked_s*1000.0,tiled_s*1000.0,
                 (double)(n*3u)/flat_s/1e9,(double)(n*3u)/blocked_s/1e9,(double)(n*3u)/tiled_s/1e9,
                 flat_s/blocked_s,flat_s/tiled_s,flat_hash);
