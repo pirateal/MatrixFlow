@@ -89,12 +89,12 @@ These are per-allocation best-tile envelopes, not fixed-tile guarantees. The ful
 
 ## Evidence
 
-- [Latest six-allocation configurable-ALU validation run 52757661271](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271) — all six jobs passed, including 1,048,576 configurable-ALU cases per allocation.
+- [Latest six-allocation configurable-ALU validation run 52757683325](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325) — all six jobs passed, including 1,048,576 configurable-ALU cases per allocation.
 - [Six-allocation ADD4 candidate run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026) — all six jobs passed.
 - [Comparator/control-circuit six-allocation run 52757005646](https://github.com/pirateal/MatrixFlow/actions/runs/52757005646) — all six jobs passed.
-- x86-64 allocation 1: [artifact 18244306307](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18244306307)
-- x86-64 allocation 2: [artifact 18242679456](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18242679456)
-- x86-64 allocation 3: [artifact 18242794248](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18242794248)
-- ARM64 allocation 1: [artifact 18244240502](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18244240502)
-- ARM64 allocation 2: [artifact 18243985878](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18243985878)
-- ARM64 allocation 3: [artifact 18243842617](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18243842617)
+- x86-64 allocation 1: [artifact 18242029726](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325/artifacts/18242029726)
+- x86-64 allocation 2: [artifact 18243566825](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325/artifacts/18243566825)
+- x86-64 allocation 3: [artifact 18243786307](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325/artifacts/18243786307)
+- ARM64 allocation 1: [artifact 18243337789](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325/artifacts/18243337789)
+- ARM64 allocation 2: [artifact 18244525179](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325/artifacts/18244525179)
+- ARM64 allocation 3: [artifact 18244540038](https://github.com/pirateal/MatrixFlow/actions/runs/52757683325/artifacts/18244540038)
