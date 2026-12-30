@@ -40,6 +40,14 @@ def load_profiles(directory: Path) -> list[dict]:
 
 def build_snapshot(profiles: list[dict], previous: dict | None = None,
                    observed_at: str | None = None) -> dict:
+    if len(profiles) != 4:
+        raise ValueError(f"expected exactly four runner profiles, got {len(profiles)}")
+    arches = {p.get("architecture") for p in profiles}
+    if not REQUIRED_ARCHES.issubset(arches):
+        raise ValueError(f"cohort must include x86_64 and arm64, got {arches}")
+    ids = [str(p.get("worker_id", "")) for p in profiles]
+    if any(not value for value in ids) or len(set(ids)) != len(ids):
+        raise ValueError("worker identities must be non-empty and unique")
     run_ids = {str(p.get("github_run_id", "")) for p in profiles}
     attempts = {str(p.get("github_run_attempt", "1")) for p in profiles}
     if len(run_ids) != 1 or "" in run_ids or len(attempts) != 1:
