@@ -22,13 +22,19 @@ jobs:
         shell: bash
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama pull maternion/ling-3.0-tiny:8b
           npm config set prefix "$HOME/.local"
           export PATH="$HOME/.local/bin:$PATH"
           npm install --global opencode-ai
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          ollama serve >/tmp/ollama.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          # The installer enables a system service; stop it and launch a runner-owned server.
+          sudo systemctl disable --now ollama || true
+          OLLAMA_HOST=127.0.0.1:11434 ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || { cat /tmp/ollama.log; exit 1; }
+          ollama pull maternion/ling-3.0-tiny:8b
           mkdir -p .opencode agent-output
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           cat > .opencode/opencode.json <<'JSON'
@@ -72,13 +78,19 @@ jobs:
         shell: bash
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama pull maternion/ling-3.0-tiny:8b
           npm config set prefix "$HOME/.local"
           export PATH="$HOME/.local/bin:$PATH"
           npm install --global opencode-ai
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          ollama serve >/tmp/ollama.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          # The installer enables a system service; stop it and launch a runner-owned server.
+          sudo systemctl disable --now ollama || true
+          OLLAMA_HOST=127.0.0.1:11434 ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || { cat /tmp/ollama.log; exit 1; }
+          ollama pull maternion/ling-3.0-tiny:8b
           mkdir -p .opencode agent-output
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           cat > .opencode/opencode.json <<'JSON'
@@ -122,11 +134,11 @@ jobs:
       - name: Run independent tests
         shell: bash
         run: |
-          python3 -m pip install --user pytest
-          export PATH="$HOME/.local/bin:$PATH"
+          python3 -m venv .venv
+          .venv/bin/pip install pytest
           find delivered/product -maxdepth 3 -type f -print
           test -n "$(find delivered/product -type f -name 'test_*.py' -print -quit)"
-          pytest -q delivered/product
+          .venv/bin/pytest -q delivered/product
           python3 -m compileall -q delivered/product
           echo "INDEPENDENT_VERIFICATION=PASS" | tee delivered/VERIFICATION.txt
       - uses: actions/upload-artifact@v4
@@ -149,13 +161,19 @@ jobs:
         shell: bash
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama pull maternion/ling-3.0-tiny:8b
           npm config set prefix "$HOME/.local"
           export PATH="$HOME/.local/bin:$PATH"
           npm install --global opencode-ai
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          ollama serve >/tmp/ollama.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          # The installer enables a system service; stop it and launch a runner-owned server.
+          sudo systemctl disable --now ollama || true
+          OLLAMA_HOST=127.0.0.1:11434 ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null || { cat /tmp/ollama.log; exit 1; }
+          ollama pull maternion/ling-3.0-tiny:8b
           mkdir -p .opencode agent-output
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           cat > .opencode/opencode.json <<'JSON'
