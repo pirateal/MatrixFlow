@@ -273,3 +273,45 @@ explicit override. Before starting, each runner verifies that the shared
 PostgreSQL endpoint is reachable and migrations 0007/0008 have created and
 seeded the controller lease row and generation column. Missing database
 configuration or migrations fails in preflight before the agent starts.
+
+
+## Verified CI baseline — 30 December 2026
+
+The following runs validate the generation-fenced SQL worker and controller
+integration on the development branch:
+
+- [Service Desktop Stage 1](https://github.com/pirateal/MatrixFlow/actions/runs/52698988970):
+  78 passed, 2 skipped; PostgreSQL migrations 0007/0008 verified; independent
+  PostgreSQL controller race/takeover test passed; independent PostgreSQL
+  hosted-worker claim and stale-generation completion test passed; frontend
+  build and Compose smoke test passed.
+- [Runner Pool Acquisition and Rotation](https://github.com/pirateal/MatrixFlow/actions/runs/52699059399):
+  38/38 controller, lease, recovery and SQL-worker tests on x86-64; 38/38 on
+  ARM64; six registry tests on each architecture; four separate hosted
+  runner acquisition jobs and cohort verification passed.
+- [Stage 2 Worker Fabric](https://github.com/pirateal/MatrixFlow/actions/runs/52698988880):
+  x86-64 and ARM64 jobs passed.
+- [Runner Failover Lease](https://github.com/pirateal/MatrixFlow/actions/runs/52698989055):
+  x86-64 and ARM64 jobs passed.
+
+The pool CI also compiled and executed the native FP4 shard through the SQL
+worker queue. Each architecture processed 262,144 elements for 16 repetitions
+(4,194,304 configured work units) and produced the identical output SHA-256:
+`30f3af37969d54204c29b39bea526109db72ace7a975375c847cbfef0e4b2b13`.
+The observed single-run rates were approximately 431 million work units/s
+on the x86-64 hosted runner and 829 million work units/s on the ARM64 hosted
+runner. This is a short CI microbenchmark, sensitive to the hosted VM and
+scheduler; it is not a controlled architecture comparison or a sustained
+throughput guarantee.
+
+The hosted controller-pool workflow was [skipped](https://github.com/pirateal/MatrixFlow/actions/runs/52699059532)
+on the push because `MATRIXFLOW_RUNNER_POOL_ENABLED` was not true. Therefore
+these runs prove SQL-backed controller/worker logic against a disposable
+PostgreSQL CI service and prove runner acquisition, but do not prove that a
+continuous external production pool is active. Live operation still requires
+`MATRIXFLOW_RUNNER_DATABASE_URL` to point to a reachable PostgreSQL database
+with migrations 0007 and 0008 applied, plus
+`MATRIXFLOW_RUNNER_POOL_ENABLED=true` to opt into push/scheduled cohorts.
+The push gate now permits activation from this development branch; GitHub's
+scheduled event itself still runs only from the default branch. No changes
+were made to `main`.
