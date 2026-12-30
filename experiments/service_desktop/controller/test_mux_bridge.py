@@ -144,6 +144,9 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         with ThreadPoolExecutor(max_workers=4) as pool:
             responses = list(pool.map(_request_through_proxy, proxies))
         assert all(b"200 OK" in response and response.endswith(b"OK") for response in responses)
+        # Inspect the negotiated session, not just the source configuration.
+        assert all(worker.mux is not None for worker in clients)
+        assert all(worker.mux.transport.version() == "TLSv1.3" for worker in clients)
 
         login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
         csrf = login.json()["csrf_token"]
