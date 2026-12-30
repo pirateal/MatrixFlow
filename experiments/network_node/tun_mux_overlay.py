@@ -807,7 +807,7 @@ class OverlayController:
         # from a failed one. Keep this exception limited to completion
         # control messages; never reopen TUN/data-plane streams in DEGRADED.
         snapshot = self.generation_fence.snapshot()
-        completion_kinds = {"mandelbrot_complete", "slurm_complete", "fp4_complete"}
+        completion_kinds = {"mandelbrot_complete", "slurm_complete", "fp4_complete", "lattice_complete"}
         if (snapshot.generation == generation and snapshot.epoch == epoch and
                 snapshot.state == "DEGRADED" and worker == "worker-01" and
                 isinstance(metadata, dict) and
