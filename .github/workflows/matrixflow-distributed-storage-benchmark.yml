@@ -1,0 +1,328 @@
+name: MatrixFlow Distributed Storage Layout Benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      test_mib:
+        description: Logical test object size in MiB
+        required: true
+        default: "128"
+      failover_mib:
+        description: Separate failover object size in MiB
+        required: true
+        default: "16"
+  push:
+    branches:
+      - matrixflow-distributed-storage-benchmark-v1
+    paths:
+      - ".github/workflows/matrixflow-distributed-storage-benchmark.yml"
+      - "runner-rpc/mf_storage_node.py"
+      - "runner-rpc/mf_storage_benchmark.py"
+      - "runner-rpc/test_mf_storage_benchmark.py"
+      - "runner-rpc/hardware_inventory.py"
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: matrixflow-distributed-storage-benchmark-v1
+  cancel-in-progress: true
+jobs:
+  storage:
+    name: Storage node ${{ matrix.node }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [0, 1, 2, 3, 4]
+    env:
+      NODE: ${{ matrix.node }
+      GH_RUN_ID: ${{ github.run_id }
+      GH_REPOSITORY: ${{ github.repository }
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Install tunnel dependencies and record hardware
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y openssh-client openssl curl python3
+          CHISEL_VERSION=1.13.1
+          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/chisel_$CHISEL_VERSION_linux_amd64.gz" -o /tmp/chisel.gz
+          echo "7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61  /tmp/chisel.gz" | sha256sum -c -
+          gzip -dc /tmp/chisel.gz > /tmp/chisel
+          chmod 0755 /tmp/chisel
+          /tmp/chisel --help >/dev/null
+          python3 runner-rpc/hardware_inventory.py --node "$NODE" --requested-threads 1 --output "hardware-node-$NODE.json"
+
+      - name: Controller creates encrypted bootstrap and Pinggy ingress
+        if: matrix.node == 4
+        run: |
+          set -euo pipefail
+          mkdir -p controller-bootstrap
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /tmp/mf-storage-controller-private.pem
+          openssl pkey -in /tmp/mf-storage-controller-private.pem -pubout -out controller-bootstrap/public.pem
+          nohup ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+            -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+            -p 443 -R0:localhost:9000 tcp@free.pinggy.io \
+            >/tmp/mf-storage-pinggy.log 2>&1 &
+          echo $! >/tmp/mf-storage-pinggy.pid
+          for i in $(seq 1 90); do
+            TCP_URL=$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' /tmp/mf-storage-pinggy.log | head -n1 || true)
+            if [ -n "$TCP_URL" ]; then
+              HOST_PORT=$(printf '%s' "$TCP_URL" | sed 's#^tcp://##')
+              printf 'http://%s\n' "$HOST_PORT" > controller-bootstrap/rendezvous-url.txt
+              break
+            fi
+            if ! kill -0 "$(cat /tmp/mf-storage-pinggy.pid)" 2>/dev/null; then
+              cat /tmp/mf-storage-pinggy.log
+              exit 1
+            fi
+            sleep 2
+          done
+          test -s controller-bootstrap/rendezvous-url.txt
+          cat /tmp/mf-storage-pinggy.log
+
+      - name: Publish encrypted bootstrap
+        if: matrix.node == 4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-storage-bootstrap
+          path: controller-bootstrap/
+          retention-days: 1
+
+      - name: Workers fetch bootstrap and encrypt unique node credentials
+        if: matrix.node != 4
+        env:
+          GH_TOKEN: ${{ github.token }
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 300); do
+            rm -rf bootstrap
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-storage-bootstrap --dir bootstrap >/dev/null 2>&1 \
+              && [ -s bootstrap/public.pem ] && [ -s bootstrap/rendezvous-url.txt ]; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          TOKEN=$(openssl rand -hex 32)
+          printf '%s' "$TOKEN" >/tmp/mf-storage-node-token
+          chmod 0600 /tmp/mf-storage-node-token
+          mkdir -p node-credential
+          openssl pkeyutl -encrypt -pubin -inkey bootstrap/public.pem \
+            -in /tmp/mf-storage-node-token -out node-credential/token.enc \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          echo "mf-storage-node-$NODE" >node-credential/username.txt
+          cp bootstrap/rendezvous-url.txt node-credential/
+
+      - name: Start local authenticated shard store
+        if: matrix.node != 4
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mf-storage-node"
+          nohup python3 runner-rpc/mf_storage_node.py \
+            --root "$RUNNER_TEMP/mf-storage-node" --token-file /tmp/mf-storage-node-token \
+            --host 127.0.0.1 --port 52052 >/tmp/mf-storage-node.log 2>&1 &
+          echo $! >/tmp/mf-storage-node.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:52052/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:52052/health
+
+      - name: Publish encrypted node credential
+        if: matrix.node != 4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-storage-credential-${{ matrix.node }
+          path: node-credential/
+          retention-days: 1
+
+      - name: Controller waits for workers and starts authenticated Chisel server
+        if: matrix.node == 4
+        env:
+          GH_TOKEN: ${{ github.token }
+        run: |
+          set -euo pipefail
+          mkdir -p credentials
+          ALL_READY=0
+          for attempt in $(seq 1 900); do
+            ALL_READY=1
+            for node in 0 1 2 3; do
+              if [ ! -s "credentials/$node/token.enc" ]; then
+                mkdir -p "credentials/$node"
+                if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+                  --name "mf-storage-credential-$node" --dir "credentials/$node" >/dev/null 2>&1 \
+                  && [ -s "credentials/$node/token.enc" ] && [ -s "credentials/$node/username.txt" ]; then
+                  echo "credential ready for node $node"
+                else
+                  ALL_READY=0
+                fi
+              fi
+            done
+            [ "$ALL_READY" -eq 1 ] && break
+            if (( attempt % 30 == 0 )); then echo "Waiting for worker credentials: $((attempt * 2)) seconds"; fi
+            sleep 2
+          done
+          test "$ALL_READY" -eq 1
+          for node in 0 1 2 3; do
+            openssl pkeyutl -decrypt -inkey /tmp/mf-storage-controller-private.pem \
+              -in "credentials/$node/token.enc" -out "/tmp/mf-storage-token-$node" \
+              -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+            chmod 0600 "/tmp/mf-storage-token-$node"
+          done
+          python3 - <<'PY'
+          import json
+          auth = {}
+          for node in range(4):
+              user = open(f"credentials/{node}/username.txt").read().strip()
+              password = open(f"/tmp/mf-storage-token-{node}").read().strip()
+              auth[f"{user}:{password}"] = [""]
+          with open("/tmp/mf-storage-chisel-auth.json", "w") as stream:
+              json.dump(auth, stream)
+          PY
+          chmod 0600 /tmp/mf-storage-chisel-auth.json
+          nohup /tmp/chisel server --host 127.0.0.1 --port 9000 \
+            --reverse --authfile /tmp/mf-storage-chisel-auth.json --verbose \
+            --keepalive 10s >/tmp/mf-storage-chisel-server.log 2>&1 &
+          echo $! >/tmp/mf-storage-chisel-server.pid
+          for i in $(seq 1 45); do
+            FINGERPRINT=$(sed -n 's/.*Fingerprint //p' /tmp/mf-storage-chisel-server.log | head -n1)
+            if [ -n "$FINGERPRINT" ]; then break; fi
+            sleep 1
+          done
+          test -n "$FINGERPRINT"
+          mkdir -p server-pin
+          printf '%s\n' "$FINGERPRINT" >server-pin/fingerprint.txt
+
+      - name: Publish Chisel fingerprint
+        if: matrix.node == 4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-storage-server-pin
+          path: server-pin/fingerprint.txt
+          retention-days: 1
+
+      - name: Workers connect authenticated reverse tunnels
+        if: matrix.node != 4
+        env:
+          GH_TOKEN: ${{ github.token }
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 300); do
+            rm -rf server-pin
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+              --name mf-storage-server-pin --dir server-pin >/dev/null 2>&1 \
+              && [ -s server-pin/fingerprint.txt ]; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          USERNAME=$(cat node-credential/username.txt)
+          PASSWORD=$(cat /tmp/mf-storage-node-token)
+          URL=$(cat node-credential/rendezvous-url.txt)
+          REMOTE_PORT=$((52000 + NODE))
+          nohup /tmp/chisel client --verbose --keepalive 10s \
+            --fingerprint "$(cat server-pin/fingerprint.txt)" \
+            --auth "$USERNAME:$PASSWORD" "$URL" \
+            "R:127.0.0.1:$REMOTE_PORT:127.0.0.1:52052" \
+            >/tmp/mf-storage-chisel-client.log 2>&1 &
+          echo $! >/tmp/mf-storage-chisel-client.pid
+          CONNECTED=0
+          for i in $(seq 1 90); do
+            if grep -q "Connected" /tmp/mf-storage-chisel-client.log; then CONNECTED=1; break; fi
+            if ! kill -0 "$(cat /tmp/mf-storage-chisel-client.pid)" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          if [ "$CONNECTED" -ne 1 ]; then cat /tmp/mf-storage-chisel-client.log; exit 1; fi
+          echo "MF_STORAGE_TUNNEL_CONNECTED node=$NODE port=$REMOTE_PORT"
+
+      - name: Controller benchmarks span, stripe, mirror and parity across four runners
+        if: matrix.node == 4
+        env:
+          TEST_MIB: ${{ inputs.test_mib || '128' }
+          FAILOVER_MIB: ${{ inputs.failover_mib || '16' }
+        run: |
+          set -euo pipefail
+          mkdir -p storage-results
+          READY=0
+          for attempt in $(seq 1 180); do
+            ALL_READY=1
+            for node in 0 1 2 3; do
+              if ! curl -fsS --max-time 2 "http://127.0.0.1:$((52000 + node))/health" \
+                -o "storage-results/health-node-$node.json"; then ALL_READY=0; fi
+            done
+            if [ "$ALL_READY" -eq 1 ]; then READY=1; break; fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          python3 - <<'PY'
+          import json
+          nodes = [{"url": f"http://127.0.0.1:{52000 + node}",
+                    "token": open(f"/tmp/mf-storage-token-{node}").read().strip()}
+                   for node in range(4)]
+          with open("/tmp/mf-storage-nodes.json", "w") as stream: json.dump(nodes, stream)
+          PY
+          python3 -m unittest discover -s runner-rpc -p 'test_mf_storage_benchmark.py' -v
+          python3 runner-rpc/mf_storage_benchmark.py \
+            --nodes-json /tmp/mf-storage-nodes.json \
+            --output storage-results/storage-benchmark-results.json \
+            --work-dir "$RUNNER_TEMP/mf-storage-benchmark" \
+            --test-mib "$TEST_MIB" --failover-mib "$FAILOVER_MIB" \
+            --chunk-mib 4 --nominal-node-gb 100 --target-tb 1
+
+      - name: Upload storage benchmark result and diagnostics
+        if: always() && matrix.node == 4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-distributed-storage-coordinator
+          path: |
+            storage-results/
+            hardware-node-4.json
+            /tmp/mf-storage-pinggy.log
+            /tmp/mf-storage-chisel-server.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Workers wait for coordinator result before closing tunnels
+        if: matrix.node != 4
+        env:
+          GH_TOKEN: ${{ github.token }
+        run: |
+          set -euo pipefail
+          READY=0
+          for attempt in $(seq 1 1500); do
+            rm -rf coordinator-result
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+              --name mf-distributed-storage-coordinator --dir coordinator-result >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            if (( attempt % 30 == 0 )); then echo "Waiting for coordinator completion: $((attempt * 2)) seconds"; fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+
+      - name: Stop local storage and tunnel services
+        if: always() && matrix.node != 4
+        run: |
+          kill "$(cat /tmp/mf-storage-chisel-client.pid 2>/dev/null)" 2>/dev/null || true
+          kill "$(cat /tmp/mf-storage-node.pid 2>/dev/null)" 2>/dev/null || true
+
+      - name: Upload worker hardware and tunnel evidence
+        if: always() && matrix.node != 4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-distributed-storage-worker-${{ matrix.node }
+          path: |
+            hardware-node-${{ matrix.node }.json
+            /tmp/mf-storage-node.log
+            /tmp/mf-storage-chisel-client.log
+          if-no-files-found: warn
+          retention-days: 30
