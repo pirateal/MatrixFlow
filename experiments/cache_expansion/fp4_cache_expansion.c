@@ -69,6 +69,15 @@ static void flat_pipeline(const uint8_t *a,const uint8_t *b,const uint8_t *c,
     for(size_t i=0;i<n;i++) t2[i]=packed_lut2(t1[i],c[i],0x9u);
     for(size_t i=0;i<n;i++) out[i]=packed_lut2(t2[i],b[i],0xEu);
 }
+static void blocked_pipeline(const uint8_t *a,const uint8_t *b,const uint8_t *c,
+                            uint8_t *t1,uint8_t *t2,uint8_t *out,size_t n,size_t tile) {
+    for(size_t base=0;base<n;base+=tile) {
+        size_t end=base+tile; if(end>n) end=n;
+        for(size_t i=base;i<end;i++) t1[i]=packed_lut2(a[i],b[i],0x6u);
+        for(size_t i=base;i<end;i++) t2[i]=packed_lut2(t1[i],c[i],0x9u);
+        for(size_t i=base;i<end;i++) out[i]=packed_lut2(t2[i],b[i],0xEu);
+    }
+}
 static void tiled_pipeline(const uint8_t *a,const uint8_t *b,const uint8_t *c,
                            uint8_t *out,size_t n,size_t tile) {
     for(size_t base=0;base<n;base+=tile) {
@@ -88,9 +97,9 @@ int main(void) {
     puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2}");
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
         size_t n=working_sets[z];
-        uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*t1=malloc(n),*t2=malloc(n),*flat=malloc(n),*tiled=malloc(n);
+        uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*t1=malloc(n),*t2=malloc(n),*flat=malloc(n),*blocked=malloc(n),*tiled=malloc(n);
         uint32_t rng=0x9e3779b9u;
-        if(!a||!b||!c||!t1||!t2||!flat||!tiled) return 2;
+        if(!a||!b||!c||!t1||!t2||!flat||!blocked||!tiled) return 2;
         for(size_t i=0;i<n;i++){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;a[i]=(uint8_t)rng;
             rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;b[i]=(uint8_t)rng;
             rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;c[i]=(uint8_t)rng;}
@@ -98,15 +107,21 @@ int main(void) {
         for(unsigned r=0;r<3;r++){double s=now_s();flat_pipeline(a,b,c,t1,t2,flat,n);times[r]=now_s()-s;}
         double flat_s=median3(times[0],times[1],times[2]); flat_hash=checksum(flat,n);
         for(size_t q=0;q<sizeof(tile_sizes)/sizeof(tile_sizes[0]);q++){
-            size_t tile=tile_sizes[q]; double ts[3];
+            size_t tile=tile_sizes[q]; double bs[3],ts[3];
+            for(unsigned r=0;r<3;r++){double s=now_s();blocked_pipeline(a,b,c,t1,t2,blocked,n,tile);bs[r]=now_s()-s;}
+            uint64_t bh=checksum(blocked,n);
+            if(bh!=flat_hash || memcmp(flat,blocked,n)!=0){fprintf(stderr,"blocked checksum mismatch size=%zu tile=%zu\\n",n,tile);return 3;}
             for(unsigned r=0;r<3;r++){double s=now_s();tiled_pipeline(a,b,c,tiled,n,tile);ts[r]=now_s()-s;}
             uint64_t h=checksum(tiled,n);
-            if(h!=flat_hash || memcmp(flat,tiled,n)!=0){fprintf(stderr,"checksum mismatch size=%zu tile=%zu\n",n,tile);return 3;}
+            if(h!=flat_hash || memcmp(flat,tiled,n)!=0){fprintf(stderr,"fused checksum mismatch size=%zu tile=%zu\\n",n,tile);return 3;}
+            double blocked_s=median3(bs[0],bs[1],bs[2]);
             double tiled_s=median3(ts[0],ts[1],ts[2]);
-            printf("{\"type\":\"bench\",\"working_set_bytes\":%zu,\"tile_bytes\":%zu,\"flat_ms\":%.6f,\"tiled_ms\":%.6f,\"flat_GB_s\":%.3f,\"tiled_GB_s\":%.3f,\"speedup\":%.4f,\"checksum\":\"%016" PRIx64 "\"}\n",
-                n,tile,flat_s*1000.0,tiled_s*1000.0,(double)(n*3u)/flat_s/1e9,(double)(n*3u)/tiled_s/1e9,flat_s/tiled_s,h);
+            printf("{\\"type\\":\\"bench\\",\\"working_set_bytes\\":%zu,\\"tile_bytes\\":%zu,\\"flat_ms\\":%.6f,\\"blocked_ms\\":%.6f,\\"tiled_ms\\":%.6f,\\"flat_GB_s\\":%.3f,\\"blocked_GB_s\\":%.3f,\\"tiled_GB_s\\":%.3f,\\"blocked_speedup\\":%.4f,\\"fused_speedup\\":%.4f,\\"checksum\\":\\"%016" PRIx64 "\\"}\\n",
+                n,tile,flat_s*1000.0,blocked_s*1000.0,tiled_s*1000.0,
+                (double)(n*3u)/flat_s/1e9,(double)(n*3u)/blocked_s/1e9,(double)(n*3u)/tiled_s/1e9,
+                flat_s/blocked_s,flat_s/tiled_s,h);
         }
-        free(a);free(b);free(c);free(t1);free(t2);free(flat);free(tiled);
+        free(a);free(b);free(c);free(t1);free(t2);free(flat);free(blocked);free(tiled);
     }
     return 0;
 }
