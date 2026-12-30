@@ -253,9 +253,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          GITHUB_SHA: ${ github.sha }}
+          GITHUB_SHA: ${{ github.sha }}
           WORKER_ID: ${{ matrix.candidate }}
-          MF_PRIMARY_WORKERS: ${ steps.role.outputs.primary_workers }}
+          MF_PRIMARY_WORKERS: ${{ steps.role.outputs.primary_workers }}
           MF_WG_ISSUE_NUMBER: "526"
         run: |
           set -euo pipefail
