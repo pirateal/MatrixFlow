@@ -191,7 +191,6 @@ def _run_distributed_world(controller: OverlayController, seed: int,
     world = civworld.build_world(seed, selected, bundles)
     dispatch_wall_ms = round((time.perf_counter() - started) * 1000, 3)
     response_bytes = sum(item.get("response_bytes", 0) for item in results)
-    world_hash = civworld.digest(world)
     router_stats = controller.router.stats()
     full_edges = len(WORKERS) * (len(WORKERS) - 1)
 
@@ -223,6 +222,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         "execution_model": "64 terrain tiles computed twice on independent workers through authenticated MatrixFlow MuxTunnel streams; cache-aware weighted round-robin uses same-run worker CPU/L3 inventory.",
         "tile_task_failures": failures,
     })
+    world_hash = civworld.digest(world)
 
     dashboard_dir.mkdir(parents=True, exist_ok=True)
     civworld.write_json(dashboard_dir / "world.json", world)
@@ -470,6 +470,69 @@ def _worker(args: argparse.Namespace) -> int:
             endpoint, closed = socket.socketpair()
             closed.close()
             return endpoint
+        if isinstance(metadata, dict) and metadata.get("kind") == "world_tile_task":
+            if metadata.get("node_id") != args.node_id:
+                raise PermissionError("world tile task was routed to the wrong worker")
+            seed = metadata.get("seed")
+            task = metadata.get("task")
+            replica = metadata.get("replica")
+            if type(seed) is not int or not isinstance(task, dict) or type(replica) is not bool:
+                raise ValueError("world tile task metadata is malformed")
+            expected_worker = task.get("replica_worker" if replica else "primary_worker")
+            if expected_worker != args.node_id:
+                raise PermissionError("worker is not authorised for this tile assignment")
+            if (type(task.get("tile_index")) is not int or
+                    not 0 <= task["tile_index"] < civworld.TILE_COUNT or
+                    task.get("width") != civworld.TILE_SIZE or
+                    task.get("height") != civworld.TILE_SIZE or
+                    type(task.get("x0")) is not int or
+                    type(task.get("y0")) is not int or
+                    task["x0"] < 0 or task["y0"] < 0 or
+                    task["x0"] + task["width"] > civworld.GRID_SIZE or
+                    task["y0"] + task["height"] > civworld.GRID_SIZE):
+                raise ValueError("world tile bounds are invalid")
+            endpoint, closed = socket.socketpair()
+            closed.close()
+
+            def compute_and_reply():
+                started = time.perf_counter()
+                try:
+                    result = civworld.compute_tile(seed, task, args.node_id, replica)
+                    result["worker_elapsed_ms"] = round((time.perf_counter() - started) * 1000, 3)
+                    result["sha256"] = civworld.digest({
+                        key: value for key, value in result.items() if key != "sha256"
+                    })
+                    payload = json.dumps(result, separators=(",", ":")).encode("utf-8")
+                    if len(payload) > (1 << 20):
+                        raise ValueError("world tile response exceeds one MiB")
+                    endpoint.sendall(payload)
+                    endpoint.shutdown(socket.SHUT_WR)
+                    print(json.dumps({
+                        "event": "MATRIXFLOW_WORLD_TILE_COMPUTED",
+                        "worker": args.node_id,
+                        "task_id": task["task_id"],
+                        "assignment": "replica" if replica else "primary",
+                        "elapsed_ms": result["worker_elapsed_ms"],
+                        "bytes": len(payload),
+                        "sha256": result["sha256"],
+                    }), flush=True)
+                except BaseException as exc:
+                    try:
+                        endpoint.sendall(json.dumps({
+                            "error": type(exc).__name__,
+                            "detail": str(exc)[:240],
+                        }).encode("utf-8"))
+                    except OSError:
+                        pass
+                finally:
+                    endpoint.close()
+
+            threading.Thread(
+                target=compute_and_reply,
+                daemon=True,
+                name="mf16-world-" + str(task.get("task_id")),
+            ).start()
+            return endpoint
         raise PermissionError("worker received a non-allowlisted controller stream OPEN")
 
     def run_peer_tests() -> None:
@@ -499,6 +562,12 @@ def _worker(args: argparse.Namespace) -> int:
                 "results": results,
             }, timeout=30)
             report_stream.close()
+            inventory_stream = mux.open_stream({
+                "kind": "node_inventory",
+                "node_id": args.node_id,
+                "inventory": civworld.inventory(args.node_id),
+            }, timeout=30)
+            inventory_stream.close()
             print(json.dumps({
                 "event": "MATRIXFLOW_16_WORKER_ALL_PEERS_VERIFIED",
                 "worker": args.node_id,
