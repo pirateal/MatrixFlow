@@ -151,6 +151,28 @@ sudo python3 /opt/matrixflow/check_mux_connection.py \
 
 The preflight also captures a credential-free host profile: Ubuntu release, kernel, normalized architecture, CPU model/count, RAM, per-level CPU cache geometry, Python version, C compiler and native FP4 library availability. The JSON report is written with owner-only permissions and excludes the worker credential. With `--peer-target-worker-id`, the preflight sends a deterministic bounded payload over the named `matrixflow_echo` route and verifies the returned SHA-256. Add `--test-peer-ollama` to request `/api/tags` from the target's worker-local Ollama service; this requires Ollama to be running on that target. It does not change enrollment state, claim jobs or transfer shared files. If the worker daemon is already running under the same worker ID, the preflight briefly replaces that worker's Mux session; use a separate diagnostic worker ID where practical, or allow the daemon's reconnect loop to restore it after the check.
 
+For a cohort of three workers, repeat the same source-host command on each host and list every other worker as a repeated option, for example:
+
+```bash
+sudo python3 /opt/matrixflow/check_mux_connection.py \\
+  --controller controller.internal --port 9445 \\
+  --worker-id worker-01 \\
+  --credential-file /var/lib/matrixflow-worker/worker.token \\
+  --ca /etc/matrixflow/mux-ca.crt --server-name controller.internal \\
+  --peer-target-worker-id worker-02 \\
+  --peer-target-worker-id worker-03 \\
+  --peer-bytes 262144 \\
+  --report-file /var/lib/matrixflow-worker/qualification-worker-01.json
+```
+
+Run the command once from each source worker, changing the source worker ID, targets and report filename. The checker runs one authenticated Mux session at a time; when run against the daemon's existing worker ID, the daemon reconnects after the preflight closes. Keep the per-host JSON files together on an operator workstation, then verify the complete directed mesh:
+
+```bash
+python3 verify_peer_mesh_reports.py qualification-worker-01.json qualification-worker-02.json qualification-worker-03.json --output peer-mesh-summary.json
+```
+
+The aggregator requires one supported host report per worker and every directed edge, including both A-to-B and B-to-A. It checks that all route evidence used the same payload size, seed and SHA-256. A missing reverse route, missing worker report, duplicate edge, unsupported host or mismatched payload causes a non-zero exit. This gives a credential-free, auditable report of the actual independently hosted mesh.
+
 Run this on every independent host before qualifying heartbeats, job claims, resource staging and reconnect behaviour across the host cohort.
 
 ### x86-64 and ARM64 acceptance

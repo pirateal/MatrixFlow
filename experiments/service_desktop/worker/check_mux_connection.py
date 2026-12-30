@@ -172,12 +172,20 @@ def verify_mux_connection(controller, port, worker_id, credential, ca_file,
             "mux_authenticated": True,
             "controller_api_routed": True,
         }
-        if test_peer_ollama and not peer_target_worker_id:
-            raise ValueError("--test-peer-ollama requires --peer-target-worker-id")
-        if peer_target_worker_id:
-            if (not isinstance(peer_target_worker_id, str) or not peer_target_worker_id
-                    or len(peer_target_worker_id) > 96 or peer_target_worker_id == worker_id):
-                raise ValueError("peer target must be another valid worker ID")
+        peer_targets = (
+            [peer_target_worker_id]
+            if isinstance(peer_target_worker_id, str)
+            else list(peer_target_worker_id or [])
+        )
+        if test_peer_ollama and not peer_targets:
+            raise ValueError("--test-peer-ollama requires at least one --peer-target-worker-id")
+        if len(peer_targets) != len(set(peer_targets)):
+            raise ValueError("peer target worker IDs must be unique")
+        for target_worker_id in peer_targets:
+            if (not isinstance(target_worker_id, str) or not target_worker_id
+                    or len(target_worker_id) > 96 or target_worker_id == worker_id):
+                raise ValueError("each peer target must be another valid worker ID")
+        if peer_targets:
             if type(peer_bytes) is not int or not 1 <= peer_bytes <= 1_048_576:
                 raise ValueError("peer_bytes must be between 1 and 1048576")
             if type(peer_seed) is not int or not 0 <= peer_seed <= 0xFFFFFFFF:
@@ -187,59 +195,75 @@ def verify_mux_connection(controller, port, worker_id, credential, ca_file,
                 ("matrixflow-worker-peer-preflight-v1:" + str(peer_seed)).encode("ascii")
             ).digest(peer_bytes)
             expected_sha256 = hashlib.sha256(payload).hexdigest()
-            peer_started = time.monotonic()
-            received = bytearray()
-            with client.open_peer_stream(peer_target_worker_id, "matrixflow_echo", timeout=timeout) as peer:
-                peer.settimeout(timeout)
-                peer.sendall(payload)
-                while len(received) < peer_bytes:
-                    part = peer.recv(min(65536, peer_bytes - len(received)))
-                    if not part:
-                        raise ConnectionError("peer closed before the diagnostic echo finished")
-                    received.extend(part)
-            peer_elapsed = max(0.0, time.monotonic() - peer_started)
-            peer_sha256 = hashlib.sha256(received).hexdigest()
-            if len(received) != peer_bytes or peer_sha256 != expected_sha256:
-                raise ConnectionError("peer echo length or SHA-256 verification failed")
-            result["peer_route"] = {
-                "target_worker_id": peer_target_worker_id,
-                "service": "matrixflow_echo",
-                "bytes_verified": len(received),
-                "sha256": peer_sha256,
-                "elapsed_seconds": round(peer_elapsed, 6),
-                "mib_per_second": round(
-                    (len(received) / (1024 * 1024)) / peer_elapsed, 3
-                ) if peer_elapsed else 0.0,
-            }
-
-            if test_peer_ollama:
-                request = (
-                    b"GET /api/tags HTTP/1.1\r\n"
-                    b"Host: matrixflow-peer-ollama\r\n"
-                    b"Connection: close\r\n\r\n"
-                )
-                response_parts = []
-                response_size = 0
-                with client.open_peer_stream(peer_target_worker_id, "ollama_api", timeout=timeout) as peer:
+            peer_routes = []
+            peer_ollama_results = []
+            for target_worker_id in peer_targets:
+                peer_started = time.monotonic()
+                received = bytearray()
+                with client.open_peer_stream(target_worker_id, "matrixflow_echo", timeout=timeout) as peer:
                     peer.settimeout(timeout)
-                    peer.sendall(request)
-                    while True:
-                        part = peer.recv(4096)
+                    peer.sendall(payload)
+                    while len(received) < peer_bytes:
+                        part = peer.recv(min(65536, peer_bytes - len(received)))
                         if not part:
-                            break
-                        response_size += len(part)
-                        if response_size > 65536:
-                            raise ValueError("peer Ollama response exceeded 64 KiB")
-                        response_parts.append(part)
-                ollama_response = b"".join(response_parts)
-                ollama_status = ollama_response.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
-                if not ollama_status.startswith("HTTP/1.") or " 200 " not in ollama_status:
-                    raise ConnectionError("peer Ollama service returned: " + ollama_status)
-                result["peer_ollama"] = {
-                    "target_worker_id": peer_target_worker_id,
-                    "http_status": ollama_status,
-                    "response_bytes": response_size,
-                }
+                            raise ConnectionError(
+                                "peer " + target_worker_id + " closed before the diagnostic echo finished"
+                            )
+                        received.extend(part)
+                peer_elapsed = max(0.0, time.monotonic() - peer_started)
+                peer_sha256 = hashlib.sha256(received).hexdigest()
+                if len(received) != peer_bytes or peer_sha256 != expected_sha256:
+                    raise ConnectionError(
+                        "peer " + target_worker_id + " echo length or SHA-256 verification failed"
+                    )
+                peer_routes.append({
+                    "target_worker_id": target_worker_id,
+                    "service": "matrixflow_echo",
+                    "bytes_verified": len(received),
+                    "peer_seed": peer_seed,
+                    "sha256": peer_sha256,
+                    "elapsed_seconds": round(peer_elapsed, 6),
+                    "mib_per_second": round(
+                        (len(received) / (1024 * 1024)) / peer_elapsed, 3
+                    ) if peer_elapsed else 0.0,
+                })
+
+                if test_peer_ollama:
+                    request = (
+                        b"GET /api/tags HTTP/1.1\r\n"
+                        b"Host: matrixflow-peer-ollama\r\n"
+                        b"Connection: close\r\n\r\n"
+                    )
+                    response_parts = []
+                    response_size = 0
+                    with client.open_peer_stream(target_worker_id, "ollama_api", timeout=timeout) as peer:
+                        peer.settimeout(timeout)
+                        peer.sendall(request)
+                        while True:
+                            part = peer.recv(4096)
+                            if not part:
+                                break
+                            response_size += len(part)
+                            if response_size > 65536:
+                                raise ValueError("peer Ollama response exceeded 64 KiB")
+                            response_parts.append(part)
+                    ollama_response = b"".join(response_parts)
+                    ollama_status = ollama_response.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
+                    if not ollama_status.startswith("HTTP/1.") or " 200 " not in ollama_status:
+                        raise ConnectionError("peer Ollama service returned: " + ollama_status)
+                    peer_ollama_results.append({
+                        "target_worker_id": target_worker_id,
+                        "http_status": ollama_status,
+                        "response_bytes": response_size,
+                    })
+
+            result["peer_routes"] = peer_routes
+            if len(peer_routes) == 1:
+                result["peer_route"] = peer_routes[0]
+            if peer_ollama_results:
+                result["peer_ollama_results"] = peer_ollama_results
+                if len(peer_ollama_results) == 1:
+                    result["peer_ollama"] = peer_ollama_results[0]
         return result
     finally:
         client.close()
@@ -254,8 +278,8 @@ def main():
     parser.add_argument("--ca", required=True, help="Pinned controller CA/server certificate")
     parser.add_argument("--server-name", default=None, help="Certificate DNS SAN; defaults to --controller")
     parser.add_argument("--timeout", type=float, default=20.0)
-    parser.add_argument("--peer-target-worker-id", default=None,
-                        help="Optionally verify a peer worker's matrixflow_echo route")
+    parser.add_argument("--peer-target-worker-id", action="append", default=None,
+                        help="Peer worker ID to verify; repeat for a multi-peer mesh run")
     parser.add_argument("--peer-bytes", type=int, default=262144)
     parser.add_argument("--peer-seed", type=int, default=1)
     parser.add_argument("--test-peer-ollama", action="store_true",
@@ -281,9 +305,9 @@ def main():
         result["report_file"] = report_path
     print("MATRIXFLOW_MUX_PREFLIGHT_PASS " + json.dumps(result, sort_keys=True))
     if args.peer_target_worker_id:
-        print("MATRIXFLOW_PEER_PREFLIGHT_PASS " + json.dumps(result.get("peer_route"), sort_keys=True))
+        print("MATRIXFLOW_PEER_PREFLIGHT_PASS " + json.dumps(result.get("peer_routes", []), sort_keys=True))
         if args.test_peer_ollama:
-            print("MATRIXFLOW_PEER_OLLAMA_PREFLIGHT_PASS " + json.dumps(result.get("peer_ollama"), sort_keys=True))
+            print("MATRIXFLOW_PEER_OLLAMA_PREFLIGHT_PASS " + json.dumps(result.get("peer_ollama_results", []), sort_keys=True))
 
 
 if __name__ == "__main__":

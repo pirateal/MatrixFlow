@@ -62,6 +62,8 @@ For localhost-only testing, pass `--allow-http-localhost` with `http://127.0.0.1
 
 ## Deployment boundary
 
-The persistent controller installer expects the repository at `/opt/MatrixFlow` and creates a root-only environment file at `/etc/matrixflow/service-desktop.env`. It defaults the operator session cookie to secure mode and mounts `/srv/matrixflow/data` for controller-side files. Review the deployment guide before enabling the systemd service.
+The persistent controller installer expects the repository at `/opt/MatrixFlow` and creates a root-only environment file at `/etc/matrixflow/service-desktop.env`. It defaults the operator session cookie to secure mode and mounts `/srv/matrixflow/data` for controller-side files. For multi-host network qualification, run `check_mux_connection.py` from every worker with repeated `--peer-target-worker-id` options, collect one JSON report per worker, then run `worker/verify_peer_mesh_reports.py` over the collected reports. See `docs/service-desktop/STAGE2_WORKER_FABRIC.md` for the full-mesh procedure.
+
+Review the deployment guide before enabling the systemd service.
 
 The local address is not a public service. Before Cloudflare publication, configure the existing domain, Cloudflare Access, origin restrictions, HTTPS, secret injection, backups and external acceptance tests. Do not expose worker enrollment, heartbeat, raw Ollama or arbitrary worker services to the public browser ingress.
