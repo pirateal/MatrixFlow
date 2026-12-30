@@ -1,0 +1,247 @@
+name: MatrixFlow Petals Four-Worker TinyLlama 1.1B Benchmark
+
+on:
+  push:
+    branches: [cache-aware-matrixflow-lab]
+    paths:
+      - .github/workflows/matrixflow-petals-four-worker-tinyllama.yml
+      - experiments/petals-eight-worker/test_petals_four_peer_multimodel.py
+      - experiments/petals-eight-worker/petals_api_gateway.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_worker_supervised.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-petals-tinyllama-four-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  NUMEXPR_NUM_THREADS: "4"
+  MFC_TORCH_THREADS: "4"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MFC_REQUIRE_RELAY_CIRCUIT: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
+
+jobs:
+  petals-peer:
+    name: ${{ matrix.model_key }} / ${{ matrix.peer_name }} (blocks ${{ matrix.peer_blocks }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { model_key: tinyllama11b, model_name: "TinyLlama/TinyLlama-1.1B-Chat-v1.0", total_blocks: 22, peer_name: peer-0, peer_blocks: "0:6" }
+          - { model_key: tinyllama11b, model_name: "TinyLlama/TinyLlama-1.1B-Chat-v1.0", total_blocks: 22, peer_name: peer-1, peer_blocks: "6:12" }
+          - { model_key: tinyllama11b, model_name: "TinyLlama/TinyLlama-1.1B-Chat-v1.0", total_blocks: 22, peer_name: peer-2, peer_blocks: "12:17" }
+          - { model_key: tinyllama11b, model_name: "TinyLlama/TinyLlama-1.1B-Chat-v1.0", total_blocks: 22, peer_name: peer-3, peer_blocks: "17:22" }
+    env:
+      MODEL_NAME: ${{ matrix.model_name }}
+      MF_MODEL_KEY: ${{ matrix.model_key }}
+      MF_DHT_PREFIX: matrixflow-four-peer-${{ github.run_id }}-${{ matrix.model_key }}
+      MF_EXPECTED_BLOCKS: ${{ matrix.total_blocks }}
+      PEER_NAME: ${{ matrix.peer_name }}
+      PEER_BLOCKS: ${{ matrix.peer_blocks }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import os, torch, petals, hivemind
+          threads = max(1, int(os.environ.get("MFC_TORCH_THREADS", "4")))
+          torch.set_num_threads(threads)
+          torch.set_num_interop_threads(1)
+          print(f"WORKER_TORCH_THREADS={torch.get_num_threads()}")
+          print(f"WORKER_CPU_AFFINITY={sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else 'unknown'}")
+          print(f"PETALS_VERSION={petals.__version__}")
+          print(f"HIVEMIND_VERSION={getattr(hivemind, '__version__', 'installed')}")
+          print(f"TORCH_VERSION={torch.__version__}")
+          PY
+      - name: Record model partition and actual runner CPU quota
+        run: |
+          set -euo pipefail
+          echo "MODEL=$MODEL_NAME"
+          echo "MODEL_KEY=$MF_MODEL_KEY"
+          echo "DHT_PREFIX=$MF_DHT_PREFIX"
+          echo "BLOCK_RANGE=$PEER_BLOCKS"
+          echo "NPROC_EFFECTIVE=$(nproc)"
+          echo "NPROC_ONLINE=$(nproc --all)"
+          grep -E 'Cpus_allowed_list|Mems_allowed_list' /proc/self/status || true
+          for f in /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us; do
+            if [ -r "$f" ]; then echo "$f=$(cat "$f")"; fi
+          done
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          free -h
+          df -h .
+      - name: Load assigned blocks and serve four-peer inference
+        timeout-minutes: 21
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Run ${{ matrix.model_key }} on four Petals CPU workers"
+        run: |
+          set -euo pipefail
+          LOG_FILE="petals-$MF_MODEL_KEY-$PEER_NAME.log"
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 1230s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --poll-interval 10 \
+              --max-runtime 1200 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- \
+              python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+                --initial_peers "$BOOTSTRAP_PEER" \
+                --dht_prefix "$MF_DHT_PREFIX" \
+                --public_name "$MF_MODEL_KEY-$PEER_NAME" \
+                --daemon_startup_timeout 360 \
+                --throughput 1.0 \
+                --device cpu \
+                --torch_dtype float32 \
+                --block_indices "$PEER_BLOCKS" \
+                --num_handlers 1 \
+                --sender_threads 1 \
+                --max_batch_size 16 \
+                --inference_max_length 64 \
+                --max_disk_space 6GB \
+                --update_period 15 \
+                --expiration 180 \
+                --balance_quality 0 > "$LOG_FILE" 2>&1
+          server_status=$?
+          set -e
+          echo "PEER_SUPERVISOR_EXIT=$server_status"
+          block_start=${PEER_BLOCKS%%:*}
+          block_end=${PEER_BLOCKS##*:}
+          expected_local_blocks=$((block_end - block_start))
+          compute_count=$(grep -c "MFC_SERVER_BLOCK_COMPUTE=PASS" "$LOG_FILE" || true)
+          push_count=$(grep -c "MFC_SERVER_RPC_PUSH=PASS" "$LOG_FILE" || true)
+          echo "MFC_WORKER_TOKEN_COMPUTE_COUNT=$compute_count"
+          echo "MFC_WORKER_SERVER_TO_SERVER_PUSH_COUNT=$push_count"
+          if [ "$compute_count" -lt "$expected_local_blocks" ]; then
+            echo "MFC_SERVER_WORKER_COMPUTE=FAIL expected_at_least=$expected_local_blocks observed=$compute_count"
+            exit 1
+          fi
+          echo "MFC_SERVER_WORKER_COMPUTE=PASS blocks=$expected_local_blocks measured_block_steps=$compute_count"
+          grep -Ei "MFC_WORKER_SUPERVISOR_STOP|MFC_SERVER_BLOCK_COMPUTE|MFC_SERVER_RPC_PUSH|Announced that blocks range|Loaded .* block|Running a server|accessible via relays|peer|relay|DHT" "$LOG_FILE" | tail -80 || true
+          if ! grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" "$LOG_FILE"; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no transport circuit diagnostic"
+            exit 1
+          fi
+          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG_FILE"; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL no inbound relay circuit"
+            exit 1
+          fi
+          echo "PETALS_RELAY_TRANSPORT=PASS"
+          if ! grep -Eqi "Loaded .* block" "$LOG_FILE"; then
+            echo "PETALS_PEER_BLOCK_LOAD=FAIL"
+            exit 1
+          fi
+          if [ "$server_status" -ne 0 ] && [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            exit "$server_status"
+          fi
+          echo "PETALS_PEER_BLOCK_LOAD=PASS"
+      - name: Upload worker diagnostic
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-four-peer-${{ matrix.model_key }}-${{ matrix.peer_name }}-log
+          path: petals-*.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  distributed-generation:
+    name: Run ${{ matrix.model_key }} on four Petals CPU workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { model_key: tinyllama11b, model_name: "TinyLlama/TinyLlama-1.1B-Chat-v1.0", total_blocks: 22 }
+    env:
+      MODEL_NAME: ${{ matrix.model_name }}
+      MF_MODEL_KEY: ${{ matrix.model_key }}
+      MF_DHT_PREFIX: matrixflow-four-peer-${{ github.run_id }}-${{ matrix.model_key }}
+      MF_EXPECTED_BLOCKS: ${{ matrix.total_blocks }}
+      MF_EXPECTED_WORKERS: "4"
+      MF_ROUTE_TIMEOUT: "720"
+      MF_RPC_REQUEST_TIMEOUT: "300"
+      MF_MAX_SESSION_LENGTH: "64"
+      MF_TEST_GENERATION_TOKENS: "16"
+      MFC_TORCH_THREADS: "2"
+      MFC_API_HOST: "127.0.0.1"
+      MFC_API_PORT: "8000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals client, tokenizer and API gateway
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install "fastapi==0.103.2" "uvicorn==0.34.0" "pydantic==1.10.27" "websockets==13.1"
+          python -m py_compile experiments/petals-eight-worker/petals_api_gateway.py experiments/petals-eight-worker/test_petals_four_peer_multimodel.py
+      - name: Verify four-peer route and measure eight generated tokens
+        timeout-minutes: 21
+        run: |
+          set -euo pipefail
+          echo "MODEL=$MODEL_NAME"
+          echo "EXPECTED_WORKERS=$MF_EXPECTED_WORKERS"
+          echo "EXPECTED_BLOCKS=$MF_EXPECTED_BLOCKS"
+          echo "CLIENT_CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          free -h
+          python -u experiments/petals-eight-worker/petals_api_gateway.py > "petals-$MF_MODEL_KEY-api-gateway.log" 2>&1 &
+          API_PID=$!
+          cleanup() {
+            if kill -0 "$API_PID" 2>/dev/null; then
+              kill -TERM "$API_PID" || true
+              wait "$API_PID" || true
+            fi
+          }
+          trap cleanup EXIT
+          python -u experiments/petals-eight-worker/test_petals_four_peer_multimodel.py 2>&1 | tee "petals-$MF_MODEL_KEY-benchmark.log"
+          grep -q "MFC_MULTI_MODEL_BLOCK_COVERAGE=PASS" "petals-$MF_MODEL_KEY-benchmark.log"
+          grep -q "MFC_MULTI_MODEL_GENERATION=PASS" "petals-$MF_MODEL_KEY-benchmark.log"
+          echo "PETALS_FOUR_PEER_MODEL_TEST=PASS model=$MODEL_NAME"
+      - name: Upload model benchmark and gateway logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-four-peer-multimodel-${{ matrix.model_key }}-benchmark
+          path: |
+            petals_four_peer_${{ matrix.model_key }}_benchmark.json
+            petals_api_last_metrics.json
+            petals-${{ matrix.model_key }}-api-gateway.log
+            petals-${{ matrix.model_key }}-benchmark.log
+          if-no-files-found: ignore
+          retention-days: 30
