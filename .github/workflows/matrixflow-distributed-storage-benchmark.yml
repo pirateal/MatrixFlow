@@ -16,6 +16,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-distributed-storage-benchmark.yml"
       - "runner-rpc/mf_storage_node.py"
+      - "runner-rpc/network_fabric_probe.py"
       - "runner-rpc/mf_storage_benchmark.py"
       - "runner-rpc/test_mf_storage_benchmark.py"
       - "runner-rpc/hardware_inventory.py"
