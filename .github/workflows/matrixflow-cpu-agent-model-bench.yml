@@ -35,10 +35,14 @@ jobs:
           free -h | tee model-results/memory-start.txt
           df -h . | tee model-results/disk-start.txt
           python3 - <<'PY'
-          import psutil
-          m=psutil.virtual_memory()
-          print(f"Detected RAM: {m.total/1024**3:.2f} GiB")
-          if m.total > 18*1024**3:
+          import os
+          try:
+              import psutil
+              total=psutil.virtual_memory().total
+          except ImportError:
+              total=os.sysconf("SC_PAGE_SIZE")*os.sysconf("SC_PHYS_PAGES")
+          print(f"Detected RAM: {total/1024**3:.2f} GiB")
+          if total > 18*1024**3:
               print("Runner RAM exceeds expected standard-host range; continue but record it.")
           PY
           sudo apt-get update
