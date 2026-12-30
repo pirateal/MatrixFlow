@@ -23,7 +23,7 @@ jobs:
       - name: Compile and run workstation/swarm regression tests
         run: |
           set -euo pipefail
-          python -m py_compile experiments/unified_workstation/server.py experiments/unified_workstation/swarm.py experiments/unified_workstation/setup_local.py
+          python -m py_compile experiments/unified_workstation/server.py experiments/unified_workstation/swarm.py experiments/unified_workstation/session_ingress.py experiments/unified_workstation/setup_local.py
           cd experiments/unified_workstation
           python -m unittest discover -v
       - name: Syntax-check browser dashboard JavaScript
