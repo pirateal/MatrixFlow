@@ -38,3 +38,11 @@
 - Keep promotion criteria unchanged: deterministic scalar/reference output, numerical exactness or stated error bounds, setup-inclusive end-to-end runtime, reconstruction cost, memory traffic, peak and persistent storage, held-out quality and repeatability on a second runner.
 - [PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains draft. Separate symbolic-control tests from numerical FP4 datapath tests; no system-level speedup claim until integrated baseline comparison exists.
 - Immediate engineering task: make the next actual computational implementation change trigger the existing workflow and capture complete benchmark records. Avoid burning a runner solely to validate documentation.
+
+
+## Verification refresh — 2026-12-31
+
+- Current branch head is `6ef03e30` (documentation update). The latest implementation validation remains [run #381](https://github.com/pirateal/MatrixFlow/actions/runs/51732926395), which passed `cpu-reference` and `windows-msvc-pass35` on implementation SHA `e21737ea`. No newer implementation commit or run was found on this branch.
+- [x] The discovery protocol remains active: compare deterministic scalar/reference outputs, report correctness/error bounds, include setup and reconstruction in runtime, measure memory traffic and peak/persistent storage, and require held-out quality plus second-runner repeatability.
+- [ ] Do not call apply-only projection gains end-to-end acceleration. [PR #25](https://github.com/pirateal/MatrixFlow/pull/25) remains a draft prototype; symbolic control and numerical FP4 datapath acceptance must remain separate.
+- [ ] GitHub workflow supports `workflow_dispatch`, but the connected GitHub actions exposed in this run did not provide a dispatch operation. The next implementation push should trigger validation; no manual run is claimed.
