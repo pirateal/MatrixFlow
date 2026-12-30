@@ -14,7 +14,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -189,7 +189,7 @@ def create_app(
     @app.get("/api/v1/files")
     def list_shared_files(_operator=Depends(require_operator), db: Session = Depends(db_session)):
         rows = db.scalars(select(ResourceFile).order_by(ResourceFile.created_at.desc()).limit(500)).all()
-        used = db.query(ResourceFile).with_entities(__import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(ResourceFile.size_bytes), 0)).scalar()
+        used = db.query(ResourceFile).with_entities(func.coalesce(func.sum(ResourceFile.size_bytes), 0)).scalar()
         return {"files": [file_view(row) for row in rows], "used_bytes": int(used or 0),
                 "quota_bytes": 1_073_741_824, "max_file_bytes": 67_108_864}
 
