@@ -33,7 +33,7 @@ static uint8_t scalar_lut2(uint8_t a, uint8_t b, uint8_t truth) {
 /* Compile each 4-bit truth-table descriptor to a minimal Boolean expression.
    Every byte contains two independent FP4 bit lanes; bitwise byte operations
    therefore apply the same gate to both nibbles without lane translation. */
-static uint8_t packed_lut2(uint8_t a,uint8_t b,uint8_t truth) {
+static inline uint8_t packed_lut2(uint8_t a,uint8_t b,uint8_t truth) {
     switch(truth&15u) {
         case 0x0u: return 0x00u;
         case 0x1u: return (uint8_t)~(a|b);
@@ -56,8 +56,8 @@ static uint8_t packed_lut2(uint8_t a,uint8_t b,uint8_t truth) {
 /* Four-bit carry-lookahead assembled from packed XOR/AND LUT2 gates.
    Each byte contains two independent FP4 lanes; 0xEE prevents cross-lane carry. */
 static uint8_t packed_adder_byte(uint8_t a,uint8_t b) {
-    uint8_t propagate=packed_lut2(a,b,0x6u);
-    uint8_t generate=packed_lut2(a,b,0x8u);
+    uint8_t propagate=(uint8_t)(a^b); /* LUT2 descriptor 0x6 */
+    uint8_t generate=(uint8_t)(a&b); /* LUT2 descriptor 0x8 */
     uint8_t carry=(uint8_t)((generate<<1)&0xEEu);
     carry|=(uint8_t)(((propagate&carry)<<1)&0xEEu);
     carry|=(uint8_t)(((propagate&carry)<<1)&0xEEu);
