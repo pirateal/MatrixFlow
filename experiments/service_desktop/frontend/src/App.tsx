@@ -48,7 +48,7 @@ const apps = [
   ["⌘", "Development Studio", "planned-development", "Planned · Stage 4"],
   ["▤", "Compute Laboratory", "planned-compute", "Available · Distributed jobs"],
   ["⇄", "Automation", "planned-automation", "Planned · Stage 5"],
-  ["▧", "Shared Files", "planned-files", "Planned · Stage 4"],
+  ["▧", "Shared Files", "planned-files", "Available · Stage 2.2"],
   ["⌕", "Search & Research", "planned-search", "Planned · Stage 6"],
   ["▥", "Database Explorer", "planned-database", "Planned · Stage 1+"],
   ["◷", "Monitoring", "planned-monitoring", "Stage 2 · Live worker metrics"],
