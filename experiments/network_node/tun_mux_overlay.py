@@ -1324,6 +1324,22 @@ def _worker_main_once(args, tun_fd=None):
                 closed_end.close()
                 print("FP4_START_BARRIER_RECEIVED worker-01", flush=True)
                 return mux_end
+            expected_lattice_service = {
+                "kind": "lattice_shard_service",
+                "node_id": node_id,
+                "requester": "worker-01",
+                "generation": rendezvous["generation"],
+                "epoch": rendezvous["epoch"],
+            }
+            if args.lattice_test and node_id != "worker-01" and metadata == expected_lattice_service:
+                service = socket.create_connection(("127.0.0.1", DIRECT_LATTICE_PORT), timeout=15)
+                print(json.dumps({
+                    "event": "LATTICE_MUX_SHARD_SERVICE_OPEN",
+                    "worker": node_id,
+                    "generation": rendezvous["generation"],
+                }), flush=True)
+                return service
+
             expected_fp4_service = {
                 "kind": "fp4_shard_service",
                 "node_id": node_id,
@@ -1331,34 +1347,15 @@ def _worker_main_once(args, tun_fd=None):
                 "generation": rendezvous["generation"],
                 "epoch": rendezvous["epoch"],
             }
-            if (args.lattice_test and node_id != "worker-01" and
-                metadata == {
-                    "kind": "lattice_shard_service",
-                    "node_id": node_id,
-                    "requester": "worker-01",
-                    "generation": rendezvous["generation"],
-                    "epoch": rendezvous["epoch"],
-                }):
-                service = socket.create_connection(
-                    ("127.0.0.1", DIRECT_LATTICE_PORT), timeout=15
-                )
-                print(json.dumps({
-                    "event": "LATTICE_MUX_SHARD_SERVICE_OPEN",
-                    "worker": node_id,
-                    "generation": rendezvous["generation"],
-                }), flush=True)
-                return service
-            if (args.fp4_test and node_id != "worker-01" and
-                    metadata == expected_fp4_service):
-                service = socket.create_connection(
-                    ("127.0.0.1", DIRECT_FP4_PORT), timeout=15
-                )
+            if args.fp4_test and node_id != "worker-01" and metadata == expected_fp4_service:
+                service = socket.create_connection(("127.0.0.1", DIRECT_FP4_PORT), timeout=15)
                 print(json.dumps({
                     "event": "FP4_MUX_SHARD_SERVICE_OPEN",
                     "worker": node_id,
                     "generation": rendezvous["generation"],
                 }), flush=True)
                 return service
+
             expected_tile_service = {
                 "kind": "mandelbrot_tile_service",
                 "node_id": node_id,
@@ -1366,11 +1363,8 @@ def _worker_main_once(args, tun_fd=None):
                 "generation": rendezvous["generation"],
                 "epoch": rendezvous["epoch"],
             }
-            if (args.mandelbrot_test and node_id != "worker-01" and
-                    metadata == expected_tile_service):
-                service = socket.create_connection(
-                    ("127.0.0.1", DIRECT_TILE_PORT), timeout=15
-                )
+            if args.mandelbrot_test and node_id != "worker-01" and metadata == expected_tile_service:
+                service = socket.create_connection(("127.0.0.1", DIRECT_TILE_PORT), timeout=15)
                 print(json.dumps({
                     "event": "MANDELBROT_DIRECT_MUX_SERVICE_OPEN",
                     "worker": node_id,
