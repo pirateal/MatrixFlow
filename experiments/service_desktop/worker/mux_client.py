@@ -83,7 +83,7 @@ class WorkerMuxClient:
                 raw = socket.create_connection((self.controller, self.port), timeout=15)
                 raw.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                 context = ssl.create_default_context(cafile=self.ca_file)
-                context.minimum_version = ssl.TLSVersion.TLSv1_2
+                context.minimum_version = ssl.TLSVersion.TLSv1_3
                 tls = context.wrap_socket(raw, server_hostname=self.server_name)
                 challenge = _recv_json(tls)
                 if challenge.get("type") != "challenge" or not isinstance(challenge.get("nonce"), str):
