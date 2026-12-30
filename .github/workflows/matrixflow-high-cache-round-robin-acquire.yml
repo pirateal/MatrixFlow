@@ -1,4 +1,4 @@
-name: MatrixFlow acquire four Intel Xeon 6975P-C high-cache workers
+name: MatrixFlow acquire eight Intel Xeon 6975P-C high-cache workers
 
 on:
   push:
@@ -81,7 +81,7 @@ jobs:
           GH_API_URL: ${{ github.api_url }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
-          TARGET_COUNT: ${{ inputs.target_count || '4' }}
+          TARGET_COUNT: ${{ inputs.target_count || '8' }}
           MAX_WAIT_SECONDS: ${{ inputs.max_wait_seconds || '900' }}
         run: |
           set -euo pipefail
@@ -95,7 +95,7 @@ jobs:
             --result "acquisition-result-${{ matrix.candidate }}.json"
 
   coordinator:
-    name: Verify four distinct 6975P-C runners active together
+    name: Verify eight distinct 6975P-C runners active together
     needs: candidates
     if: always()
     runs-on: ubuntu-24.04
