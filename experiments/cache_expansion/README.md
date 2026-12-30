@@ -1,0 +1,31 @@
+# Cache-expansion and FP4 logic experiment (v2)
+
+This experiment tests a software-managed cache hierarchy strategy without claiming to enlarge or reserve physical CPU caches.
+
+## Idea
+
+Each byte stores two independent FP4 lanes. A two-input, four-bit truth-table descriptor is applied independently to each nibble. Three gates form a composable circuit pipeline:
+
+1. `LUT2(A, B, 0x6)` — XOR
+2. `LUT2(stage1, C, 0x9)` — equivalence / XNOR
+3. `LUT2(stage2, B, 0xE)` — OR
+
+The baseline writes each intermediate array as a separate full-working-set pass. The tiled version fuses all three stages inside a bounded tile, retaining intermediates in registers and reducing full-array traffic. Tile sizes are swept from 4 KiB to 4 MiB while working sets grow from 256 KiB to 64 MiB.
+
+## Correctness
+
+Before timing, all 16 possible 2-input Boolean truth tables are compared exhaustively between a scalar reference and the packed two-FP4-lane implementation for all 65,536 byte input pairs. Every tiled pipeline output is compared byte-for-byte and by checksum with the flat baseline.
+
+## Interpretation
+
+- This is a *software cache-working-set and data-reuse experiment*, not a physical cache expansion or cache reservation.
+- Cache topology is recorded by the workflow; tile sizes are swept rather than assumed to fit a particular cache.
+- The benchmark reports guest-visible throughput and timing. VM placement, scheduling, frequency scaling and host contention can affect results.
+- A faster tile is useful only if the result repeats on fresh x86-64 and ARM64 allocations.
+
+## Run locally
+
+```sh
+cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache_expansion/fp4_cache_expansion.c -o fp4-cache-expansion
+./fp4-cache-expansion > results.jsonl
+```
