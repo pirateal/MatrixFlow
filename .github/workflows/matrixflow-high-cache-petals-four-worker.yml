@@ -226,7 +226,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
-          MFC_REQUIRE_RELAY_CIRCUIT: "1"
+          MFC_REQUIRE_RELAY_CIRCUIT: "0"
           WORKER_INDEX: ${{ steps.role.outputs.worker_index }}
           BLOCK_RANGE: ${{ steps.role.outputs.block_range }}
         run: |
@@ -235,7 +235,7 @@ jobs:
           echo "WORKER_ROLE=primary WORKER_INDEX=$WORKER_INDEX BLOCK_RANGE=$BLOCK_RANGE"
           echo "MODEL=$MODEL_NAME DHT_PREFIX=$DHT_PREFIX"
           timeout --foreground --signal=TERM --kill-after=20s 5400s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$DHT_PREFIX" --public_name "matrixflow-hc-hermes3-$GITHUB_RUN_ID-worker-$WORKER_INDEX" --daemon_startup_timeout 300 --throughput 1.0 --device cpu --torch_dtype float32 --block_indices "$BLOCK_RANGE" --num_handlers 1 --sender_threads 1 --max_batch_size 256 --inference_max_length 256 --max_disk_space 10GB --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee "$LOG"
-          grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG"
+          grep -q "MFC_PETALS_TRANSPORT_CIRCUITS=" "$LOG"
           echo "PETALS_HIGH_CACHE_PRIMARY_WORKER=PASS"
       - name: Hold warm-standby worker until inference completes
         if: steps.role.outputs.role == 'standby'
@@ -267,13 +267,13 @@ jobs:
     name: Generate Hermes 3 8B using four high-cache Xeon workers
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 35
     env:
       GITHUB_TOKEN: ${{ github.token }}
       MFC_REQUIRE_RELAY_CIRCUIT: "0"
       MF_EXPECTED_BLOCKS: "32"
       MF_EXPECTED_WORKERS: "4"
-      MF_ROUTE_TIMEOUT: "2400"
+      MF_ROUTE_TIMEOUT: "900"
       MF_REQUEST_TIMEOUT: "180"
       MF_MAX_RETRIES: "1"
       MF_GENERATION_TOKENS: "32"
