@@ -26,7 +26,7 @@ env:
   MKL_NUM_THREADS: "4"
   NUMEXPR_NUM_THREADS: "4"
   MFC_TORCH_THREADS: "4"
-  MFC_TORCH_DTYPE: "float16"
+  MFC_TORCH_DTYPE: "float32"
   TOKENIZERS_PARALLELISM: "false"
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -120,7 +120,7 @@ jobs:
                 --daemon_startup_timeout 360 \
                 --throughput 1.0 \
                 --device cpu \
-                --torch_dtype float16 \
+                --torch_dtype float32 \
                 --block_indices "$PEER_BLOCKS" \
                 --num_handlers 1 \
                 --sender_threads 1 \
@@ -193,7 +193,7 @@ jobs:
       MF_MAX_SESSION_LENGTH: "64"
       MF_TEST_GENERATION_TOKENS: "16"
       MFC_TORCH_THREADS: "2"
-      MFC_TORCH_DTYPE: "float16"
+      MFC_TORCH_DTYPE: "float32"
       MFC_API_HOST: "127.0.0.1"
       MFC_API_PORT: "8000"
     steps:
