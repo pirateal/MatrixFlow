@@ -146,14 +146,14 @@ jobs:
           GH_API_URL: ${{ github.api_url }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
-          TARGET_COUNT: ${{ inputs.target_count || '4' }}
+          TARGET_COUNT: ${{ inputs.target_count || '8' }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import json, os, pathlib, urllib.request
           from datetime import datetime
 
-          target = int(os.environ.get("TARGET_COUNT", "4"))
+          target = int(os.environ.get("TARGET_COUNT", "8"))
           reports_dir = pathlib.Path("reports")
           reports = [json.loads(p.read_text()) for p in sorted(reports_dir.glob("*.json"))]
           print(f"qualified_artifact_reports={len(reports)} target={target}")
