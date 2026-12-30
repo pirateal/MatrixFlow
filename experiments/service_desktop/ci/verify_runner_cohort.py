@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the acquired runner cohort artifacts and rotation simulation."""
+"""Validate the acquired runner cohort artifacts."""
 import json
 from pathlib import Path
 

@@ -31,17 +31,20 @@ def collect():
                 l3 = max(l3, bytes_from_size((index / "size").read_text()))
         except OSError:
             pass
+    run_id = os.environ.get("GITHUB_RUN_ID", "local")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    slot = os.environ["MATRIXFLOW_SLOT"]
     return {
-        "worker_id": os.environ["MATRIXFLOW_SLOT"],
+        "worker_id": f"{run_id}-{attempt}-{slot}",
+        "slot": slot,
         "architecture": arch,
         "cpu_count": os.cpu_count() or 1,
         "memory_mb": mem.get("MemTotal", 0) // 1024,
         "l3_bytes": l3,
         "runner_os": os.environ.get("RUNNER_OS", "unknown"),
         "runner_arch": os.environ.get("RUNNER_ARCH", "unknown"),
-        "github_run_id": os.environ.get("GITHUB_RUN_ID", ""),
-        "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
-        "hostname": platform.node(),
+        "github_run_id": run_id,
+        "github_run_attempt": attempt,
     }
 
 
@@ -52,5 +55,5 @@ if __name__ == "__main__":
         raise SystemExit(f"architecture mismatch: expected {expected}, got {profile['architecture']}")
     if profile["cpu_count"] < 2 or profile["memory_mb"] < 2048:
         raise SystemExit("runner below minimum CI qualification")
-    Path("runner-profile-" + profile["worker_id"] + ".json").write_text(json.dumps(profile, indent=2) + "\n")
+    Path("runner-profile-" + profile["slot"] + ".json").write_text(json.dumps(profile, indent=2) + "\n")
     print(json.dumps(profile, sort_keys=True))

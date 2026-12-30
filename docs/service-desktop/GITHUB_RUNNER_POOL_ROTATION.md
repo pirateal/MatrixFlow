@@ -1,70 +1,71 @@
 # MatrixFlow GitHub Runner Pool and Rotation
 
-Status: first executable pool lifecycle prototype; hosted-runner cohort test added.
+Status: acquisition, qualification, pool lifecycle tests and durable cohort-history snapshots implemented. Continuous pool rotation is not yet qualified.
 
-## Objective
+## Acquisition and hardware qualification
 
-Combine actual GitHub-hosted runner acquisition with hardware qualification,
-cache-aware pool placement, health tracking, safe drain and replacement. The
-GitHub Actions matrix is the acquisition mechanism: each matrix job receives a
-separate hosted VM. The workflow below acquires four independent VMs (two
-Ubuntu x86-64 and two Ubuntu ARM64), records their profiles and verifies the
-cohort from a separate aggregation job.
+The GitHub Actions matrix acquires four independent hosted VMs per cohort:
+two Ubuntu x86-64 and two Ubuntu ARM64. Each VM reports a run-scoped worker
+identity, CPU count, memory, visible L3 cache and runner architecture. The
+aggregation job verifies the complete cohort before recording it.
 
-## Implemented in this milestone
+## Pool manager
 
-- `controller/runner_pool.py`: thread-safe pool lifecycle model.
-- Admission checks architecture, CPU count, RAM and profile validity.
-- Health tracking expires workers whose heartbeat exceeds the configured TTL.
-- Placement prefers larger L3 cache, then measured benchmark score, then lower
-  network RTT; an architecture constraint can be requested.
-- Rotation requires a healthy replacement of the same architecture.
-- A worker enters DRAINING before retirement; active jobs must finish first.
-- Minimum healthy pool capacity is enforced before draining.
-- Unit tests cover admission, duplicate identities, architecture-aware
-  placement, cache-first selection, stale workers, replacement health,
-  in-flight job draining and retirement.
+- Thread-safe in-process pool lifecycle model.
+- Architecture-aware admission and placement.
+- Cache-first scheduling, then benchmark score and network RTT.
+- Heartbeat expiry and worker health state.
+- Replacement must be healthy and match the retiring worker's architecture.
+- Drain prevents new work; active jobs must finish before retirement.
+- Minimum healthy capacity is preserved during rotation.
 
-## Real runner acquisition test
+## Durable cohort history
 
-Workflow: `.github/workflows/matrixflow-runner-pool-rotation.yml`.
+The successful aggregation job writes a privacy-minimised snapshot to the
+dedicated `matrixflow-runner-state` branch at `state/runner-pool.json`.
+The snapshot stores up to 25 cohorts, with unique run-scoped worker IDs,
+architecture, CPU count, memory, L3 cache and run metadata. Hostnames are
+excluded. The state branch is updated by a serialized workflow job using a
+normal fast-forward push; it is not used as a live multi-writer lease service.
 
-The four acquisition matrix jobs run on distinct GitHub-hosted VMs. Each
-captures architecture, CPU count, memory, visible L3 cache and run identity.
-A separate aggregation job downloads the four profiles and verifies unique
-worker IDs plus x86-64 and ARM64 coverage.
+Worker lifecycle is explicitly recorded as `observed_not_live`. This is
+intentional: GitHub-hosted VMs are ephemeral, and after the acquisition job
+ends the recorded profile is historical evidence, not proof that the runner
+is still online.
 
-This is a real acquisition/qualification test of ephemeral GitHub-hosted
-runners, not a claim that the VMs remain allocated after the workflow ends.
+## Verified versus not yet verified
 
-## Rotation semantics
+Verified by CI:
+- four independent GitHub-hosted runner jobs acquired in one cohort;
+- x86-64 and ARM64 coverage;
+- hardware profiles collected and aggregated;
+- pool lifecycle tests on both architectures;
+- cohort snapshot schema tests;
+- snapshot history is bounded, run-scoped and omits runner hostnames.
 
-The pool refuses to retire a worker until a same-architecture replacement is
-healthy and the retiring worker has no active jobs. A production scheduler
-must first stop new assignments to a DRAINING worker, wait for or checkpoint
-its tasks, transfer durable results, then retire it. The 30-minute cadence is
-a target policy, not a fixed assumption in the pool primitive.
+Not yet verified:
+- a continuously running warm pool between workflow runs;
+- real heartbeats from independently running worker processes;
+- durable transactional controller leases or split-brain fencing;
+- successor workflow launch and automatic 30-minute cohort overlap;
+- checkpoint/replay of a real interrupted job;
+- automatic drain and retirement of a live runner.
 
-## Important limitations
+## Why the state branch is not the final coordination database
 
-- The pool implementation in this milestone is in-process and is not a
-  cross-runner durable registry.
-- Workflow artifacts prove cohort acquisition and transfer profiles between
-  jobs; they are not a live heartbeat or transactional coordination database.
-- The pool unit tests simulate replacement and drain deterministically. They
-  do not yet kill a real worker during a live job and prove job replay.
-- GitHub-hosted runners are finite-lived. This workflow acquires fresh runners
-  for each run; it does not keep a continuously allocated warm pool between
-  workflow runs.
-- Production requires a durable, linearizable shared state backend, an
-  acquisition/rotation controller that launches successor workflows before
-  current jobs expire, and end-to-end interruption/recovery tests.
+The state branch is a durable Git history for serial cohort snapshots. The
+workflow's concurrency group serializes this writer for this workflow/ref.
+It does not provide a general-purpose atomic compare-and-swap API for
+independent controllers, nor is it suitable for high-frequency heartbeats or
+job leases. Controller election and live worker state still require a
+linearizable transactional store or a proven CAS adapter.
 
 ## Next acceptance gate
 
-1. Implement durable shared worker registry and lease state.
-2. Add controller-driven cohort launch and overlap/rotation policy.
-3. Run a multi-runner test that interrupts one worker during a leased job.
-4. Verify replacement admission, task recovery, result integrity and safe
-   retirement of the old worker.
-5. Only then label automatic continuous rotation as qualified.
+1. Validate repeated workflow runs append to the state branch without losing
+   previous cohorts.
+2. Add a durable lease and worker registry backend with concurrent-writer
+   tests.
+3. Have a controller schedule overlapping successor cohorts.
+4. Test live worker interruption, task recovery and result integrity.
+5. Retire old runners only after replacements are healthy and work is drained.
