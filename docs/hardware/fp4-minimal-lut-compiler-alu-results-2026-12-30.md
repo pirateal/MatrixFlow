@@ -1,7 +1,7 @@
 # FP4 minimal-LUT compiler and ALU results — 2026-12-30
 
-**Latest validation:** [run 52755164733](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)  
-**Commit tested:** `f003766ee6b33cb1d1f3e8e3f3c989d98b871e52`  
+**Latest validation:** [run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)  
+**Commit tested:** `8457624b695a2096410c1ced6611a8dcb2ba26bf`  
 **Branch:** `matrixflow-cache-expansion-fp4-fabric-v2`  
 **Result:** all six jobs passed (three fresh x86-64 and three fresh ARM64 allocations).
 
@@ -30,16 +30,16 @@ Median ratios across three fresh allocations:
 
 | Operation | x86-64 median ratio | ARM64 median ratio |
 |---|---:|---:|
-| ADD4 | **1.000×** | **0.561×** |
-| XOR4 | **1.003×** | **0.978×** |
-| AND4 | **1.000×** | **1.030×** |
-| OR4 | **1.000×** | **1.091×** |
+| ADD4 | **0.971×** | **0.573×** |
+| XOR4 | **1.013×** | **0.949×** |
+| AND4 | **0.978×** | **1.030×** |
+| OR4 | **1.000×** | **1.064×** |
 
 Interpretation:
 
 - The compiled XOR/AND/OR operations are effectively at native-operation speed on both architectures in this test.
 - The packed carry-lookahead ADD4 is approximately native speed on x86-64.
-- ARM64 ADD4 remains slower than native nibble addition (about 1.78× slower at the median). This is a real remaining optimization target.
+- ARM64 ADD4 remains slower than native nibble addition (about 1.75× slower at the median). This is a real remaining optimization target.
 - These are software implementations on CPU runners. They demonstrate descriptor compilation and packed execution, not physical FPGA-like hardware or a physical cache expansion.
 
 ## Composed FP4 control circuit: 2:1 multiplexer
@@ -49,6 +49,26 @@ A two-source four-bit multiplexer was added using three LUT2 descriptors: AND th
 The test exhaustively covers all 256 × 256 packed data-byte pairs and all four selector combinations: **262,144 cases per allocation**. All six x86-64 and ARM64 allocations passed, and the validator now requires the mux-case count in the correctness record.
 
 This gives the fabric a small control primitive in addition to its Boolean LUT library and arithmetic operations.
+
+## FP4 comparator and composed conditional circuit
+
+The comparator evaluates each FP4 nibble as an unsigned 4-bit value and emits less-than, equal, or greater-than flags independently for the two lanes. A selector bit from the comparator drives the LUT-composed mux.
+
+The three-stage circuit performs ADD4, compares the original operands, then selects the sum when A<B or B otherwise. Its scalar-reference comparison exhaustively covers all 65,536 packed input-byte pairs per allocation. The correctness record now requires both `compare_pairs=65536` and `control_circuit_pairs=65536`. All six allocations in run 52757005646 passed this test; the subsequent full candidate-benchmark run also passed all six.
+
+## Packed arithmetic ADD4 candidate
+
+A benchmark-only candidate computes the two FP4 lanes with separate masked byte additions. It is checked byte-for-byte and by checksum against the carry-lookahead implementation, with seven randomized-order repetitions at 256 KiB, 4 MiB and 16 MiB.
+
+Median candidate speedup over the LUT carry network across three fresh allocations (candidate time divided into gate time):
+
+| Working set | x86-64 | ARM64 |
+|---|---:|---:|
+| 256 KiB | **1.061×** | **2.000×** |
+| 4 MiB | **0.937×** | **1.869×** |
+| 16 MiB | **1.009×** | **1.890×** |
+
+The packed arithmetic candidate is a strong ARM64 optimization (about 1.89× at 16 MiB) but is not a consistent x86-64 win. It remains a separately measured implementation candidate; the LUT carry network is retained unchanged so the gate-composed implementation remains available and its performance is not misrepresented as native arithmetic.
 
 ## Cache pipeline after LUT compilation
 
@@ -63,10 +83,11 @@ These are per-allocation best-tile envelopes, not fixed-tile guarantees. The ful
 
 ## Evidence
 
-- [Latest six-allocation workflow run, including required mux validation](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)
-- x86-64 allocation 1: [artifact 18242079901](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18242079901)
-- x86-64 allocation 2: [artifact 18241868153](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18241868153)
-- x86-64 allocation 3: [artifact 18242937428](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18242937428)
-- ARM64 allocation 1: [artifact 18243585162](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18243585162)
-- ARM64 allocation 2: [artifact 18243255719](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18243255719)
-- ARM64 allocation 3: [artifact 18243525469](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18243525469)
+- [Latest six-allocation validation and ADD4 candidate run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026) — all six jobs passed.
+- [Comparator/control-circuit six-allocation run 52757005646](https://github.com/pirateal/MatrixFlow/actions/runs/52757005646) — all six jobs passed.
+- x86-64 allocation 1: [artifact 18243408563](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18243408563)
+- x86-64 allocation 2: [artifact 18243920948](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18243920948)
+- x86-64 allocation 3: [artifact 18244056563](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18244056563)
+- ARM64 allocation 1: [artifact 18243478578](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18243478578)
+- ARM64 allocation 2: [artifact 18244425048](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18244425048)
+- ARM64 allocation 3: [artifact 18244026481](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18244026481)
