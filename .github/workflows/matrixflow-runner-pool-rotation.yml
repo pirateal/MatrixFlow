@@ -10,6 +10,8 @@ on:
       - "experiments/service_desktop/controller/test_cohort_rotation.py"
       - "experiments/service_desktop/controller/runner_lease.py"
       - "experiments/service_desktop/controller/test_sqlalchemy_runner_lease.py"
+      - "experiments/service_desktop/controller/runner_controller_agent.py"
+      - "experiments/service_desktop/controller/test_runner_controller_agent.py"
       - "experiments/service_desktop/controller/app.py"
       - "experiments/service_desktop/controller/test_app.py"
       - "docs/service-desktop/GITHUB_RUNNER_FAILOVER.md"
@@ -61,7 +63,7 @@ jobs:
         working-directory: experiments/service_desktop/controller
         run: |
           python -m pip install "SQLAlchemy==2.0.36"
-          python -m unittest -v test_runner_pool.py test_cohort_rotation.py test_sqlalchemy_runner_lease.py
+          python -m unittest -v test_runner_pool.py test_cohort_rotation.py test_sqlalchemy_runner_lease.py test_runner_controller_agent.py
           echo "MATRIXFLOW_POOL_TESTS_PASS architecture=${{ matrix.architecture }}"
       - name: Test durable cohort registry schema
         working-directory: experiments/service_desktop/ci
