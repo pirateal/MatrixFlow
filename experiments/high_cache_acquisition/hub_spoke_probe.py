@@ -10,7 +10,7 @@ import argparse, base64, hashlib, hmac, json, os, secrets, socket, struct, time,
 from datetime import datetime
 from pathlib import Path
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -32,7 +32,7 @@ def api(method,url,token,body=None):
 
 def stun(sock):
     tx=secrets.token_bytes(12)
-    req=struct.pack("!HHI",1,0,len(COOKIE))+COOKIE+tx
+    req=struct.pack("!HHI",1,0,MAGIC)+tx
     sock.sendto(req,STUN); sock.settimeout(4)
     data,_=sock.recvfrom(2048)
     if len(data)<20 or data[:2]!=b"\x01\x01": raise RuntimeError("STUN binding response invalid")
@@ -149,7 +149,7 @@ def main():
     # Test several MTU-safe datagram sizes. Each packet is authenticated and echoed.
     target=(hub_state["endpoint"]["ip"],int(hub_state["endpoint"]["port"]))
     results=[]
-    for size in (64,256,512,1000,1200):
+    for size in (64,256,512,768,900):
         count=200; payload=bytes((i*17+size)&255 for i in range(size))
         pending={}; rtts=[]; start=time.monotonic(); sent=0; received=0
         sock.settimeout(.01)
