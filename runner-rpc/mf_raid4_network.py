@@ -17,6 +17,14 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def digest_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def xor_parts(parts, size):
     out = bytearray(size)
     for part in parts:
@@ -119,7 +127,7 @@ def restore(nodes: list[str], token: str, manifest_path: pathlib.Path,
     with destination.open("r+b") as stream:
         stream.truncate(int(manifest["source_size"]))
     return {"status": "PASS", "bytes": destination.stat().st_size,
-            "sha256": digest(destination.read_bytes()),
+            "sha256": digest_file(destination),
             "stripes": len(manifest["stripes"]),
             "recovered_nodes": sorted(missing_nodes)}
 
