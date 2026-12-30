@@ -58,3 +58,18 @@ The benchmark workflow now uses the previously cross-runner-qualified Pinggy TCP
 - The benchmark records the Pinggy tunnel log as run evidence.
 
 Pinggy is the selected ingress for this benchmark retry; this change does not claim the distributed Q8_0 inference has passed. That remains unproven until all four RPC devices join, the Q8_0 model loads, remote graph execution is verified, and a completion response is recorded.
+
+
+## Fifth-runner control plane and tunnel monitoring
+
+The cancelled Pinggy retry exposed a workflow formatting defect: the rendezvous URL was written with a literal backslash-n suffix, so Chisel rejected the port as invalid. Pinggy itself had allocated a TCP endpoint, and the Chisel server had started. The failure occurred before a Chisel handshake; it was not a DNS failure or an RPC server timeout.
+
+The benchmark now uses five GitHub-hosted runners:
+
+- Runners 0–3 are the four CPU RPC workers. They keep their RPC services bound to loopback and expose them only through authenticated Chisel reverse forwards.
+- Runner 4 is a dedicated control plane and distributed inference coordinator. It hosts the Pinggy TCP ingress, Chisel server, per-run authentication, and the Q8_0 coordinator process.
+- Runner 4 monitors the four reverse-forward ports continuously and records timestamped up/down state and connection latency in `tunnel-monitor.jsonl` while inference runs.
+- Runner 0 still performs the single-host baseline; runners 0–3 perform the independent Q4_K_M replica tests.
+- The controller waits up to 10 minutes for the four worker RPC paths and up to 60 minutes for worker credentials, rather than failing on the earlier short artifact-polling window.
+
+The Q8_0 distributed result is still pending. A pass requires all four worker paths to be healthy, the model to load, graph-execution proof from all four workers, and a completed response.
