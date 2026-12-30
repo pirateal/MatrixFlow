@@ -44,7 +44,7 @@ Generation throughput is the median of two 128-token generation samples from Oll
 
 ### Ling-3.0-tiny:8b
 
-- Median generation: 31.868 tok/s (samples: 32.0-class; exact sample values are in the run artifact).
+- Median generation: 31.868 tok/s (two 128-token samples: 31.8679 and 31.8687 tok/s).
 - Native Ollama function call: passed; model emitted the required `multiply(a=17,b=19)` call with the expected arguments.
 - OpenCode task: passed in 64.056 seconds.
 - Agent used OpenCode's read tool to inspect a random-token input file, write an answer file, and run a Python verifier through the shell tool.
