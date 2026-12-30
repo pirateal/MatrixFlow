@@ -228,6 +228,43 @@ static double median7(double v[7]) { sort7(v); return v[3]; }
 static uint32_t next_rng(uint32_t *s) {
     *s ^= *s << 13; *s ^= *s >> 17; *s ^= *s << 5; return *s;
 }
+/* Candidate fast path: two independent masked byte additions, one per FP4 lane. */
+static uint8_t packed_adder_byte_arithmetic(uint8_t a,uint8_t b) {
+    uint8_t low=(uint8_t)((a&0x0Fu)+(b&0x0Fu));
+    uint8_t high=(uint8_t)((a&0xF0u)+(b&0xF0u));
+    return (uint8_t)((low&0x0Fu)|(high&0xF0u));
+}
+static int run_add4_candidate_bench(void) {
+    static const size_t sizes[]={256u<<10,4u<<20,16u<<20};
+    for(size_t z=0;z<sizeof(sizes)/sizeof(sizes[0]);z++) {
+        size_t n=sizes[z];
+        uint8_t *a=malloc(n),*b=malloc(n),*gate=malloc(n),*candidate=malloc(n);
+        if(!a||!b||!gate||!candidate) return 0;
+        uint32_t rng=0x6d2b79f5u^(uint32_t)n;
+        for(size_t i=0;i<n;i++){a[i]=(uint8_t)next_rng(&rng);b[i]=(uint8_t)next_rng(&rng);}
+        for(size_t i=0;i<n;i++){gate[i]=packed_adder_byte(a[i],b[i]);candidate[i]=packed_adder_byte_arithmetic(a[i],b[i]);}
+        if(memcmp(gate,candidate,n)!=0) return 0;
+        double gs[7],cs[7];
+        uint32_t order_rng=0x243f6a88u^(uint32_t)n;
+        for(unsigned rep=0;rep<7;rep++) {
+            unsigned first=next_rng(&order_rng)&1u;
+            for(unsigned k=0;k<2;k++) {
+                unsigned which=(first+k)&1u;
+                double start=now_s();
+                if(which==0u) for(size_t i=0;i<n;i++) gate[i]=packed_adder_byte(a[i],b[i]);
+                else for(size_t i=0;i<n;i++) candidate[i]=packed_adder_byte_arithmetic(a[i],b[i]);
+                double elapsed=now_s()-start;
+                if(which==0u) gs[rep]=elapsed; else cs[rep]=elapsed;
+            }
+        }
+        if(memcmp(gate,candidate,n)!=0 || checksum(gate,n)!=checksum(candidate,n)) return 0;
+        double gm=median7(gs),cm=median7(cs);
+        printf("{\"type\":\"add4_candidate\",\"working_set_bytes\":%zu,\"repetitions\":7,\"order\":\"randomized\",\"gate_ms\":%.6f,\"candidate_ms\":%.6f,\"candidate_speedup\":%.4f,\"checksum\":\"%016" PRIx64 "\"}\n",
+               n,gm*1000.0,cm*1000.0,gm/cm,checksum(gate,n));
+        free(a);free(b);free(gate);free(candidate);
+    }
+    return 1;
+}
 static int run_alu_bench(void) {
     static const size_t sizes[]={256u<<10,4u<<20,16u<<20};
     static const char *names[]={"ADD4","XOR4","AND4","OR4"};
@@ -278,6 +315,7 @@ int main(void) {
     if(!check_composed_control_circuit()) { fprintf(stderr,"composed FP4 control circuit failed\n"); return 1; }
     puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144,\"mux4_cases\":262144,\"compare_pairs\":65536,\"control_circuit_pairs\":65536}");
     if(!run_alu_bench()) { fprintf(stderr,"FP4 ALU benchmark validation failed\n"); return 4; }
+    if(!run_add4_candidate_bench()) { fprintf(stderr,"FP4 ADD4 candidate benchmark validation failed\n"); return 5; }
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
         size_t n=working_sets[z];
         uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*t1=malloc(n),*t2=malloc(n),*flat=malloc(n),*blocked=malloc(n),*tiled=malloc(n);
