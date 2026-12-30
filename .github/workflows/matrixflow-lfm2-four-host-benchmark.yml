@@ -257,7 +257,7 @@ jobs:
         run: |
           set -euo pipefail
           BOOTSTRAP_READY=0
-          for attempt in $(seq 1 1800); do
+          for attempt in $(seq 1 600); do
             rm -rf bootstrap
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
               --name mf-lfm2-fourhost-bootstrap --dir bootstrap >/dev/null 2>&1 && \
@@ -268,7 +268,7 @@ jobs:
               break
             fi
             if (( attempt % 12 == 0 )); then
-              echo "Waiting for Runner 0 bootstrap: elapsed_seconds=$((attempt * 2))"
+              echo "Waiting for Runner 4 bootstrap: elapsed_seconds=$((attempt * 2))"
             fi
             sleep 2
           done
@@ -306,7 +306,7 @@ jobs:
           mkdir -p auth-in server-pin
           declare -A credential_ready=([0]=0 [1]=0 [2]=0 [3]=0)
           ALL_CREDENTIALS_READY=0
-          for attempt in $(seq 1 600); do
+          for attempt in $(seq 1 1800); do
             ALL_CREDENTIALS_READY=1
             for node in 0 1 2 3; do
               if [ "${credential_ready[$node]}" -eq 0 ]; then
@@ -390,7 +390,7 @@ jobs:
               break
             fi
             if (( attempt % 12 == 0 )); then
-              echo "Waiting for Runner 0 Chisel fingerprint: elapsed_seconds=$((attempt * 2))"
+              echo "Waiting for Runner 4 Chisel fingerprint: elapsed_seconds=$((attempt * 2))"
             fi
             sleep 2
           done
