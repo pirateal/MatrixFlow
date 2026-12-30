@@ -6,17 +6,20 @@ import uuid
 import os
 import secrets
 import threading
+import tempfile
+from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
 from database import Base, make_engine
-from models import Job, Worker
+from models import Job, ResourceFile, Worker
 
 
 class LoginPayload(BaseModel):
@@ -77,6 +80,7 @@ def create_app(
     enrollment_token: str | None = None,
     cookie_secure: bool | None = None,
     create_schema: bool = False,
+    storage_root: str | None = None,
 ) -> FastAPI:
     password = admin_password if admin_password is not None else os.getenv("MATRIXFLOW_ADMIN_PASSWORD", "")
     secret = session_secret if session_secret is not None else os.getenv("MATRIXFLOW_SESSION_SECRET", "")
@@ -112,6 +116,9 @@ def create_app(
         max_age=8 * 60 * 60,
     )
     app.state.engine = engine
+    app.state.resource_root = Path(storage_root or os.getenv('MATRIXFLOW_STORAGE_ROOT', '/data')) / 'files'
+    app.state.resource_root.mkdir(parents=True, exist_ok=True)
+    app.state.resource_lock = threading.Lock()
 
     app.state.mux_bridge = None
     app.state.model_route_cursor = 0
@@ -175,6 +182,101 @@ def create_app(
     def logout(request: Request, _operator=Depends(operator_session)):
         request.session.clear()
         return {"authenticated": False}
+
+
+    # Controller-owned shared files. Metadata lives in PostgreSQL; bytes live
+    # under the persistent MATRIXFLOW_STORAGE_ROOT volume.
+    @app.get("/api/v1/files")
+    def list_shared_files(_operator=Depends(require_operator), db: Session = Depends(db_session)):
+        rows = db.scalars(select(ResourceFile).order_by(ResourceFile.created_at.desc()).limit(500)).all()
+        used = db.query(ResourceFile).with_entities(__import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(ResourceFile.size_bytes), 0)).scalar()
+        return {"files": [file_view(row) for row in rows], "used_bytes": int(used or 0),
+                "quota_bytes": 1_073_741_824, "max_file_bytes": 67_108_864}
+
+    def file_view(row: ResourceFile):
+        return {"file_id": row.file_id, "name": row.name, "size_bytes": row.size_bytes,
+                "sha256": row.sha256, "created_at": row.created_at.isoformat()}
+
+    @app.post("/api/v1/files", status_code=201)
+    async def upload_shared_file(
+        request: Request,
+        name: str,
+        _operator=Depends(operator_session),
+        db: Session = Depends(db_session),
+    ):
+        if (not name or len(name) > 255 or name in (".", "..") or Path(name).name != name
+                or "/" in name or "\\" in name or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)):
+            raise HTTPException(status_code=422, detail="invalid file name")
+        declared = request.headers.get("content-length")
+        if declared:
+            try:
+                if int(declared) > 67_108_864:
+                    raise HTTPException(status_code=413, detail="file exceeds 64 MiB limit")
+            except ValueError:
+                raise HTTPException(status_code=400, detail="invalid Content-Length")
+        root = app.state.resource_root
+        root.mkdir(parents=True, exist_ok=True)
+        temp_path = None
+        digest = hashlib.sha256()
+        size = 0
+        with app.state.resource_lock:
+            used = db.query(__import__("sqlalchemy").func.coalesce(__import__("sqlalchemy").func.sum(ResourceFile.size_bytes), 0)).scalar()
+            if int(used or 0) >= 1_073_741_824:
+                raise HTTPException(status_code=413, detail="shared storage quota reached")
+            try:
+                with tempfile.NamedTemporaryFile(mode="wb", dir=root, prefix=".upload-", delete=False) as handle:
+                    temp_path = Path(handle.name)
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > 67_108_864:
+                            raise HTTPException(status_code=413, detail="file exceeds 64 MiB limit")
+                        if int(used or 0) + size > 1_073_741_824:
+                            raise HTTPException(status_code=413, detail="shared storage quota exceeded")
+                        digest.update(chunk)
+                        handle.write(chunk)
+                if size == 0:
+                    raise HTTPException(status_code=422, detail="empty files are not accepted")
+                file_id = str(uuid.uuid4())
+                storage_key = uuid.uuid4().hex
+                final_path = root / storage_key
+                os.replace(temp_path, final_path)
+                row = ResourceFile(file_id=file_id, name=name, size_bytes=size,
+                                   sha256=digest.hexdigest(), storage_key=storage_key,
+                                   created_at=datetime.now(timezone.utc))
+                db.add(row)
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
+                    final_path.unlink(missing_ok=True)
+                    raise
+                return file_view(row)
+            except Exception:
+                if temp_path is not None:
+                    temp_path.unlink(missing_ok=True)
+                raise
+
+    @app.get("/api/v1/files/{file_id}")
+    def download_shared_file(file_id: str, _operator=Depends(require_operator), db: Session = Depends(db_session)):
+        row = db.get(ResourceFile, file_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="file not found")
+        path = app.state.resource_root / row.storage_key
+        if not path.is_file():
+            raise HTTPException(status_code=410, detail="file content is unavailable")
+        return FileResponse(path, media_type="application/octet-stream", filename=row.name,
+                            headers={"X-Content-SHA256": row.sha256})
+
+    @app.delete("/api/v1/files/{file_id}")
+    def delete_shared_file(file_id: str, _operator=Depends(operator_session), db: Session = Depends(db_session)):
+        row = db.get(ResourceFile, file_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="file not found")
+        path = app.state.resource_root / row.storage_key
+        db.delete(row)
+        db.commit()
+        path.unlink(missing_ok=True)
+        return {"deleted": True, "file_id": file_id}
 
     @app.get("/api/v1/workers")
     def list_workers(
