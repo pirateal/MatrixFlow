@@ -10,6 +10,7 @@ import platform
 import shutil
 import socket
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -200,6 +201,18 @@ def execute_job(job):
         return {"limit": limit, "prime_count": sum(sieve), "elapsed_ms": round((time.monotonic() - started) * 1000, 3)}
     if kind == "matrixflow.fp4_shard":
         return execute_fp4_shard(payload)
+    if kind == "matrixflow.resource_verify":
+        staged = job.get("staged_resources") or []
+        if not staged:
+            raise ValueError("resource_verify requires at least one staged shared file")
+        return {
+            "verified_count": len(staged),
+            "files": [
+                {"file_id": item["file_id"], "name": item["name"],
+                 "size_bytes": item["size_bytes"], "sha256": item["sha256"]}
+                for item in staged
+            ],
+        }
     if kind == "matrixflow.fp4_truth_table":
         tables = []
         for descriptor in range(16):
@@ -212,6 +225,58 @@ def execute_job(job):
     raise ValueError("unsupported job type")
 
 
+def stage_job_resource(base, credential, job_id, lease, resource, destination):
+    """Download one file through its active job lease and verify controller metadata."""
+    file_id = resource.get("file_id")
+    expected_size = resource.get("size_bytes")
+    expected_sha = resource.get("sha256")
+    if not isinstance(file_id, str) or not file_id or type(expected_size) is not int or not 1 <= expected_size <= 67_108_864:
+        raise ValueError("invalid shared resource metadata")
+    if not isinstance(expected_sha, str) or len(expected_sha) != 64:
+        raise ValueError("invalid shared resource SHA-256 metadata")
+    url = base + "/api/v1/jobs/" + job_id + "/files/" + file_id
+    request = urllib.request.Request(url, headers={
+        "Authorization": "Bearer " + credential,
+        "X-Job-Lease": lease,
+        "Accept": "application/octet-stream",
+    }, method="GET")
+    temp_path = destination.with_suffix(".partial")
+    digest = hashlib.sha256()
+    received = 0
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            header_sha = response.headers.get("X-Content-SHA256", "")
+            header_size = response.headers.get("X-Resource-Size", "")
+            if header_sha != expected_sha or header_size != str(expected_size):
+                raise ValueError("controller resource metadata changed during staging")
+            with temp_path.open("wb") as output:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    if received > expected_size or received > 67_108_864:
+                        raise ValueError("shared resource exceeded its declared size")
+                    digest.update(chunk)
+                    output.write(chunk)
+        actual_sha = digest.hexdigest()
+        if received != expected_size:
+            raise ValueError("shared resource size mismatch")
+        if actual_sha != expected_sha:
+            raise ValueError("shared resource SHA-256 mismatch")
+        os.replace(temp_path, destination)
+        return {
+            "file_id": file_id,
+            "name": str(resource.get("name", file_id))[:255],
+            "size_bytes": received,
+            "sha256": actual_sha,
+            "local_path": str(destination),
+        }
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
 def process_one_job(base, credential):
     claim = request_json(base + "/api/v1/jobs/claim", {}, credential)
     job = claim.get("job")
@@ -220,7 +285,13 @@ def process_one_job(base, credential):
     lease = job.get("lease_token")
     job_id = job.get("job_id")
     try:
-        result = execute_job(job)
+        with tempfile.TemporaryDirectory(prefix="matrixflow-job-") as temporary:
+            staged = []
+            for resource in job.get("resources", []):
+                target = Path(temporary) / resource["file_id"]
+                staged.append(stage_job_resource(base, credential, job_id, lease, resource, target))
+            job["staged_resources"] = staged
+            result = execute_job(job)
         completion = {"success": True, "result": result}
     except Exception as exc:
         completion = {"success": False, "result": {}, "error": (type(exc).__name__ + ": " + str(exc))[:900]}
