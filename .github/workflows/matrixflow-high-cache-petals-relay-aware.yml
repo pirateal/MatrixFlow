@@ -214,6 +214,8 @@ jobs:
           python - <<'PY'
           import glob, json, os
           cache_reports = [json.load(open(p, encoding="utf-8")) for p in glob.glob("selected-workers/*.json")]
+          cache_reports.sort(key=lambda x: str(x["worker_id"]))
+          cache_reports = cache_reports[:8]
           relay_reports = [json.load(open(p, encoding="utf-8")) for p in glob.glob("relay-workers/*.json")]
           cache_ids = {str(x["worker_id"]) for x in cache_reports}
           relay_reports = [x for x in relay_reports if str(x.get("worker_id")) in cache_ids]
@@ -229,7 +231,10 @@ jobs:
           primary = eligible[:4]
           primary_ids = [str(x["worker_id"]) for x in primary]
           current = os.environ["WORKER_ID"]
-          role = "primary" if current in primary_ids else "standby"
+          if current not in cache_ids:
+              role = "unselected"
+          else:
+              role = "primary" if current in primary_ids else "standby"
           index = primary_ids.index(current) if role == "primary" else -1
           ranges = ["0:8", "8:16", "16:24", "24:32"]
           block_range = ranges[index] if role == "primary" else "none"
