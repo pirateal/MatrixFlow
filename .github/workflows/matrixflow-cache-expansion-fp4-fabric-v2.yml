@@ -37,6 +37,8 @@ jobs:
         run: ./fp4-cache-expansion | tee results.jsonl
       - name: Validate correctness and benchmark profiles
         run: python3 experiments/cache_expansion/validate_results.py results.jsonl
+      - name: Select topology-guided tile candidates
+        run: python3 experiments/cache_expansion/cache_policy.py results.jsonl runner-cache-inventory.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -44,4 +46,5 @@ jobs:
           path: |
             runner-cache-inventory.txt
             results.jsonl
+            cache-policy.json
           retention-days: 30
