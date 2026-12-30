@@ -6,6 +6,8 @@ on:
       - matrixflow-exo-cpu-cluster-test
     paths:
       - ".github/workflows/matrixflow-exo-cpu-cluster-test.yml"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/test_worker_authorization.py"
   workflow_dispatch:
 
 permissions:
