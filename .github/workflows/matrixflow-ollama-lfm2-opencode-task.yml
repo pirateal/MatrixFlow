@@ -1,0 +1,141 @@
+name: MatrixFlow — Ollama LFM2 + OpenCode task-completion test
+
+on:
+  push:
+    branches:
+      - matrixflow-three-civilizations-demo
+    paths:
+      - .github/workflows/matrixflow-ollama-lfm2-opencode-task.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-lfm2-opencode-task
+  cancel-in-progress: false
+
+jobs:
+  lfm2-opencode-task:
+    name: LFM2.5 8B + OpenCode (CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Record runner hardware
+        run: |
+          mkdir -p reports
+          {
+            echo "## Runner"
+            uname -a
+            lscpu
+            free -h
+            df -h /
+          } > reports/runner-hardware.txt
+
+      - name: Install Ollama and OpenCode
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/version >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/version | tee reports/ollama-version.json
+          node --version
+          npm install --global opencode-ai
+          opencode --version | tee reports/opencode-version.txt
+
+      - name: Pull LFM2.5 8B model
+        run: |
+          ollama pull lfm2.5:8b
+          ollama show lfm2.5:8b > reports/model-info.txt
+          ollama list | tee reports/ollama-models.txt
+
+      - name: Prepare isolated coding task
+        run: |
+          mkdir -p task-workspace
+          cat > task-workspace/TASK.md <<'TASK'
+          You are being evaluated as an autonomous coding agent. Work only in this directory.
+          Read the existing starter files. Implement a small Python package for a robust
+          four-operation calculator (add, subtract, multiply, divide). Requirements:
+          1. Create calculator.py with clear functions and type hints.
+          2. Division by zero must raise ZeroDivisionError.
+          3. Create test_calculator.py with at least 8 meaningful pytest tests, including
+             negative numbers, decimals, and division by zero.
+          4. Run pytest -q, inspect failures, and fix your implementation/tests until all pass.
+          5. Create RESULT.md describing files created, test command, final test result, and
+             any limitations. Do not claim tests passed unless you actually ran them.
+          You have permission to create and edit files and run shell commands in this directory.
+          TASK
+          cat > task-workspace/starter.py <<'PY'
+          # Starter file: replace or remove as needed.
+          def placeholder():
+              return "implement the calculator task"
+          PY
+          cat > task-workspace/README.md <<'MD'
+          # Agent task workspace
+          Follow TASK.md. This workspace is disposable and isolated from the MatrixFlow source.
+          MD
+
+      - name: Run OpenCode against local Ollama model
+        id: agent
+        continue-on-error: true
+        env:
+          OLLAMA_HOST: http://127.0.0.1:11434
+          OLLAMA_CONTEXT_LENGTH: "16384"
+        shell: bash
+        run: |
+          set +e
+          cd task-workspace
+          start=$(date +%s)
+          timeout 15m opencode run --model ollama/lfm2.5:8b "$(cat TASK.md)" 2>&1 | tee ../reports/opencode-session.log
+          rc=${PIPESTATUS[0]}
+          end=$(date +%s)
+          echo "$rc" > ../reports/opencode-exit-code.txt
+          echo "$((end-start))" > ../reports/opencode-wall-seconds.txt
+          exit "$rc"
+
+      - name: Verify deliverables independently
+        if: always()
+        continue-on-error: true
+        run: |
+          {
+            echo "## Independent verification"
+            if [ -f task-workspace/calculator.py ]; then echo "calculator.py: PRESENT"; else echo "calculator.py: MISSING"; fi
+            if [ -f task-workspace/test_calculator.py ]; then echo "test_calculator.py: PRESENT"; else echo "test_calculator.py: MISSING"; fi
+            if [ -f task-workspace/RESULT.md ]; then echo "RESULT.md: PRESENT"; else echo "RESULT.md: MISSING"; fi
+          } | tee reports/deliverables.txt
+          if [ -f task-workspace/test_calculator.py ]; then
+            python -m pip install --quiet pytest
+            (cd task-workspace && python -m pytest -q) 2>&1 | tee reports/independent-pytest.log
+          else
+            echo "No test file produced by agent" | tee reports/independent-pytest.log
+            exit 1
+          fi
+          if [ -f task-workspace/RESULT.md ]; then cat task-workspace/RESULT.md > reports/agent-result.md; fi
+
+      - name: Upload complete test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lfm2-opencode-task-evidence
+          path: |
+            reports/
+            task-workspace/
+            ${{ runner.temp }}/ollama.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Fail if agent task did not complete and pass
+        if: always()
+        run: |
+          test -f reports/opencode-exit-code.txt
+          test "$(cat reports/opencode-exit-code.txt)" = "0"
+          test -f task-workspace/calculator.py
+          test -f task-workspace/test_calculator.py
+          test -f task-workspace/RESULT.md
+          grep -q "passed" reports/independent-pytest.log
