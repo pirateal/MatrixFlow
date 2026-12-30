@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Compete, renew, fail over and recover a job from two independent hosted VMs."""
 import argparse
+import hashlib
 import json
+import platform
 import sys
 import time
 import uuid
@@ -17,6 +19,7 @@ sys.path.insert(0, str(CONTROLLER_DIR))
 from controller_reconciler import ControllerLeaseLost, ControllerReconciler
 from models import Job
 from runner_lease import ControllerLeaseManager, SQLAlchemyLeaseStore
+from runner_sql_worker import SQLWorkerAgent
 
 
 LEASE_TTL_SECONDS = 12.0
@@ -35,7 +38,20 @@ def read_job(sessions, job_id):
             "controller_generation": row.controller_generation,
             "assigned_worker_id": row.assigned_worker_id,
             "error": row.error,
+            "result": row.result,
         }
+
+
+def wait_for_job_success(sessions, job_id: str, timeout: float = 30.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = read_job(sessions, job_id)
+        if job is not None and job["status"] == "SUCCEEDED":
+            return job
+        if job is not None and job["status"] == "FAILED":
+            raise AssertionError(f"recovered job exhausted its attempts: {job}")
+        time.sleep(0.2)
+    raise TimeoutError("promoted runner did not complete the recovered job")
 
 
 def seed_generation_job(sessions, job_id: str, generation: int) -> None:
@@ -46,7 +62,7 @@ def seed_generation_job(sessions, job_id: str, generation: int) -> None:
         session.add(Job(
             job_id=job_id,
             job_type="matrixflow.sha256",
-            payload={"probe": "cross-runner-controller-failover"},
+            payload={"data": f"matrixflow-cross-runner-failover:{job_id}"},
             resource_file_ids=[],
             status="RUNNING",
             assigned_worker_id="probe-worker-on-old-generation",
@@ -129,13 +145,18 @@ def execute(args) -> dict:
             else:
                 raise AssertionError("old controller generation was allowed to reconcile the queue")
 
-            recovered_job = read_job(sessions, job_id)
+            recovered_job = wait_for_job_success(sessions, job_id)
+            expected_sha256 = hashlib.sha256(
+                f"matrixflow-cross-runner-failover:{job_id}".encode("utf-8")
+            ).hexdigest()
             if (
-                recovered_job is None
-                or recovered_job["status"] != "PENDING"
-                or recovered_job["controller_generation"] is not None
+                recovered_job["controller_generation"] != promoted.generation
+                or not isinstance(recovered_job.get("result"), dict)
+                or recovered_job["result"].get("sha256") != expected_sha256
             ):
-                raise AssertionError(f"new generation did not recover the old assignment: {recovered_job}")
+                raise AssertionError(
+                    f"promoted runner did not complete and fence the recovered job: {recovered_job}"
+                )
             return {
                 "status": "PASS",
                 "role": "initial-primary",
@@ -179,6 +200,57 @@ def execute(args) -> dict:
             raise AssertionError(
                 f"standby did not recover generation-1 work: summary={recovery}, job={recovered_job}"
             )
+
+        machine = platform.machine().lower()
+        architecture = "aarch64" if machine in ("aarch64", "arm64") else "x86_64"
+        expected_sha256 = hashlib.sha256(
+            f"matrixflow-cross-runner-failover:{job_id}".encode("utf-8")
+        ).hexdigest()
+
+        def execute_sha256(task):
+            data = task["payload"].get("data")
+            if not isinstance(data, str):
+                raise ValueError("SHA-256 task payload must contain string data")
+            return {
+                "sha256": hashlib.sha256(data.encode("utf-8")).hexdigest(),
+                "processed_by": args.controller_id,
+            }
+
+        worker_id = f"probe-worker-{args.run_id}-{args.run_attempt}-{args.controller_id}"
+        worker = SQLWorkerAgent(
+            sessions,
+            worker_id,
+            args.controller_id,
+            architecture,
+            {"role": "promoted-controller-worker"},
+            {},
+            executor=execute_sha256,
+            lease_seconds=120,
+        )
+        try:
+            worker_execution = worker.run_once()
+        finally:
+            worker.close()
+
+        if (
+            worker_execution is None
+            or not worker_execution.get("accepted")
+            or worker_execution.get("status") != "SUCCEEDED"
+            or worker_execution.get("controller_generation") != promoted.generation
+        ):
+            raise AssertionError(f"promoted runner failed to execute recovered work: {worker_execution}")
+
+        recovered_job = read_job(sessions, job_id)
+        if (
+            recovered_job is None
+            or recovered_job["status"] != "SUCCEEDED"
+            or recovered_job["controller_generation"] != promoted.generation
+            or recovered_job.get("assigned_worker_id") != worker_id
+            or not isinstance(recovered_job.get("result"), dict)
+            or recovered_job["result"].get("sha256") != expected_sha256
+        ):
+            raise AssertionError(f"promoted runner result did not persist under generation 2: {recovered_job}")
+
         released = manager.release(owner, promoted.generation, time.time())
         if not released:
             raise AssertionError("promoted controller could not release its own generation")
@@ -192,6 +264,7 @@ def execute(args) -> dict:
             "fenced_jobs": recovery["fenced_jobs"],
             "requeued_jobs": recovery["requeued_jobs"],
             "recovered_job": recovered_job,
+            "worker_execution": worker_execution,
             "released_generation_two": released,
         }
     finally:

@@ -346,8 +346,12 @@ by the controller-generation fence rather than ordinary worker-lease expiry.
 
 The workflow passes only when exactly one runner initially wins, the other
 runner takes over as generation 2, stale generation 1 operations are fenced,
-and the old-generation job returns to PENDING. Both runners upload structured
-results; the database-host job validates both before reporting success.
+and the old-generation job is recovered despite its unexpired worker lease.
+The promoted runner then registers a run-scoped SQL worker, claims that recovered
+SHA-256 task, and commits the result only under generation 2. The original
+controller waits for that completed row and independently verifies the
+generation and digest. Both runners upload structured results; the
+database-host job validates both before reporting success.
 
 This experiment proves separate GitHub-hosted VMs sharing one live PostgreSQL
 server over a TLS-protected connection and a real TCP relay. The database

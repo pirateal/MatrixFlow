@@ -373,13 +373,19 @@ jobs:
           assert primary["generation_one"] == 1 and primary["generation_two"] == 2, primary
           assert primary["stale_renewal_rejected"] is True, primary
           assert primary["stale_reconciler_rejected"] is True, primary
-          assert primary["recovered_job"]["status"] == "PENDING", primary
+          assert primary["recovered_job"]["status"] == "SUCCEEDED", primary
+          assert primary["recovered_job"]["controller_generation"] == 2, primary
           assert standby["generation_two"] == 2, standby
           assert standby["fenced_jobs"] == 1 and standby["requeued_jobs"] == 1, standby
-          assert standby["recovered_job"]["status"] == "PENDING", standby
-          print("MATRIXFLOW_TWO_INDEPENDENT_HOSTED_RUNNERS_POSTGRES_FAILOVER_PASS")
+          assert standby["worker_execution"]["accepted"] is True, standby
+          assert standby["worker_execution"]["status"] == "SUCCEEDED", standby
+          assert standby["worker_execution"]["controller_generation"] == 2, standby
+          assert standby["recovered_job"]["status"] == "SUCCEEDED", standby
+          assert standby["recovered_job"]["controller_generation"] == 2, standby
+          assert primary["recovered_job"]["result"]["sha256"] == standby["recovered_job"]["result"]["sha256"], (primary, standby)
+          print("MATRIXFLOW_TWO_INDEPENDENT_HOSTED_RUNNERS_POSTGRES_FAILOVER_AND_WORKER_PASS")
           print("winner_generation=1 promoted_generation=2 stale_controller_fenced=true")
-          print("old_generation_job_recovered_before_worker_lease_expiry=true")
+          print("generation_two_runner_recovered_and_executed_job=true")
           PY
       - name: Stop TCP relay and remove ephemeral PostgreSQL
         if: always()
