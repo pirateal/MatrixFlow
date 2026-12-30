@@ -53,6 +53,8 @@ jobs:
           python -m py_compile experiments/three_civilizations/civworld.py
           python -m py_compile experiments/three_civilizations/live_fabric16.py
           python -m py_compile experiments/three_civilizations/evolution_engine.py
+          python -m py_compile experiments/three_civilizations/fp4_runtime.py
+          python experiments/three_civilizations/fp4_runtime.py self-test
           python experiments/three_civilizations/civworld.py self-test
           python experiments/three_civilizations/evolution_engine.py self-test
           python experiments/three_civilizations/live_fabric16.py self-test
