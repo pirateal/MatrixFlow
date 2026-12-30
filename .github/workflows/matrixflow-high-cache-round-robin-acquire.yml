@@ -103,7 +103,7 @@ jobs:
           path: mesh-reports
           merge-multiple: true
 
-      - name: Run authenticated direct UDP mesh across the eight high-cache runners
+      - name: Run authenticated hub-and-spoke UDP diagnostics through one high-cache router
         if: steps.probe.outputs.target_qualified == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -111,15 +111,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check "cryptography==46.0.3"
-          python3 experiments/high_cache_acquisition/direct_udp_mesh.py \
-            --worker-id "$WORKER_ID" --reports-dir mesh-reports --duration 12
+          python3 experiments/high_cache_acquisition/hub_spoke_probe.py \
+            --worker-id "$WORKER_ID" --reports-dir mesh-reports --duration 75
 
-      - name: Publish direct mesh node result
+      - name: Publish hub-and-spoke diagnostic result
         if: always() && steps.probe.outputs.target_qualified == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: cache-hunter-direct-mesh-${{ matrix.candidate }}
-          path: direct-mesh-${{ matrix.candidate }}.json
+          name: cache-hunter-hub-spoke-${{ matrix.candidate }}
+          path: hub-spoke-${{ matrix.candidate }}.json
           if-no-files-found: warn
           retention-days: 14
 
