@@ -108,6 +108,33 @@ class RunnerCohortRegistry:
             candidate.promoted_at = stamp
             return self._snapshot(session, candidate)
 
+    def ready_successor(self, excluding_cohort_id):
+        with self.sessions() as session:
+            row = session.scalar(select(RunnerCohort).where(
+                RunnerCohort.state == "READY",
+                RunnerCohort.cohort_id != excluding_cohort_id,
+            ).order_by(RunnerCohort.created_at, RunnerCohort.cohort_id).limit(1))
+            return None if row is None else self._snapshot(session, row)
+
+    def retire_drained(self):
+        retired = []
+        with self.sessions.begin() as session:
+            rows = session.scalars(select(RunnerCohort).where(
+                RunnerCohort.state == "DRAINING").with_for_update()).all()
+            for row in rows:
+                worker_ids = select(Worker.worker_id).where(Worker.cohort_id == row.cohort_id)
+                running = session.scalar(select(func.count()).select_from(Job).where(
+                    Job.status == "RUNNING", Job.assigned_worker_id.in_(worker_ids)))
+                if running:
+                    continue
+                session.execute(update(Worker).where(
+                    Worker.cohort_id == row.cohort_id, Worker.state == "ONLINE"
+                ).values(state="DRAINING"))
+                row.state = "RETIRED"
+                row.retired_at = datetime.now(timezone.utc)
+                retired.append(row.cohort_id)
+        return retired
+
     def retire(self, cohort_id):
         with self.sessions.begin() as session:
             row = session.scalar(select(RunnerCohort).where(

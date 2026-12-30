@@ -16,6 +16,9 @@ on:
       - "experiments/service_desktop/controller/models.py"
       - "experiments/service_desktop/controller/migrations/versions/0007_controller_lease.py"
       - "experiments/service_desktop/controller/migrations/versions/0008_job_controller_generation.py"
+      - "experiments/service_desktop/controller/migrations/versions/0009_runner_cohorts.py"
+      - "experiments/service_desktop/controller/runner_cohort_registry.py"
+      - "experiments/service_desktop/controller/test_runner_cohort_registry.py"
       - "experiments/service_desktop/controller/requirements.txt"
       - "experiments/service_desktop/worker/matrixflow_worker.py"
       - "experiments/cache_circuits/fp4_logic_fabric.c"
@@ -61,6 +64,9 @@ jobs:
       GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
       MATRIXFLOW_SLOT: ${{ matrix.slot }}
       MATRIXFLOW_EXPECTED_ARCH: ${{ matrix.architecture }}
+      MATRIXFLOW_COHORT_ID: gha-${{ github.run_id }}-${{ github.run_attempt }}
+      MATRIXFLOW_COHORT_EXPECTED_WORKERS: "4"
+      MATRIXFLOW_COHORT_REQUIRED_ARCHES: x86_64,aarch64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -87,12 +93,15 @@ jobs:
           engine = create_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
           inspector = inspect(engine)
           tables = set(inspector.get_table_names())
-          required = {"controller_leases", "desktop_jobs", "workers"}
+          required = {"controller_leases", "desktop_jobs", "workers", "runner_cohorts"}
           if not required.issubset(tables):
               raise SystemExit(f"shared database is missing required tables: {sorted(required - tables)}")
           columns = {column["name"] for column in inspector.get_columns("desktop_jobs")}
           if "controller_generation" not in columns:
               raise SystemExit("shared database is missing migration 0008 controller_generation")
+          worker_columns = {column["name"] for column in inspector.get_columns("workers")}
+          if "cohort_id" not in worker_columns:
+              raise SystemExit("shared database is missing migration 0009 worker cohort_id")
           with engine.connect() as connection:
               lease = connection.execute(
                   text("SELECT owner, generation, expires_at FROM controller_leases WHERE lease_id = 1")
@@ -115,5 +124,5 @@ jobs:
           MATRIXFLOW_SLOT: ${{ matrix.slot }}
         run: |
           DURATION='${{ inputs.duration_seconds || '1800' }}'
-          python -m unittest -v test_sqlalchemy_runner_lease.py test_runner_controller_agent.py test_controller_reconciler.py test_runner_sql_worker.py
+          python -m unittest -v test_sqlalchemy_runner_lease.py test_runner_controller_agent.py test_controller_reconciler.py test_runner_sql_worker.py test_runner_cohort_registry.py
           python runner_controller_agent.py --duration-seconds "$DURATION" --ttl-seconds 45 --renew-seconds 15 --standby-poll-seconds 5

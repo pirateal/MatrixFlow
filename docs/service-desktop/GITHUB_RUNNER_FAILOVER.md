@@ -359,3 +359,20 @@ server itself is created on an ephemeral GitHub runner for the duration of the
 workflow; it is not a persistent production database. Production activation
 still requires the external shared PostgreSQL secret on the hosted controller
 pool workflow.
+
+
+## Cohort lifecycle extension (migration 0009)
+
+Migration 0009 adds the durable runner cohort registry and associates worker
+heartbeats with a cohort. The hosted controller pool supplies a run-scoped
+cohort ID, waits for the complete four-worker x86-64/ARM64 cohort to qualify,
+and promotes under the current controller fencing generation. When a READY
+successor appears, the active controller gracefully yields its lease so the
+successor can acquire the next generation and promote. Workers in a draining
+cohort stop claiming new work; stale-generation tasks are requeued by the
+controller reconciler. A draining cohort is retired only after no RUNNING jobs
+remain assigned to its workers.
+
+The schedule remains gated by `MATRIXFLOW_RUNNER_POOL_ENABLED=true` and
+requires the persistent `MATRIXFLOW_RUNNER_DATABASE_URL` secret. No scheduled
+pool was enabled and no changes were made to the default branch.

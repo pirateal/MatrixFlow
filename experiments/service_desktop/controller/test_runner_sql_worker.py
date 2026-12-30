@@ -13,7 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from database import Base
-from models import Job, Worker
+from models import Job, RunnerCohort, Worker
 from runner_lease import ControllerLeaseManager, SQLAlchemyLeaseStore
 from runner_sql_worker import SQLWorkerAgent, ControllerUnavailable, load_worker_runtime
 
@@ -31,13 +31,13 @@ class SQLWorkerAgentTests(unittest.TestCase):
         self.agent = self.make_agent("gha-test-worker", lambda job: {"echo": job["payload"].get("data")})
         self.addCleanup(self.agent.close)
 
-    def make_agent(self, worker_id, executor):
+    def make_agent(self, worker_id, executor, cohort_id=None):
         machine = platform.machine().lower()
         architecture = "aarch64" if machine in ("aarch64", "arm64") else "x86_64"
         return SQLWorkerAgent(
             self.sessions, worker_id, "GitHub hosted test worker", architecture,
             {"cpu_count": 4, "cache": {"L3_data": "32M"}},
-            {"ram_total_mb": 16000}, executor=executor,
+            {"ram_total_mb": 16000}, executor=executor, cohort_id=cohort_id,
         )
 
     def add_job(self, job_id, *, job_type="matrixflow.sha256", payload=None,
@@ -49,6 +49,35 @@ class SQLWorkerAgentTests(unittest.TestCase):
                 status="PENDING", attempts=0, max_attempts=max_attempts,
                 created_at=datetime.now(timezone.utc),
             ))
+
+    def test_cohort_worker_waits_for_promotion_and_stops_claiming_when_draining(self):
+        now = datetime.now(timezone.utc)
+        with self.sessions.begin() as session:
+            session.add(RunnerCohort(
+                cohort_id="cohort-gated", workflow_run_id="test-run", run_attempt=1,
+                state="READY", expected_workers=1, required_architectures=["x86_64", "aarch64"],
+                ready_workers=1, created_at=now,
+            ))
+        cohort_agent = self.make_agent(
+            "gha-cohort-worker", lambda job: {"echo": job["payload"].get("data")},
+            cohort_id="cohort-gated",
+        )
+        try:
+            self.add_job("cohort-gated-job")
+            self.assertIsNone(cohort_agent.run_once())
+            with self.sessions.begin() as session:
+                session.get(RunnerCohort, "cohort-gated").state = "ACTIVE"
+            self.assertEqual(cohort_agent.run_once()["status"], "SUCCEEDED")
+            self.add_job("cohort-draining-job")
+            with self.sessions.begin() as session:
+                session.get(RunnerCohort, "cohort-gated").state = "DRAINING"
+            self.assertEqual(cohort_agent.heartbeat()["state"], "ONLINE")
+            self.assertIsNone(cohort_agent.run_once())
+            with self.sessions() as session:
+                self.assertEqual(session.get(Job, "cohort-draining-job").status, "PENDING")
+                self.assertEqual(session.get(Worker, "gha-cohort-worker").state, "DRAINING")
+        finally:
+            cohort_agent.close()
 
     def test_registers_heartbeats_claims_and_completes_generation_fenced_job(self):
         self.add_job("sha-job", payload={"data": "matrixflow"})

@@ -12,6 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from runner_lease import ControllerLeaseManager, SQLAlchemyLeaseStore
+from runner_cohort_registry import RunnerCohortRegistry, CohortRegistryError
 from controller_reconciler import ControllerLeaseLost, ControllerReconciler
 from runner_sql_worker import SQLWorkerAgent, load_worker_runtime
 
@@ -35,6 +36,14 @@ class ControllerAgent:
             return self.role
         self.lease, self.role = renewed, "active"
         return self.role
+
+    def yield_to_successor(self, now):
+        if self.lease is None:
+            self.role = "standby"
+            return False
+        released = self.manager.release(self.owner, self.lease.generation, now)
+        self.lease, self.role = None, "standby"
+        return released
 
     def shutdown(self, now):
         if self.lease is None:
@@ -91,8 +100,17 @@ def main():
     sessions = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     controller = None
     worker = None
+    cohort_registry = None
+    cohort_id = os.getenv("MATRIXFLOW_COHORT_ID")
     try:
         manager = ControllerLeaseManager(SQLAlchemyLeaseStore(sessions), ttl_seconds=args.ttl_seconds)
+        if cohort_id:
+            cohort_registry = RunnerCohortRegistry(sessions)
+            cohort_registry.register(
+                cohort_id, run_id, int(attempt),
+                int(os.getenv("MATRIXFLOW_COHORT_EXPECTED_WORKERS", "4")),
+                os.getenv("MATRIXFLOW_COHORT_REQUIRED_ARCHES", "x86_64,aarch64").split(","),
+            )
         reconciler = ControllerReconciler(
             sessions,
             worker_stale_after_seconds=args.worker_stale_seconds,
@@ -133,7 +151,22 @@ def main():
         while not stopped and time.monotonic() < end_at:
             current = time.monotonic()
             if current >= next_controller_tick:
-                role = controller.tick(time.time())
+                if cohort_registry is not None:
+                    cohort_state = cohort_registry.snapshot(cohort_id)["state"]
+                    successor = cohort_registry.ready_successor(cohort_id) if cohort_state == "ACTIVE" else None
+                    if successor is not None:
+                        released = controller.yield_to_successor(time.time())
+                        role = "standby"
+                        emit("cohort_controller_yield", cohort_id=cohort_id,
+                             successor_cohort_id=successor["cohort_id"], released_lease=released)
+                    elif cohort_state in {"DRAINING", "RETIRED"}:
+                        if controller.lease is not None:
+                            controller.yield_to_successor(time.time())
+                        role = "standby"
+                    else:
+                        role = controller.tick(time.time())
+                else:
+                    role = controller.tick(time.time())
                 lease = controller.lease
                 emit(
                     "lease_tick", owner=owner, slot=slot, role=role,
@@ -146,6 +179,20 @@ def main():
 
             lease = controller.lease
             if role == "active" and lease is not None and current >= next_reconcile_at:
+                if cohort_registry is not None:
+                    try:
+                        cohort_state = cohort_registry.snapshot(cohort_id)["state"]
+                        if cohort_state == "ACQUIRING":
+                            cohort_registry.qualify(cohort_id)
+                            cohort_state = "READY"
+                        if cohort_state == "READY":
+                            promoted = cohort_registry.promote(cohort_id, owner, lease.generation, now=datetime.now(timezone.utc))
+                            emit("cohort_promoted", **promoted)
+                        retired = cohort_registry.retire_drained()
+                        if retired:
+                            emit("cohorts_retired", cohort_ids=retired)
+                    except CohortRegistryError as exc:
+                        emit("cohort_waiting", cohort_id=cohort_id, reason=str(exc))
                 try:
                     summary = reconciler.reconcile(owner, lease.generation, now=time.time())
                 except ControllerLeaseLost:

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import or_, select
 
-from models import ControllerLease, Job, Worker
+from models import ControllerLease, Job, RunnerCohort, Worker
 
 
 SUPPORTED_JOB_TYPES = (
@@ -131,7 +131,8 @@ class SQLWorkerAgent:
                 row.worker_token_hash, self._credential_hash
             ):
                 raise WorkerAgentError("worker registration was replaced or removed")
-            row.state = "ONLINE"
+            cohort = session.get(RunnerCohort, row.cohort_id) if row.cohort_id else None
+            row.state = "DRAINING" if cohort is not None and cohort.state in {"DRAINING", "RETIRED"} else "ONLINE"
             row.last_seen_at = stamp
             row.capabilities = self.capabilities
             row.telemetry = self.telemetry
@@ -164,6 +165,10 @@ class SQLWorkerAgent:
                 .where(Worker.worker_id == self.worker_id)
                 .with_for_update()
             )
+            if worker is not None and worker.cohort_id:
+                cohort = session.get(RunnerCohort, worker.cohort_id)
+                if cohort is None or cohort.state != "ACTIVE":
+                    return None
             if (
                 worker is None
                 or worker.state != "ONLINE"

@@ -70,6 +70,30 @@ class RunnerCohortRegistryTests(unittest.TestCase):
         with self.assertRaises(CohortRegistryError):
             self.registry.promote("cohort-A-1001", "stale-controller", 6)
 
+    def test_ready_successor_is_discovered_without_mutating_active_cohort(self):
+        self.register("cohort-A-1001")
+        self.add_workers("cohort-A-1001")
+        self.registry.qualify("cohort-A-1001")
+        self.registry.promote("cohort-A-1001", "controller-1", 7)
+        self.register("cohort-B-1002")
+        self.add_workers("cohort-B-1002")
+        self.registry.qualify("cohort-B-1002")
+        successor = self.registry.ready_successor("cohort-A-1001")
+        self.assertEqual(successor["cohort_id"], "cohort-B-1002")
+        self.assertEqual(self.registry.snapshot("cohort-A-1001")["state"], "ACTIVE")
+
+    def test_retire_drained_marks_old_cohort_retired(self):
+        self.register("cohort-A-1001")
+        self.add_workers("cohort-A-1001")
+        self.registry.qualify("cohort-A-1001")
+        self.registry.promote("cohort-A-1001", "controller-1", 7)
+        self.register("cohort-B-1002")
+        self.add_workers("cohort-B-1002")
+        self.registry.qualify("cohort-B-1002")
+        self.registry.promote("cohort-B-1002", "controller-1", 7)
+        self.assertEqual(self.registry.retire_drained(), ["cohort-A-1001"])
+        self.assertEqual(self.registry.snapshot("cohort-A-1001")["state"], "RETIRED")
+
     def test_retirement_waits_for_running_jobs(self):
         self.register("cohort-A-1001")
         self.add_workers("cohort-A-1001")
