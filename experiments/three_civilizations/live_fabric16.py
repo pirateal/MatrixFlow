@@ -42,6 +42,7 @@ from tun_mux_overlay import (
 )
 import civworld
 import evolution_engine
+import fabric_iris
 
 WORKERS = tuple(f"worker-{index:02d}" for index in range(1, 17))
 NODE_IPS_16 = {worker: f"10.239.0.{10 + index}" for index, worker in enumerate(WORKERS, 1)}
@@ -228,6 +229,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         "execution_model": "256 terrain tiles each computed twice on independent workers through authenticated MatrixFlow MuxTunnel streams; every tile also runs the native C FP4 LUT2 bit-sliced 4-bit ALU and verifies its output against the exact reference.",
         "tile_task_failures": failures,
     })
+    world["fabric_iris"] = fabric_iris.build_iris(world)
     world_hash = civworld.digest(world)
 
     dashboard_dir.mkdir(parents=True, exist_ok=True)
@@ -260,6 +262,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         "factions": [item["id"] for item in world["factions"]],
         "agents": len(world["agents"]),
         "fp4_logic": world["compute"]["fp4_logic"],
+        "fabric_iris": world["fabric_iris"],
         "evolution": world["evolution"],
         "simulated_years": world["evolution"]["simulated_years"],
         "agent_decisions": world["evolution"]["structured_agent_decisions"],
@@ -280,7 +283,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         f"- Authenticated workers: **{len(WORKERS)}/16**",
         f"- Live routed directed TCP checks: **{full_edges}/240**",
         f"- World: **{civworld.GRID_SIZE} × {civworld.GRID_SIZE}** ({civworld.GRID_SIZE*civworld.GRID_SIZE:,} cells)",
-        f"- Distributed terrain tiles: **{len(selected)}/64**",
+        f"- Distributed terrain tiles: **{len(selected)}/{len(plan['assignments'])}**",
         f"- Tile calls: **{len(results)}/{len(jobs)}** (each tile has two workers)",
         f"- Exact primary/replica agreements: **{redundant_checks}**",
         f"- Replica fallbacks: **{replica_fallbacks}**",
