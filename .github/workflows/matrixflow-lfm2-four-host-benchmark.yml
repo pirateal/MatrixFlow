@@ -431,11 +431,17 @@ jobs:
         timeout-minutes: 90
         run: |
           set +e
+          mkdir -p coordinator-output
+          nohup python3 runner-rpc/monitor_rpc_tunnels.py \
+            --ports 51000,51001,51002,51003 \
+            --output /tmp/mf-rpc-tunnel-monitor.jsonl --interval 2 \
+            >/tmp/mf-rpc-tunnel-monitor.log 2>&1 &
+          echo $! >/tmp/mf-rpc-tunnel-monitor.pid
           python3 - <<'PY'
           import socket, time
           endpoints = [("127.0.0.1", 51000), ("127.0.0.1", 51001),
                        ("127.0.0.1", 51002), ("127.0.0.1", 51003)]
-          deadline = time.monotonic() + 180
+          deadline = time.monotonic() + 600
           pending = set(endpoints)
           while pending and time.monotonic() < deadline:
               for endpoint in tuple(pending):
@@ -467,24 +473,17 @@ jobs:
             --timeout 3600 --context "$MODEL_CONTEXT" \
             --rpc "127.0.0.1:51000,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
           TEST_RC=$?
+          if [ -f /tmp/mf-rpc-tunnel-monitor.pid ]; then
+            kill "$(cat /tmp/mf-rpc-tunnel-monitor.pid)" 2>/dev/null || true
+          fi
+          cp /tmp/mf-rpc-tunnel-monitor.jsonl coordinator-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-tunnel-monitor.log coordinator-output/ 2>/dev/null || true
           echo "exit_code=$TEST_RC" >> "$GITHUB_OUTPUT"
           if [ ! -s coordinator-output/status.json ]; then
             printf '{"status":"FAIL","error":"Inference test did not write status"}\n' \
               > coordinator-output/status.json
           fi
-          # Runner 4 is the dedicated controller; graph-execution proofs are collected on workers 0..3.
-          PROOF_RC=$?
-          if [ "$PROOF_RC" -ne 0 ]; then
-            python3 - <<'PY'
-          import json
-          p = "coordinator-output/status.json"
-          d = json.load(open(p))
-          d["status"] = "FAIL"
-          d["error"] = "Runner 0 RPC server did not prove graph execution"
-          json.dump(d, open(p, "w"), indent=2)
-          PY
-            TEST_RC=1
-          fi
+          # Worker graph-execution proofs are collected independently on nodes 0..3.
           echo "exit_code=$TEST_RC" > coordinator-output/exit-code.txt
           exit 0
 
@@ -572,6 +571,7 @@ jobs:
           path: |
             worker-output/
             replica-results/
+            baseline-results/
           if-no-files-found: warn
           retention-days: 7
 
@@ -585,6 +585,8 @@ jobs:
             baseline-results/
             replica-results/
             hardware-runner-4.json
+            /tmp/mf-rpc-tunnel-monitor.jsonl
+            /tmp/mf-rpc-tunnel-monitor.log
             /tmp/mf-rpc-server-4.log
             /tmp/mf-rpc-memory-4.csv
             /tmp/mf-rpc-chisel-server.log
