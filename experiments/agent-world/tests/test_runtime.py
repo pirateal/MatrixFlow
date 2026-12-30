@@ -10,7 +10,7 @@ def test():
   for _ in range(30):
    try:req("http://127.0.0.1:8765/api/health");break
    except Exception:time.sleep(.2)
-  s=req("http://127.0.0.1:8765/api/state");assert s["live_agents"]==5 and s["mode"]=="autonomous-runtime"
+  s=req("http://127.0.0.1:8765/api/state");assert s["live_agents"]==0 and s["llm_agents"]==0 and s["runtime_workers"]==5 and s["mode"]=="voxel-simulation"
   req("http://127.0.0.1:8765/api/command",{"command":"build research pavilion"});time.sleep(10)
   s=req("http://127.0.0.1:8765/api/state");assert s["consensus"]["status"]=="approved",s["consensus"];assert len(s["voxels"])>0
   req("http://127.0.0.1:8765/api/command",{"command":"clear"});assert len(req("http://127.0.0.1:8765/api/state")["voxels"])==0
