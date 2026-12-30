@@ -41,6 +41,7 @@ from tun_mux_overlay import (
     validate_ipv4,
 )
 import civworld
+import evolution_engine
 
 WORKERS = tuple(f"worker-{index:02d}" for index in range(1, 17))
 NODE_IPS_16 = {worker: f"10.239.0.{10 + index}" for index, worker in enumerate(WORKERS, 1)}
@@ -114,7 +115,8 @@ def _dispatch_world_tile(mux: MuxTunnel, worker_id: str, task: dict,
 
 
 def _run_distributed_world(controller: OverlayController, seed: int,
-                           dashboard_dir: Path, timeout: int = 300) -> dict:
+                           dashboard_dir: Path, timeout: int = 300,
+                           years: int = 30) -> dict:
     inventories = dict(controller.router.inventories)
     if set(inventories) != set(WORKERS):
         raise RuntimeError("hardware inventory quorum is not 16/16")
@@ -192,6 +194,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         }
 
     world = civworld.build_world(seed, selected, bundles)
+    world = evolution_engine.evolve_world(world, seed, years=years)
     dispatch_wall_ms = round((time.perf_counter() - started) * 1000, 3)
     response_bytes = sum(item.get("response_bytes", 0) for item in results)
     router_stats = controller.router.stats()
@@ -222,14 +225,14 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         "tile_results_expected": len(jobs),
         "world_dispatch_wall_ms": dispatch_wall_ms,
         "tile_result_payload_bytes": response_bytes,
-        "execution_model": "64 terrain tiles computed twice on independent workers through authenticated MatrixFlow MuxTunnel streams; cache-aware weighted round-robin uses same-run worker CPU/L3 inventory.",
+        "execution_model": "256 terrain tiles computed twice on independent workers through authenticated MatrixFlow MuxTunnel streams; cache-aware weighted round-robin uses same-run worker CPU/L3 inventory.",
         "tile_task_failures": failures,
     })
     world_hash = civworld.digest(world)
 
     dashboard_dir.mkdir(parents=True, exist_ok=True)
     civworld.write_json(dashboard_dir / "world.json", world)
-    html_template = Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8")
+    html_template = Path(__file__).with_name("evolution_dashboard_template.html").read_text(encoding="utf-8")
     html = html_template.replace(
         "__WORLD_DATA__",
         json.dumps(world, separators=(",", ":")).replace("</", "<\\/"),
@@ -256,6 +259,10 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         "faction_metrics": world["metrics"],
         "factions": [item["id"] for item in world["factions"]],
         "agents": len(world["agents"]),
+        "evolution": world["evolution"],
+        "simulated_years": world["evolution"]["simulated_years"],
+        "agent_decisions": world["evolution"]["structured_agent_decisions"],
+        "model_calls_used": world["evolution"]["model_calls_used"],
         "world_sha256": world_hash,
     }
     civworld.write_json(dashboard_dir / "report.json", report)
@@ -278,7 +285,9 @@ def _run_distributed_world(controller: OverlayController, seed: int,
         f"- Replica fallbacks: **{replica_fallbacks}**",
         f"- Tile result bytes: **{response_bytes:,}**",
         f"- Distributed tile phase: **{dispatch_wall_ms:.3f} ms**",
-        f"- Factions: **3** · structured policy agents: **{len(world['agents'])}**",
+        f"- Factions: **3** · specialist agents: **{len(world['agents'])}**",
+        f"- Simulated years: **{world['evolution']['simulated_years']}** · agent decisions: **{world['evolution']['structured_agent_decisions']}**",
+        f"- Physics engagements: **{world['evolution']['physics_engagements']}** · accepted model policies: **{world['evolution']['model_calls_used']}**",
         f"- World SHA-256: {world_hash}",
         "",
         "Transport: certificate-pinned inner TLS 1.3 over WebSocket, MatrixFlow MuxTunnel and controller-routed IPv4 TUN. Logical hub-and-spoke overlay, not a direct physical full mesh.",
@@ -397,6 +406,7 @@ def _controller(args: argparse.Namespace) -> int:
             args.seed,
             Path(args.dashboard_dir),
             timeout=args.tile_timeout,
+            years=args.years,
         )
         report = {
             "schema": "matrixflow-live-overlay-16-v1",
@@ -731,6 +741,7 @@ def main() -> None:
     c.add_argument("--issue-number", type=int, default=ISSUE_NUMBER)
     c.add_argument("--timeout", type=int, default=600)
     c.add_argument("--seed", type=int, default=20261230)
+    c.add_argument("--years", type=int, default=30)
     c.add_argument("--dashboard-dir", default="reports/dashboard")
     c.add_argument("--tile-timeout", type=int, default=300)
     w = sub.add_parser("worker")
