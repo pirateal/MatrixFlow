@@ -47,3 +47,18 @@ The controller also probes each worker through the same Pinggy + Chisel reverse 
 - Similar local working-set performance across cache sizes: likely memory/DRAM bandwidth rather than an L3-resident result.
 
 The current storage client serializes requests per node over one HTTP/1.1 connection. This probe intentionally establishes a baseline before changing to connection pools or parallel streams; a later experiment should compare 1, 2, 4 and 8 concurrent streams per worker. The C cache probe is a read-bandwidth microbenchmark and does not imply that remote storage data is resident in L3.
+
+
+## Eight-node cache and RAID experiment
+
+The eight-runner topology assigns nodes 0–6 as authenticated reverse-tunnel storage workers and node 7 as the controller plus its own local shard-store member. This keeps the controller's measured large L3 machine inside the eight-member data pool. The controller is not a ninth machine.
+
+The eight-node layout uses one-megabyte chunks for the initial 8 MiB smoke object and an 8 MiB failover fixture, ensuring every member has a shard in the test. The experiment measures:
+
+- Each runner's cache-sized and DRAM-sized native read working sets, including 128, 256 and 512 MiB tests around the controller's reported 260 MiB L3.
+- Each member's authenticated HTTP PUT and GET through the same tunnel, at 1, 2, 4 and 8 concurrent streams, with SHA-256 verification.
+- The eight-member span, stripe, two-way mirror and 7+1 XOR parity layouts, plus one-node loss behavior.
+
+The current shard service is a threaded HTTP server, but its durable PUT path fsyncs each individual shard. That cost is intentionally retained for the first diagnostic baseline. If single-stream network throughput is poor while local cache bandwidth is high, compare the per-node service and tunnel results before changing durability. A later cache-tier design should stage hot chunks in bounded RAM buffers, batch writes and flushes, and expose explicit durability barriers. L3 itself is hardware-managed: software can shape working-set size and reuse, but cannot reserve or directly address a specific CPU's L3 cache.
+
+GitHub-hosted runner disks are ephemeral. This eight-node run proves temporary distributed RAID behavior and performance only; durable storage requires persistent hosts or attached persistent volumes.

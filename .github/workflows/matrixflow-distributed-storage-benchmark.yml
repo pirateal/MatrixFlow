@@ -318,7 +318,7 @@ jobs:
             --chunk-mib 1 --nominal-node-gb 100 --target-tb 1
 
       - name: Upload storage benchmark result and diagnostics
-        if: always() && matrix.node == 4
+        if: always() && matrix.node == 7
         uses: actions/upload-artifact@v4
         with:
           name: mf-distributed-storage-coordinator
