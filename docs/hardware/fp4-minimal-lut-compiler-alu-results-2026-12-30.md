@@ -1,7 +1,7 @@
 # FP4 minimal-LUT compiler and ALU results — 2026-12-30
 
 **Latest validation:** [run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)  
-**Commit tested:** `8457624b695a2096410c1ced6611a8dcb2ba26bf`  
+**Commit tested:** `ea4af13277926ff1237b0912a7eb9185b9b60f55`  
 **Branch:** `matrixflow-cache-expansion-fp4-fabric-v2`  
 **Result:** all six jobs passed (three fresh x86-64 and three fresh ARM64 allocations).
 
@@ -70,6 +70,12 @@ Median candidate speedup over the LUT carry network across three fresh allocatio
 
 The packed arithmetic candidate is a strong ARM64 optimization (about 1.89× at 16 MiB) but is not a consistent x86-64 win. It remains a separately measured implementation candidate; the LUT carry network is retained unchanged so the gate-composed implementation remains available and its performance is not misrepresented as native arithmetic.
 
+## Two-lane configurable ALU datapath
+
+The four operations are now selectable independently in each FP4 lane. Each lane receives a 2-bit opcode (0=ADD4, 1=XOR4, 2=AND4, 3=OR4), and a two-level tree of the existing 2:1 LUT muxes selects the operation result. All 16 combinations of low/high lane opcodes are tested against a scalar reference across all 65,536 packed input-byte pairs: **1,048,576 exhaustive cases per allocation**. The latest six-allocation workflow passed on all three x86-64 and all three ARM64 allocations.
+
+This is a combinational configurable datapath, not a clocked register bank. It demonstrates independent per-lane operation control without introducing clock assumptions.
+
 ## Cache pipeline after LUT compilation
 
 The fused pipeline was remeasured in the same six-allocation run. The table gives the median of each allocation's best tile from the full sweep.
@@ -83,11 +89,12 @@ These are per-allocation best-tile envelopes, not fixed-tile guarantees. The ful
 
 ## Evidence
 
-- [Latest six-allocation validation and ADD4 candidate run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026) — all six jobs passed.
+- [Latest six-allocation configurable-ALU validation run 52757661271](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271) — all six jobs passed, including 1,048,576 configurable-ALU cases per allocation.
+- [Six-allocation ADD4 candidate run 52757243026](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026) — all six jobs passed.
 - [Comparator/control-circuit six-allocation run 52757005646](https://github.com/pirateal/MatrixFlow/actions/runs/52757005646) — all six jobs passed.
-- x86-64 allocation 1: [artifact 18243408563](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18243408563)
-- x86-64 allocation 2: [artifact 18243920948](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18243920948)
-- x86-64 allocation 3: [artifact 18244056563](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18244056563)
-- ARM64 allocation 1: [artifact 18243478578](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18243478578)
-- ARM64 allocation 2: [artifact 18244425048](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18244425048)
-- ARM64 allocation 3: [artifact 18244026481](https://github.com/pirateal/MatrixFlow/actions/runs/52757243026/artifacts/18244026481)
+- x86-64 allocation 1: [artifact 18244306307](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18244306307)
+- x86-64 allocation 2: [artifact 18242679456](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18242679456)
+- x86-64 allocation 3: [artifact 18242794248](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18242794248)
+- ARM64 allocation 1: [artifact 18244240502](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18244240502)
+- ARM64 allocation 2: [artifact 18243985878](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18243985878)
+- ARM64 allocation 3: [artifact 18243842617](https://github.com/pirateal/MatrixFlow/actions/runs/52757661271/artifacts/18243842617)
