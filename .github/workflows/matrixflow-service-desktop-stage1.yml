@@ -67,6 +67,10 @@ jobs:
           assert {"job_id", "resource_file_ids", "requested_worker_id", "assigned_worker_id"} <= job_columns, job_columns
           print("POSTGRES_MIGRATION_PASS", sorted(tables), sorted(job_columns))
           PY
+      - name: Race independent PostgreSQL controllers and validate queue fencing
+        env:
+          MATRIXFLOW_RUN_POSTGRES_LEASE_TESTS: "1"
+        run: python -m unittest -v test_postgres_runner_lease_concurrency.py
 
   frontend:
     runs-on: ubuntu-24.04

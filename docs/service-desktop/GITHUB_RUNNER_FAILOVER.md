@@ -161,3 +161,16 @@ The shared PostgreSQL secret is still an activation dependency. A passing
 SQLite-backed CI test validates reconciliation logic, not a live PostgreSQL
 deployment. The hosted controller workflow stays opt-in until the shared
 database URL and migration are configured.
+
+
+## PostgreSQL concurrency integration test
+
+The Service Desktop Stage 1 workflow now runs a dedicated integration test
+after applying Alembic migrations to its disposable PostgreSQL 16 service.
+Two independent controller managers and database sessions race for the same
+singleton lease; exactly one must acquire generation 1. The test then advances
+the lease time to simulate controller expiry, confirms generation 2 takeover,
+rejects the old generation, and runs the active controller reconciler against
+real PostgreSQL worker and job rows. It verifies stale-worker offline marking,
+job requeue, attempt exhaustion and stale-controller fencing. This is a
+database-backed CI test, not an external production-database deployment.
