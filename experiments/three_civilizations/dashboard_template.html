@@ -26,7 +26,7 @@ table{width:100%;border-collapse:collapse;font-size:11px}th{text-align:left;colo
 @media(max-width:650px){main{padding:10px}.stats{grid-template-columns:repeat(2,1fr)}#world{height:390px}.lower{grid-template-columns:1fr}.worker-grid{grid-template-columns:repeat(2,1fr)}header{padding:14px}}
 </style></head>
 <body>
-<header><div class="brand"><div class="logo">M</div><div><h1>MATRIXFLOW / THREE CIVILIZATIONS</h1><p>A distributed computational society experiment · world snapshot</p></div></div><div class="pill">16-worker cohort · verified</div></header>
+<header><div class="brand"><div class="logo">M</div><div><h1>MATRIXFLOW / THREE CIVILIZATIONS</h1><p>A distributed computational society experiment · world snapshot</p></div></div><div class="pill" id="cohort-state">16-worker cohort · pending verification</div></header>
 <main>
 <section class="stats" id="stats"></section>
 <section class="layout">
@@ -45,6 +45,11 @@ table{width:100%;border-collapse:collapse;font-size:11px}th{text-align:left;colo
 const W=__WORLD_DATA__;
 const fmt=n=>Number(n).toLocaleString();
 const factionById=Object.fromEntries(W.factions.map(f=>[f.id,f]));
+const cohortState=document.getElementById("cohort-state");
+const fullCohort=!!W.mesh.full_cohort_verified;
+cohortState.textContent=fullCohort?"16/16 worker cohort · verified":W.mesh.worker_count+"/16 workers · degraded cohort";
+cohortState.style.color=fullCohort?"#8ee4df":"#ffd18a";
+cohortState.style.borderColor=fullCohort?"#2b5864":"#74582e";
 const stats=[["Worker nodes",W.mesh.worker_count,"independent GitHub runner jobs"],["Directed messages",W.mesh.verified_directed_edges,"all-to-all app-level checks"],["World cells",fmt(W.compute.cells),"128 × 128 terrain field"],["World tiles",W.compute.tiles,"primary + replica"],["Structured agents",W.agents.length,"five per civilisation"],["Simulation seed",W.seed,"repeatable world generation"]];
 document.getElementById("stats").innerHTML=stats.map(s=>'<div class="stat"><label>'+s[0]+'</label><strong>'+s[1]+'</strong><small>'+s[2]+'</small></div>').join("");
 document.getElementById("factions").innerHTML=W.factions.map(f=>'<div class="faction"><div class="faction-head"><span class="faction-name" style="color:'+f.color+'">'+f.name+'</span><span class="tag">Tech '+f.technology_score+'</span></div><div class="tech">'+f.doctrine+'</div><div class="meter"><span style="width:'+Math.min(100,f.technology_score*6)+'%;background:'+f.color+'"></span></div><div class="faction-meta"><span>'+fmt(f.territory_cells)+' cells</span><span>Research '+f.research_level+'</span><span>Supply '+f.supply+'%</span></div></div>').join("");
