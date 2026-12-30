@@ -14,6 +14,7 @@ from pathlib import Path
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
+from models import Worker
 from mux_bridge import MuxBridgeServer
 from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
 from matrixflow_worker import execute_network_probe
@@ -178,6 +179,19 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         assert network_data["max_concurrent_peer_routes"] == 128
         assert network_data["active_peer_routes"] == 0
 
+        # The target must freshly advertise the requested peer service.
+        with session_factory() as db:
+            target_worker = db.get(Worker, "worker-mux-integration-1")
+            saved_capabilities = dict(target_worker.capabilities or {})
+            target_worker.capabilities = {"cpu_count": 4, "peer_services": []}
+            db.commit()
+        with pytest.raises(ConnectionError):
+            clients[0].open_peer_stream("worker-mux-integration-1")
+        with session_factory() as db:
+            target_worker = db.get(Worker, "worker-mux-integration-1")
+            target_worker.capabilities = saved_capabilities
+            db.commit()
+
         # A worker can only request a named, allowlisted peer service.
         with pytest.raises(ConnectionError):
             clients[0].mux.open_stream({
@@ -199,6 +213,32 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
                 assert chunk, "peer route closed before echo completed"
                 peer_response.extend(chunk)
         assert bytes(peer_response) == peer_payload
+
+        # A source worker can invoke the target worker's Ollama-compatible API
+        # through the same peer route; the target's Ollama port remains loopback-only.
+        ollama_request_body = json.dumps({
+            "model": "lfm2.5:8b",
+            "messages": [{"role": "user", "content": "peer route"}],
+        }).encode("utf-8")
+        ollama_request = (
+            b"POST /api/chat HTTP/1.1\\r\\n"
+            b"Host: worker-target\\r\\n"
+            b"Content-Type: application/json\\r\\n"
+            + b"Content-Length: " + str(len(ollama_request_body)).encode("ascii") + b"\\r\\n"
+            + b"Connection: close\\r\\n\\r\\n" + ollama_request_body
+        )
+        with clients[0].open_peer_stream("worker-mux-integration-1", service="ollama_api") as peer:
+            peer.settimeout(20)
+            peer.sendall(ollama_request)
+            ollama_response = bytearray()
+            while True:
+                chunk = peer.recv(4096)
+                if not chunk:
+                    break
+                ollama_response.extend(chunk)
+                assert len(ollama_response) <= 65536
+        assert b"200 OK" in ollama_response
+        assert b"served-by-worker-local-ollama" in ollama_response
 
         # The durable queue pins this test to its declared source worker.
         created_probe = client.post(
@@ -250,7 +290,7 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         while time.monotonic() < deadline and bridge.status()["active_peer_routes"]:
             time.sleep(0.02)
         assert bridge.status()["active_peer_routes"] == 0
-        assert bridge.status()["peer_routes_opened"] >= 2
+        assert bridge.status()["peer_routes_opened"] >= 3
 
         # The same preflight command used on independently hosted Ubuntu workers
         # must prove the TLS session and a real controller API request over Mux.
