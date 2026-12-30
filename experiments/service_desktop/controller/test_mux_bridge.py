@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from mux_bridge import MuxBridgeServer
 from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
+from check_mux_connection import verify_mux_connection
 
 
 
@@ -163,6 +164,24 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
             "worker-mux-integration-2", "worker-mux-integration-3",
         }
         assert network_data["negotiated_tls_versions"] == ["TLSv1.3"]
+
+        # The same preflight command used on independently hosted Ubuntu workers
+        # must prove the TLS session and a real controller API request over Mux.
+        preflight_enrollment = client.post(
+            "/api/v1/workers/enroll",
+            headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+            json={"worker_id": "worker-mux-preflight", "display_name": "Mux preflight", "architecture": "aarch64"},
+        )
+        assert preflight_enrollment.status_code == 200
+        preflight = verify_mux_connection(
+            "127.0.0.1", bridge.address[1], "worker-mux-preflight",
+            preflight_enrollment.json()["worker_credential"], str(cert), "localhost", timeout=15,
+        )
+        assert preflight["tls_version"] == "TLSv1.3"
+        assert preflight["api_status"].startswith("HTTP/1.1 200")
+        assert preflight["mux_authenticated"] is True
+        assert preflight["controller_api_routed"] is True
+
         model_inventory = client.get("/api/v1/models")
         assert model_inventory.status_code == 200
         assert len(model_inventory.json()["models"]) == 4

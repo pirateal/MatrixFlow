@@ -133,6 +133,24 @@ MATRIXFLOW_MUX_SERVER_NAME=controller.internal
 
 The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start, the worker uses the enrollment token only to establish its bootstrap Mux session and enroll. It then saves its individual credential with mode 0600 and reconnects using that credential. Remove the enrollment token from the worker environment file after enrollment. The worker's API requests, heartbeats and job claims then travel through the authenticated Mux stream; its local proxy listens only on `127.0.0.1:18777`.
 
+### Worker-side TLS/Mux preflight
+
+The installer also places `check_mux_connection.py` at `/opt/matrixflow/check_mux_connection.py`. After the worker has been enrolled once, the tool can independently verify its saved credential, the pinned controller certificate, the TLS 1.3 session and a real `GET /healthz` request routed through the controller Mux stream:
+
+```bash
+sudo python3 /opt/matrixflow/check_mux_connection.py \
+  --controller controller.internal \
+  --port 9445 \
+  --worker-id worker-01 \
+  --credential-file /var/lib/matrixflow-worker/worker.token \
+  --ca /etc/matrixflow/mux-ca.crt \
+  --server-name controller.internal
+```
+
+A successful check prints `MATRIXFLOW_MUX_PREFLIGHT_PASS` with the worker ID, negotiated TLS version and controller HTTP status. It does not print credentials, change enrollment state, claim jobs or transfer shared files. If the worker daemon is already running under the same worker ID, the preflight briefly replaces that worker's Mux session; the daemon's reconnect loop restores it after the preflight exits.
+
+Run this on every independent host before qualifying heartbeats, job claims, resource staging and reconnect behaviour across the host cohort.
+
 ### Qualification boundary
 
 The Mux bridge and worker client passed an end-to-end local test with four simultaneous worker TLS/Mux sessions, concurrent API proxy traffic, and one forced reconnect while three peers stayed live in Stage 2 run #52595731993 (14 tests total). The production deployment still requires a real private-interface test across independent hosts, firewall qualification, reconnect testing and load testing before the Mux transport is considered production-qualified. The Mux port publication is now configurable in Compose, but a CI-local TLS/Mux test does not substitute for that host-level network proof.

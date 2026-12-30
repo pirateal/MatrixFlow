@@ -17,6 +17,7 @@ install -d -o root -g root -m 0755 /opt/matrixflow
 REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
 install -m 0755 "$ROOT/worker/matrixflow_worker.py" /opt/matrixflow/matrixflow_worker.py
 install -m 0644 "$ROOT/worker/mux_client.py" /opt/matrixflow/mux_client.py
+install -m 0755 "$ROOT/worker/check_mux_connection.py" /opt/matrixflow/check_mux_connection.py
 install -m 0644 "$REPO_ROOT/experiments/network_node/tcp_mux.py" /opt/matrixflow/tcp_mux.py
 install -m 0644 "$REPO_ROOT/experiments/cache_circuits/fp4_logic_fabric.c" /opt/matrixflow/fp4_logic_fabric.c
 if ! command -v cc >/dev/null 2>&1; then
