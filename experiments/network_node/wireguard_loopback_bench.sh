@@ -90,22 +90,57 @@ ip netns exec "$ROUTER" python3 experiments/network_node/wireguard_runtime.py \
   --snapshot "$TMP/router-snapshot.json" --interface wg0 --include-standby
 ip netns exec "$ROUTER" sysctl -q -w net.ipv4.ip_forward=1
 
-ip netns exec "$WORKER_A" ping -c 5 -W 2 10.240.0.3
 ip netns exec "$WORKER_B" iperf3 -s -D -B 10.240.0.3 -p 5201
 sleep 1
-ip netns exec "$WORKER_A" iperf3 -c 10.240.0.3 -p 5201 -t 3 -P 4 -J > "$OUT_DIR/wireguard-ab.json"
-ip netns exec "$WORKER_A" iperf3 -c 10.240.0.3 -p 5201 -t 3 -P 4 -R -J > "$OUT_DIR/wireguard-ba.json"
+
+# Baseline latency and packet loss before the throughput sweep.
+ip netns exec "$WORKER_A" ping -n -c 25 -i 0.2 -W 2 10.240.0.3 > "$OUT_DIR/wireguard-ping.txt"
 ip netns exec "$ROUTER" wg show wg0 > "$OUT_DIR/wireguard-router-state.txt"
 
-python3 - "$OUT_DIR/wireguard-ab.json" "$OUT_DIR/wireguard-ba.json" <<'PY'
-import json,sys
-for label,path in zip(("A_TO_B_VIA_ROUTER","B_TO_A_VIA_ROUTER"),sys.argv[1:]):
-    data=json.load(open(path))
-    sent=data.get("end",{}).get("sum_sent",{}).get("bits_per_second",0)
-    received=data.get("end",{}).get("sum_received",{}).get("bits_per_second",0)
-    measured=max(sent,received)/1_000_000
-    print(f"WIREGUARD_{label}_MBIT_S={measured:.3f}")
-    if measured <= 0:
-        raise SystemExit(f"WireGuard {label} throughput measurement missing")
-print("WIREGUARD_THREE_NODE_HUB_ROUTING_PASS")
+# Sweep stream concurrency in both directions. Each point is a separate
+# measurement; retain raw iperf JSON so results can be independently audited.
+python3 - "$OUT_DIR" <<'PY'
+import csv, json, pathlib, subprocess, sys
+out = pathlib.Path(sys.argv[1])
+rows = []
+for streams in (1, 2, 4, 8):
+    for reverse in (False, True):
+        label = "B_TO_A" if reverse else "A_TO_B"
+        raw = out / f"wireguard-{label.lower()}-{streams}streams.json"
+        cmd = ["ip", "netns", "exec", "mf-wg-a", "iperf3",
+               "-c", "10.240.0.3", "-p", "5201", "-t", "4",
+               "-P", str(streams), "-J"]
+        if reverse:
+            cmd.append("-R")
+        with raw.open("w", encoding="utf-8") as stream:
+            subprocess.run(cmd, check=True, stdout=stream)
+        data = json.loads(raw.read_text(encoding="utf-8"))
+        end = data.get("end", {})
+        sent = end.get("sum_sent", {}).get("bits_per_second", 0)
+        received = end.get("sum_received", {}).get("bits_per_second", 0)
+        rate = max(sent, received) / 1_000_000
+        retransmits = end.get("sum_sent", {}).get("retransmits", 0)
+        cpu = end.get("cpu_utilization_percent", {})
+        rows.append({
+            "direction": label, "streams": streams,
+            "throughput_mbit_s": round(rate, 3),
+            "retransmits": retransmits,
+            "sender_cpu_percent": round(cpu.get("host_total", 0), 2),
+            "receiver_cpu_percent": round(cpu.get("remote_total", 0), 2),
+            "raw_json": raw.name,
+        })
+        print(f"WIREGUARD_{label}_P{streams}_MBIT_S={rate:.3f}")
+        if rate <= 0:
+            raise SystemExit(f"WireGuard {label} P{streams} throughput missing")
+with (out / "wireguard-throughput-sweep.csv").open("w", newline="", encoding="utf-8") as stream:
+    writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+    writer.writeheader()
+    writer.writerows(rows)
+(out / "wireguard-diagnostic-summary.json").write_text(
+    json.dumps({"measurements": rows}, indent=2) + "\\n", encoding="utf-8")
+print("WIREGUARD_THROUGHPUT_SWEEP_PASS")
 PY
+
+# Capture route/interface counters and final peer transfer counters for diagnosis.
+ip netns exec "$ROUTER" ip -s link show wg0 > "$OUT_DIR/wireguard-router-link-stats.txt"
+ip netns exec "$ROUTER" wg show wg0 transfer > "$OUT_DIR/wireguard-router-transfer.txt"
