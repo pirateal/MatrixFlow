@@ -2,6 +2,11 @@ name: MatrixFlow — Live 16-node authenticated overlay
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-civilizations-demo
+    paths:
+      - "experiments/three_civilizations/civworld.py"
     inputs:
       seed:
         description: Deterministic world seed
