@@ -8,7 +8,6 @@ token may be supplied through MATRIXFLOW_WORKER_ENROLLMENT_TOKEN for first conta
 import argparse
 import json
 import os
-import socket
 import time
 from pathlib import Path
 
@@ -45,9 +44,9 @@ def verify_mux_connection(controller, port, worker_id, credential, ca_file,
         with client.open_api_stream(timeout=max(1.0, deadline - time.monotonic())) as stream:
             stream.settimeout(timeout)
             stream.sendall(
-                b"GET /healthz HTTP/1.1\\r\\n"
-                b"Host: matrixflow-controller\\r\\n"
-                b"Connection: close\\r\\n\\r\\n"
+                b"GET /healthz HTTP/1.1\r\n"
+                b"Host: matrixflow-controller\r\n"
+                b"Connection: close\r\n\r\n"
             )
             chunks = []
             total = 0
@@ -61,7 +60,7 @@ def verify_mux_connection(controller, port, worker_id, credential, ca_file,
                 chunks.append(part)
 
         response = b"".join(chunks)
-        first_line = response.split(b"\\r\\n", 1)[0].decode("ascii", errors="replace")
+        first_line = response.split(b"\r\n", 1)[0].decode("ascii", errors="replace")
         if not first_line.startswith("HTTP/1.") or " 200 " not in first_line:
             raise ConnectionError("controller API route returned: " + first_line)
         if b"matrixflow-service-desktop-controller" not in response:

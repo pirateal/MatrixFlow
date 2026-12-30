@@ -43,8 +43,14 @@ class FakeAPIHandler(socketserver.BaseRequestHandler):
             if not part:
                 return
             data += part
+        request_line = data.split(b"\r\n", 1)[0]
+        if request_line.startswith(b"GET /healthz "):
+            body = b'{"status":"ok","service":"matrixflow-service-desktop-controller","api_version":"0.2.0"}'
+        else:
+            body = b"OK"
         self.request.sendall(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+            b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode("ascii")
+            + b"\r\nConnection: close\r\n\r\n" + body
         )
 
 
@@ -77,7 +83,7 @@ class FakeOllamaHandler(BaseHTTPRequestHandler):
 def _request_through_proxy(proxy, timeout=15):
     with socket.create_connection(proxy.address, timeout=timeout) as connection:
         connection.settimeout(timeout)
-        connection.sendall(b"GET /healthz HTTP/1.0\r\nHost: controller\r\n\r\n")
+        connection.sendall(b"GET /echo HTTP/1.0\r\nHost: controller\r\n\r\n")
         response = b""
         while True:
             part = connection.recv(4096)
