@@ -58,10 +58,9 @@ static inline uint8_t packed_lut2(uint8_t a,uint8_t b,uint8_t truth) {
 static uint8_t packed_adder_byte(uint8_t a,uint8_t b) {
     uint8_t propagate=(uint8_t)(a^b); /* LUT2 descriptor 0x6 */
     uint8_t generate=(uint8_t)(a&b); /* LUT2 descriptor 0x8 */
-    uint8_t c1=(uint8_t)((generate<<1)&0xEEu);
-    uint8_t c2=(uint8_t)(((propagate&c1)<<1)&0xCCu);
-    uint8_t c3=(uint8_t)(((propagate&c1&(propagate>>1))<<2)&0x88u);
-    uint8_t carry=(uint8_t)(c1|c2|c3);
+    uint8_t carry=(uint8_t)((generate<<1)&0xEEu);
+    carry|=(uint8_t)(((propagate&carry)<<1)&0xEEu);
+    carry|=(uint8_t)(((propagate&carry)<<1)&0xEEu);
     return (uint8_t)(propagate^carry);
 }
 static int check_composed_adder(void) {
