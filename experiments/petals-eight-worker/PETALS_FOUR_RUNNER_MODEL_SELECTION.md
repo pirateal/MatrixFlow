@@ -148,3 +148,24 @@ The current integration work remains on `cache-aware-matrixflow-lab`. A direct P
 3. Re-run Hermes 3 8B on four workers using the proven corrected forwarding path, not the old client-mediated path.
 4. Only after that compare Falcon 7B as an alternate Petals-supported architecture.
 5. Run one heavy Petals swarm at a time. Earlier concurrent experiments consumed worker slots while clients waited for peers, making the resulting throughput figures invalid.
+
+## 2026-12-30: 64GB aggregate RAM capacity experiment — OpenLLaMA 13B
+
+Added a dedicated four-worker capacity workflow:
+- Workflow: `.github/workflows/matrixflow-petals-four-worker-openllama13b.yml`
+- Gateway: `experiments/petals-eight-worker/petals_api_gateway_openllama13b.py` (forces the model author's recommended slow Llama tokenizer).
+- Run: [52742953564](https://github.com/pirateal/MatrixFlow/actions/runs/52742953564)
+- Model: `openlm-research/open_llama_13b`, a public Apache-2.0 Llama-compatible 13B checkpoint.
+- Architecture: 40 transformer blocks, hidden size 5120.
+- Four-worker split: 10 / 10 / 10 / 10 blocks.
+- Precision: BF16 for CPU execution. The workflow first validates a CPU BF16 matrix multiplication and the Petals Llama architecture before starting workers.
+- Resource target: four independent 16GB runners (64GB aggregate RAM). BF16 model weights are approximately 26GB decimal total (~6.5GB per worker before runtime and KV cache), leaving headroom for the worker processes. This does not make RAM physically pooled; each worker must fit its own shard.
+- Each worker limits attention cache to 256 tokens, inference sequence length to 64 and batch size to 8 to avoid reserving Petals' much larger default KV cache.
+- Per-worker model shard files are derived from `pytorch_model.bin.index.json` in preflight. The workflow increases Petals disk cache allowance to 24GB and removes unused runner toolchains before loading.
+- The client uses the generic four-peer gateway and requires all 40 blocks, four distinct peers, every peer active on every decode step, and at least one generated token (requests 16).
+
+At commit time, run [52742953564](https://github.com/pirateal/MatrixFlow/actions/runs/52742953564) was queued; no generation result or throughput claim is made yet. The model is a base language model, not an instruction-tuned chat model, so this run is specifically a distributed capacity and performance test.
+
+### 64GB model-size boundary
+
+A 13B BF16 model is a sensible first target for four 16GB CPU workers. A 30B BF16 model would require roughly 60GB of weights, around 15GB per worker before PyTorch, activations, KV cache and temporary checkpoint-loading memory. That is likely too close to the 16GB per-runner ceiling with the current Petals loader. Do not launch 30B until the 13B run reports actual peak RSS and the checkpoint-loading peak is understood. Falcon-40B and larger models would require a validated CPU quantization path; Petals' built-in INT8/NF4 quantization is primarily intended for GPU memory and must not be assumed to work on CPU.
