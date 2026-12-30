@@ -264,7 +264,7 @@ jobs:
 
       - name: Allow authenticated Chisel server fingerprint to publish
         if: matrix.node != 7
-        run: sleep 15
+        run: sleep 90
 
       - name: Download authenticated Chisel server fingerprint
         if: matrix.node != 7
