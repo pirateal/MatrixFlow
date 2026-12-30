@@ -227,3 +227,35 @@ uses an UPDATE and must wait until those short request transactions finish.
 This retains the generation fence without serialising all worker requests on
 an exclusive controller-row lock. The active reconciler still uses an
 exclusive row lock while performing its bounded maintenance transaction.
+
+
+## GitHub-hosted runners as MatrixFlow compute workers
+
+Every hosted controller-pool runner now also has a run-scoped SQL compute
+worker identity. All four runners can claim CPU work while exactly one holds
+the controller lease and performs queue reconciliation. Job claims and
+completions take a shared lock on the active controller lease row before
+locking the worker/job rows. The shared lock permits parallel worker claims
+but makes a controller CAS/takeover wait for each short SQL transaction.
+Every assignment carries the active controller generation; a result is
+accepted only if the generation is still current, the job remains assigned
+to that worker, the per-job lease token hash matches, and the worker lease
+has not expired.
+
+The worker uses the existing bounded task executor from
+`experiments/service_desktop/worker/matrixflow_worker.py` and supports only
+SHA-256, CPU prime sieve, FP4 truth tables and FP4 shards. Arbitrary commands,
+user-supplied code, shared-file staging and network probes are deliberately
+excluded from this direct SQL execution path. The hosted workflow compiles
+the native CPU FP4 library on each x86-64 and ARM64 runner before joining the
+pool. Workers report CPU/cache capabilities, heartbeat every 20 seconds and
+mark themselves OFFLINE on graceful shutdown. Raw worker credentials are
+never stored or emitted.
+
+SQLite tests cover registration, heartbeat, allowlisted task execution,
+retry/exhaustion, takeover during compute, stale result rejection and
+shutdown. A PostgreSQL 16 integration step races two independent worker
+agents for the same job, then verifies that a controller takeover during
+another task prevents the old generation from committing. Live production
+execution still requires the shared PostgreSQL secret and migrations 0007
+and 0008 on that database, plus jobs submitted through Service Desktop.

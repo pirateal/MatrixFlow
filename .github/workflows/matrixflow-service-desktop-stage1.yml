@@ -71,6 +71,10 @@ jobs:
         env:
           MATRIXFLOW_RUN_POSTGRES_LEASE_TESTS: "1"
         run: python -m unittest -v test_postgres_runner_lease_concurrency.py
+      - name: Race PostgreSQL hosted workers and fence stale-generation results
+        env:
+          MATRIXFLOW_RUN_POSTGRES_WORKER_TESTS: "1"
+        run: python -m unittest -v test_postgres_sql_worker.py
 
   frontend:
     runs-on: ubuntu-24.04

@@ -7,6 +7,10 @@ on:
       - ".github/workflows/matrixflow-hosted-controller-pool.yml"
       - "experiments/service_desktop/controller/runner_controller_agent.py"
       - "experiments/service_desktop/controller/test_runner_controller_agent.py"
+      - "experiments/service_desktop/controller/runner_sql_worker.py"
+      - "experiments/service_desktop/controller/test_runner_sql_worker.py"
+      - "experiments/service_desktop/worker/matrixflow_worker.py"
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -48,6 +52,7 @@ jobs:
       GITHUB_RUN_ID: ${{ github.run_id }}
       GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
       MATRIXFLOW_SLOT: ${{ matrix.slot }}
+      MATRIXFLOW_EXPECTED_ARCH: ${{ matrix.architecture }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,11 +70,15 @@ jobs:
             postgresql://*|postgresql+psycopg://*) ;;
             *) echo "::error::Runner controller pool requires PostgreSQL."; exit 1 ;;
           esac
-      - name: Run live active/standby controller agent
+      - name: Build native CPU FP4 worker kernel
+        run: |
+          cc -O3 -std=c11 -fPIC -shared -DMATRIXFLOW_FP4_LIBRARY -o "$RUNNER_TEMP/libmatrixflow_fp4.so" experiments/cache_circuits/fp4_logic_fabric.c
+          echo "MATRIXFLOW_FP4_LIBRARY=$RUNNER_TEMP/libmatrixflow_fp4.so" >> "$GITHUB_ENV"
+      - name: Run live controller and compute worker agent
         working-directory: experiments/service_desktop/controller
         env:
           MATRIXFLOW_SLOT: ${{ matrix.slot }}
         run: |
           DURATION='${{ inputs.duration_seconds || '1800' }}'
-          python -m unittest -v test_runner_controller_agent.py
+          python -m unittest -v test_runner_controller_agent.py test_controller_reconciler.py test_runner_sql_worker.py
           python runner_controller_agent.py --duration-seconds "$DURATION" --ttl-seconds 45 --renew-seconds 15 --standby-poll-seconds 5
