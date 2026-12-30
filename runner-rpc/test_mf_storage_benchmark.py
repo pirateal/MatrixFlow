@@ -34,7 +34,7 @@ class DistributedStorageLayoutTests(unittest.TestCase):
 
     def test_single_node_failover_contract(self):
         for layout in ("span", "stripe", "mirror2", "parity"):
-            manifest, _ = store_layout(layout, self.source, self.nodes, 256 * 1024)
+            manifest, _ = store_layout(layout, self.source, self.nodes, 64 * 1024)
             for failed in range(4):
                 outage_nodes = [dict(node) for node in self.nodes]
                 outage_nodes[failed]["url"] = "http://127.0.0.1:1"
@@ -47,7 +47,7 @@ class DistributedStorageLayoutTests(unittest.TestCase):
 
     def test_two_node_loss_exceeds_redundancy(self):
         for layout in ("mirror2", "parity"):
-            manifest, _ = store_layout(layout, self.source, self.nodes, 256 * 1024)
+            manifest, _ = store_layout(layout, self.source, self.nodes, 64 * 1024)
             outage_nodes = [dict(node) for node in self.nodes]
             outage_nodes[0]["url"] = "http://127.0.0.1:1"
             outage_nodes[2]["url"] = "http://127.0.0.1:1"
