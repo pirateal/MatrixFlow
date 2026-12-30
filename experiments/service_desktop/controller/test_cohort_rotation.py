@@ -30,12 +30,12 @@ class CohortRotationTests(unittest.TestCase):
     def test_checkpoint_required_before_handoff(self):
         self.acquire_ready_successor()
         with self.assertRaises(RotationError):
-            self.rotation.handoff_task("job-x", "cohort-B:worker-x86")
+            self.rotation.handoff_task("job-x", "cohort-B:worker-x86", "x86_64")
 
     def test_checkpoint_handoff_fences_old_worker(self):
         self.acquire_ready_successor()
         self.rotation.checkpoint_task("job-x", "cohort-A:worker-x86", 1, "sha256:checkpoint")
-        task = self.rotation.handoff_task("job-x", "cohort-B:worker-x86")
+        task = self.rotation.handoff_task("job-x", "cohort-B:worker-x86", "x86_64")
         self.assertEqual((task.worker_id, task.generation, task.state),
                          ("cohort-B:worker-x86", 2, "RUNNING"))
         with self.assertRaises(RotationError):
@@ -51,11 +51,11 @@ class CohortRotationTests(unittest.TestCase):
     def test_retirement_waits_for_all_active_cohort_tasks(self):
         self.acquire_ready_successor()
         self.rotation.checkpoint_task("job-x", "cohort-A:worker-x86", 1, "sha256:x")
-        self.rotation.handoff_task("job-x", "cohort-B:worker-x86")
+        self.rotation.handoff_task("job-x", "cohort-B:worker-x86", "x86_64")
         with self.assertRaises(RotationError):
             self.rotation.retire_active()
         self.rotation.checkpoint_task("job-arm", "cohort-A:worker-arm", 1, "sha256:arm")
-        self.rotation.handoff_task("job-arm", "cohort-B:worker-arm")
+        self.rotation.handoff_task("job-arm", "cohort-B:worker-arm", "arm64")
         self.rotation.retire_active()
         self.assertEqual(self.rotation.active.state, "RETIRED")
 
@@ -63,7 +63,7 @@ class CohortRotationTests(unittest.TestCase):
         self.acquire_ready_successor()
         self.rotation.checkpoint_task("job-arm", "cohort-A:worker-arm", 1, "sha256:arm")
         with self.assertRaises(RotationError):
-            self.rotation.handoff_task("job-arm", "cohort-B:worker-x86")
+            self.rotation.handoff_task("job-arm", "cohort-B:worker-x86", "x86_64")
 
     def test_duplicate_successor_prevented(self):
         self.rotation.acquire_successor(Cohort("cohort-B", {}, 0))

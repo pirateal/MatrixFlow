@@ -98,7 +98,7 @@ class CohortRotation:
             task.state = "CHECKPOINTED"
             return task
 
-    def handoff_task(self, task_id: str, replacement_worker_id: str) -> Task:
+    def handoff_task(self, task_id: str, replacement_worker_id: str, replacement_architecture: str) -> Task:
         with self._lock:
             task = self.tasks.get(task_id)
             if self.successor is None or self.successor.state != "ACTIVE":
@@ -109,6 +109,8 @@ class CohortRotation:
                 raise RotationError("successor has no matching architecture")
             if not replacement_worker_id:
                 raise RotationError("replacement worker identity is required")
+            if replacement_architecture != task.architecture:
+                raise RotationError("replacement worker architecture must match task architecture")
             task.worker_id = replacement_worker_id
             task.generation += 1
             task.state = "RUNNING"
