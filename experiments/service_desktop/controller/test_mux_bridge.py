@@ -18,7 +18,7 @@ from models import Worker
 from mux_bridge import MuxBridgeServer
 from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
 from matrixflow_worker import execute_network_probe
-from check_mux_connection import verify_mux_connection
+from check_mux_connection import collect_host_profile, verify_mux_connection
 
 
 
@@ -306,6 +306,12 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
 
         # The same preflight command used on independently hosted Ubuntu workers
         # must prove the TLS session and a real controller API request over Mux.
+        host_profile = collect_host_profile()
+        assert host_profile["architecture"] in ("x86_64", "aarch64")
+        assert host_profile["supported_architecture"] is True
+        assert host_profile["python_supported"] is True
+        assert host_profile["logical_cpu_count"] >= 1
+
         preflight_enrollment = client.post(
             "/api/v1/workers/enroll",
             headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},

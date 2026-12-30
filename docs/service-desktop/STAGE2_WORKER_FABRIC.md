@@ -146,12 +146,19 @@ sudo python3 /opt/matrixflow/check_mux_connection.py \
   --ca /etc/matrixflow/mux-ca.crt \
   --server-name controller.internal \
   --peer-target-worker-id worker-02 \
-  --peer-bytes 262144
+  --peer-bytes 262144 \
+  --report-file /var/lib/matrixflow-worker/qualification-worker-01.json
 ```
 
-A successful check prints `MATRIXFLOW_MUX_PREFLIGHT_PASS` with the worker ID, negotiated TLS version and controller HTTP status. With `--peer-target-worker-id`, it also sends a deterministic bounded payload over the named `matrixflow_echo` route and verifies the returned SHA-256. Add `--test-peer-ollama` to request `/api/tags` from the target's worker-local Ollama service; this requires Ollama to be running on that target. It does not print credentials, change enrollment state, claim jobs or transfer shared files. If the worker daemon is already running under the same worker ID, the preflight briefly replaces that worker's Mux session; use a separate diagnostic worker ID where practical, or allow the daemon's reconnect loop to restore it after the check.
+The preflight also captures a credential-free host profile: Ubuntu release, kernel, normalized architecture, CPU model/count, RAM, per-level CPU cache geometry, Python version, C compiler and native FP4 library availability. The JSON report is written with owner-only permissions and excludes the worker credential. With `--peer-target-worker-id`, the preflight sends a deterministic bounded payload over the named `matrixflow_echo` route and verifies the returned SHA-256. Add `--test-peer-ollama` to request `/api/tags` from the target's worker-local Ollama service; this requires Ollama to be running on that target. It does not change enrollment state, claim jobs or transfer shared files. If the worker daemon is already running under the same worker ID, the preflight briefly replaces that worker's Mux session; use a separate diagnostic worker ID where practical, or allow the daemon's reconnect loop to restore it after the check.
 
 Run this on every independent host before qualifying heartbeats, job claims, resource staging and reconnect behaviour across the host cohort.
+
+### x86-64 and ARM64 acceptance
+
+The Stage 2 workflow now runs the worker-fabric integration suite on native Ubuntu x86-64 and ARM64 GitHub-hosted virtual machines. Each architecture compiles the same native C FP4 shared library, executes deterministic `lut2` and `alu4` shards through the production worker function, and checks the worker's reported architecture/cache inventory.
+
+These are separate architecture VMs, not a real private-network cohort. For actual deployment qualification, run the peer preflight between independent hosts and retain each host's JSON report. Compare CPU/cache topology, available memory, native FP4 availability and route throughput before assigning cache-sensitive workloads.
 
 ### Qualification boundary
 

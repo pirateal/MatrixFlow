@@ -9,10 +9,105 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import shutil
+import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from mux_client import WorkerMuxClient
+
+
+def collect_host_profile():
+    """Read local platform, CPU/cache and memory information without network probes."""
+    raw_arch = platform.machine().lower()
+    architecture = {
+        "amd64": "x86_64",
+        "x86_64": "x86_64",
+        "arm64": "aarch64",
+        "aarch64": "aarch64",
+    }.get(raw_arch, raw_arch)
+
+    os_release = {}
+    try:
+        for line in Path("/etc/os-release").read_text().splitlines():
+            if "=" in line and not line.startswith("#"):
+                key, value = line.split("=", 1)
+                os_release[key] = value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+
+    cpu_model = ""
+    try:
+        for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
+            if line.lower().startswith(("model name", "hardware", "processor")) and ":" in line:
+                candidate = line.split(":", 1)[1].strip()
+                if candidate and not candidate.isdigit():
+                    cpu_model = candidate[:160]
+                    break
+    except OSError:
+        pass
+
+    caches = []
+    cache_root = Path("/sys/devices/system/cpu/cpu0/cache")
+    for entry in sorted(cache_root.glob("index*")) if cache_root.exists() else []:
+        try:
+            caches.append({
+                "level": (entry / "level").read_text().strip(),
+                "type": (entry / "type").read_text().strip(),
+                "size": (entry / "size").read_text().strip(),
+                "shared_cpu_list": (entry / "shared_cpu_list").read_text().strip(),
+            })
+        except OSError:
+            continue
+
+    memory_total_mb = 0
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                memory_total_mb = int(line.split()[1]) // 1024
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+
+    python_supported = sys.version_info >= (3, 10)
+    supported_architecture = architecture in ("x86_64", "aarch64")
+    supported_os = platform.system() == "Linux" and os_release.get("ID", "").lower() == "ubuntu"
+    fp4_path = Path(__file__).with_name("libmatrixflow_fp4.so")
+    return {
+        "captured_at": datetime.now(timezone.utc).isoformat(),
+        "os": {
+            "id": os_release.get("ID", ""),
+            "version_id": os_release.get("VERSION_ID", ""),
+            "pretty_name": os_release.get("PRETTY_NAME", platform.platform())[:200],
+            "kernel": platform.release()[:160],
+        },
+        "architecture": architecture,
+        "cpu_model": cpu_model,
+        "logical_cpu_count": os.cpu_count() or 1,
+        "memory_total_mb": memory_total_mb,
+        "cpu_caches": caches,
+        "python_version": platform.python_version(),
+        "python_supported": python_supported,
+        "c_compiler_available": bool(shutil.which("cc") or shutil.which("clang")),
+        "native_fp4_library_present": fp4_path.is_file(),
+        "supported_architecture": supported_architecture,
+        "supported_os": supported_os,
+        "host_supported": supported_architecture and supported_os and python_supported,
+    }
+
+
+def write_qualification_report(path, result):
+    """Write a credential-free JSON report with owner-only permissions."""
+    destination = Path(path).expanduser()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(str(destination), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as report:
+        json.dump(result, report, indent=2, sort_keys=True)
+        report.write("\n")
+    os.chmod(destination, 0o600)
+    return str(destination)
 
 
 def verify_mux_connection(controller, port, worker_id, credential, ca_file,
@@ -68,6 +163,7 @@ def verify_mux_connection(controller, port, worker_id, credential, ca_file,
         if b"matrixflow-service-desktop-controller" not in response:
             raise ConnectionError("controller health response did not contain the expected service identity")
         result = {
+            "host": collect_host_profile(),
             "worker_id": worker_id,
             "controller": controller,
             "port": int(port),
@@ -164,6 +260,8 @@ def main():
     parser.add_argument("--peer-seed", type=int, default=1)
     parser.add_argument("--test-peer-ollama", action="store_true",
                         help="Also GET /api/tags from the peer's worker-local Ollama service")
+    parser.add_argument("--report-file", default=None,
+                        help="Write a credential-free JSON qualification report (mode 0600)")
     args = parser.parse_args()
 
     if not 1 <= args.port <= 65535:
@@ -178,6 +276,9 @@ def main():
         args.server_name, args.timeout, args.peer_target_worker_id,
         args.peer_bytes, args.peer_seed, args.test_peer_ollama,
     )
+    if args.report_file:
+        report_path = write_qualification_report(args.report_file, result)
+        result["report_file"] = report_path
     print("MATRIXFLOW_MUX_PREFLIGHT_PASS " + json.dumps(result, sort_keys=True))
     if args.peer_target_worker_id:
         print("MATRIXFLOW_PEER_PREFLIGHT_PASS " + json.dumps(result.get("peer_route"), sort_keys=True))

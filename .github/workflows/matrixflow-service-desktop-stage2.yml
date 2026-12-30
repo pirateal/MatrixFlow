@@ -19,7 +19,16 @@ permissions:
 
 jobs:
   worker-fabric:
-    runs-on: ubuntu-24.04
+    name: worker-fabric (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -47,6 +56,41 @@ jobs:
           cache-dependency-path: experiments/service_desktop/controller/requirements.txt
       - name: Install controller dependencies
         run: pip install -r experiments/service_desktop/controller/requirements.txt
+      - name: Confirm native runner architecture and exercise FP4 shared library
+        env:
+          EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64|amd64) actual_architecture=x86_64 ;;
+            aarch64|arm64) actual_architecture=aarch64 ;;
+            *) echo "Unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          test "$actual_architecture" = "$EXPECTED_ARCHITECTURE"
+          cc -O3 -std=c11 -fPIC -shared -DMATRIXFLOW_FP4_LIBRARY \
+            -o /tmp/libmatrixflow_fp4.so experiments/cache_circuits/fp4_logic_fabric.c
+          MATRIXFLOW_FP4_LIBRARY=/tmp/libmatrixflow_fp4.so python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("experiments/service_desktop/worker").resolve()))
+          from matrixflow_worker import execute_fp4_shard, inventory
+          architecture, capabilities, telemetry = inventory()
+          expected = os.environ["EXPECTED_ARCHITECTURE"]
+          assert architecture == expected, (architecture, expected)
+          assert capabilities["architecture"] == expected
+          assert telemetry["cpu_count"] >= 1
+          for mode in ("lut2", "alu4"):
+              result = execute_fp4_shard({
+                  "start": 0, "count": 4096, "seed": 0x4D46,
+                  "repetitions": 2, "mode": mode,
+              })
+              assert len(result["output_sha256"]) == 64, result
+              expected_bytes = 8192 if mode == "lut2" else 4096
+              assert result["output_bytes"] == expected_bytes, result
+              print("MATRIXFLOW_NATIVE_FP4_PASS", expected, mode, result["output_sha256"])
+          print("MATRIXFLOW_NATIVE_WORKER_INVENTORY_PASS", expected, capabilities["cache"])
+          PY
       - name: Compile controller and worker daemon
         run: |
           python -m compileall -q experiments/service_desktop/controller
