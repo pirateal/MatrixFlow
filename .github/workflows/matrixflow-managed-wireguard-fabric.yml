@@ -1,0 +1,63 @@
+name: MatrixFlow managed WireGuard fabric control-plane tests
+
+on:
+  push:
+    branches: [matrixflow-managed-wireguard-fabric-v1]
+    paths:
+      - 'experiments/network_node/wireguard_controller.py'
+      - 'experiments/network_node/wireguard_controller_test.py'
+      - '.github/workflows/matrixflow-managed-wireguard-fabric.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-managed-wireguard-fabric-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  control-plane-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile control plane
+        run: python -m py_compile experiments/network_node/wireguard_controller.py experiments/network_node/wireguard_controller_test.py
+      - name: Run durable registry, route policy and generation-fencing tests
+        working-directory: experiments/network_node
+        run: python -m unittest -v wireguard_controller_test
+      - name: Exercise eight-node 4+4 registration and route compilation
+        working-directory: experiments/network_node
+        run: |
+          python - <<'PY'
+          import base64, tempfile
+          from wireguard_controller import FabricRegistry
+          with tempfile.TemporaryDirectory() as d:
+              r = FabricRegistry(d + '/fabric.db')
+              for i in range(8):
+                  role = 'primary' if i < 4 else 'standby'
+                  pub = base64.b64encode(bytes([i + 1]) * 32).decode()
+                  r.register(f'worker-{i+1:02d}', role, pub)
+              s = r.snapshot()
+              assert len(s['nodes']) == 8
+              assert sum(n['role'] == 'primary' for n in s['nodes']) == 4
+              assert sum(n['role'] == 'standby' for n in s['nodes']) == 4
+              routes = r.render_router_peers()
+              assert routes.count('[Peer]') == 8
+              assert r.render_router_peers(include_standby=False).count('[Peer]') == 4
+              print('MATRIXFLOW_4_PRIMARY_4_STANDBY_CONTROL_PLANE_PASS')
+              print('GENERATION=', s['generation'])
+              print('ROUTER_PEERS=', routes.count('[Peer]'))
+          PY
