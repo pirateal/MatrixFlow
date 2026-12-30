@@ -15,6 +15,12 @@ import torch
 from transformers import AutoTokenizer
 from petals import AutoDistributedModelForCausalLM
 
+# Keep Petals native DHT membership/routing; replace only its libp2p transport
+# bootstrap so ephemeral GitHub runners can use the previously validated relays.
+from ipfs_hivemind_patch import MatrixFlowIPFSDHT
+import petals.client.routing.sequence_manager as sequence_manager_module
+sequence_manager_module.DHT = MatrixFlowIPFSDHT
+
 MODEL = os.environ["PETALS_MODEL"]
 BOOTSTRAP = os.environ["PETALS_BOOTSTRAP"]
 DHT_PREFIX = os.environ["PETALS_DHT_PREFIX"]
@@ -101,6 +107,7 @@ def main():
     print("PETALS_NATIVE_CLIENT=START", flush=True)
     print(f"MODEL={MODEL}", flush=True)
     print(f"DHT_PREFIX={DHT_PREFIX}", flush=True)
+    print("PETALS_TRANSPORT=MatrixFlow trusted-relay adapter; Petals native DHT and routing", flush=True)
     print(f"TORCH_THREADS={torch.get_num_threads()}", flush=True)
     print(f"CPU={platform.processor() or platform.machine()}", flush=True)
     print(f"CLIENT_RAM={__import__('psutil').virtual_memory().total}", flush=True)
