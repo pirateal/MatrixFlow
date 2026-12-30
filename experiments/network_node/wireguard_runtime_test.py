@@ -18,6 +18,8 @@ class FakeRunner:
         self.calls.append(args)
         if args[:4] == ["wg", "show", "wg0", "peers"]:
             return subprocess.CompletedProcess(args, 0, "\n".join(sorted(self.peers)), "")
+        if args[:4] == ["ip", "route", "show", "exact"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
         if args[:4] == ["wg", "set", "wg0", "peer"] and args[-1] == "remove":
             self.peers.discard(args[4])
         elif args[:4] == ["wg", "set", "wg0", "peer"]:
