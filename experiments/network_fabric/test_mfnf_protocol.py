@@ -89,6 +89,25 @@ class TicketTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             verify_worker_ticket("not a valid ticket!", self.secret, "run", {"worker"}, now=2)
 
+    def test_rejects_invalid_issuer_and_verifier_argument_types(self):
+        for args in (
+            (None, "run", "worker", 30, 1),
+            (self.secret, 7, "worker", 30, 1),
+            (self.secret, "run", "worker", True, 1),
+            (self.secret, "run", "worker", 30, True),
+        ):
+            with self.assertRaises(ProtocolError):
+                issue_worker_ticket(*args)
+        ticket = issue_worker_ticket(self.secret, "run", "worker", now=1)
+        with self.assertRaises(ProtocolError):
+            verify_worker_ticket(ticket, None, "run", {"worker"}, now=2)
+        with self.assertRaises(ProtocolError):
+            verify_worker_ticket(ticket, self.secret, 7, {"worker"}, now=2)
+        with self.assertRaises(ProtocolError):
+            verify_worker_ticket(ticket, self.secret, "run", ["worker"], now=2)
+        with self.assertRaises(ProtocolError):
+            verify_worker_ticket(ticket, self.secret, "run", {"worker"}, now=True)
+
 
 
 class StreamFramingTests(unittest.IsolatedAsyncioTestCase):
