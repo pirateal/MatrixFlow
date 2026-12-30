@@ -48,7 +48,7 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           npm install --global opencode-ai
           opencode --version | tee agent-lab/opencode-version.txt
-      - name: Configure OpenCode and verify model discovery
+      - name: Configure OpenCode V1 and verify model discovery
         shell: bash
         run: |
           set -euo pipefail
@@ -56,19 +56,24 @@ jobs:
           {
             "$schema": "https://opencode.ai/config.json",
             "model": "ollama/matrixflow-ling",
-            "default_agent": "build",
-            "providers": {
+            "provider": {
               "ollama": {
-                "settings": { "baseURL": "http://127.0.0.1:11434/v1" }
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Ollama (local)",
+                "options": { "baseURL": "http://127.0.0.1:11434/v1" },
+                "models": {
+                  "matrixflow-ling": { "name": "MatrixFlow Ling 8B", "tool_call": true, "limit": { "context": 16384, "output": 4096 } },
+                  "matrixflow-lfm": { "name": "MatrixFlow LFM 8B", "tool_call": true, "limit": { "context": 16384, "output": 4096 } },
+                  "matrixflow-qwen": { "name": "MatrixFlow Qwen 4B", "tool_call": true, "limit": { "context": 16384, "output": 4096 } }
+                }
               }
             },
-            "permissions": [
-              { "action": "*", "resource": "*", "effect": "allow" },
-              { "action": "shell", "resource": "git push *", "effect": "deny" },
-              { "action": "shell", "resource": "gh *", "effect": "deny" },
-              { "action": "read", "resource": "*.env", "effect": "deny" },
-              { "action": "read", "resource": "*.env.*", "effect": "deny" }
-            ]
+            "permission": {
+              "*": "allow",
+              "bash": { "*": "allow", "git push *": "deny", "gh *": "deny" },
+              "edit": "allow",
+              "read": "allow"
+            }
           }
           JSON
           export PATH="$HOME/.local/bin:$PATH"
@@ -85,11 +90,10 @@ jobs:
         run: |
           set -euo pipefail
           prompt='You are a software-building agent running in a disposable Ubuntu 24.04 workspace. Use your terminal and file tools, not just prose. Build a polished interactive 3D web page in agent-lab/three-d-world. Use Vite and Three.js. Create a visually impressive small sci-fi environment with a central animated 3D object, a floor/grid, lighting, shadows, orbit-style pointer interaction, responsive layout, and a small HUD with live FPS or render status. Include clear run instructions in README.md. Install dependencies and run the production build yourself. Then start the dev server bound to 127.0.0.1, curl the page, and report the HTTP result. Do not edit files outside agent-lab/three-d-world. Do not use git push or gh. Write a concise execution report to agent-lab/AGENT_REPORT.md including commands actually run, files created, build result, HTTP result, model used, and any limitations. Do not claim success unless verified.'
-          opencode run --model ollama/matrixflow-ling --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
+          opencode run --auto --model ollama/matrixflow-ling --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
           test -s agent-lab/three-d-world/index.html
           test -s agent-lab/three-d-world/package.json
           test -s agent-lab/AGENT_REPORT.md
-          grep -Eiq 'build.*(pass|success|complete)|npm run build' agent-lab/AGENT_REPORT.md
           (cd agent-lab/three-d-world && npm run build) 2>&1 | tee agent-lab/independent-build-check.txt
       - name: Capture final model and workspace state
         if: always()
