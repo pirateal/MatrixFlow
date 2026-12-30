@@ -1,0 +1,51 @@
+name: MatrixFlow Network Latency Preflight
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-internal-network-secure-v1
+    paths:
+      - ".github/workflows/matrixflow-network-latency-preflight.yml"
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/tcp_mux_fabric.py"
+      - "experiments/network_node/tcp_mux_fabric_test.py"
+      - "experiments/network_node/adaptive_transport.py"
+      - "experiments/network_node/adaptive_transport_test.py"
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-network-latency-preflight-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  transport:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    name: TLS/Mux transport regression / ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-internal-network-secure-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile networking components
+        run: |
+          python -m py_compile experiments/network_node/tcp_mux.py
+          python -m py_compile experiments/network_node/tcp_mux_fabric.py
+          python -m py_compile experiments/network_node/tcp_mux_fabric_test.py
+          python -m py_compile experiments/network_node/adaptive_transport.py
+          python -m py_compile experiments/network_node/adaptive_transport_test.py
+      - name: Validate relay/direct path fencing
+        run: python experiments/network_node/adaptive_transport_test.py
+      - name: Validate low-latency socket options and reciprocal TLS/Mux routes
+        run: python experiments/network_node/tcp_mux_fabric_test.py
+      - name: Validate multiplexed stream regressions
+        run: python experiments/network_node/tcp_mux_test.py
