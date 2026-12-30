@@ -2,6 +2,13 @@ name: MatrixFlow — Three Civilizations (16 runners)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-three-civilizations-demo
+    paths:
+      - "experiments/three_civilizations/civworld.py"
+      - "experiments/three_civilizations/dashboard_template.html"
+      - ".github/workflows/matrixflow-three-civilizations-16.yml"
 
 jobs:
   preflight:
