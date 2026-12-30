@@ -46,7 +46,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:11434/api/version | tee reports/ollama-version.json
           node --version
-          npm install --global opencode-ai
+          sudo npm install --global opencode-ai
           opencode --version | tee reports/opencode-version.txt
 
       - name: Pull LFM2.5 8B model
