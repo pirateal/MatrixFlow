@@ -37,3 +37,9 @@ The benchmark includes a **blocked but non-fused** control: it processes one til
 ## Composed FP4 arithmetic check
 
 A 4-bit ripple-carry adder is now built from the same 2-input truth-table gates (XOR, AND and OR). The test exhaustively checks every pair of packed input bytes, which covers 65,536 combinations and two independent FP4 adders per byte. Carry-out is intentionally discarded to match modulo-16 FP4 addition.
+
+## Randomized timing and topology-guided candidate
+
+The three strategies are now warmed and then measured in randomized order for seven rounds per tile. The reported time is the median of those seven measurements. This reduces systematic order bias, though it does not remove VM scheduling or frequency noise.
+
+A separate policy script reads the guest-visible L2 cache size from sysfs and selects the swept tile nearest to one quarter of that L2 instance. It reports the measured result for that candidate while retaining the complete tile sweep as the control. This is an experimental heuristic, not an assumed universal optimum.
