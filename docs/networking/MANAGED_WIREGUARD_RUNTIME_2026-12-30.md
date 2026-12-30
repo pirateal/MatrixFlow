@@ -2,7 +2,7 @@
 
 **Branch:** `matrixflow-managed-wireguard-fabric-v1`  
 **Runtime qualification:** [GitHub Actions run 52719727123](https://github.com/pirateal/MatrixFlow/actions/runs/52719727123)  
-**Control-plane + kernel qualification:** [GitHub Actions run 52719238776](https://github.com/pirateal/MatrixFlow/actions/runs/52719238776)
+**Control-plane + kernel qualification:** [GitHub Actions run 52719727211](https://github.com/pirateal/MatrixFlow/actions/runs/52719727211)
 
 ## Implemented
 
@@ -18,7 +18,7 @@
 
 Run 52719727123:
 - Registry tests: 6 passed on x86-64 and 6 passed on ARM64.
-- Runtime tests: 5 passed on x86-64 and 5 passed on ARM64.
+- Runtime tests: 6 passed on x86-64 and 6 passed on ARM64, including explicit eight-node 4-primary + 4-standby data-plane selection.
 - Three-node WireGuard kernel hub test passed.
 - Four-stream iperf3 throughput through the hub:
   - Worker A → Worker B: **2,069.548 Mbit/s**
@@ -26,9 +26,14 @@ Run 52719727123:
 - Both directions completed through the central router namespace.
 
 Run 52719238776:
-- Runtime tests passed on both x86-64 and ARM64.
+- Runtime tests passed on both x86-64 and ARM64 (five tests at that revision).
 - Eight-node registry registration and 4+4 route compilation passed.
 - Earlier manually configured three-node WireGuard kernel hub measured 3,435.884 Mbit/s A→B and 3,459.506 Mbit/s B→A. This is a separate benchmark run and did not yet use the MatrixFlow runtime reconciler.
+
+Run 52719727211:
+- The integrated MatrixFlow runtime + kernel hub test passed on the GitHub-hosted x86-64 runner.
+- The registry and runtime test suites passed on both x86-64 and ARM64.
+- Four-stream routed throughput: 2,044.290 Mbit/s A→B and 1,980.585 Mbit/s B→A.
 
 These are same-host Linux network-namespace/veth measurements. They demonstrate the MatrixFlow peer reconciliation path plus a functioning kernel-routed data plane locally. They are **not** cross-runner, WAN, or physical-cache-to-cache throughput measurements.
 
