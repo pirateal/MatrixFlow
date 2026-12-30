@@ -482,9 +482,15 @@ def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha)
         raise PermissionError("GitHub Actions run ref does not match this controller")
     jobs_url = f"{API}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
     jobs = github_api("GET", jobs_url, token).get("jobs", [])
-    prefix = f"workers ({worker_id}, "
-    if not any(job.get("name", "").startswith(prefix) and
-               job.get("status") == "in_progress" for job in jobs):
+    # GitHub Actions matrix jobs are named using the workflow job display
+    # name plus matrix values, e.g. "exo CPU node worker-01". Older bridge
+    # workflows used "workers (worker-01, ...)".
+    accepted_names = (f"exo CPU node {worker_id}", f"workers ({worker_id}, ")
+    if not any(
+        any(job.get("name", "").startswith(prefix) for prefix in accepted_names)
+        and job.get("status") == "in_progress"
+        for job in jobs
+    ):
         raise PermissionError("no active authorized worker job matches this identity")
 
 
