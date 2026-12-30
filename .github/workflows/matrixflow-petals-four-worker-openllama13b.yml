@@ -102,7 +102,7 @@ jobs:
           PY
 
   petals-peer:
-
+    needs: preflight
     name: ${{ matrix.model_key }} / ${{ matrix.peer_name }} (blocks ${{ matrix.peer_blocks }})
     runs-on: ubuntu-latest
     timeout-minutes: 24
