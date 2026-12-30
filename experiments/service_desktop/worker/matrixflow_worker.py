@@ -287,7 +287,7 @@ def main():
         credential_path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(str(credential_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as handle:
-            handle.write(credential + "\\n")
+            handle.write(credential + "\n")
         try:
             os.chmod(credential_path, 0o600)
         except OSError:
