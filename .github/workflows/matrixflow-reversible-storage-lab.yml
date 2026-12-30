@@ -84,6 +84,8 @@ jobs:
           python -c "from experiments.reversible_storage.parallel_pair_cube_fabric import write_report; write_report('reversible-results/${{ matrix.profile }}/mfvol2/parallel-pair-cube-report.json')"
           python experiments/reversible_storage/test_pair_cube_mesh_2x2.py
           python -c "from experiments.reversible_storage.pair_cube_mesh_2x2 import write_report; write_report('reversible-results/${{ matrix.profile }}/mfvol2/pair-cube-mesh-report.json')"
+          python experiments/reversible_storage/test_fault_tolerant_lattice_mesh.py
+          python -c "from experiments.reversible_storage.fault_tolerant_lattice_mesh import write_report; write_report('reversible-results/${{ matrix.profile }}/mfvol2/fault-tolerant-lattice-report.json')"
       - name: Regenerate and verify exact 8K Mandelbrot baseline
         shell: bash
         run: |
@@ -210,3 +212,6 @@ jobs:
           python experiments/reversible_storage/compare_pair_cube_mesh.py \
             artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/pair-cube-mesh-report.json \
             artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/pair-cube-mesh-report.json
+          python experiments/reversible_storage/compare_fault_tolerant_lattice_mesh.py \
+            artifacts/matrixflow-reversible-storage-ubuntu-x64/mfvol2/fault-tolerant-lattice-report.json \
+            artifacts/matrixflow-reversible-storage-ubuntu-arm64/mfvol2/fault-tolerant-lattice-report.json
