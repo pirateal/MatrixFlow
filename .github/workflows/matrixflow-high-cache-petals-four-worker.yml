@@ -12,6 +12,7 @@ on:
 permissions:
   actions: read
   contents: read
+  issues: write
 
 concurrency:
   group: matrixflow-high-cache-petals-${{ github.ref }}
@@ -178,6 +179,24 @@ jobs:
           lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
           free -h
           df -h .
+      - name: Configure and benchmark MatrixFlow WireGuard overlay on primary workers
+        if: steps.role.outputs.role == 'primary'
+        timeout-minutes: 8
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_SHA: ${{ github.sha }}
+          WORKER_ID: ${{ matrix.candidate }}
+          MF_WG_ISSUE_NUMBER: "526"
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools iperf3 iproute2 iputils-ping
+          python -u experiments/petals-eight-worker/wireguard_petals_probe.py \
+            --worker-id "$WORKER_ID" --reports-dir selected-workers --timeout 180 \
+            2>&1 | tee "wireguard-$WORKER_ID.log"
+          grep -q "MFC_WG_RESULT=" "wireguard-$WORKER_ID.log"
       - name: Install pinned Petals runtime on primary workers
         if: steps.role.outputs.role == 'primary'
         timeout-minutes: 20
@@ -229,6 +248,8 @@ jobs:
             candidate-${{ matrix.candidate }}.json
             acquisition-${{ matrix.candidate }}.json
             petals-hermes3-worker-*.log
+            wireguard-*.json
+            wireguard-*.log
           if-no-files-found: ignore
           retention-days: 30
 
