@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow — Three Civilizations</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#07111b;--panel:#101d2a;--line:#23364a;--muted:#8fa4b9;--text:#e7f0fa}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -20%,#18314a 0,#07111b 50%);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 24px;border-bottom:1px solid var(--line);gap:16px;flex-wrap:wrap}
+.brand{display:flex;gap:12px;align-items:center}.logo{width:42px;height:42px;border:1px solid #4ca8b9;border-radius:12px;display:grid;place-items:center;color:#73e4e4;font-size:22px;background:#0c2934}
+h1{font-size:20px;margin:0;letter-spacing:.02em}header p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.pill{border:1px solid #2b5864;color:#8ee4df;border-radius:20px;padding:6px 11px;font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+main{max-width:1600px;margin:auto;padding:18px;display:grid;gap:14px}
+.stats{display:grid;grid-template-columns:repeat(6,minmax(110px,1fr));gap:10px}.stat,.panel{background:linear-gradient(160deg,#142638,#0d1926);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px #0003}
+.stat{padding:12px 14px}.stat label{display:block;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.08em}.stat strong{font-size:23px;display:block;margin-top:4px;font-weight:650}.stat small{color:var(--muted);font-size:11px}
+.layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(320px,.8fr);gap:14px}.panel{padding:14px;min-width:0}.panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px}.panel h2{font-size:14px;margin:0;letter-spacing:.04em}.sub{font-size:11px;color:var(--muted)}
+#world{height:520px;border-radius:10px;background:radial-gradient(ellipse at 50% 40%,#172c3d,#07101a);overflow:hidden;position:relative}#world canvas{display:block;width:100%;height:100%}
+.legend{position:absolute;left:12px;bottom:12px;display:flex;gap:12px;flex-wrap:wrap;background:#07111bdc;border:1px solid #31485c;border-radius:9px;padding:8px 10px;font-size:11px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}.controls{display:flex;gap:7px}.controls button{background:#152b3d;color:var(--text);border:1px solid #34536b;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:11px}.controls button:hover{border-color:#72ccd4}
+.factions{display:grid;gap:10px}.faction{border:1px solid var(--line);border-radius:11px;padding:11px;background:#0c1824}.faction-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.faction-name{font-weight:650;font-size:13px}.tech{color:var(--muted);font-size:11px;margin:6px 0 9px}.meter{height:6px;background:#213347;border-radius:8px;overflow:hidden}.meter span{display:block;height:100%;border-radius:8px}.faction-meta{display:flex;gap:12px;color:var(--muted);font-size:10px;margin-top:8px;flex-wrap:wrap}
+.lower{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px}.list{display:grid;gap:8px;max-height:270px;overflow:auto}.item{border-bottom:1px solid #213247;padding:7px 0}.item:last-child{border:0}.item strong{font-size:12px}.item p{font-size:11px;color:var(--muted);margin:3px 0 0}.tag{font-size:9px;text-transform:uppercase;letter-spacing:.08em;color:#a5bacd;border:1px solid #34506a;border-radius:12px;padding:2px 6px;margin-right:5px}
+table{width:100%;border-collapse:collapse;font-size:11px}th{text-align:left;color:var(--muted);font-weight:500;padding:7px;border-bottom:1px solid #31465b}td{padding:7px;border-bottom:1px solid #203247}tr:last-child td{border:0}.worker-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.worker{border:1px solid #284158;background:#0c1b29;border-radius:7px;padding:7px;font-size:10px}.worker b{display:block}.worker small{color:var(--muted)}
+.footer{color:var(--muted);font-size:10px;text-align:center;padding:8px 0 20px}
+@media(max-width:1050px){.stats{grid-template-columns:repeat(3,1fr)}.layout{grid-template-columns:1fr}.lower{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){main{padding:10px}.stats{grid-template-columns:repeat(2,1fr)}#world{height:390px}.lower{grid-template-columns:1fr}.worker-grid{grid-template-columns:repeat(2,1fr)}header{padding:14px}}
+</style></head>
+<body>
+<header><div class="brand"><div class="logo">M</div><div><h1>MATRIXFLOW / THREE CIVILIZATIONS</h1><p>A distributed computational society experiment · world snapshot</p></div></div><div class="pill">16-worker cohort · verified</div></header>
+<main>
+<section class="stats" id="stats"></section>
+<section class="layout">
+ <div class="panel"><div class="panel-head"><div><h2>PLANETARY OBSERVER</h2><div class="sub">Drag to orbit · scroll to zoom · coloured territory indicates faction influence</div></div><div class="controls"><button id="reset">Reset view</button><button id="spin">Pause rotation</button></div></div><div id="world"><div class="legend" id="legend"></div></div></div>
+ <div class="panel"><div class="panel-head"><div><h2>THREE TECHNOLOGY PATHS</h2><div class="sub">Different starting doctrines · shared physical rules</div></div></div><div class="factions" id="factions"></div><div style="margin-top:14px"><h2>INTER-CIVILISATION RELATIONS</h2><div class="sub">Diplomacy is evaluated from the seeded world state</div><div class="list" id="relations" style="margin-top:7px"></div></div></div>
+</section>
+<section class="lower">
+ <div class="panel"><div class="panel-head"><div><h2>AGENT OPERATIONS</h2><div class="sub">Structured agent identities, prompts, roles and completed actions</div></div><span class="tag" id="agent-count"></span></div><div class="list" id="agents"></div></div>
+ <div class="panel"><div class="panel-head"><div><h2>WORLD EVENT LEDGER</h2><div class="sub">Research, diplomacy, exploration and simulated encounters</div></div></div><div class="list" id="events"></div></div>
+ <div class="panel"><div class="panel-head"><div><h2>COMPUTE FABRIC</h2><div class="sub">Per-run inventory and task receipts</div></div><span class="tag" id="mesh-count"></span></div><div class="worker-grid" id="workers"></div><div class="list" id="fabric-notes" style="margin-top:10px"></div></div>
+</section>
+<section class="panel"><div class="panel-head"><div><h2>PHYSICS & COMPUTATION BOUNDARY</h2><div class="sub">What this run measured and what remains a later engineering milestone</div></div></div><div class="list" id="limits"></div></section>
+<div class="footer">MatrixFlow research demonstrator · reproducible seed · not a continuously running world · no claim of a 16-node live TCP/QUIC mesh</div>
+</main>
+<script>
+const W=__WORLD_DATA__;
+const fmt=n=>Number(n).toLocaleString();
+const factionById=Object.fromEntries(W.factions.map(f=>[f.id,f]));
+const stats=[["Worker nodes",W.mesh.worker_count,"independent GitHub runner jobs"],["Directed messages",W.mesh.verified_directed_edges,"all-to-all app-level checks"],["World cells",fmt(W.compute.cells),"128 × 128 terrain field"],["World tiles",W.compute.tiles,"primary + replica"],["Structured agents",W.agents.length,"five per civilisation"],["Simulation seed",W.seed,"repeatable world generation"]];
+document.getElementById("stats").innerHTML=stats.map(s=>'<div class="stat"><label>'+s[0]+'</label><strong>'+s[1]+'</strong><small>'+s[2]+'</small></div>').join("");
+document.getElementById("factions").innerHTML=W.factions.map(f=>'<div class="faction"><div class="faction-head"><span class="faction-name" style="color:'+f.color+'">'+f.name+'</span><span class="tag">Tech '+f.technology_score+'</span></div><div class="tech">'+f.doctrine+'</div><div class="meter"><span style="width:'+Math.min(100,f.technology_score*6)+'%;background:'+f.color+'"></span></div><div class="faction-meta"><span>'+fmt(f.territory_cells)+' cells</span><span>Research '+f.research_level+'</span><span>Supply '+f.supply+'%</span></div></div>').join("");
+document.getElementById("relations").innerHTML=W.diplomacy.map(r=>'<div class="item"><strong>'+factionById[r.a].name+' ↔ '+factionById[r.b].name+'</strong><p>'+r.status+' · cooperation '+r.cooperation+' · tension '+r.tension+'</p></div>').join("");
+document.getElementById("agent-count").textContent=W.agents.length+" AGENTS";
+document.getElementById("agents").innerHTML=W.agents.map(a=>'<div class="item"><strong style="color:'+factionById[a.faction_id].color+'">'+a.agent_id+'</strong> <span class="tag">'+a.role+'</span><p>'+a.action+' · '+a.worker_id+'</p><p>'+a.reasoning_summary+'</p></div>').join("");
+document.getElementById("events").innerHTML=W.events.map(e=>'<div class="item"><strong><span class="tag">Year '+e.year+'</span>'+e.type.replaceAll("_"," ")+'</strong><p>'+(e.detail||e.status||"")+'</p></div>').join("");
+document.getElementById("mesh-count").textContent=W.mesh.worker_count+"/16 NODES";
+document.getElementById("workers").innerHTML=W.workers.map(w=>'<div class="worker"><b>'+w.worker_id+'</b><small>'+w.architecture+' · '+w.logical_cpus+' vCPU<br>L3 '+w.visible_l3_mib+' MiB · '+w.shards+' tasks</small></div>').join("");
+document.getElementById("fabric-notes").innerHTML=[
+"Transport: "+W.mesh.transport+".",
+"Verified directed messages: "+W.mesh.verified_directed_edges+"/"+W.mesh.expected_directed_edges+".",
+"Redundant tile copies: "+W.compute.redundant_tile_copies+". Replica fallback: "+(W.compute.replica_fallbacks||0)+".",
+"Scheduling: measured guest-visible CPU/cache weighted round-robin."
+].map(x=>'<div class="item"><p>'+x+'</p></div>').join("");
+document.getElementById("limits").innerHTML=[
+"Physics: "+W.world.physics.model+". Gravity constant: "+W.world.physics.gravity_m_s2+" m/s².",
+W.world.physics.limitations,W.mesh.transport_boundary,W.compute.execution_model,
+"Agent cognition: "+(W.agents[0]?.backend||"not reported")+". These are structured policy agents, not live LLM conversations in this baseline.",
+"The tile calculations use deterministic terrain, climate, resource and energy fields. A scientific-grade CFD/rigid-body engine is not claimed."
+].map(x=>'<div class="item"><p>'+x+'</p></div>').join("");
+document.getElementById("legend").innerHTML=W.factions.map(f=>'<span><i class="dot" style="background:'+f.color+'"></i>'+f.name.split(" ")[0]+'</span>').join("")+"<span>● Settlements / agents</span>";
+function renderWorld(){
+ const host=document.getElementById("world");
+ if(!window.THREE){host.innerHTML="<p style='padding:20px'>3D library could not be loaded. The verified world and agent records remain visible below.</p>";return;}
+ const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x07111b,115,260);
+ const camera=new THREE.PerspectiveCamera(48,host.clientWidth/host.clientHeight,.1,500);
+ const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(host.clientWidth,host.clientHeight);host.insertBefore(renderer.domElement,host.firstChild);
+ scene.add(new THREE.HemisphereLight(0xb9d9ff,0x263c35,2.1));
+ const sun=new THREE.DirectionalLight(0xffffff,2.0);sun.position.set(-80,120,70);scene.add(sun);
+ const width=W.world.width,height=W.world.height,heights=W.world.height_m,owners=W.world.owner,biomes=W.world.biome;
+ const positions=[],colors=[],indices=[];const baseColors=W.factions.map(f=>new THREE.Color(f.color));
+ for(let z=0;z<height;z++)for(let x=0;x<width;x++){const i=z*width+x;positions.push(x-width/2,heights[i]*.007,z-height/2);const c=baseColors[owners[i]].clone();const shade=.62+(heights[i]/3200)*.52+(biomes[i]===2?.06:0);c.multiplyScalar(shade);colors.push(c.r,c.g,c.b);}
+ for(let z=0;z<height-1;z++)for(let x=0;x<width-1;x++){const a=z*width+x,b=a+1,c=a+width,d=c+1;indices.push(a,c,b,b,c,d);}
+ const geo=new THREE.BufferGeometry();geo.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));geo.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));geo.setIndex(indices);geo.computeVertexNormals();
+ const terrain=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93,metalness:.03,side:THREE.DoubleSide}));scene.add(terrain);
+ const floor=new THREE.GridHelper(140,28,0x31536b,0x183044);floor.position.y=-.2;scene.add(floor);
+ W.factions.forEach(f=>{const c=f.capital[0],z=f.capital[1],g=new THREE.Group();g.position.set(c-width/2,heights[z*width+c]*.007+1.3,z-height/2);const city=new THREE.Mesh(new THREE.CylinderGeometry(1.8,.9,3.2,8),new THREE.MeshStandardMaterial({color:f.color,emissive:f.color,emissiveIntensity:.25}));city.position.y=1.5;g.add(city);const ring=new THREE.Mesh(new THREE.TorusGeometry(2.5,.12,6,32),new THREE.MeshBasicMaterial({color:f.color}));ring.rotation.x=Math.PI/2;ring.position.y=1;g.add(ring);scene.add(g);});
+ const agents=[];W.agents.forEach((a,i)=>{const f=factionById[a.faction_id],x=a.position[0],z=a.position[1],idx=z*width+x;const mesh=new THREE.Mesh(new THREE.SphereGeometry(.62,10,8),new THREE.MeshStandardMaterial({color:f.color,emissive:f.color,emissiveIntensity:.35}));mesh.position.set(x-width/2,heights[idx]*.007+1.2,z-height/2);scene.add(mesh);agents.push({mesh,base:mesh.position.y,phase:i});});
+ let theta=.72,phi=1.02,radius=155,drag=false,lastX=0,lastY=0,auto=true;
+ function cameraUpdate(){phi=Math.max(.22,Math.min(1.48,phi));camera.position.set(Math.sin(phi)*Math.sin(theta)*radius,Math.cos(phi)*radius,Math.sin(phi)*Math.cos(theta)*radius);camera.lookAt(0,4,0);}
+ cameraUpdate();renderer.domElement.addEventListener("pointerdown",e=>{drag=true;lastX=e.clientX;lastY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId);});renderer.domElement.addEventListener("pointerup",()=>drag=false);
+ renderer.domElement.addEventListener("pointermove",e=>{if(!drag)return;theta-=(e.clientX-lastX)*.006;phi+=(e.clientY-lastY)*.006;lastX=e.clientX;lastY=e.clientY;cameraUpdate();});
+ renderer.domElement.addEventListener("wheel",e=>{radius=Math.max(75,Math.min(230,radius+e.deltaY*.08));cameraUpdate();},{passive:true});
+ document.getElementById("reset").onclick=()=>{theta=.72;phi=1.02;radius=155;cameraUpdate();};
+ document.getElementById("spin").onclick=e=>{auto=!auto;e.target.textContent=auto?"Pause rotation":"Resume rotation";};
+ let frame=0;function animate(){requestAnimationFrame(animate);frame++;if(auto&&!drag){theta+=.0009;cameraUpdate();}agents.forEach(a=>{a.mesh.position.y=a.base+Math.sin(frame*.025+a.phase)*.28;});renderer.render(scene,camera);}animate();
+ window.addEventListener("resize",()=>{camera.aspect=host.clientWidth/host.clientHeight;camera.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);});
+}
+renderWorld();
+</script></body></html>
