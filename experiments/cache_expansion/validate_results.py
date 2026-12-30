@@ -9,6 +9,8 @@ assert checks[0]["truth_tables"]==16 and checks[0]["input_pairs"]==65536
 assert checks[0]["composed_adder_pairs"]==65536
 assert checks[0]["alu_ops"]==4 and checks[0]["alu_input_pairs"]==262144
 assert checks[0]["mux4_cases"]==262144
+assert checks[0]["compare_pairs"]==65536
+assert checks[0]["control_circuit_pairs"]==65536
 assert len(benches)==30, len(benches)
 assert len(alu)==12, len(alu)
 assert {r["op"] for r in alu}=={"ADD4","XOR4","AND4","OR4"}
@@ -27,4 +29,4 @@ for size in sizes:
         assert r["flat_ms"]>0 and r["blocked_ms"]>0 and r["tiled_ms"]>0
         assert r["flat_GB_s"]>0 and r["blocked_GB_s"]>0 and r["tiled_GB_s"]>0
         assert r["blocked_speedup"]>0 and r["fused_speedup"]>0
-print("PASS: exhaustive FP4 LUTs and composed ALU; flat, blocked, fused and native/gate outputs match.")
+print("PASS: exhaustive FP4 LUTs, ALU, mux, comparator and ADD4/compare/select circuit; cache pipeline outputs match.")
