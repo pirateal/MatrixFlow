@@ -1,0 +1,208 @@
+name: MatrixFlow Technology Research and Experiment Sprint
+on:
+  push:
+    branches: [matrixflow-technology-research-sprint-v1]
+    paths:
+      - ".github/workflows/matrixflow-technology-research-sprint.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-technology-research-sprint-v1
+  cancel-in-progress: false
+jobs:
+  research-lab:
+    name: "Lab ${{ matrix.id }} — ${{ matrix.title }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 185
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: fp4-logic
+            title: FP4 logic fabric and circuit composition
+            focus: |
+              Research MatrixFlow's existing FP4 fabric, truth-table descriptors, LUT compiler,
+              arithmetic/ALU examples and multidimensional representations. Treat existing code,
+              docs and benchmark results as ground truth; identify what is already implemented.
+            experiment: |
+              Design and implement a new small circuit composition experiment using the existing
+              FP4 representation (for example a parameterized adder/ALU/control block or a compact
+              multi-stage Boolean circuit). Exhaustively verify small input spaces against an
+              independent scalar reference. Benchmark at multiple sizes and compare against the
+              existing baseline. Explore one creative alternative representation, but keep it
+              measurable and reversible. Explain what is logical emulation in CPU memory/cache;
+              do not claim physical FPGA execution.
+          - id: cache-lattice
+            title: Cache-local execution and multidimensional lattice
+            focus: |
+              Research MatrixFlow's cache-resident tile layouts, FP4 data structures, lattice/cube
+              experiments, CPU topology and existing benchmark methodology. Read prior reports before
+              proposing another benchmark; avoid repeating already-proven experiments without a new
+              variable.
+            experiment: |
+              Implement a controlled A/B/C benchmark: simple baseline, cache-aware blocked layout,
+              and fused/reused-tile or multidimensional layout. Sweep several working-set sizes
+              around observed cache boundaries where practical. Record CPU model, cache sizes,
+              compiler flags, repetitions, warmup, medians/dispersion, correctness checks and raw
+              machine-readable results. Try one novel layout or traversal and explain why it may help.
+          - id: distributed-compute
+            title: Distributed MatrixFlow computation and routing
+            focus: |
+              Research the current internal networking, worker lifecycle, routing, task execution,
+              transport and durable queue implementations. Read docs/networking/ACHIEVEMENT_LEDGER.md
+              and docs/networking/INTERNAL_RUNNER_NETWORK_SECURITY.md first. Reuse the established
+              authenticated relay and reconnect design; no Tailscale, public ingress or speculative
+              mesh rewrite.
+            experiment: |
+              Create a reproducible multi-process local simulation or test of a MatrixFlow workload
+              split across workers, with task assignment, bounded message sizes, integrity checks,
+              retries/failure injection and result reconciliation. If safe and feasible, benchmark
+              throughput/latency at multiple payload or worker counts. Clearly distinguish local
+              simulation from independent-host network evidence. Implement a bounded improvement if
+              the tests reveal a real gap.
+          - id: agent-compute
+            title: Agent runtime as a programmable MatrixFlow worker
+            focus: |
+              Research the MatrixFlow agent runtime, OpenCode/Ollama harnesses, tools, skills,
+              checkpointing and session portability. Identify how agents can become controlled
+              programmable workers rather than merely chat interfaces. Preserve least privilege and
+              existing runner security boundaries.
+            experiment: |
+              Build a small end-to-end prototype in which an agent receives a typed task, inspects
+              repository state, invokes a constrained tool or local compute operation, validates its
+              output and emits a machine-readable result plus an auditable trace. Add a repeatable
+              benchmark for task latency, tool success and/or throughput. Test restart or checkpoint
+              recovery if practical. Do not expose secrets, enable pushes, or claim autonomy beyond
+              the tested harness.
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture runner environment and clone isolated workspace
+        shell: bash
+        env:
+          LAB_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p lab-results
+          { date -u; uname -a; uname -m; lscpu; free -h; df -h .; } | tee "lab-results/${LAB_ID}-runner.txt"
+          git clone --shared "$GITHUB_WORKSPACE" "$RUNNER_TEMP/matrixflow-lab"
+          cd "$RUNNER_TEMP/matrixflow-lab"
+          git checkout -b "lab-${LAB_ID}"
+      - name: Install CPU model and OpenCode
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          OLLAMA_LLM_LIBRARY=cpu_avx2 OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ollama serve >/tmp/ollama-lab.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull maternion/ling-3.0-tiny:8b
+          printf 'FROM maternion/ling-3.0-tiny:8b\nPARAMETER num_ctx 16384\n' >/tmp/MatrixFlow.Modelfile
+          ollama create matrixflow-ling -f /tmp/MatrixFlow.Modelfile
+          ollama run matrixflow-ling "Reply exactly READY." | tee "$GITHUB_WORKSPACE/lab-results/model-smoke.txt"
+          grep -q READY "$GITHUB_WORKSPACE/lab-results/model-smoke.txt"
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+          opencode --version | tee "$GITHUB_WORKSPACE/lab-results/opencode-version.txt"
+      - name: Configure isolated research agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/matrixflow-lab"
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-ling:latest",
+            "default_agent": "matrixflow-lab",
+            "providers": {
+              "ollama": {
+                "settings": { "baseURL": "http://127.0.0.1:11434/v1" },
+                "models": {
+                  "matrixflow-ling:latest": {
+                    "name": "MatrixFlow Ling 8B",
+                    "tool_call": true,
+                    "limit": { "context": 16384, "output": 4096 }
+                  }
+                }
+              }
+            },
+            "permission": {
+              "*": "allow",
+              "external_directory": "deny"
+            }
+          }
+          JSON
+          mkdir -p .opencode/agents
+          cat > .opencode/agents/matrixflow-lab.md <<'AGENT'
+          ---
+          description: MatrixFlow technology researcher and experimental engineer
+          mode: primary
+          steps: 100
+          ---
+          You are a creative but rigorous MatrixFlow research engineer in an isolated disposable clone.
+          You may inspect and edit this repository and run local tests/benchmarks. Never use git push,
+          gh, secrets, credentials, or modify main. Do not access files outside this clone. Read existing
+          implementation and evidence before inventing anything. Do not duplicate established results.
+          Favor small working prototypes, independent correctness references, reproducible benchmarks,
+          and raw evidence over speculative prose. Never fabricate results. A failed or inconclusive
+          experiment is a valid result if explained honestly.
+          AGENT
+          opencode models | tee "$GITHUB_WORKSPACE/lab-results/models.txt"
+          grep -q matrixflow-ling "$GITHUB_WORKSPACE/lab-results/models.txt"
+      - name: Research, implement and benchmark
+        shell: bash
+        env:
+          LAB_ID: ${{ matrix.id }}
+          LAB_TITLE: ${{ matrix.title }}
+          LAB_FOCUS: ${{ matrix.focus }}
+          LAB_EXPERIMENT: ${{ matrix.experiment }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/matrixflow-lab"
+          prompt="You are the MatrixFlow ${LAB_ID} research lab: ${LAB_TITLE}.
+
+          RESEARCH FIRST:
+          ${LAB_FOCUS}
+
+          REQUIRED EXPERIMENT:
+          ${LAB_EXPERIMENT}
+
+          You have up to 150 minutes for substantive work. First map the relevant architecture, source,
+          tests and prior benchmark evidence. Write a short hypothesis and experiment plan before coding.
+          Then implement a small useful prototype or bounded improvement, run correctness tests, and
+          benchmark it against a fair baseline. Repeat measurements; capture raw JSON/CSV where useful.
+          Prefer multiple input sizes and include setup/warmup costs separately from steady-state timing.
+          If a benchmark is noisy or environment-limited, say so. Keep changes scoped and reviewable.
+          Create LAB_REPORT.md with: architecture findings; what already existed; novel hypothesis;
+          design; changed files; exact commands; correctness results; benchmark methodology and raw
+          results; interpretation; limitations; and next experiments. Include a compact summary suitable
+          for the MatrixFlow project ledger. Do not push, publish, or modify main."
+          timeout --signal=TERM 150m opencode run --model ollama/matrixflow-ling:latest --agent matrixflow-lab --format json "$prompt" > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-session.jsonl" 2>&1
+      - name: Export patch and full evidence
+        if: always()
+        shell: bash
+        env:
+          LAB_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable"
+          cd "$RUNNER_TEMP/matrixflow-lab"
+          git add -N -- . || true
+          git diff --check > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/diff-check.txt" 2>&1 || true
+          git diff --binary HEAD -- . ':(exclude)opencode.json' ':(exclude).opencode/**' > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/agent.patch"
+          git status --short > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/git-status.txt"
+          git diff --stat HEAD > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/diff-stat.txt"
+          cp LAB_REPORT.md "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/" 2>/dev/null || true
+          find . -maxdepth 4 -type f \( -name '*.json' -o -name '*.csv' -o -name '*benchmark*' -o -name '*result*' \) -not -path './.git/*' -not -path './.opencode/*' -print > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/experiment-files.txt"
+          ollama ps > "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/model-processes.txt" 2>&1 || true
+          cp /tmp/ollama-lab.log "$GITHUB_WORKSPACE/lab-results/${LAB_ID}-deliverable/ollama-service.log" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-research-${{ matrix.id }}
+          path: lab-results/
+          if-no-files-found: warn
+          retention-days: 30
