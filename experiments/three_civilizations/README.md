@@ -141,6 +141,7 @@ The hosted topology requests **17 concurrent jobs**: one controller plus sixteen
 
 - 256 × 256 world field (65,536 cells).
 - 256 terrain tiles with primary and distinct-worker replica execution (512 tile task calls).
+- Every tile runs the existing native MatrixFlow C FP4 LUT2 bit-sliced 4-bit ALU over all 256 cells (65,536 total FP4 results), and compares the result byte-for-byte with the deterministic reference; the report records native versus fallback tiles and SHA-256 receipts.
 - Simultaneous guest-visible worker inventory and cache-weighted smooth round-robin placement.
 - 16 authenticated worker sessions over pinned inner TLS 1.3, MatrixFlow MuxTunnel and a controller-routed IPv4 TUN overlay.
 - 240 separately verified directed worker-to-worker TCP route checks through the controller.
