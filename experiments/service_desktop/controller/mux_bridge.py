@@ -76,7 +76,7 @@ def validate_worker_credential(session_factory, worker_id, credential, enrollmen
 
 
 class MuxBridgeServer:
-    """TLS listener; worker OPEN requests can reach only the local controller API."""
+    """TLS listener for authenticated controller API and allowlisted peer streams."""
 
     def __init__(self, bind, port, certfile, keyfile, session_factory,
                  api_host="127.0.0.1", api_port=8000, enrollment_token=None):
@@ -255,6 +255,53 @@ class MuxBridgeServer:
                     self.peer_routes_failed += 1
                 else:
                     self.peer_routes_completed += 1
+
+    def handle_worker(self, raw):
+        tls = None
+        mux = None
+        worker_id = None
+        try:
+            tls = self.context.wrap_socket(raw, server_side=True)
+            tls.settimeout(10)
+            challenge_nonce = secrets.token_hex(32)
+            _send_json(tls, {"type": "challenge", "nonce": challenge_nonce})
+            hello = _recv_json(tls)
+            worker_id = hello.get("worker_id")
+            nonce = hello.get("nonce")
+            proof = hello.get("proof")
+            credential = hello.get("credential")
+            if (hello.get("type") != "hello" or nonce != challenge_nonce
+                    or not isinstance(proof, str)
+                    or not validate_worker_credential(self.session_factory, worker_id, credential, self.enrollment_token)
+                    or not hmac.compare_digest(proof, worker_proof(credential, nonce, worker_id))):
+                raise PermissionError("worker Mux authentication failed")
+            _send_json(tls, {"type": "welcome", "worker_id": worker_id})
+            tls.settimeout(None)
+            mux = MuxTunnel(
+                tls,
+                on_open=lambda metadata, source_id=worker_id: self._open_worker_route(source_id, metadata),
+                stream_id_start=1,
+            )
+            with self.lock:
+                previous = self.sessions.get(worker_id)
+                self.sessions[worker_id] = mux
+            if previous is not None:
+                previous.close()
+            while not mux._closed.wait(0.25):
+                pass
+        except (OSError, ssl.SSLError, ValueError, KeyError, PermissionError, ConnectionError) as exc:
+            print("SERVICE_DESKTOP_MUX_CLOSED", worker_id, type(exc).__name__, str(exc)[:160], flush=True)
+        finally:
+            if mux is not None:
+                mux.close()
+            elif tls is not None:
+                try:
+                    tls.close()
+                except OSError:
+                    pass
+            with self.lock:
+                if self.sessions.get(worker_id) is mux:
+                    self.sessions.pop(worker_id, None)
 
     def has_worker(self, worker_id):
         with self.lock:
