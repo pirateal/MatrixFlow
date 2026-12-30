@@ -3,7 +3,7 @@
 import hashlib
 import hmac
 import json
-import select
+import select as socket_select
 import secrets
 import socket
 import socketserver
@@ -183,7 +183,7 @@ class MuxBridgeServer:
     def _relay_peer_route(self, left, right, source_worker_id):
         try:
             while True:
-                readable, _, _ = select.select([left, right], [], [], 30)
+                readable, _, _ = socket_select.select([left, right], [], [], 30)
                 if not readable:
                     continue
                 for source, target in ((left, right), (right, left)):
@@ -193,8 +193,8 @@ class MuxBridgeServer:
                     if not data:
                         return
                     target.sendall(data)
-        except OSError:
-            pass
+        except (OSError, ValueError) as exc:
+            print("SERVICE_DESKTOP_PEER_RELAY_CLOSED", source_worker_id, type(exc).__name__, str(exc)[:160], flush=True)
         finally:
             for endpoint in (left, right):
                 try:
