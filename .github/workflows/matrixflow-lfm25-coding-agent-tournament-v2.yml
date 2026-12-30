@@ -1,0 +1,333 @@
+name: MatrixFlow LFM2.5 and Qwen3.5 coding-agent tournament
+
+on:
+  push:
+    branches:
+      - matrixflow-lfm25-coding-agent-tournament-v1
+    paths:
+      - ".github/workflows/matrixflow-lfm25-coding-agent-tournament-v2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-lfm25-coding-agent-tournament-v4-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  coding-agent:
+    name: ${{ matrix.agent }} / ${{ matrix.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - agent: opencode
+            model: lfm2.5:8b
+          - agent: opencode
+            model: qwen3.5:4b
+          - agent: claude
+            model: lfm2.5:8b
+          - agent: claude
+            model: qwen3.5:4b
+
+    env:
+      MODEL: ${{ matrix.model }}
+      AGENT: ${{ matrix.agent }}
+      OLLAMA_HOST: http://127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Record runner hardware
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          lscpu > results/lscpu.txt
+          free -h > results/memory-before.txt
+          df -h / > results/disk-before.txt
+          python3 - <<'PY' > results/hardware.json
+          import json, os, platform
+          print(json.dumps({
+              "platform": platform.platform(),
+              "machine": platform.machine(),
+              "cpu_count": os.cpu_count(),
+          }, indent=2))
+          PY
+
+      - name: Install Ollama and configure bounded CPU inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-agent-test.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=8192"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for attempt in $(seq 1 60); do
+            if curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null; then
+              echo "OLLAMA_API_READY=true"
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null
+          ollama --version | tee results/ollama-version.txt
+
+      - name: Pull model and record model metadata
+        run: |
+          set -euo pipefail
+          ollama pull "$MODEL"
+          ollama show "$MODEL" > results/model-show.txt
+          ollama show --modelfile "$MODEL" > results/model-modelfile.txt
+          curl -fsS "$OLLAMA_HOST/api/show" \
+            -H "Content-Type: application/json" \
+            -d "{\"name\":\"$MODEL\"}" > results/model-show.json
+
+      - name: Measure CPU inference speed and native structured tool calling
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+          base = os.environ["OLLAMA_HOST"]
+          model = os.environ["MODEL"]
+          def post(path, payload):
+              req = urllib.request.Request(
+                  base + path, data=json.dumps(payload).encode(),
+                  headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req, timeout=900) as response:
+                  return json.loads(response.read())
+          speed = post("/api/chat", {
+              "model": model,
+              "messages": [{"role":"user","content":
+                  "Write a concise explanation of how a CPU cache improves repeated data access. Use about 100 words."}],
+              "stream": False,
+              "options": {"temperature": 0.2, "num_predict": 128},
+          })
+          speed_msg = speed.get("message", {})
+          speed_result = {
+              "response": speed_msg.get("content", ""),
+              "prompt_tokens": speed.get("prompt_eval_count"),
+              "completion_tokens": speed.get("eval_count"),
+              "prompt_tokens_per_second": (
+                  speed.get("prompt_eval_count", 0) /
+                  (speed.get("prompt_eval_duration", 0) / 1e9)
+                  if speed.get("prompt_eval_duration") else None),
+              "generation_tokens_per_second": (
+                  speed.get("eval_count", 0) /
+                  (speed.get("eval_duration", 0) / 1e9)
+                  if speed.get("eval_duration") else None),
+              "total_seconds": speed.get("total_duration", 0) / 1e9,
+          }
+          tools = [{
+              "type":"function",
+              "function":{
+                  "name":"multiply",
+                  "description":"Multiply two integers and return the exact product.",
+                  "parameters":{
+                      "type":"object",
+                      "properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
+                      "required":["a","b"],"additionalProperties":False
+                  }
+              }
+          }]
+          tool_response = post("/api/chat", {
+              "model": model,
+              "messages":[
+                  {"role":"system","content":
+                   "For arithmetic you MUST call the multiply function. Do not calculate in text."},
+                  {"role":"user","content":"Call multiply with a=17 and b=19."}
+              ],
+              "tools":tools,
+              "stream":False,
+              "options":{"temperature":0,"num_predict":256}
+          })
+          calls = (tool_response.get("message") or {}).get("tool_calls") or []
+          parsed = []
+          for call in calls:
+              fn = call.get("function") or {}
+              args = fn.get("arguments") or {}
+              parsed.append({"name":fn.get("name"),"arguments":args})
+          valid = len(parsed) == 1 and parsed[0]["name"] == "multiply" and parsed[0]["arguments"] == {"a":17,"b":19}
+          result = {
+              "model":model,
+              "inference":speed_result,
+              "native_tool_call":{
+                  "passed":valid,
+                  "calls":parsed,
+                  "raw_message":tool_response.get("message"),
+                  "eval_tokens_per_second":(
+                      tool_response.get("eval_count",0) /
+                      (tool_response.get("eval_duration",0)/1e9)
+                      if tool_response.get("eval_duration") else None)
+              }
+          }
+          with open("results/model-capabilities.json","w") as f:
+              json.dump(result,f,indent=2)
+          print(json.dumps(result,indent=2))
+          PY
+
+      - name: Install OpenCode
+        if: matrix.agent == 'opencode'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode --version | tee results/agent-version.txt
+
+      - name: Install Claude Code through Ollama integration
+        if: matrix.agent == 'claude'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ollama launch claude --model "$MODEL" --yes -- -p "Respond with READY only." --output-format text
+          command -v claude | tee results/agent-path.txt
+          claude --version | tee results/agent-version.txt
+
+      - name: Prepare isolated coding-agent workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p agent-workspace
+          TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+          printf 'token=%s\na=17\nb=19\n' "$TOKEN" > agent-workspace/INPUT.txt
+          cat > agent-workspace/verify.py <<'PY'
+          import json, pathlib
+          values = {}
+          for line in pathlib.Path("INPUT.txt").read_text().splitlines():
+              key, value = line.split("=", 1)
+              values[key] = value
+          result = json.loads(pathlib.Path("result.json").read_text())
+          expected = {"token": values["token"], "product": int(values["a"]) * int(values["b"])}
+          if result != expected:
+              raise SystemExit(f"FAIL expected={expected!r} actual={result!r}")
+          print("MATRIXFLOW_AGENT_TASK_PASS")
+          print(json.dumps({"status":"passed","product":expected["product"]}))
+          PY
+          printf '%s\n' "$TOKEN" > results/expected-token.txt
+          chmod 600 agent-workspace/INPUT.txt
+
+      - name: Run OpenCode file, edit and terminal task
+        if: matrix.agent == 'opencode'
+        shell: bash
+        working-directory: agent-workspace
+        run: |
+          set -euo pipefail
+          MODEL_ID="ollama/$MODEL"
+          cat > opencode.json <<JSON
+          {
+            "\$schema": "https://opencode.ai/config.json",
+            "model": "$MODEL_ID",
+            "default_agent": "matrixflow-agent-test",
+            "providers": {
+              "ollama": {
+                "settings": {"baseURL": "http://127.0.0.1:11434/v1"},
+                "models": {
+                  "$MODEL": {
+                    "name": "$MODEL",
+                    "capabilities": {"tools": true, "input": ["text"], "output": ["text"]},
+                    "limit": {"context": 8192, "output": 2048}
+                  }
+                }
+              }
+            },
+            "permissions": [
+              {"action":"*","resource":"*","effect":"deny"},
+              {"action":"read","resource":"INPUT.txt","effect":"allow"},
+              {"action":"write","resource":"result.json","effect":"allow"},
+              {"action":"shell","resource":"python3 verify.py","effect":"allow"}
+            ],
+            "agents": {
+              "matrixflow-agent-test": {
+                "mode":"primary",
+                "description":"Restricted file and terminal qualification",
+                "system":"Read INPUT.txt. Extract token, a and b. Write result.json as JSON with exactly keys token and product, where product is a multiplied by b. Then run exactly python3 verify.py using the shell tool. Do not use any other tool or command.",
+                "steps":8,
+                "permissions":[
+                  {"action":"*","resource":"*","effect":"deny"},
+                  {"action":"read","resource":"INPUT.txt","effect":"allow"},
+                  {"action":"write","resource":"result.json","effect":"allow"},
+                  {"action":"shell","resource":"python3 verify.py","effect":"allow"}
+                ]
+              }
+            }
+          }
+          JSON
+          set +e
+          opencode run --standalone --agent matrixflow-agent-test --model "$MODEL_ID" --format json \
+            "Read INPUT.txt, create result.json with the exact token and product, then run python3 verify.py. Do not use any other command." \
+            2>&1 | tee ../results/agent-run.jsonl
+          RC=\${PIPESTATUS[0]}
+          set -e
+          echo "$RC" > ../results/agent-exit-code.txt
+          if [ "$RC" -ne 0 ]; then exit "$RC"; fi
+          python3 verify.py | tee ../results/agent-verifier.txt
+          grep -q "MATRIXFLOW_AGENT_TASK_PASS" ../results/agent-verifier.txt
+          grep -q "$(cat ../results/expected-token.txt)" result.json
+          echo "AGENT_TASK_PASS=true" | tee ../results/agent-status.txt
+
+      - name: Run Claude Code file, edit and terminal task
+        if: matrix.agent == 'claude'
+        shell: bash
+        working-directory: agent-workspace
+        env:
+          ANTHROPIC_BASE_URL: http://127.0.0.1:11434
+          ANTHROPIC_AUTH_TOKEN: ollama
+          ANTHROPIC_API_KEY: ""
+        run: |
+          set -euo pipefail
+          PROMPT="Read INPUT.txt. Extract token, a and b. Write result.json as JSON with exactly keys token and product, where product is a multiplied by b. Then run exactly python3 verify.py using the terminal tool. Do not run any other command."
+          set +e
+          ollama launch claude --model "$MODEL" --yes -- -p "$PROMPT" \
+            --output-format stream-json --verbose --dangerously-skip-permissions \
+            2>&1 | tee ../results/agent-run.jsonl
+          RC=\${PIPESTATUS[0]}
+          set -e
+          echo "$RC" > ../results/agent-exit-code.txt
+          if [ "$RC" -ne 0 ]; then exit "$RC"; fi
+          python3 verify.py | tee ../results/agent-verifier.txt
+          grep -q "MATRIXFLOW_AGENT_TASK_PASS" ../results/agent-verifier.txt
+          grep -q "$(cat ../results/expected-token.txt)" result.json
+          echo "AGENT_TASK_PASS=true" | tee ../results/agent-status.txt
+
+      - name: Capture final resource and model state
+        if: always()
+        shell: bash
+        run: |
+          ollama ps > results/ollama-ps.txt 2>&1 || true
+          free -h > results/memory-after.txt || true
+          df -h / > results/disk-after.txt || true
+          sudo journalctl -u ollama --no-pager -n 200 > results/ollama-service.log 2>&1 || true
+          python3 - <<'PY' > results/summary.json
+          import json, os
+          p="results/model-capabilities.json"
+          data=json.load(open(p)) if os.path.exists(p) else {}
+          agent_status=open("results/agent-status.txt").read().strip() if os.path.exists("results/agent-status.txt") else "NOT_RUN"
+          data.update({"agent":os.environ.get("AGENT"),"agent_status":agent_status})
+          json.dump(data,open("results/summary.json","w"),indent=2)
+          print(json.dumps(data,indent=2))
+          PY
+
+      - name: Upload complete model and agent evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-${{ matrix.agent }}-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
