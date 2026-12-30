@@ -45,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [0, 1, 2, 3]
+        node: [0, 1, 2, 3, 4]
 
     steps:
       - name: Checkout MatrixFlow experiment
@@ -82,17 +82,17 @@ jobs:
           limit = d.get("cgroup_memory_limit_bytes")
           if limit:
               total = min(total, int(limit))
-          required_bytes = local_bytes + (distributed_bytes if node == 0 else 0)
+          required_bytes = (local_bytes + distributed_bytes if node == 0 else distributed_bytes if node == 4 else local_bytes)
           headroom = total - local_bytes
           disk_free = int(d.get("root_disk_free_bytes") or 0)
           min_headroom = 1 * 1024**3
-          min_disk = (50 if node == 0 else 25) * 1024**3
+          min_disk = (50 if node in (0, 4) else 25) * 1024**3
           print(f"runner={node} usable_memory={total/1024**3:.2f}GiB estimated_weight_share={local_bytes/1024**3:.2f}GiB headroom_before_runtime={headroom/1024**3:.2f}GiB disk_free={disk_free/1024**3:.2f}GiB")
           if headroom < min_headroom:
               raise SystemExit("Insufficient memory headroom for a complete LFM2 Q4_K_M model")
           if disk_free < min_disk:
               raise SystemExit("Insufficient free disk for LFM2 model/cache staging")
-          if node == 0 and disk_free < required_bytes + 5 * 1024**3:
+          if node in (0, 4) and disk_free < required_bytes + 5 * 1024**3:
               raise SystemExit("Coordinator needs room for both Q4_K_M and Q8_0 model files")
           PY
 
@@ -160,6 +160,7 @@ jobs:
           echo "LFM2_SINGLE_HOST_BASELINE_EXIT=$?"
 
       - name: Four independent full-model replicas (one per runner)
+        if: matrix.node != 4
         continue-on-error: true
         run: |
           set +e
@@ -171,6 +172,7 @@ jobs:
             --timeout 3600 --context "$MODEL_CONTEXT"
           echo "LFM2_REPLICA_EXIT=$?"
       - name: Start this runner's loopback-only CPU RPC service
+        if: matrix.node != 4
         run: |
           set -euo pipefail
           LOG="/tmp/mf-rpc-server-${{ matrix.node }}.log"
@@ -197,8 +199,8 @@ jobs:
           grep -E "Starting RPC server|endpoint|Devices:|CPU" "$LOG" | tail -12
           echo "MF_RPC_LOCAL_SERVER=READY node=${{ matrix.node }} threads=$CPU_THREADS"
 
-      - name: Runner 0 creates encrypted bootstrap identity and Pinggy TCP rendezvous
-        if: matrix.node == 0
+      - name: Runner 4 creates encrypted bootstrap identity and Pinggy TCP rendezvous
+        if: matrix.node == 4
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -224,7 +226,7 @@ jobs:
               /tmp/mf-rpc-pinggy.log | head -n1 || true)
             if [ -n "$TCP_URL" ]; then
               HOST_PORT="${TCP_URL#tcp://}"
-              printf 'http://%s\\n' "$HOST_PORT" > bridge-bootstrap/rendezvous-url.txt
+              printf 'http://%s\n' "$HOST_PORT" > bridge-bootstrap/rendezvous-url.txt
               break
             fi
             if ! kill -0 "$(cat /tmp/mf-rpc-pinggy.pid)" 2>/dev/null; then
@@ -238,7 +240,7 @@ jobs:
           cat /tmp/mf-rpc-pinggy.log
 
       - name: Publish run-scoped public bootstrap
-        if: matrix.node == 0
+        if: matrix.node == 4
         uses: actions/upload-artifact@v4
         with:
           name: mf-lfm2-fourhost-bootstrap
@@ -246,7 +248,7 @@ jobs:
           retention-days: 1
 
       - name: Remote runners download bootstrap and encrypt unique credentials
-        if: matrix.node != 0
+        if: matrix.node != 4
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -286,15 +288,15 @@ jobs:
           printf '%s\n' "$(cat bootstrap/rendezvous-url.txt)" > worker-auth/rendezvous-url.txt
 
       - name: Publish encrypted worker credential
-        if: matrix.node != 0
+        if: matrix.node != 4
         uses: actions/upload-artifact@v4
         with:
           name: mf-lfm2-fourhost-auth-${{ matrix.node }}
           path: worker-auth/
           retention-days: 1
 
-      - name: Runner 0 builds temporary Chisel authentication file and starts pinned server
-        if: matrix.node == 0
+      - name: Runner 4 builds temporary Chisel authentication file and starts pinned server
+        if: matrix.node == 4
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -302,11 +304,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p auth-in server-pin
-          declare -A credential_ready=([1]=0 [2]=0 [3]=0)
+          declare -A credential_ready=([0]=0 [1]=0 [2]=0 [3]=0)
           ALL_CREDENTIALS_READY=0
           for attempt in $(seq 1 120); do
             ALL_CREDENTIALS_READY=1
-            for node in 1 2 3; do
+            for node in 0 1 2 3; do
               if [ "${credential_ready[$node]}" -eq 0 ]; then
                 rm -rf "auth-in/$node"
                 if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
@@ -333,7 +335,7 @@ jobs:
             echo "::error::Timed out waiting 4 minutes for all remote worker credentials."
             exit 1
           fi
-          for node in 1 2 3; do
+          for node in 0 1 2 3; do
             openssl pkeyutl -decrypt -inkey /tmp/mf-rpc-bootstrap-private.pem \
               -in "auth-in/$node/password.enc" -out "/tmp/mf-rpc-password-$node" \
               -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
@@ -342,7 +344,7 @@ jobs:
           python3 - <<'PY'
           import json
           entries = {}
-          for node in (1, 2, 3):
+          for node in (0, 1, 2, 3):
               username = open(f"auth-in/{node}/username.txt").read().strip()
               password = open(f"/tmp/mf-rpc-password-{node}").read().strip()
               entries[f"{username}:{password}"] = [""]
@@ -362,7 +364,7 @@ jobs:
           printf '%s\n' "$FINGERPRINT" > server-pin/fingerprint.txt
 
       - name: Publish Chisel host-key fingerprint
-        if: matrix.node == 0
+        if: matrix.node == 4
         uses: actions/upload-artifact@v4
         with:
           name: mf-lfm2-fourhost-server-pin
@@ -370,7 +372,7 @@ jobs:
           retention-days: 1
 
       - name: Remote runners connect authenticated reverse TCP tunnels
-        if: matrix.node != 0
+        if: matrix.node != 4
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -423,15 +425,15 @@ jobs:
           fi
           echo "MF_RPC_TUNNEL=CONNECTED worker=$NODE remote_port=$REMOTE_PORT"
 
-      - name: Runner 0 waits for all four RPC devices and runs the model comparison
-        if: matrix.node == 0
+      - name: Runner 4 monitors all four RPC tunnels and runs the model comparison
+        if: matrix.node == 4
         id: inference
         timeout-minutes: 90
         run: |
           set +e
           python3 - <<'PY'
           import socket, time
-          endpoints = [("127.0.0.1", 50052), ("127.0.0.1", 51001),
+          endpoints = [("127.0.0.1", 51000), ("127.0.0.1", 51001),
                        ("127.0.0.1", 51002), ("127.0.0.1", 51003)]
           deadline = time.monotonic() + 180
           pending = set(endpoints)
@@ -458,22 +460,19 @@ jobs:
           fi
           mkdir -p coordinator-output
           python3 runner-rpc/run_lfm2_distributed_benchmark.py \
-            --mode distributed --node 0 \
+            --mode distributed --node 4 \
             --llama-server /tmp/llama.cpp/build/bin/llama-server \
             --model-dir model-cache --output-dir coordinator-output \
             --threads "$CPU_THREADS" --tokens "$PREDICT_TOKENS" \
             --timeout 3600 --context "$MODEL_CONTEXT" \
-            --rpc "127.0.0.1:50052,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
+            --rpc "127.0.0.1:51000,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
           TEST_RC=$?
           echo "exit_code=$TEST_RC" >> "$GITHUB_OUTPUT"
           if [ ! -s coordinator-output/status.json ]; then
             printf '{"status":"FAIL","error":"Inference test did not write status"}\n' \
               > coordinator-output/status.json
           fi
-          python3 runner-rpc/check_rpc_worker.py \
-            --node 0 --log /tmp/mf-rpc-server-0.log \
-            --status coordinator-output/status.json \
-            --output coordinator-output/worker-proof-0.json
+          # Runner 4 is the dedicated controller; graph-execution proofs are collected on workers 0..3.
           PROOF_RC=$?
           if [ "$PROOF_RC" -ne 0 ]; then
             python3 - <<'PY'
@@ -490,16 +489,16 @@ jobs:
           exit 0
 
       - name: Stop coordinator memory sampler and stage trace
-        if: always() && matrix.node == 0
+        if: always() && matrix.node == 4
         run: |
           if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
             kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
           fi
           mkdir -p coordinator-output
-          cp /tmp/mf-rpc-memory-0.csv coordinator-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-memory-4.csv coordinator-output/ 2>/dev/null || true
 
       - name: Publish coordinator completion status for worker jobs
-        if: matrix.node == 0
+        if: matrix.node == 4
         run: |
           set -euo pipefail
           mkdir -p completion
@@ -511,7 +510,7 @@ jobs:
           fi
 
       - name: Upload coordinator completion status
-        if: matrix.node == 0
+        if: matrix.node == 4
         uses: actions/upload-artifact@v4
         with:
           name: mf-lfm2-fourhost-final-status
@@ -519,7 +518,7 @@ jobs:
           retention-days: 1
 
       - name: Remote workers verify they executed graph computations
-        if: matrix.node != 0
+        if: matrix.node != 4
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
@@ -553,7 +552,7 @@ jobs:
           cp /tmp/mf-rpc-chisel-server.log worker-output/ || true
 
       - name: Stop worker memory sampler and stage trace
-        if: always() && matrix.node != 0
+        if: always() && matrix.node != 4
         run: |
           if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
             kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
@@ -566,7 +565,7 @@ jobs:
           cp /tmp/mf-rpc-rendezvous-body.txt worker-output/ 2>/dev/null || true
 
       - name: Upload remote worker evidence
-        if: always() && matrix.node != 0
+        if: always() && matrix.node != 4
         uses: actions/upload-artifact@v4
         with:
           name: mf-lfm2-fourhost-worker-${{ matrix.node }}
@@ -577,7 +576,7 @@ jobs:
           retention-days: 7
 
       - name: Upload coordinator metrics and inference logs
-        if: always() && matrix.node == 0
+        if: always() && matrix.node == 4
         uses: actions/upload-artifact@v4
         with:
           name: mf-lfm2-fourhost-coordinator
@@ -585,16 +584,16 @@ jobs:
             coordinator-output/
             baseline-results/
             replica-results/
-            hardware-runner-0.json
-            /tmp/mf-rpc-server-0.log
-            /tmp/mf-rpc-memory-0.csv
+            hardware-runner-4.json
+            /tmp/mf-rpc-server-4.log
+            /tmp/mf-rpc-memory-4.csv
             /tmp/mf-rpc-chisel-server.log
             /tmp/mf-rpc-pinggy.log
           if-no-files-found: warn
           retention-days: 30
 
       - name: Enforce successful local and distributed execution
-        if: matrix.node == 0 && steps.inference.outputs.exit_code != '0'
+        if: matrix.node == 4 && steps.inference.outputs.exit_code != '0'
         run: |
           echo "Four-host LFM2 distributed inference validation failed; see uploaded coordinator and worker artifacts."
           exit 1
