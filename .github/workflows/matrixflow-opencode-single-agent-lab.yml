@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: matrixflow-opencode-single-agent-lab
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   opencode-agent:
     runs-on: ubuntu-24.04
@@ -112,8 +112,8 @@ jobs:
           PATH: /home/runner/.opencode/bin:/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
         run: |
           set -euo pipefail
-          prompt='You are a software-building agent running in a disposable Ubuntu 24.04 workspace. Use your terminal and file tools, not just prose. Build a polished interactive 3D web page in agent-lab/three-d-world. Use Vite and Three.js. Create a visually impressive small sci-fi environment with a central animated 3D object, a floor/grid, lighting, shadows, orbit-style pointer interaction, responsive layout, and a small HUD with live FPS or render status. Include clear run instructions in README.md. Install dependencies and run the production build yourself. Then start the dev server bound to 127.0.0.1, curl the page, and report the HTTP result. Do not edit files outside agent-lab/three-d-world. Do not use git push or gh. Write a concise execution report to agent-lab/three-d-world/AGENT_REPORT.md including commands actually run, files created, build result, HTTP result, model used, and any limitations. Do not claim success unless verified.'
-          opencode run --model ollama/matrixflow-ling:latest --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
+          prompt='You are a software-building agent in a disposable Ubuntu 24.04 workspace. You MUST use OpenCode file tools and its terminal shell to create a real project, not just describe one. In agent-lab/three-d-world, build a polished interactive 3D web page using Vite and Three.js. Create a sci-fi scene with a central animated 3D object, a perspective floor grid, attractive lighting and shadows, pointer drag orbit controls, responsive layout, and a compact HUD showing render status/FPS. Create index.html, package.json, source files, styles, and README.md with exact run instructions. Run npm install and npm run build yourself and fix any errors. IMPORTANT: do NOT start a dev server or any long-running foreground process; CI will start the server and test HTTP after you finish. Do not edit anything outside agent-lab/three-d-world. Do not use git push or gh. Write agent-lab/three-d-world/AGENT_REPORT.md with exact commands, files created, build result, and limitations. Never claim a test passed unless you ran it.'
+          timeout --signal=TERM 12m opencode run --model ollama/matrixflow-ling:latest --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
           test -s agent-lab/three-d-world/index.html
           test -s agent-lab/three-d-world/package.json
           test -s agent-lab/three-d-world/AGENT_REPORT.md
