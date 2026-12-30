@@ -257,7 +257,7 @@ jobs:
         run: |
           set -euo pipefail
           BOOTSTRAP_READY=0
-          for attempt in $(seq 1 120); do
+          for attempt in $(seq 1 1800); do
             rm -rf bootstrap
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
               --name mf-lfm2-fourhost-bootstrap --dir bootstrap >/dev/null 2>&1 && \
@@ -273,7 +273,7 @@ jobs:
             sleep 2
           done
           if [ "$BOOTSTRAP_READY" -ne 1 ]; then
-            echo "::error::Timed out waiting 4 minutes for Runner 0 bootstrap artifact."
+            echo "::error::Timed out waiting 20 minutes for Runner 4 bootstrap artifact."
             exit 1
           fi
           mkdir -p worker-auth
@@ -306,7 +306,7 @@ jobs:
           mkdir -p auth-in server-pin
           declare -A credential_ready=([0]=0 [1]=0 [2]=0 [3]=0)
           ALL_CREDENTIALS_READY=0
-          for attempt in $(seq 1 120); do
+          for attempt in $(seq 1 600); do
             ALL_CREDENTIALS_READY=1
             for node in 0 1 2 3; do
               if [ "${credential_ready[$node]}" -eq 0 ]; then
@@ -332,7 +332,7 @@ jobs:
             sleep 2
           done
           if [ "$ALL_CREDENTIALS_READY" -ne 1 ]; then
-            echo "::error::Timed out waiting 4 minutes for all remote worker credentials."
+            echo "::error::Timed out waiting 60 minutes for all remote worker credentials."
             exit 1
           fi
           for node in 0 1 2 3; do
@@ -381,7 +381,7 @@ jobs:
         run: |
           set -euo pipefail
           PIN_READY=0
-          for attempt in $(seq 1 120); do
+          for attempt in $(seq 1 600); do
             rm -rf server-pin
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
               --name mf-lfm2-fourhost-server-pin --dir server-pin >/dev/null 2>&1 && \
@@ -395,7 +395,7 @@ jobs:
             sleep 2
           done
           if [ "$PIN_READY" -ne 1 ]; then
-            echo "::error::Timed out waiting 4 minutes for Chisel server fingerprint."
+            echo "::error::Timed out waiting 20 minutes for Runner 4 Chisel fingerprint."
             exit 1
           fi
           USERNAME=$(cat worker-auth/username.txt)
@@ -490,6 +490,9 @@ jobs:
       - name: Stop coordinator memory sampler and stage trace
         if: always() && matrix.node == 4
         run: |
+          if [ -f /tmp/mf-rpc-tunnel-monitor.pid ]; then
+            kill "$(cat /tmp/mf-rpc-tunnel-monitor.pid)" 2>/dev/null || true
+          fi
           if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
             kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
           fi
