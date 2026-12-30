@@ -92,8 +92,8 @@ jobs:
             wireguard-ping.txt
             wireguard-throughput-sweep.csv
             wireguard-diagnostic-summary.json
-            wireguard-a-to-b-*.json
-            wireguard-b-to-a-*.json
+            wireguard-a_to_b-*.json
+            wireguard-b_to_a-*.json
             wireguard-router-link-stats.txt
             wireguard-router-transfer.txt
           if-no-files-found: warn
