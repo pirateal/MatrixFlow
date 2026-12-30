@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from database import Base
 from models import ControllerLease
 from runner_lease import ControllerLeaseManager, Lease, SQLAlchemyLeaseStore
+from runner_controller_agent import ControllerAgent
 
 
 class SQLAlchemyRunnerLeaseTests(unittest.TestCase):
@@ -53,6 +54,23 @@ class SQLAlchemyRunnerLeaseTests(unittest.TestCase):
         with sessions() as session:
             self.assertEqual(session.query(ControllerLease).count(), 1)
         self.assertEqual(one.read(), two.read())
+
+    def test_two_agents_elect_and_fence_using_shared_sql_store(self):
+        sessions = self.make_database("agents")
+        primary = ControllerAgent(
+            ControllerLeaseManager(SQLAlchemyLeaseStore(sessions), ttl_seconds=30),
+            "gha-primary", renew_seconds=10,
+        )
+        standby = ControllerAgent(
+            ControllerLeaseManager(SQLAlchemyLeaseStore(sessions), ttl_seconds=30),
+            "gha-standby", renew_seconds=10,
+        )
+        self.assertEqual(primary.tick(100), "active")
+        self.assertEqual(standby.tick(101), "standby")
+        self.assertEqual(primary.tick(110), "active")
+        self.assertEqual(standby.tick(141), "active")
+        self.assertEqual(standby.lease.generation, 2)
+        self.assertEqual(primary.tick(142), "fenced")
 
 
 if __name__ == "__main__":
