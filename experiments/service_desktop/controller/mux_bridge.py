@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import os
 import select as socket_select
 import secrets
 import socket
