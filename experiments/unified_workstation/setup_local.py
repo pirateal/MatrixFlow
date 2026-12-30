@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create private local workstation secrets and prepare persistent workspaces."""
+"""Prepare local workstation folders and a password-free loopback configuration."""
 from __future__ import annotations
 import argparse
 import time
