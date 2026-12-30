@@ -36,12 +36,23 @@ class DistributedStorageLayoutTests(unittest.TestCase):
         for layout in ("span", "stripe", "mirror2", "parity"):
             manifest, _ = store_layout(layout, self.source, self.nodes, 256 * 1024)
             for failed in range(4):
+                outage_nodes = [dict(node) for node in self.nodes]
+                outage_nodes[failed]["url"] = "http://127.0.0.1:1"
                 if layout in ("span", "stripe"):
                     with self.assertRaises(OSError):
-                        read_layout(manifest, self.nodes, {failed})
+                        read_layout(manifest, outage_nodes)
                 else:
-                    restored = read_layout(manifest, self.nodes, {failed})
+                    restored = read_layout(manifest, outage_nodes)
                     self.assertEqual(hashlib.sha256(restored).hexdigest(), self.expected)
+
+    def test_two_node_loss_exceeds_redundancy(self):
+        for layout in ("mirror2", "parity"):
+            manifest, _ = store_layout(layout, self.source, self.nodes, 256 * 1024)
+            outage_nodes = [dict(node) for node in self.nodes]
+            outage_nodes[0]["url"] = "http://127.0.0.1:1"
+            outage_nodes[2]["url"] = "http://127.0.0.1:1"
+            with self.assertRaises(OSError):
+                read_layout(manifest, outage_nodes)
 
 
 if __name__ == "__main__":
