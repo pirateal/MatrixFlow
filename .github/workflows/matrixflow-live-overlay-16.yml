@@ -7,6 +7,8 @@ on:
       - matrixflow-three-civilizations-demo
     paths:
       - "experiments/three_civilizations/live_fabric16.py"
+      - "experiments/three_civilizations/civworld.py"
+      - "experiments/three_civilizations/dashboard_template.html"
       - "experiments/network_node/tun_mux_overlay.py"
       - ".github/workflows/matrixflow-live-overlay-16.yml"
 
@@ -87,7 +89,10 @@ jobs:
             --tls-cert .run/controller-cert.pem \
             --tls-key .run/controller-key.pem \
             --output reports/live-overlay-16.json \
-            --timeout 600
+            --seed 20261230 \
+            --dashboard-dir reports/dashboard \
+            --tile-timeout 600 \
+            --timeout 900
       - name: Publish live overlay qualification report
         if: always()
         uses: actions/upload-artifact@v4
