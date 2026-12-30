@@ -103,3 +103,26 @@ The completed run [52738902854](https://github.com/pirateal/MatrixFlow/actions/r
 3. Repeat SmolLM-135M as the low-compute control.
 4. Complete BLOOM-7B1 FP16 four-worker inference and record memory, disk, worker kernel time, RPC span time, TTFT, decode speed, and end-to-end speed.
 5. Avoid launching multiple heavy Petals workflows concurrently; earlier multi-model runs suffered from runner-slot starvation and are not valid model compatibility tests.
+
+
+## Additional 2026-12-30 experiment updates
+
+### BLOOM-7B1 dtype qualification
+
+The first four-worker BLOOM-7B1 attempt (run [52741335540](https://github.com/pirateal/MatrixFlow/actions/runs/52741335540)) reached Petals DHT/relay startup on all four workers, but the server rejected FP16 on CPU before loading model blocks:
+
+`ValueError: Type float16 is not supported on CPU. Please use --torch_dtype float32 or --torch_dtype bfloat16`
+
+This is a runtime dtype constraint, not a model architecture or routing failure. The workflow has been changed to FP32, which is supported, and a second attempt is queued as [52741798816](https://github.com/pirateal/MatrixFlow/actions/runs/52741798816). The 7B model has not yet completed inference.
+
+### Server-to-server forwarding bridge experiment
+
+Added `run_server_ipfs_s2s.py` and workflow `.github/workflows/matrixflow-petals-four-worker-bloom560m-s2s.yml`, run [52741682692](https://github.com/pirateal/MatrixFlow/actions/runs/52741682692).
+
+The bridge captures each incoming Petals inference-step metadata dictionary and preserves `next_servers`, `session_id`, `step_id`, and `pushed` through the server's `iterate_rpc_inference` generator output. It logs `MFC_SERVER_S2S_METADATA=PASS` when a downstream route is present. This directly tests the gap found in the baseline: client-side S2S plans existed, but all worker `_push_outputs` calls saw an empty `next_servers` list and no `rpc_push` calls occurred.
+
+Acceptance criteria: all four worker jobs succeed, at least one upstream worker logs nonzero next_server_count, downstream workers log `MFC_SERVER_RPC_PUSH=PASS`, and the client completes generation. A mere bridge-installed message is not a pass.
+
+### Contended repeat baseline
+
+Run [52741335582](https://github.com/pirateal/MatrixFlow/actions/runs/52741335582) completed all four BLOOM-560M workers and generated 16 tokens, but measured only 0.511 end-to-end tokens/s. Its decode-step times had large 1.1–4.1 second spikes while multiple other Petals and worker-pool workflows were active. Treat this as a contention-affected diagnostic run, not a clean model-speed comparison. It reinforces the need to serialize heavy benchmark cohorts and record runner contention.
