@@ -396,6 +396,185 @@ def test_shared_files_require_operator_and_csrf_and_verify_content(client):
     assert client.get("/api/v1/files/" + item["file_id"]).status_code == 404
 
 
+
+def test_worker_resource_transfer_requires_assigned_job_and_live_lease(client):
+    import hashlib
+
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    content = b"worker staged bytes with exact integrity"
+    uploaded = client.post(
+        "/api/v1/files?name=matrix-input.bin",
+        headers={"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"},
+        content=content,
+    )
+    assert uploaded.status_code == 201
+    resource = uploaded.json()
+    assert resource["sha256"] == hashlib.sha256(content).hexdigest()
+
+    created = client.post(
+        "/api/v1/jobs",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "job_type": "matrixflow.resource_verify",
+            "payload": {},
+            "resource_file_ids": [resource["file_id"]],
+            "max_attempts": 2,
+        },
+    )
+    assert created.status_code == 200, created.text
+    job_id = created.json()["job"]["job_id"]
+    assert created.json()["job"]["resource_file_ids"] == [resource["file_id"]]
+
+    # Prevent deleting data after a queued job has referenced it.
+    locked = client.delete(
+        "/api/v1/files/" + resource["file_id"],
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert locked.status_code == 409
+
+    def enroll(worker_id):
+        response = client.post(
+            "/api/v1/workers/enroll",
+            headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+            json={"worker_id": worker_id, "display_name": worker_id, "architecture": "x86_64"},
+        )
+        assert response.status_code == 200
+        return response.json()["worker_credential"]
+
+    worker_a = enroll("resource-worker-a")
+    worker_b = enroll("resource-worker-b")
+    claim = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + worker_a})
+    job = claim.json()["job"]
+    assert job["job_id"] == job_id
+    assert job["resources"] == [{
+        "file_id": resource["file_id"],
+        "name": resource["name"],
+        "size_bytes": len(content),
+        "sha256": resource["sha256"],
+    }]
+
+    url = f"/api/v1/jobs/{job_id}/files/{resource['file_id']}"
+    denied_wrong_worker = client.get(
+        url,
+        headers={"Authorization": "Bearer " + worker_b, "X-Job-Lease": job["lease_token"]},
+    )
+    assert denied_wrong_worker.status_code == 403
+    denied_no_lease = client.get(url, headers={"Authorization": "Bearer " + worker_a})
+    assert denied_no_lease.status_code == 409
+
+    staged = client.get(
+        url,
+        headers={"Authorization": "Bearer " + worker_a, "X-Job-Lease": job["lease_token"]},
+    )
+    assert staged.status_code == 200
+    assert staged.content == content
+    assert staged.headers["x-content-sha256"] == resource["sha256"]
+    assert staged.headers["x-resource-size"] == str(len(content))
+
+    other_upload = client.post(
+        "/api/v1/files?name=not-attached.bin",
+        headers={"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"},
+        content=b"not attached to this job",
+    )
+    other_id = other_upload.json()["file_id"]
+    not_attached = client.get(
+        f"/api/v1/jobs/{job_id}/files/{other_id}",
+        headers={"Authorization": "Bearer " + worker_a, "X-Job-Lease": job["lease_token"]},
+    )
+    assert not_attached.status_code == 403
+
+    completed = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={"Authorization": "Bearer " + worker_a, "X-Job-Lease": job["lease_token"]},
+        json={"success": True, "result": {"verified_count": 1}},
+    )
+    assert completed.status_code == 200
+    after_completion = client.get(
+        url,
+        headers={"Authorization": "Bearer " + worker_a, "X-Job-Lease": job["lease_token"]},
+    )
+    assert after_completion.status_code == 403
+    removed = client.delete(
+        "/api/v1/files/" + resource["file_id"],
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert removed.status_code == 200
+
+
+def test_worker_stages_resource_and_rejects_bad_sha256(monkeypatch, tmp_path):
+    import hashlib
+    import importlib.util
+
+    worker_path = Path(__file__).resolve().parents[1] / "worker" / "matrixflow_worker.py"
+    spec = importlib.util.spec_from_file_location("matrixflow_worker_staging", worker_path)
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+
+    content = b"exact staged content"
+    digest = hashlib.sha256(content).hexdigest()
+
+    class FakeResponse:
+        def __init__(self, body, expected_digest):
+            self._body = body
+            self.headers = {
+                "X-Content-SHA256": expected_digest,
+                "X-Resource-Size": str(len(body)),
+            }
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, size):
+            chunk, self._body = self._body[:size], self._body[size:]
+            return chunk
+
+    monkeypatch.setattr(
+        worker.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: FakeResponse(content, digest),
+    )
+    metadata = {
+        "file_id": "resource-test-id",
+        "name": "input.bin",
+        "size_bytes": len(content),
+        "sha256": digest,
+    }
+    target = tmp_path / "resource-test-id"
+    staged = worker.stage_job_resource(
+        "https://controller.example",
+        "worker-secret",
+        "job-test-id",
+        "lease-secret",
+        metadata,
+        target,
+    )
+    assert target.read_bytes() == content
+    assert staged["sha256"] == digest
+    assert staged["size_bytes"] == len(content)
+
+    monkeypatch.setattr(
+        worker.urllib.request,
+        "urlopen",
+        lambda *_args, **_kwargs: FakeResponse(b"tampered bytes", digest),
+    )
+    bad_target = tmp_path / "tampered-resource"
+    with pytest.raises(ValueError, match="size mismatch|SHA-256 mismatch"):
+        worker.stage_job_resource(
+            "https://controller.example",
+            "worker-secret",
+            "job-test-id",
+            "lease-secret",
+            metadata,
+            bad_target,
+        )
+    assert not bad_target.exists()
+    assert not bad_target.with_suffix(".partial").exists()
+
+
 def test_shared_files_reject_path_names_and_empty_content(client):
     login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
     csrf = login.json()["csrf_token"]
