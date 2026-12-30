@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: matrixflow-petals-native-four-worker
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   MODEL_NAME: bigscience/bloom-560m
