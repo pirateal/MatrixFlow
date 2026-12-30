@@ -1,0 +1,106 @@
+name: MatrixFlow OpenCode Single-Agent Lab
+on:
+  push:
+    branches: [matrixflow-eight-agent-swarm-v1]
+    paths:
+      - ".github/workflows/matrixflow-opencode-single-agent-lab.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-opencode-single-agent-lab
+  cancel-in-progress: false
+jobs:
+  opencode-agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner
+        run: |
+          mkdir -p agent-lab
+          { uname -a; lscpu; free -h; df -h .; } | tee agent-lab/runner.txt
+      - name: Install Ollama and prepare selectable models
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull maternion/ling-3.0-tiny:8b
+          ollama cp maternion/ling-3.0-tiny:8b matrixflow-ling
+          ollama pull lfm2.5:8b
+          ollama cp lfm2.5:8b matrixflow-lfm
+          ollama pull qwen3.5:4b
+          ollama cp qwen3.5:4b matrixflow-qwen
+          ollama list | tee agent-lab/ollama-models.txt
+      - name: Install OpenCode without global permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          npm config set prefix "$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          npm install --global opencode-ai
+          opencode --version | tee agent-lab/opencode-version.txt
+      - name: Configure OpenCode and verify model discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-ling",
+            "default_agent": "build",
+            "providers": {
+              "ollama": {
+                "settings": { "baseURL": "http://127.0.0.1:11434/v1" }
+              }
+            },
+            "permissions": [
+              { "action": "*", "resource": "*", "effect": "allow" },
+              { "action": "shell", "resource": "git push *", "effect": "deny" },
+              { "action": "shell", "resource": "gh *", "effect": "deny" },
+              { "action": "read", "resource": "*.env", "effect": "deny" },
+              { "action": "read", "resource": "*.env.*", "effect": "deny" }
+            ]
+          }
+          JSON
+          export PATH="$HOME/.local/bin:$PATH"
+          opencode models ollama | tee agent-lab/opencode-models.txt
+          grep -q 'matrixflow-ling' agent-lab/opencode-models.txt
+          grep -q 'matrixflow-lfm' agent-lab/opencode-models.txt
+          grep -q 'matrixflow-qwen' agent-lab/opencode-models.txt
+          curl -fsS http://127.0.0.1:11434/v1/models > agent-lab/ollama-openai-models.json
+      - name: Run real terminal and 3D web build task
+        id: agent
+        shell: bash
+        env:
+          PATH: /home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
+        run: |
+          set -euo pipefail
+          prompt='You are a software-building agent running in a disposable Ubuntu 24.04 workspace. Use your terminal and file tools, not just prose. Build a polished interactive 3D web page in agent-lab/three-d-world. Use Vite and Three.js. Create a visually impressive small sci-fi environment with a central animated 3D object, a floor/grid, lighting, shadows, orbit-style pointer interaction, responsive layout, and a small HUD with live FPS or render status. Include clear run instructions in README.md. Install dependencies and run the production build yourself. Then start the dev server bound to 127.0.0.1, curl the page, and report the HTTP result. Do not edit files outside agent-lab/three-d-world. Do not use git push or gh. Write a concise execution report to agent-lab/AGENT_REPORT.md including commands actually run, files created, build result, HTTP result, model used, and any limitations. Do not claim success unless verified.'
+          opencode run --model ollama/matrixflow-ling --agent build --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
+          test -s agent-lab/three-d-world/index.html
+          test -s agent-lab/three-d-world/package.json
+          test -s agent-lab/AGENT_REPORT.md
+          grep -Eiq 'build.*(pass|success|complete)|npm run build' agent-lab/AGENT_REPORT.md
+          (cd agent-lab/three-d-world && npm run build) 2>&1 | tee agent-lab/independent-build-check.txt
+      - name: Capture final model and workspace state
+        if: always()
+        shell: bash
+        run: |
+          ollama ps > agent-lab/ollama-processes.txt 2>&1 || true
+          git status --short > agent-lab/git-status.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-opencode-single-agent-lab
+          path: agent-lab/
+          if-no-files-found: warn
+          retention-days: 30
