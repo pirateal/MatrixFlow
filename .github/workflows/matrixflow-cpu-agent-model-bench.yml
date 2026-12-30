@@ -92,7 +92,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           python3 - <<'PY'
           import json,urllib.request
-          repo="bartowski/zai-org_GLM-4.7-Flash-GGUF"
+          repo="unsloth/GLM-4.7-Flash-GGUF"
           u=f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
           files=json.load(urllib.request.urlopen(u,timeout=60))
           matches=[x["path"] for x in files if x.get("path","").endswith(".gguf") and "IQ2_XXS" in x["path"]]
@@ -101,15 +101,15 @@ jobs:
           print("Selected",matches[0])
           PY
           GLM_FILE="$(cat /tmp/glm-file)"
-          hf download bartowski/zai-org_GLM-4.7-Flash-GGUF "$GLM_FILE" --local-dir /tmp/glm-model
+          hf download unsloth/GLM-4.7-Flash-GGUF "$GLM_FILE" --local-dir /tmp/glm-model
           MODEL="$(find /tmp/glm-model -name '*.gguf' -type f | head -n1)"
           test -s "$MODEL"
-          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias glm47-iq2xxs --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/glm-server.log 2>&1 &
+          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias glm47-iq2xxs --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --temp 0.7 --top-p 1.0 --min-p 0.01 --repeat-penalty 1.0 --no-webui > /tmp/glm-server.log 2>&1 &
           echo $! >/tmp/model-server.pid
           for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:8081/health
-          python3 .github/scripts/model_tool_test.py glm47-iq2xxs http://127.0.0.1:8081 model-results/glm-tool-test.json
-          OPENAI_API_KEY=local OPENAI_BASE_URL=http://127.0.0.1:8081/v1 opencode run --model openai/glm47-iq2xxs --format json "Use your bash tool to create a file named opencode-proof.txt containing exactly MATRIXFLOW_OPENCODE_OK, then read it back and report the contents." > model-results/glm-opencode.json 2>&1 || true
+          python3 .github/scripts/model_perf_test.py glm47-iq2xxs http://127.0.0.1:8081 model-results/glm-tool-test.json
+          python3 .github/scripts/opencode_probe.py http://127.0.0.1:8081 glm47-iq2xxs model-results/glm-opencode.json || true
           cp /tmp/glm-server.log model-results/glm-server.log
           kill "$(cat /tmp/model-server.pid)" || true
           free -h | tee model-results/glm-memory-after.txt
@@ -121,27 +121,84 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           python3 - <<'PY'
           import json,urllib.request
-          repo="prism-ml/Ternary-Bonsai-2-27B-gguf"
+          repo="prism-ml/Ternary-Bonsai-2.5-27B-GGUF"
           u=f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
           files=json.load(urllib.request.urlopen(u,timeout=60))
-          matches=[x["path"] for x in files if x.get("path","").endswith(".gguf") and "Q2_0" in x["path"]]
+          matches=[x["path"] for x in files if x.get("path","").endswith("Ternary-Bonsai-2.5-27B-Q2_0.gguf")]
           if not matches: raise SystemExit("No stock Q2_0 GGUF found in Bonsai repo")
           open("/tmp/bonsai-file","w").write(matches[0])
           print("Selected",matches[0])
           PY
           BONSAI_FILE="$(cat /tmp/bonsai-file)"
-          hf download prism-ml/Ternary-Bonsai-2-27B-gguf "$BONSAI_FILE" --local-dir /tmp/bonsai-model
+          hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF "$BONSAI_FILE" --local-dir /tmp/bonsai-model
           MODEL="$(find /tmp/bonsai-model -name '*.gguf' -type f | head -n1)"
           test -s "$MODEL"
-          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias bonsai2-q2 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/bonsai-server.log 2>&1 &
+          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias bonsai25-q2 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --repeat-penalty 1.0 --no-webui > /tmp/bonsai-server.log 2>&1 &
           echo $! >/tmp/model-server.pid
           for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:8081/health
-          python3 .github/scripts/model_tool_test.py bonsai2-q2 http://127.0.0.1:8081 model-results/bonsai-tool-test.json
-          OPENAI_API_KEY=local OPENAI_BASE_URL=http://127.0.0.1:8081/v1 opencode run --model openai/bonsai2-q2 --format json "Use your bash tool to create a file named opencode-proof.txt containing exactly MATRIXFLOW_OPENCODE_OK, then read it back and report the contents." > model-results/bonsai-opencode.json 2>&1 || true
+          python3 .github/scripts/model_perf_test.py bonsai25-q2 http://127.0.0.1:8081 model-results/bonsai25-tool-test.json
+          python3 .github/scripts/opencode_probe.py http://127.0.0.1:8081 bonsai25-q2 model-results/bonsai25-opencode.json || true
           cp /tmp/bonsai-server.log model-results/bonsai-server.log
           kill "$(cat /tmp/model-server.pid)" || true
           free -h | tee model-results/bonsai-memory-after.txt
+
+
+      - name: Test Qwen3.5 4B Q4_K_M CPU baseline
+        id: qwen4b
+        continue-on-error: true
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 - <<'PY'
+          import json,urllib.request
+          repo="gguf/Qwen3.5-4B-GGUF"
+          files=json.load(urllib.request.urlopen(f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true",timeout=60))
+          matches=[x["path"] for x in files if x.get("path","").endswith(".gguf") and "Q4_K_M" in x["path"]]
+          if not matches: raise SystemExit("No Q4_K_M GGUF found for Qwen3.5 4B")
+          open("/tmp/qwen4-file","w").write(matches[0])
+          print("Selected",matches[0])
+          PY
+          QFILE="$(cat /tmp/qwen4-file)"
+          hf download gguf/Qwen3.5-4B-GGUF "$QFILE" --local-dir /tmp/qwen4-model
+          MODEL="$(find /tmp/qwen4-model -name '*.gguf' -type f | head -n1)"
+          test -s "$MODEL"
+          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias qwen35-4b-q4 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/qwen4-server.log 2>&1 &
+          echo $! >/tmp/model-server.pid
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
+          curl -fsS http://127.0.0.1:8081/health
+          python3 .github/scripts/model_perf_test.py qwen35-4b-q4 http://127.0.0.1:8081 model-results/qwen35-4b-tool-test.json
+          python3 .github/scripts/opencode_probe.py http://127.0.0.1:8081 qwen35-4b-q4 model-results/qwen35-4b-opencode.json || true
+          cp /tmp/qwen4-server.log model-results/qwen35-4b-server.log
+          kill "$(cat /tmp/model-server.pid)" || true
+          free -h | tee model-results/qwen35-4b-memory-after.txt
+
+      - name: Test Qwen3.5 9B Q4_K_M CPU
+        id: qwen9b
+        continue-on-error: true
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 - <<'PY'
+          import json,urllib.request
+          repo="gguf/Qwen3.5-9B-GGUF"
+          files=json.load(urllib.request.urlopen(f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true",timeout=60))
+          matches=[x["path"] for x in files if x.get("path","").endswith(".gguf") and "Q4_K_M" in x["path"]]
+          if not matches: raise SystemExit("No Q4_K_M GGUF found for Qwen3.5 9B")
+          open("/tmp/qwen9-file","w").write(matches[0])
+          print("Selected",matches[0])
+          PY
+          QFILE="$(cat /tmp/qwen9-file)"
+          hf download gguf/Qwen3.5-9B-GGUF "$QFILE" --local-dir /tmp/qwen9-model
+          MODEL="$(find /tmp/qwen9-model -name '*.gguf' -type f | head -n1)"
+          test -s "$MODEL"
+          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias qwen35-9b-q4 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/qwen9-server.log 2>&1 &
+          echo $! >/tmp/model-server.pid
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
+          curl -fsS http://127.0.0.1:8081/health
+          python3 .github/scripts/model_perf_test.py qwen35-9b-q4 http://127.0.0.1:8081 model-results/qwen35-9b-tool-test.json
+          python3 .github/scripts/opencode_probe.py http://127.0.0.1:8081 qwen35-9b-q4 model-results/qwen35-9b-opencode.json || true
+          cp /tmp/qwen9-server.log model-results/qwen35-9b-server.log
+          kill "$(cat /tmp/model-server.pid)" || true
+          free -h | tee model-results/qwen35-9b-memory-after.txt
 
       - name: Upload results even when individual models fail
         if: always()
