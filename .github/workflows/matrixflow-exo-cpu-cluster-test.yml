@@ -1,0 +1,432 @@
+name: MatrixFlow exo Four-Runner CPU Cluster Benchmark
+
+on:
+  push:
+    branches:
+      - matrixflow-exo-cpu-cluster-test
+    paths:
+      - ".github/workflows/matrixflow-exo-cpu-cluster-test.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-exo-cpu-cluster-test-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  exo-node:
+    name: "exo CPU node ${{ matrix.node_id }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 115
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS: "32000000"
+      MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES: "42949672960"
+      MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS: "24000000"
+      MATRIXFLOW_OVERLAY_MAX_NODE_BYTES: "34359738368"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Install networking and build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake git libssl-dev pkg-config curl jq
+          mkdir -p runner-report
+          {
+            date -u
+            uname -a
+            lscpu
+            free -b
+            df -B1 -h /
+            cat /proc/meminfo
+          } | tee runner-report/hardware.txt
+
+      - name: Join MatrixFlow authenticated overlay and enable bounded exo discovery multicast
+        shell: bash
+        env:
+          NODE_ID: ${{ matrix.node_id }}
+          VIRTUAL_CIDR: ${{ matrix.virtual_ip }}
+        run: |
+          set -euo pipefail
+          VIRTUAL_IP="${VIRTUAL_CIDR%/*}"
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev mftun0 mode tun
+          sudo ip link set dev mftun0 mtu 1400 up multicast on
+          sudo ip address add "$VIRTUAL_CIDR" dev mftun0
+          sudo ip route replace 224.0.0.224/32 dev mftun0
+
+          # exo's Zenoh discovery uses 224.0.0.224:52413/UDP.
+          # The existing MatrixFlow router is unicast-only, so this test
+          # temporarily adds a strict group+port relay in the test checkout.
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("experiments/network_node/tun_mux_overlay.py")
+          source = p.read_text()
+          old = """        target_node = self.ip_nodes.get(destination_ip)
+                  if target_node is None or target_node == source_node:
+                      with self.lock:
+                          self.node_stats[source_node]["dropped"] += 1
+                      return False
+          
+                  with self.lock:
+          """
+          # Match only the exact existing function block, with no broad edits.
+          if old not in source:
+              raise SystemExit("Could not locate expected OverlayRouter.route_packet block")
+          new = """        if destination_ip == "224.0.0.224":
+                      header_length = (packet[0] & 0x0F) * 4
+                      if (packet[9] != 17 or len(packet) < header_length + 8 or
+                              int.from_bytes(packet[header_length+2:header_length+4], "big") != 52413):
+                          with self.lock:
+                              self.node_stats[source_node]["dropped"] += 1
+                          return False
+                      with self.lock:
+                          targets = [(node, link) for node, link in self.links.items()
+                                     if node != source_node]
+                      forwarded = 0
+                      for target_node, target in targets:
+                          with self.lock:
+                              stats = self.node_stats[source_node]
+                              if (self.total_packets >= MAX_TOTAL_PACKETS or
+                                      self.total_bytes + len(packet) > MAX_TOTAL_BYTES or
+                                      stats["packets"] >= MAX_NODE_PACKETS or
+                                      stats["bytes"] + len(packet) > MAX_NODE_BYTES):
+                                  raise RuntimeError("overlay multicast traffic quota exceeded")
+                              self.total_packets += 1
+                              self.total_bytes += len(packet)
+                              stats["packets"] += 1
+                              stats["bytes"] += len(packet)
+                          send_ip_packet(target["socket"], packet, target["send_lock"])
+                          forwarded += 1
+                      return forwarded > 0
+          
+                  target_node = self.ip_nodes.get(destination_ip)
+                  if target_node is None or target_node == source_node:
+                      with self.lock:
+                          self.node_stats[source_node]["dropped"] += 1
+                      return False
+          
+                  with self.lock:
+          """
+          source = source.replace(old, new, 1)
+          p.write_text(source)
+          print("EXO_DISCOVERY_MULTICAST_RELAY_PATCHED")
+          PY
+
+          if [ "$NODE_ID" = "worker-01" ]; then
+            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+            chmod +x "$RUNNER_TEMP/cloudflared"
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > runner-report/cloudflared.log 2>&1 &
+            echo $! > runner-report/cloudflared.pid
+            URL=""
+            for attempt in $(seq 1 90); do
+              URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' runner-report/cloudflared.log | head -n 1 || true)"
+              [ -n "$URL" ] && break
+              sleep 1
+            done
+            if [ -z "$URL" ]; then cat runner-report/cloudflared.log; exit 1; fi
+            WS_URL="${URL/https:/wss:}/mfrpc"
+            python experiments/network_node/tun_mux_overlay.py controller \
+              --bind 127.0.0.1 --port 8766 \
+              --workers worker-01,worker-02,worker-03,worker-04 \
+              --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" \
+              --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+              --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+              --issue-number 526 --timeout 300 --hold-after-report 5400 \
+              > runner-report/controller.log 2>&1 &
+            echo $! > runner-report/controller.pid
+          fi
+
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS,MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES,MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS,MATRIXFLOW_OVERLAY_MAX_NODE_BYTES \
+            python experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --timeout 5400 \
+            > runner-report/worker.log 2>&1 &
+          echo $! > runner-report/worker.pid
+
+          if [ "$NODE_ID" = "worker-01" ]; then
+            for attempt in $(seq 1 360); do
+              if grep -q "OVERLAY_IPV4_ALL_TO_ALL_PASS" runner-report/controller.log 2>/dev/null; then break; fi
+              if ! kill -0 "$(cat runner-report/controller.pid)" 2>/dev/null; then
+                cat runner-report/controller.log runner-report/worker.log
+                exit 1
+              fi
+              sleep 5
+            done
+            grep -q "OVERLAY_IPV4_ALL_TO_ALL_PASS" runner-report/controller.log || {
+              cat runner-report/controller.log runner-report/worker.log
+              echo "Four-runner MatrixFlow overlay did not become ready"
+              exit 1
+            }
+            echo "MATRIXFLOW_EXO_OVERLAY_READY"
+          else
+            # Give the controller time to publish rendezvous and accept this worker.
+            sleep 90
+          fi
+
+      - name: Install exo Linux CPU backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          git clone --depth 1 https://github.com/exo-explore/exo.git exo
+          git -C exo rev-parse HEAD | tee runner-report/exo-commit.txt
+          cd exo/dashboard
+          npm ci
+          npm run build
+          cd ..
+          uv sync --extra mlx-cpu
+          uv run exo --help > ../runner-report/exo-help.txt 2>&1 || true
+
+      - name: Start exo CPU node
+        shell: bash
+        env:
+          NODE_ID: ${{ matrix.node_id }}
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          export EXO_ZENOH_NAMESPACE="matrixflow-exo-${GITHUB_RUN_ID}"
+          cd exo
+          uv run exo --namespace "$EXO_ZENOH_NAMESPACE" > "../runner-report/exo.log" 2>&1 &
+          echo $! > "../runner-report/exo.pid"
+          for attempt in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:52415/state > "../runner-report/exo-state.json" 2>/dev/null; then
+              echo "EXO_API_READY node=$NODE_ID"
+              break
+            fi
+            if ! kill -0 "$(cat ../runner-report/exo.pid)" 2>/dev/null; then
+              cat ../runner-report/exo.log
+              exit 1
+            fi
+            sleep 5
+          done
+          test -s "../runner-report/exo-state.json" || {
+            cat ../runner-report/exo.log
+            echo "exo API failed to become ready"
+            exit 1
+          }
+          if [ "$NODE_ID" = "worker-01" ]; then
+            cd ..
+            cat > runner-report/bench_exo.py <<'PY'
+          import json, os, time, requests, traceback
+          from pathlib import Path
+
+          BASE = "http://127.0.0.1:52415"
+          MODELS = [
+              "mlx-community/Qwen3-0.6B-4bit",
+              "mlx-community/Qwen3-4B-4bit",
+              "mlx-community/Qwen3-8B-4bit",
+              "mlx-community/Qwen3-30B-A3B-4bit",
+          ]
+          S = requests.Session()
+          results = []
+
+          def get(path, **kw):
+              r = S.get(BASE + path, timeout=kw.pop("timeout", 60), **kw)
+              r.raise_for_status()
+              return r
+
+          def post(path, payload, timeout=120):
+              r = S.post(BASE + path, json=payload, timeout=timeout)
+              r.raise_for_status()
+              return r.json()
+
+          def stream_ready(model_id, timeout_s=3600):
+              url = BASE + "/instance/await"
+              with S.get(url, params={"model_id": model_id, "timeout_seconds": timeout_s},
+                         stream=True, timeout=(10, timeout_s + 30)) as r:
+                  r.raise_for_status()
+                  for line in r.iter_lines(decode_unicode=True):
+                      if not line or not line.startswith("data:"):
+                          continue
+                      raw = line[5:].strip()
+                      try:
+                          event = json.loads(raw)
+                      except Exception:
+                          continue
+                      if event.get("type") == "ready":
+                          return event
+                      if event.get("type") == "timeout":
+                          raise TimeoutError("exo model instance readiness timeout")
+              raise RuntimeError("exo readiness stream closed before ready")
+
+          def count_tokens(model_id, text):
+              try:
+                  from huggingface_hub import hf_hub_download
+                  from tokenizers import Tokenizer
+                  path = hf_hub_download(repo_id=model_id, filename="tokenizer.json")
+                  return len(Tokenizer.from_file(path).encode(text).ids)
+              except Exception:
+                  return None
+
+          def run_model(model_id):
+              started = time.monotonic()
+              item = {"model": model_id}
+              try:
+                  add = post("/models/add", {"model_id": model_id}, timeout=60)
+                  item["add_response"] = add
+                  deadline = time.monotonic() + 180
+                  preview = None
+                  while time.monotonic() < deadline:
+                      r = get("/instance/previews", params={"model_id": model_id})
+                      data = r.json()
+                      valid = [p for p in data.get("previews", []) if p.get("error") is None and p.get("instance")]
+                      if valid:
+                          # Prefer the placement using the most distinct nodes.
+                          valid.sort(key=lambda p: len(p.get("memory_delta_by_node", {})), reverse=True)
+                          preview = valid[0]
+                          break
+                      time.sleep(10)
+                  if preview is None:
+                      raise RuntimeError("No valid exo placement preview: " + json.dumps(data)[:2000])
+                  item["placement"] = {
+                      "sharding": preview.get("sharding"),
+                      "instance_meta": preview.get("instance_meta"),
+                      "memory_delta_by_node": preview.get("memory_delta_by_node"),
+                      "nodes_used": len(preview.get("memory_delta_by_node", {})),
+                  }
+                  created = post("/instance", {"instance": preview["instance"]}, timeout=120)
+                  item["create_response"] = created
+                  ready = stream_ready(model_id)
+                  instance = ready.get("instance") or {}
+                  instance_id = instance.get("id") or instance.get("instance_id")
+                  item["ready_instance"] = instance
+                  prompt = (
+                      "You are a concise technical assistant. Explain how a CPU cluster "
+                      "can distribute a language model across several machines. "
+                      "Give five practical engineering points."
+                  )
+                  payload = {
+                      "model": model_id,
+                      "messages": [{"role": "user", "content": prompt}],
+                      "temperature": 0.1,
+                      "max_tokens": 64,
+                      "stream": True,
+                      "stream_options": {"include_usage": True},
+                  }
+                  t0 = time.monotonic()
+                  first = None
+                  chunks = 0
+                  text_out = []
+                  usage = None
+                  with S.post(BASE + "/v1/chat/completions", json=payload,
+                              stream=True, timeout=(20, 1800)) as response:
+                      response.raise_for_status()
+                      for line in response.iter_lines(decode_unicode=True):
+                          if not line or not line.startswith("data:"):
+                              continue
+                          raw = line[5:].strip()
+                          if raw == "[DONE]":
+                              break
+                          try:
+                              event = json.loads(raw)
+                          except Exception:
+                              continue
+                          if event.get("usage"):
+                              usage = event["usage"]
+                          choices = event.get("choices") or []
+                          if choices:
+                              delta = choices[0].get("delta") or {}
+                              piece = delta.get("content") or delta.get("reasoning_content") or ""
+                              if piece:
+                                  if first is None:
+                                      first = time.monotonic() - t0
+                                  chunks += 1
+                                  text_out.append(piece)
+                  elapsed = time.monotonic() - t0
+                  output_text = "".join(text_out)
+                  tokens = (usage or {}).get("completion_tokens")
+                  token_source = "api_usage"
+                  if not isinstance(tokens, int) or tokens <= 0:
+                      tokens = count_tokens(model_id, output_text)
+                      token_source = "huggingface_tokenizer"
+                  item.update({
+                      "ttft_seconds": round(first, 4) if first is not None else None,
+                      "generation_seconds": round(elapsed, 4),
+                      "completion_tokens": tokens,
+                      "token_count_source": token_source if tokens else None,
+                      "tokens_per_second": round(tokens / elapsed, 4) if tokens and elapsed > 0 else None,
+                      "stream_chunks": chunks,
+                      "output_preview": output_text[:1000],
+                      "result": "PASS" if output_text else "FAIL_EMPTY_OUTPUT",
+                  })
+                  if instance_id:
+                      try:
+                          S.delete(BASE + "/instance/" + str(instance_id), timeout=60)
+                          item["instance_deleted"] = True
+                      except Exception as exc:
+                          item["instance_delete_error"] = str(exc)
+              except Exception as exc:
+                  item["result"] = "FAIL"
+                  item["error"] = f"{type(exc).__name__}: {exc}"
+                  item["traceback"] = traceback.format_exc()[-5000:]
+              item["total_seconds"] = round(time.monotonic() - started, 2)
+              print("EXO_MODEL_RESULT " + json.dumps(item, sort_keys=True), flush=True)
+              results.append(item)
+
+          state = get("/state").json()
+          Path("runner-report/cluster-state.json").write_text(json.dumps(state, indent=2))
+          print("EXO_CLUSTER_STATE " + json.dumps(state, sort_keys=True)[:12000], flush=True)
+          for model in MODELS:
+              run_model(model)
+          report = {
+              "schema": "matrixflow-exo-cpu-cluster-v1",
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "models": results,
+              "passed": sum(x.get("result") == "PASS" for x in results),
+              "total": len(results),
+          }
+          Path("runner-report/exo-benchmark.json").write_text(json.dumps(report, indent=2))
+          print("EXO_BENCHMARK_COMPLETE " + json.dumps(report, sort_keys=True), flush=True)
+          if report["passed"] == 0:
+              raise SystemExit("No model completed inference")
+          PY
+            export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+            cd exo
+            uv run python ../runner-report/bench_exo.py | tee ../runner-report/benchmark.log
+          else
+            # Keep the worker's exo API and CPU process alive for the coordinator.
+            sleep 5400
+          fi
+
+      - name: Capture diagnostics and upload exo benchmark
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p runner-report
+          tail -n 300 runner-report/exo.log 2>/dev/null || true
+          tail -n 300 runner-report/worker.log 2>/dev/null || true
+          tail -n 200 runner-report/controller.log 2>/dev/null || true
+          free -h
+          df -h /
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-exo-${{ matrix.node_id }}-${{ github.run_id }}
+          path: runner-report/
+          if-no-files-found: warn
+          retention-days: 30
