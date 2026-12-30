@@ -35,7 +35,7 @@ FACTIONS = (
         "values": {"openness": 0.72, "aggression": 0.28, "adaptation": 0.48},
         "technology": ["FP4 logic fabric", "CCA lattice", "cache compute", "modular circuits"],
         "prompt": "You are a strategist of the Crystalline Commonwealth. Prefer composable FP4 logic, verifiable computation, cache-local execution, infrastructure efficiency, and modular cooperation. Respect physical resource limits. Explain decisions as structured actions.",
-        "capital": [22, 24],
+        "capital": [44, 48],
     },
     {
         "id": "silicon",
@@ -45,7 +45,7 @@ FACTIONS = (
         "values": {"openness": 0.61, "aggression": 0.43, "adaptation": 0.56},
         "technology": ["Transformer reasoning", "GPU compute", "software systems", "memory hierarchy"],
         "prompt": "You are a strategist of the Silicon Federation. Prefer general-purpose software, neural reasoning, conventional compute, memory systems, research investment, and scalable infrastructure. Respect physical resource limits. Explain decisions as structured actions.",
-        "capital": [105, 24],
+        "capital": [212, 48],
     },
     {
         "id": "morphic",
@@ -55,11 +55,11 @@ FACTIONS = (
         "values": {"openness": 0.67, "aggression": 0.49, "adaptation": 0.86},
         "technology": ["Adaptive agents", "swarm coordination", "event-driven systems", "embodied sensing"],
         "prompt": "You are a strategist of the Morphic Collective. Prefer local adaptation, embodied learning, distributed sensing, swarm coordination, and resilience. Respect physical resource limits. Explain decisions as structured actions.",
-        "capital": [64, 105],
+        "capital": [128, 212],
     },
 )
 ROLES = ("strategist", "scientist", "engineer", "diplomat", "scout")
-GRID_SIZE = 128
+GRID_SIZE = 256
 TILE_SIZE = 16
 TILE_COUNT = (GRID_SIZE // TILE_SIZE) ** 2
 REPLICATION_FACTOR = 2
@@ -180,9 +180,7 @@ def create_plan(inventories: dict[str, dict[str, Any]]) -> dict[str, Any]:
         primary_index = WORKERS.index(primary)
         # One deterministic replica per tile on a different worker. This is
         # active redundant computation, not a claim of a persistent warm pool.
-        replica = WORKERS[(primary_index + 1 + (index % (len(WORKERS) - 1))) % len(WORKERS)]
-        if replica == primary:
-            replica = WORKERS[(primary_index + 1) % len(WORKERS)]
+        replica = WORKERS[(primary_index + 1) % len(WORKERS)]
         tasks.append({
             "task_id": f"tile-{index:03d}",
             "tile_index": index,
@@ -201,7 +199,7 @@ def create_plan(inventories: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "replication_factor": REPLICATION_FACTOR,
         "workers": list(WORKERS),
         "assignments": tasks,
-        "scheduler": "equal-weight cyclic round-robin across 16 live worker IDs",
+        "scheduler": "smooth weighted round-robin using same-run guest-visible CPU/cache inventory; equal weights produce cyclic round-robin",
         "note": "Each tile has a primary and a distinct-worker replica. Each compute runner records its own CPU/cache inventory; adaptive cache weighting is deferred until a simultaneous live-worker census is available.",
     }
 
@@ -840,11 +838,15 @@ def self_test() -> None:
             if wid == "worker-01":
                 continue
             shutil.copytree(cohort / wid / "bundle", degraded / wid / "bundle")
+        lost_primary_tiles = sum(
+            1 for task in plan["assignments"]
+            if task["primary_worker"] == "worker-01"
+        )
         recovery = verify_bundles(degraded, 20261230, "self-test-run", root / "recovery-report", "worker-02")
         assert recovery["workers"] == 15
         assert recovery["directed_edges"] == 210
         assert recovery["tiles"] == TILE_COUNT
-        assert recovery["replica_fallbacks"] == 4
+        assert recovery["replica_fallbacks"] == lost_primary_tiles
 
     print("THREE_CIVILIZATIONS_SELF_TEST_PASS")
     print(json.dumps({
