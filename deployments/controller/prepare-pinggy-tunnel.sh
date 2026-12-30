@@ -89,11 +89,11 @@ EOF
 install -o root -g root -m 0600 "$TEMP_CONFIG" "$CONFIG"
 rm -f "$TEMP_CONFIG"
 
-cat > /run/matrixflow/pinggy-endpoint.env <<EOF
+cat > /etc/matrixflow/mux-endpoint.env <<EOF
 MATRIXFLOW_MUX_CONTROLLER=$PINGGY_PUBLIC_HOST
 MATRIXFLOW_MUX_PORT=$PINGGY_PUBLIC_PORT
 MATRIXFLOW_MUX_SERVER_NAME=matrixflow-controller
 EOF
-chmod 0600 /run/matrixflow/pinggy-endpoint.env
+chmod 0600 /etc/matrixflow/mux-endpoint.env
 echo "PINGGY_TUNNEL_CONFIGURED $PINGGY_PUBLIC_HOST:$PINGGY_PUBLIC_PORT"
 echo "The controller Mux port is loopback-only on 127.0.0.1:9445; only that port is reverse-forwarded."

@@ -16,7 +16,7 @@ sudo systemctl status matrixflow-service-desktop
 
 The installer generates fresh random database/operator/session/enrollment secrets only on first install. It creates a self-signed CA/server certificate with SAN `matrixflow-controller`, enables TLS Mux, and binds the host-published Mux port to `127.0.0.1:9445`. The browser desktop stays on `127.0.0.1:8080`; the controller API stays internal to the Compose network. The installer validates the final Compose configuration before installing the systemd unit.
 
-Store the generated operator password and worker-enrollment token securely. They are in the root-only `/etc/matrixflow/service-desktop.env`. Do not put these values in GitHub, issue comments, or public artifacts.
+Store the generated operator password and worker-enrollment token securely. They are in the root-only `/etc/matrixflow/service-desktop.env`; retrieve them locally with `sudo grep -E '^(MATRIXFLOW_ADMIN_PASSWORD|MATRIXFLOW_WORKER_ENROLLMENT_TOKEN)=' /etc/matrixflow/service-desktop.env`. Do not paste these values into GitHub, issue comments, or public artifacts.
 
 Open the desktop from the controller itself at `http://127.0.0.1:8080`, or use an SSH local forward from an administrator workstation:
 
@@ -70,9 +70,11 @@ scp /opt/MatrixFlow/experiments/service_desktop/secrets/mux/server.crt \
   worker-user@WORKER:/tmp/matrixflow-mux-ca.crt
 ```
 
-On each Ubuntu x86-64 or ARM64 worker, install the worker daemon from the same repository checkout:
+On each Ubuntu x86-64 or ARM64 worker, clone the same MatrixFlow feature branch to `/opt/MatrixFlow`, then install the worker daemon:
 
 ```bash
+sudo git clone --branch matrixflow-service-desktop-v1 https://github.com/pirateal/MatrixFlow.git /opt/MatrixFlow
+cd /opt/MatrixFlow
 sudo bash experiments/service_desktop/worker/install_worker.sh
 sudo install -d -o root -g root -m 0755 /etc/matrixflow
 sudo install -m 0644 /tmp/matrixflow-mux-ca.crt /etc/matrixflow/mux-ca.crt

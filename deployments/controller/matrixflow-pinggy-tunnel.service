@@ -21,7 +21,6 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=false
-ReadWritePaths=/etc/matrixflow /run/matrixflow
 
 [Install]
 WantedBy=multi-user.target
