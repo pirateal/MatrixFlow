@@ -47,7 +47,7 @@ def stun(sock):
     raise RuntimeError("STUN XOR-MAPPED-ADDRESS missing")
 
 def derive(priv,pub,session,worker,hub):
-    shared=priv.exchange(X25519PrivateKey.from_private_bytes(b"\x01"*32).public_key().public_bytes(Encoding.Raw,PublicFormat.Raw)) if False else priv.exchange(__import__("cryptography").hazmat.primitives.asymmetric.x25519.X25519PublicKey.from_public_bytes(base64.b64decode(pub)))
+    shared=priv.exchange(X25519PublicKey.from_public_bytes(base64.b64decode(pub)))
     salt=hashlib.sha256(f"MatrixFlow/{session}/{worker}/{hub}".encode()).digest()
     return HKDF(algorithm=hashes.SHA256(),length=32,salt=salt,info=b"MatrixFlow/hub-spoke/v1").derive(shared)
 
@@ -115,6 +115,7 @@ def main():
         time.sleep(.75)
     if not hub_state: raise TimeoutError("elected router endpoint was not published")
     key=None if is_hub else derive(priv,hub_state["pub"],session,a.worker_id,hub)
+    if not is_hub: time.sleep(8)  # allow hub to collect all seven authenticated peer keys
     if is_hub:
         # Wait for all seven peers to publish their ephemeral keys before serving.
         peer_keys={}
