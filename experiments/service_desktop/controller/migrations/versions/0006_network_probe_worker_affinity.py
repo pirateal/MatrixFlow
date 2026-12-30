@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0006_network_probe_worker_affinity"
+revision = "0006_peer_route_affinity"
 down_revision = "0005_job_resources"
 branch_labels = None
 depends_on = None
