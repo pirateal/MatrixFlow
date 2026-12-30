@@ -147,10 +147,22 @@ jobs:
             done
             if [ -z "$URL" ]; then cat runner-report/cloudflared.log; exit 1; fi
             WS_URL="${URL/https:/wss:}/mfrpc"
+            openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+              -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+              -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+              -subj "/CN=matrixflow-exo-$GITHUB_RUN_ID" \
+              -addext "basicConstraints=critical,CA:FALSE" \
+              -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+              -addext "extendedKeyUsage=serverAuth"
+            chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+            chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
             python experiments/network_node/tun_mux_overlay.py controller \
               --bind 127.0.0.1 --port 8766 \
               --workers worker-01,worker-02,worker-03,worker-04 \
-              --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" \
+              --public-url "$WS_URL" \
+              --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+              --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+              --github-token "$GITHUB_TOKEN" \
               --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
               --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
               --issue-number 526 --timeout 300 --hold-after-report 5400 \
@@ -160,7 +172,7 @@ jobs:
 
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS,MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES,MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS,MATRIXFLOW_OVERLAY_MAX_NODE_BYTES \
             python experiments/network_node/tun_mux_overlay.py worker \
-            --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --timeout 5400 \
+            --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --issue-number 526 --timeout 300 --test-timeout 60 \
             > runner-report/worker.log 2>&1 &
           echo $! > runner-report/worker.pid
 
