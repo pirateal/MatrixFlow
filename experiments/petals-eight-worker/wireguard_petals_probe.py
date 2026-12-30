@@ -7,7 +7,7 @@ it intentionally does not create public ingress or a relay fallback.
 """
 from __future__ import annotations
 import argparse, json, os, secrets, socket, struct, subprocess, sys, time, urllib.parse, urllib.request
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 API = "https://api.github.com"
@@ -133,12 +133,11 @@ def main():
         raise PermissionError("GitHub Actions run identity validation failed")
     since = datetime.fromisoformat(run_meta["created_at"].replace("Z", "+00:00")).isoformat(timespec="seconds").replace("+00:00", "Z")
 
-    Path("/tmp/mf-wg-private").write_text(run(["sudo", "wg", "genkey"], capture=True) + "\n")
+    Path("/tmp/mf-wg-private").write_text(run(["wg", "genkey"], capture=True) + "\n")
     Path("/tmp/mf-wg-private").chmod(0o600)
     run(["sudo", "chown", str(os.getuid()), "/tmp/mf-wg-private"])
-    pub = run(["sudo", "wg", "pubkey"], capture=True) if False else None
     # wg pubkey reads private material from stdin.
-    proc = subprocess.run(["sudo", "wg", "pubkey"], input=Path("/tmp/mf-wg-private").read_text(),
+    proc = subprocess.run(["wg", "pubkey"], input=Path("/tmp/mf-wg-private").read_text(),
                           text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     pub = proc.stdout.strip()
     state = {"session": session, "worker": args.worker_id, "public_key": pub,
