@@ -1,5 +1,5 @@
 {
-  "cohort_count": 18,
+  "cohort_count": 19,
   "cohorts": [
     {
       "architectures": [
@@ -1152,6 +1152,70 @@
           "worker_id": "52697876078-1-worker-x86-02"
         }
       ]
+    },
+    {
+      "architectures": [
+        "arm64",
+        "x86_64"
+      ],
+      "observed_at": "2026-12-30T06:53:34.938146+00:00",
+      "run_attempt": "1",
+      "run_id": "52698305092",
+      "worker_count": 4,
+      "workers": [
+        {
+          "architecture": "arm64",
+          "cpu_count": 4,
+          "github_run_attempt": "1",
+          "github_run_id": "52698305092",
+          "l3_bytes": 134217728,
+          "lifecycle": "observed_not_live",
+          "memory_mb": 15941,
+          "runner_arch": "ARM64",
+          "runner_os": "Linux",
+          "slot": "worker-arm-01",
+          "worker_id": "52698305092-1-worker-arm-01"
+        },
+        {
+          "architecture": "arm64",
+          "cpu_count": 4,
+          "github_run_attempt": "1",
+          "github_run_id": "52698305092",
+          "l3_bytes": 134217728,
+          "lifecycle": "observed_not_live",
+          "memory_mb": 15941,
+          "runner_arch": "ARM64",
+          "runner_os": "Linux",
+          "slot": "worker-arm-02",
+          "worker_id": "52698305092-1-worker-arm-02"
+        },
+        {
+          "architecture": "x86_64",
+          "cpu_count": 4,
+          "github_run_attempt": "1",
+          "github_run_id": "52698305092",
+          "l3_bytes": 50331648,
+          "lifecycle": "observed_not_live",
+          "memory_mb": 15982,
+          "runner_arch": "X64",
+          "runner_os": "Linux",
+          "slot": "worker-x86-01",
+          "worker_id": "52698305092-1-worker-x86-01"
+        },
+        {
+          "architecture": "x86_64",
+          "cpu_count": 4,
+          "github_run_attempt": "1",
+          "github_run_id": "52698305092",
+          "l3_bytes": 33554432,
+          "lifecycle": "observed_not_live",
+          "memory_mb": 15983,
+          "runner_arch": "X64",
+          "runner_os": "Linux",
+          "slot": "worker-x86-02",
+          "worker_id": "52698305092-1-worker-x86-02"
+        }
+      ]
     }
   ],
   "latest_cohort": {
@@ -1159,66 +1223,66 @@
       "arm64",
       "x86_64"
     ],
-    "observed_at": "2026-12-30T06:51:06.073197+00:00",
+    "observed_at": "2026-12-30T06:53:34.938146+00:00",
     "run_attempt": "1",
-    "run_id": "52697876078",
+    "run_id": "52698305092",
     "worker_count": 4,
     "workers": [
       {
         "architecture": "arm64",
         "cpu_count": 4,
         "github_run_attempt": "1",
-        "github_run_id": "52697876078",
-        "l3_bytes": 100663296,
+        "github_run_id": "52698305092",
+        "l3_bytes": 134217728,
         "lifecycle": "observed_not_live",
         "memory_mb": 15941,
         "runner_arch": "ARM64",
         "runner_os": "Linux",
         "slot": "worker-arm-01",
-        "worker_id": "52697876078-1-worker-arm-01"
+        "worker_id": "52698305092-1-worker-arm-01"
       },
       {
         "architecture": "arm64",
         "cpu_count": 4,
         "github_run_attempt": "1",
-        "github_run_id": "52697876078",
+        "github_run_id": "52698305092",
         "l3_bytes": 134217728,
         "lifecycle": "observed_not_live",
         "memory_mb": 15941,
         "runner_arch": "ARM64",
         "runner_os": "Linux",
         "slot": "worker-arm-02",
-        "worker_id": "52697876078-1-worker-arm-02"
+        "worker_id": "52698305092-1-worker-arm-02"
       },
       {
         "architecture": "x86_64",
         "cpu_count": 4,
         "github_run_attempt": "1",
-        "github_run_id": "52697876078",
-        "l3_bytes": 33554432,
+        "github_run_id": "52698305092",
+        "l3_bytes": 50331648,
         "lifecycle": "observed_not_live",
-        "memory_mb": 15983,
+        "memory_mb": 15982,
         "runner_arch": "X64",
         "runner_os": "Linux",
         "slot": "worker-x86-01",
-        "worker_id": "52697876078-1-worker-x86-01"
+        "worker_id": "52698305092-1-worker-x86-01"
       },
       {
         "architecture": "x86_64",
         "cpu_count": 4,
         "github_run_attempt": "1",
-        "github_run_id": "52697876078",
+        "github_run_id": "52698305092",
         "l3_bytes": 33554432,
         "lifecycle": "observed_not_live",
         "memory_mb": 15983,
         "runner_arch": "X64",
         "runner_os": "Linux",
         "slot": "worker-x86-02",
-        "worker_id": "52697876078-1-worker-x86-02"
+        "worker_id": "52698305092-1-worker-x86-02"
       }
     ]
   },
   "purpose": "durable_history_of_qualified_ephemeral_runner_cohorts",
   "schema_version": 1,
-  "updated_at": "2026-12-30T06:51:06.073197+00:00"
+  "updated_at": "2026-12-30T06:53:34.938146+00:00"
 }
