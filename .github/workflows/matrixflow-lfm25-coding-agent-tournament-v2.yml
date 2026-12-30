@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-lfm25-coding-agent-tournament-v4-${{ github.ref }}
+  group: matrixflow-lfm25-coding-agent-tournament-v5-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
       MODEL: ${{ matrix.model }}
       AGENT: ${{ matrix.agent }}
       OLLAMA_HOST: http://127.0.0.1:11434
-      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_CONTEXT_LENGTH: "65536"
       OLLAMA_NUM_PARALLEL: "1"
       OLLAMA_MAX_LOADED_MODELS: "1"
 
@@ -70,7 +70,7 @@ jobs:
           sudo mkdir -p /etc/systemd/system/ollama.service.d
           sudo tee /etc/systemd/system/ollama.service.d/matrixflow-agent-test.conf >/dev/null <<'EOF'
           [Service]
-          Environment="OLLAMA_CONTEXT_LENGTH=8192"
+          Environment="OLLAMA_CONTEXT_LENGTH=65536"
           Environment="OLLAMA_NUM_PARALLEL=1"
           Environment="OLLAMA_MAX_LOADED_MODELS=1"
           EOF
@@ -190,12 +190,14 @@ jobs:
           export PATH="$HOME/.opencode/bin:$PATH"
           opencode --version | tee results/agent-version.txt
 
-      - name: Install Claude Code through Ollama integration
+      - name: Install Claude Code CLI
         if: matrix.agent == 'claude'
         shell: bash
         run: |
           set -euo pipefail
-          ollama launch claude --model "$MODEL" --yes -- -p "Respond with READY only." --output-format text
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
           command -v claude | tee results/agent-path.txt
           claude --version | tee results/agent-version.txt
 
@@ -241,7 +243,7 @@ jobs:
                   "$MODEL": {
                     "name": "$MODEL",
                     "capabilities": {"tools": true, "input": ["text"], "output": ["text"]},
-                    "limit": {"context": 8192, "output": 2048}
+                    "limit": {"context": 65536, "output": 2048}
                   }
                 }
               }
@@ -293,7 +295,7 @@ jobs:
           set -euo pipefail
           PROMPT="Read INPUT.txt. Extract token, a and b. Write result.json as JSON with exactly keys token and product, where product is a multiplied by b. Then run exactly python3 verify.py using the terminal tool. Do not run any other command."
           set +e
-          ollama launch claude --model "$MODEL" --yes -- -p "$PROMPT" \
+          claude --model "$MODEL" -p "$PROMPT" \
             --output-format stream-json --verbose --dangerously-skip-permissions \
             2>&1 | tee ../results/agent-run.jsonl
           RC=\${PIPESTATUS[0]}
