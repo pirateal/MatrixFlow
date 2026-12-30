@@ -2,6 +2,17 @@ name: MatrixFlow — Live 16-node authenticated overlay
 
 on:
   workflow_dispatch:
+    inputs:
+      seed:
+        description: Deterministic world seed
+        required: false
+        default: '20261230'
+        type: string
+      years:
+        description: Number of simulated society years (1-100)
+        required: false
+        default: '30'
+        type: string
   push:
     branches:
       - matrixflow-three-civilizations-demo
@@ -9,11 +20,17 @@ on:
       - "experiments/three_civilizations/live_fabric16.py"
       - "experiments/three_civilizations/civworld.py"
       - "experiments/three_civilizations/dashboard_template.html"
+      - "experiments/three_civilizations/evolution_engine.py"
+      - "experiments/three_civilizations/evolution_dashboard_template.html"
       - "experiments/network_node/tun_mux_overlay.py"
       - ".github/workflows/matrixflow-live-overlay-16.yml"
 
 permissions:
   contents: read
+
+env:
+  CIVWORLD_SEED: ${{ github.event.inputs.seed || '20261230' }}
+  CIVWORLD_YEARS: ${{ github.event.inputs.years || '30' }}
 
 concurrency:
   group: matrixflow-live-overlay16-${{ github.ref }}
@@ -35,7 +52,9 @@ jobs:
           python -m py_compile experiments/network_node/tun_mux_overlay.py
           python -m py_compile experiments/three_civilizations/civworld.py
           python -m py_compile experiments/three_civilizations/live_fabric16.py
+          python -m py_compile experiments/three_civilizations/evolution_engine.py
           python experiments/three_civilizations/civworld.py self-test
+          python experiments/three_civilizations/evolution_engine.py self-test
           python experiments/three_civilizations/live_fabric16.py self-test
 
   controller:
@@ -92,6 +111,9 @@ jobs:
       - name: Run MatrixFlow 16-worker authenticated controller
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_MODEL_BASE_URL: ${{ vars.MATRIXFLOW_MODEL_BASE_URL }}
+          MATRIXFLOW_MODEL_TOKEN: ${{ secrets.MATRIXFLOW_MODEL_TOKEN }}
+          MATRIXFLOW_MODEL_ALIAS: ${{ vars.MATRIXFLOW_MODEL_ALIAS }}
         run: |
           python experiments/three_civilizations/live_fabric16.py controller \
             --ingress-state-file "$MATRIXFLOW_INGRESS_STATE_FILE" \
@@ -99,7 +121,8 @@ jobs:
             --tls-cert .run/controller-cert.pem \
             --tls-key .run/controller-key.pem \
             --output reports/live-overlay-16.json \
-            --seed 20261230 \
+            --seed "$CIVWORLD_SEED" \
+            --years "$CIVWORLD_YEARS" \
             --dashboard-dir reports/dashboard \
             --tile-timeout 600 \
             --timeout 900
