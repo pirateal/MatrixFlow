@@ -365,7 +365,7 @@ jobs:
 
       - name: Keep worker storage services alive for coordinator benchmark
         if: matrix.node != 7
-        run: sleep 300
+        run: sleep 1200
 
       - name: Stop local storage and tunnel services
         if: always() && matrix.node != 7

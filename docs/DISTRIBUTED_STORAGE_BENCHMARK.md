@@ -73,3 +73,8 @@ The controller sweeps 64 B, 256 B, 512 B, 1 KiB, 4 KiB, 16 KiB, 64 KiB, 256 KiB,
 The current topology is hub-and-spoke: seven workers connect outbound to the controller's authenticated reverse-tunnel ingress. The controller can therefore measure seven worker paths in both directions, but it cannot claim a full 56-link worker-to-worker mesh. Peer-to-peer measurements require a later worker ingress/rendezvous design. The Pinggy relay remains part of this measurement, so the result characterizes the complete available path, not a direct physical link.
 
 The probe's ingest/stream endpoints are diagnostic-only and do not persist data. Compare these results with the existing shard PUT/GET benchmark to isolate relay/transport throughput from filesystem writes, fsync, and RAID layout overhead.
+
+
+### Network fabric sweep lifecycle correction
+
+The initial 11-size × 5-concurrency × 3-repeat sweep was run serially across seven workers. Its controller job exceeded the workers' 300-second keepalive, so later connection-refused results measured expired worker services rather than transport limits. The corrected probe uses 8 representative payload sizes, 1/4/8 streams, 2 repeats, and runs all seven worker sweeps concurrently. Worker services remain alive for 20 minutes. Controller-local loopback measurements are diagnostic only and must not be reported as remote network throughput.

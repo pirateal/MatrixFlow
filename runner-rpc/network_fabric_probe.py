@@ -3,9 +3,9 @@
 from __future__ import annotations
 import argparse, concurrent.futures, hashlib, http.client, json, pathlib, statistics, time, urllib.parse
 
-SIZES = [64, 256, 512, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216]
-STREAMS = [1, 2, 4, 8, 16]
-REPEATS = 3
+SIZES = [64, 1024, 16384, 65536, 262144, 1048576, 4194304, 16777216]
+STREAMS = [1, 4, 8]
+REPEATS = 2
 BLOCK = bytes((i * 29 + 7) & 255 for i in range(65536))
 
 def payload(length: int) -> bytes:
@@ -68,8 +68,10 @@ def main():
             "topology":"controller-to-seven-workers via authenticated Pinggy/Chisel reverse tunnels; controller-local node excluded",
             "payload_sizes_bytes":SIZES,"stream_counts":STREAMS,"repeats":REPEATS,"nodes":[]}
     failures=[]
-    for index,node in enumerate(nodes):
+    def run_node(item):
+        index,node=item
         nr={"node":index,"host":urllib.parse.urlsplit(node["url"]).hostname,"tests":[]}
+        node_failures=[]
         for size in SIZES:
             for streams in STREAMS:
                 row={"size_bytes":size,"streams":streams}
@@ -77,11 +79,17 @@ def main():
                     try: row[direction]=measure(node,size,streams,direction)
                     except Exception as exc:
                         row[direction]={"status":"FAIL","error":f"{type(exc).__name__}: {exc}"}
-                        failures.append({"node":index,"size":size,"streams":streams,"direction":direction,"error":str(exc)})
+                        node_failures.append({"node":index,"size":size,"streams":streams,"direction":direction,"error":str(exc)})
                 nr["tests"].append(row)
-        nr["status"]="FAIL" if any("status" in row.get(d,{}) for row in nr["tests"] for d in ("put","get")) else "PASS"
-        report["nodes"].append(nr)
+        nr["status"]="FAIL" if node_failures else "PASS"
         print(json.dumps({"node":index,"status":nr["status"],"completed_cases":len(nr["tests"])}),flush=True)
+        return nr,node_failures
+    # Exercise all worker tunnels at the same time; serial sweeps outlived the
+    # original 5-minute worker keepalive and measured dead services instead.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(7,len(nodes))) as pool:
+        completed=list(pool.map(run_node,enumerate(nodes)))
+    report["nodes"]=[item[0] for item in completed]
+    failures=[failure for item in completed for failure in item[1]]
     report["failures"]=failures
     pathlib.Path(args.output).write_text(json.dumps(report,indent=2)+"\n")
     print(json.dumps({"output":args.output,"failure_count":len(failures)}),flush=True)
