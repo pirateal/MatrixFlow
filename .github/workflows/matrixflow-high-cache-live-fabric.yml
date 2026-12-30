@@ -1,6 +1,11 @@
 name: MatrixFlow High-Cache Four-Worker Live Fabric
 on:
   workflow_dispatch:
+  push:
+    branches: [matrixflow-high-cache-dev-fabric-v1]
+    paths:
+      - '.github/workflows/matrixflow-high-cache-live-fabric.yml'
+      - 'docs/high_cache_dev_fabric/PROJECT.md'
 permissions:
   contents: read
   issues: write
