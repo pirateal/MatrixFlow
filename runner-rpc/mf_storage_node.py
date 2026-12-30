@@ -1,16 +1,7 @@
 #!/usr/bin/env python3
 """Authenticated local HTTP shard store for MatrixFlow worker nodes."""
 from __future__ import annotations
-
-import argparse
-import hashlib
-import hmac
-import http.server
-import json
-import os
-import pathlib
-import re
-import tempfile
+import argparse, hashlib, hmac, http.server, json, os, pathlib, re, shutil, tempfile
 from urllib.parse import unquote, urlsplit
 
 KEY_RE = re.compile(r"^[A-Za-z0-9._/-]{1,240}$")
@@ -19,15 +10,10 @@ MAX_SHARD_BYTES = 64 * 1024 * 1024
 
 def make_handler(root: pathlib.Path, token: str):
     root.mkdir(parents=True, exist_ok=True)
-
     class Handler(http.server.BaseHTTPRequestHandler):
-        server_version = "MatrixFlowShardStore/0.1"
-
+        server_version = "MatrixFlowShardStore/0.2"
         def _auth(self):
-            supplied = self.headers.get("Authorization", "")
-            expected = "Bearer " + token
-            return hmac.compare_digest(supplied, expected)
-
+            return hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + token)
         def _path(self):
             path = unquote(urlsplit(self.path).path)
             prefix = "/v1/shards/"
@@ -37,13 +23,12 @@ def make_handler(root: pathlib.Path, token: str):
             if not KEY_RE.fullmatch(key) or any(p in ("", ".", "..") for p in key.split("/")):
                 return None
             target = (root / key).resolve()
-            if root.resolve() not in target.parents:
-                return None
-            return target
-
+            return target if root.resolve() in target.parents else None
         def do_GET(self):
             if urlsplit(self.path).path == "/health":
-                body = b'{"status":"ok"}'
+                usage = shutil.disk_usage(root)
+                body = json.dumps({"status": "ok", "root_total_bytes": usage.total,
+                                   "root_free_bytes": usage.free}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -64,7 +49,6 @@ def make_handler(root: pathlib.Path, token: str):
             self.send_header("X-Content-SHA256", hashlib.sha256(payload).hexdigest())
             self.end_headers()
             self.wfile.write(payload)
-
         def do_PUT(self):
             if not self._auth():
                 self.send_error(401)
@@ -73,8 +57,12 @@ def make_handler(root: pathlib.Path, token: str):
             if target is None:
                 self.send_error(400)
                 return
-            length = int(self.headers.get("Content-Length", "0"))
-            if length < 0 or length > MAX_SHARD_BYTES:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.send_error(400, "invalid Content-Length")
+                return
+            if length <= 0 or length > MAX_SHARD_BYTES:
                 self.send_error(413)
                 return
             payload = self.rfile.read(length)
@@ -82,8 +70,7 @@ def make_handler(root: pathlib.Path, token: str):
                 self.send_error(400, "short body")
                 return
             digest = hashlib.sha256(payload).hexdigest()
-            expected = self.headers.get("X-Content-SHA256", "")
-            if not hmac.compare_digest(digest, expected):
+            if not hmac.compare_digest(digest, self.headers.get("X-Content-SHA256", "")):
                 self.send_error(422, "checksum mismatch")
                 return
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -103,10 +90,8 @@ def make_handler(root: pathlib.Path, token: str):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-
         def log_message(self, fmt, *args):
             return
-
     return Handler
 
 
