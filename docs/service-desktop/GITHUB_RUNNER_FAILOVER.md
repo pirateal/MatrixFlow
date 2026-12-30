@@ -215,3 +215,15 @@ service in GitHub Actions. It is not yet a live multi-runner production
 database test: that still requires `MATRIXFLOW_RUNNER_DATABASE_URL` and
 activation of the hosted-controller pool. GitHub-hosted runners remain
 finite, disposable VMs.
+
+
+### Worker request lock compatibility
+
+Worker claim, leased resource download and result-submission paths take a
+PostgreSQL shared row lock (`FOR SHARE`) while validating the controller
+owner/generation. Multiple worker API requests can therefore validate the
+same current generation concurrently. The SQL lease compare-and-swap takeover
+uses an UPDATE and must wait until those short request transactions finish.
+This retains the generation fence without serialising all worker requests on
+an exclusive controller-row lock. The active reconciler still uses an
+exclusive row lock while performing its bounded maintenance transaction.

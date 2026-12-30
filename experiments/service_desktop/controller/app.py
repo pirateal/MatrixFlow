@@ -672,10 +672,12 @@ def create_app(
 
     def current_controller_generation(db: Session, now: datetime) -> int | None:
         """Lock and validate the active controller epoch for worker queue writes."""
+        # PostgreSQL FOR SHARE allows worker requests to validate concurrently,
+        # while a controller UPDATE/CAS takeover must wait for them to finish.
         row = db.execute(
             select(ControllerLease)
             .where(ControllerLease.lease_id == 1)
-            .with_for_update()
+            .with_for_update(read=True)
         ).scalar_one_or_none()
         # Databases not yet using controller election retain legacy local mode.
         if row is None or row.generation == 0:
