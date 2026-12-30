@@ -50,3 +50,14 @@
 - [ ] Computational branch head `32bd3415` has no new implementation validation since code SHA `e21737ea` passed run #381. The latest commits there are documentation-only.
 - [ ] Retain old failed/cancelled runs in the audit trail. Run #50's core gate failure was followed by a pass in #51, but the original discrepancy remains unexplained; no active failed or queued job was found in the latest runs inspected for the three target branches.
 - [ ] Candidate promotion still requires deterministic paired baselines, correctness, held-out quality, setup-inclusive runtime, memory traffic, peak/persistent storage and independent-runner repeatability.
+
+
+## Verification refresh — 2026-12-31
+
+- [x] Latest Research Factory run [#71](https://github.com/pirateal/MatrixFlow/actions/runs/52625199176) passed all six jobs: controller, lattice, DNA, holographic, logic and aggregate results.
+- [x] Six non-expired artifacts were present, including all five worker reports and `matrixflow-research-factory-summary` (800 bytes). The reports are compact status artifacts, not comprehensive performance evidence.
+- [x] [MatrixLTO CPU validation #12](https://github.com/pirateal/MatrixFlow/actions/runs/52625199229) passed.
+- [x] CPU branch exact-head run [#587](https://github.com/pirateal/MatrixFlow/actions/runs/52625180584) passed both reference and RTL jobs and uploaded two non-expired mapping reports.
+- [ ] Computational implementation evidence remains run #381 on `e21737ea`; current branch head `6ef03e30` is documentation-only. Require a fresh implementation run after the next code change.
+- [ ] Preserve historical failure/cancellation records. The latest three target branches have no active queued or in-progress jobs; the known #50 gate discrepancy remains unresolved at root-cause level despite the later #51 pass.
+- [ ] Promotion requires deterministic paired baselines, correctness, held-out quality, setup-inclusive runtime, memory traffic, peak/persistent storage and repeatability on another runner.
