@@ -9,8 +9,6 @@ services:
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       TZ: ${TZ:-Australia/Sydney}
-      CUSTOM_USER: ${WEBTOP_USER:-operator}
-      PASSWORD: ${WEBTOP_PASSWORD:?Run setup_local.py to create a private desktop password}
       TITLE: MatrixFlow Linux Desktop
     volumes:
       - ./state/webtop:/config
