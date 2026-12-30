@@ -74,7 +74,7 @@ jobs:
             ]
           }
           JSON
-          opencode models ollama | tee agent-lab/opencode-models.txt
+          opencode models | tee agent-lab/opencode-models.txt
           grep -q 'matrixflow-ling' agent-lab/opencode-models.txt
           grep -q 'matrixflow-lfm' agent-lab/opencode-models.txt
           grep -q 'matrixflow-qwen' agent-lab/opencode-models.txt
