@@ -72,6 +72,7 @@ const byId=Object.fromEntries(W.factions.map(f=>[f.id,f]));
 const fmt=n=>Number(n||0).toLocaleString();
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const colors=window.THREE?W.factions.map(f=>new THREE.Color(f.color)) : [];
+const fp4=W.compute?.fp4_logic||{};
 const cohort=document.getElementById("cohort");
 cohort.textContent=(W.mesh.worker_count||0)+"/16 workers · "+((W.mesh.verified_directed_edges||0)+"/240 routes");
 cohort.style.color=W.mesh.worker_count===16&&W.mesh.verified_directed_edges===240?"#9cf0dc":"#ffd18a";
@@ -96,7 +97,8 @@ document.getElementById("backend").innerHTML=[
  ["Distributed fabric","16 workers + 1 controller","Pinned inner TLS 1.3, authenticated MuxTunnel and routed IPv4 TUN."],
  ["Scheduler","Smooth weighted round-robin","Worker weights use simultaneous CPU/cache inventory from this run."],
  ["Redundancy","2 copies per terrain tile","A distinct worker computes each replica; digests and exact results are checked."],
- ["Agent cognition",W.evolution?.model_backend||"structured-policy baseline",fmt(W.evolution?.model_calls_used||0)+" accepted model policies from "+fmt(W.evolution?.model_calls_attempted||0)+" attempts."]
+ ["Agent cognition",W.evolution?.model_backend||"structured-policy baseline",fmt(W.evolution?.model_calls_used||0)+" accepted model policies from "+fmt(W.evolution?.model_calls_attempted||0)+" attempts."],
+ ["FP4 logic engine",fmt(fp4.native_c_tiles||0)+"/"+fmt(fp4.tiles_verified||0)+" native tiles",fmt(fp4.logical_outputs||0)+" outputs · "+fmt(fp4.native_kernel_elapsed_ms||0)+" ms native kernel time."]
 ].map(x=>'<div class="fabric-card"><strong>'+esc(x[0])+'</strong><p>'+esc(x[1])+'</p><p>'+esc(x[2])+'</p></div>').join("");
 document.getElementById("limits").innerHTML=[
  W.mesh.transport_boundary||"The overlay is controller-routed, not a direct physical all-to-all mesh.",
