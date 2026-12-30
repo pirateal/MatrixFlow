@@ -55,3 +55,9 @@ The same LUT primitives now compose a four-operation FP4 ALU: modulo-16 addition
 A separate throughput comparison measures the LUT-composed implementation against a direct native-integer reference at 256 KiB, 4 MiB and 16 MiB working sets. Each operation/size pair uses seven randomized-order repetitions. This is a software implementation cost comparison, not a claim that a physical gate fabric should be slower or faster than native CPU arithmetic.
 
 The ALU benchmark emits 12 additional records (four operations across three working-set sizes) per runner allocation. The validator requires all 12 records and verifies their randomized seven-repetition metadata and positive timing values.
+
+## LUT2 descriptor compilation and carry-lookahead adder
+
+The generic four-minterm LUT2 implementation has been replaced by a 16-entry truth-table compiler. Each descriptor maps to a minimal two-input Boolean expression (including constants, wires, inversion, XOR/XNOR, AND/NAND and OR/NOR forms). The byte-wide operation naturally applies to both FP4 nibbles in parallel. The exhaustive 16-function test remains the correctness guard.
+
+The composed FP4 adder now uses packed XOR and AND LUT outputs to form propagate and generate vectors, then combines carries with a short packed carry-lookahead network. A nibble-boundary mask prevents carry leakage between the two FP4 lanes. This replaces the earlier serial per-bit ripple implementation.
