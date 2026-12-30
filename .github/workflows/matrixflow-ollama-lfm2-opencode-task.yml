@@ -1,4 +1,5 @@
 name: MatrixFlow — Ollama LFM2 + OpenCode task-completion test
+# Re-run with explicit project-local Ollama provider configuration.
 
 on:
   push:
