@@ -84,16 +84,16 @@ jobs:
                   if len(row) >= 6 and row[1] == "3":
                       entries.add(tuple(row[1:6]))
           def size_bytes(value):
-              m = re.fullmatch(r"([0-9.]+)\\s*([KMG]?)", value.strip(), re.I)
+              m = re.fullmatch(r"([0-9.]+)\s*([KMG]?)", value.strip(), re.I)
               if not m: return 0
               scale = {"":1, "K":1024, "M":1024**2, "G":1024**3}[m.group(2).upper()]
               return int(float(m.group(1))*scale)
           l3_bytes = sum(size_bytes(entry[2]) for entry in entries)
           Path("out/candidate.txt").write_text(
-              f"candidate_id=${{matrix.id}}\\ncpu_model={cpu}\\nunique_l3_bytes={l3_bytes}\\n"
-              f"unique_l3_instances={len(entries)}\\n"
-              f"qualifies_256mib={'yes' if l3_bytes >= 256*1024**2 else 'no'}\\n"
-              f"preferred_480mib={'yes' if l3_bytes >= 480*1024**2 else 'no'}\\n"
+              f"candidate_id=${{matrix.id}}\ncpu_model={cpu}\nunique_l3_bytes={l3_bytes}\n"
+              f"unique_l3_instances={len(entries)}\n"
+              f"qualifies_256mib={'yes' if l3_bytes >= 256*1024**2 else 'no'}\n"
+              f"preferred_480mib={'yes' if l3_bytes >= 480*1024**2 else 'no'}\n"
           )
           print(Path("out/candidate.txt").read_text())
           PY
@@ -134,8 +134,8 @@ jobs:
               checksums.append(checksum)
           reports.sort(reverse=True)
           Path("acquisition-report.txt").write_text(
-              "rank candidate unique_l3_bytes cpu_model qualifies_256mib preferred_480mib fp4_graph_sha256\\n"+
-              "".join(f"{i} {c} {v} {cpu} {q} {pref} {sha}\\n" for i,(v,c,cpu,q,pref,sha) in enumerate(reports,1))
+              "rank candidate unique_l3_bytes cpu_model qualifies_256mib preferred_480mib fp4_graph_sha256\n"+
+              "".join(f"{i} {c} {v} {cpu} {q} {pref} {sha}\n" for i,(v,c,cpu,q,pref,sha) in enumerate(reports,1))
           )
           qualified = [r for r in reports if r[0] >= 256*1024**2]
           preferred = [r for r in reports if r[0] >= 480*1024**2]
@@ -149,7 +149,7 @@ jobs:
               f"four_preferred_node_target={'PASS' if len(preferred)>=4 else 'NOT_MET'}",
               f"fp4_graph_checksum_consensus={'PASS' if same else 'FAIL'}",
           ]
-          Path("acquisition-summary.txt").write_text("\\n".join(summary)+"\\n")
+          Path("acquisition-summary.txt").write_text("\n".join(summary)+"\n")
           print(Path("acquisition-report.txt").read_text())
           print(Path("acquisition-summary.txt").read_text())
           if not same:
