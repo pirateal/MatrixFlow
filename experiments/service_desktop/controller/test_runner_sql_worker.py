@@ -1,5 +1,6 @@
 import json
 import os
+import platform
 import subprocess
 import tempfile
 import time
@@ -31,8 +32,10 @@ class SQLWorkerAgentTests(unittest.TestCase):
         self.addCleanup(self.agent.close)
 
     def make_agent(self, worker_id, executor):
+        machine = platform.machine().lower()
+        architecture = "aarch64" if machine in ("aarch64", "arm64") else "x86_64"
         return SQLWorkerAgent(
-            self.sessions, worker_id, "GitHub hosted test worker", "x86_64",
+            self.sessions, worker_id, "GitHub hosted test worker", architecture,
             {"cpu_count": 4, "cache": {"L3_data": "32M"}},
             {"ram_total_mb": 16000}, executor=executor,
         )
