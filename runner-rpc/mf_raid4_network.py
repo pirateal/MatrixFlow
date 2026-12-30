@@ -8,6 +8,7 @@ import json
 import pathlib
 import urllib.error
 import urllib.request
+import uuid
 
 
 FORMAT = "matrixflow-raid4-http-v1"
@@ -59,6 +60,7 @@ def encode(source: pathlib.Path, nodes: list[str], token: str,
         raise ValueError("chunk size must be between 4 KiB and 64 MiB")
     size = source.stat().st_size
     stripe_count = (size + 3 * chunk_size - 1) // (3 * chunk_size)
+    object_id = uuid.uuid4().hex
     records = []
     with source.open("rb") as stream:
         for stripe in range(stripe_count):
@@ -73,13 +75,13 @@ def encode(source: pathlib.Path, nodes: list[str], token: str,
                 by_node[node] = payload
             hashes = []
             for node, payload in enumerate(by_node):
-                key = f"matrixflow/{source.name}/stripe-{stripe:08d}.bin"
+                key = f"matrixflow/{object_id}/stripe-{stripe:08d}.bin"
                 request(shard_url(nodes[node], key), token, "PUT", payload)
                 hashes.append(digest(payload))
             records.append({"stripe": stripe, "parity_node": parity_node,
                             "data_nodes": data_nodes, "sha256_by_node": hashes})
     manifest = {
-        "format": FORMAT, "source_name": source.name, "source_size": size,
+        "format": FORMAT, "source_name": source.name, "object_id": object_id, "source_size": size,
         "chunk_size": chunk_size, "node_count": 4, "data_chunks_per_stripe": 3,
         "usable_capacity_fraction": 0.75, "fault_tolerance": "one node",
         "stripes": records,
@@ -105,7 +107,7 @@ def restore(nodes: list[str], token: str, manifest_path: pathlib.Path,
                 if node in missing_nodes:
                     shards.append(None)
                     continue
-                key = f"matrixflow/{manifest['source_name']}/stripe-{stripe:08d}.bin"
+                key = f"matrixflow/{manifest["object_id"]}/stripe-{stripe:08d}.bin"
                 try:
                     payload = request(shard_url(nodes[node], key), token, "GET")
                 except (urllib.error.URLError, TimeoutError, OSError):
