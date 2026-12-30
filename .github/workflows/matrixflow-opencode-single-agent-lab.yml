@@ -1,32 +1,35 @@
-name: MatrixFlow OpenCode Single-Agent Lab
+name: MatrixFlow OpenCode ARM64 Single-Agent Lab
 on:
   push:
-    branches: [matrixflow-eight-agent-swarm-v1]
+    branches: [matrixflow-opencode-arm64-lab-v1]
     paths:
       - ".github/workflows/matrixflow-opencode-single-agent-lab.yml"
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-opencode-single-agent-lab
-  cancel-in-progress: true
+  group: matrixflow-opencode-arm64-lab
+  cancel-in-progress: false
 jobs:
-  opencode-agent:
-    runs-on: ubuntu-24.04
+  opencode-agent-arm64:
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
-      - name: Record runner
+      - name: Record ARM runner and architecture
+        shell: bash
         run: |
-          mkdir -p agent-lab
-          { uname -a; lscpu; free -h; df -h .; } | tee agent-lab/runner.txt
-      - name: Install Ollama and prepare selectable models
+          set -euo pipefail
+          mkdir -p agent-lab-arm64
+          { uname -a; uname -m; lscpu; free -h; df -h .; } | tee agent-lab-arm64/runner.txt
+          test "$(uname -m)" = "aarch64"
+      - name: Install Ollama and prepare Ling model
         shell: bash
         run: |
           set -euo pipefail
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama --version | tee agent-lab/ollama-version.txt
-          OLLAMA_LLM_LIBRARY=cpu_avx2 OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ollama serve > /tmp/ollama.log 2>&1 &
+          ollama --version | tee agent-lab-arm64/ollama-version.txt
+          OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ollama serve > /tmp/ollama-arm64.log 2>&1 &
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
             sleep 2
@@ -38,19 +41,7 @@ jobs:
           PARAMETER num_ctx 16384
           MODEL
           ollama create matrixflow-ling -f /tmp/Modelfile.ling
-          ollama pull lfm2.5:8b
-          cat > /tmp/Modelfile.lfm <<'MODEL'
-          FROM lfm2.5:8b
-          PARAMETER num_ctx 16384
-          MODEL
-          ollama create matrixflow-lfm -f /tmp/Modelfile.lfm
-          ollama pull qwen3.5:4b
-          cat > /tmp/Modelfile.qwen <<'MODEL'
-          FROM qwen3.5:4b
-          PARAMETER num_ctx 16384
-          MODEL
-          ollama create matrixflow-qwen -f /tmp/Modelfile.qwen
-          ollama list | tee agent-lab/ollama-models.txt
+          ollama list | tee agent-lab-arm64/ollama-models.txt
       - name: Install current OpenCode V2
         shell: bash
         run: |
@@ -59,9 +50,9 @@ jobs:
           export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
           command -v opencode
-          opencode --version | tee agent-lab/opencode-version.txt
-          grep -Eq 'v?2\.' agent-lab/opencode-version.txt
-      - name: Configure OpenCode V2 and verify selectable models
+          opencode --version | tee agent-lab-arm64/opencode-version.txt
+          grep -Eq 'v?2\.' agent-lab-arm64/opencode-version.txt
+      - name: Configure OpenCode and verify ARM model inference
         shell: bash
         run: |
           set -euo pipefail
@@ -75,9 +66,10 @@ jobs:
               "ollama": {
                 "settings": { "baseURL": "http://127.0.0.1:11434/v1" },
                 "models": {
-                  "matrixflow-ling:latest": { "name": "MatrixFlow Ling 8B", "limit": { "context": 16384, "output": 4096 } },
-                  "matrixflow-lfm:latest": { "name": "MatrixFlow LFM 8B", "limit": { "context": 16384, "output": 4096 } },
-                  "matrixflow-qwen:latest": { "name": "MatrixFlow Qwen 4B", "limit": { "context": 16384, "output": 4096 } }
+                  "matrixflow-ling:latest": {
+                    "name": "MatrixFlow Ling 8B ARM64",
+                    "limit": { "context": 16384, "output": 4096 }
+                  }
                 }
               }
             },
@@ -91,11 +83,9 @@ jobs:
             ]
           }
           JSON
-          opencode models | tee agent-lab/opencode-models.txt
-          grep -q 'matrixflow-ling' agent-lab/opencode-models.txt
-          grep -q 'matrixflow-lfm' agent-lab/opencode-models.txt
-          grep -q 'matrixflow-qwen' agent-lab/opencode-models.txt
-          curl -fsS http://127.0.0.1:11434/v1/models > agent-lab/ollama-openai-models.json
+          opencode models | tee agent-lab-arm64/opencode-models.txt
+          grep -q 'matrixflow-ling' agent-lab-arm64/opencode-models.txt
+          curl -fsS http://127.0.0.1:11434/v1/models > agent-lab-arm64/ollama-openai-models.json
           mkdir -p .opencode/agents
           cat > .opencode/agents/matrixflow.md <<'AGENT'
           ---
@@ -107,49 +97,45 @@ jobs:
               resource: "*"
               effect: allow
           ---
-          You are a concise coding agent. Use your shell and file tools to build the requested project in agent-lab/three-d-world only. Do not use web search, subagents, or long-running foreground servers. Prefer one shell call to create the files, then run npm install and npm run build. Fix build errors. Write AGENT_REPORT.md with exact commands and actual test results. Never claim success without verification.
+          You are a concise coding agent. Use your shell and file tools to build the requested project in agent-lab-arm64/three-d-world only. Do not use web search, subagents, or long-running foreground servers. Create the files, run npm install and npm run build, fix build errors, and write AGENT_REPORT.md with exact commands and actual test results. Never claim success without verification.
           AGENT
-      - name: Verify Ling inference before starting agent
-        shell: bash
-        run: |
-          set -euo pipefail
-          ollama run matrixflow-ling "Reply with exactly the word READY." | tee agent-lab/model-smoke-test.txt
-          grep -q 'READY' agent-lab/model-smoke-test.txt
-          ollama ps | tee agent-lab/model-smoke-context.txt
-          grep -q '16384' agent-lab/model-smoke-context.txt
-          cp /tmp/ollama.log agent-lab/ollama-before-agent.log
-      - name: Run real terminal and 3D web build task
+          ollama run matrixflow-ling "Reply with exactly the word READY." | tee agent-lab-arm64/model-smoke-test.txt
+          grep -q 'READY' agent-lab-arm64/model-smoke-test.txt
+          ollama ps | tee agent-lab-arm64/model-smoke-context.txt
+          grep -q '16384' agent-lab-arm64/model-smoke-context.txt
+      - name: Run the same real terminal and 3D web build task on ARM64
         id: agent
         shell: bash
         env:
           PATH: /home/runner/.opencode/bin:/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
         run: |
           set -euo pipefail
-          prompt='Build the 3D page now in agent-lab/three-d-world. Use Vite + Three.js. Make a polished dark sci-fi scene with a rotating central geometric spacecraft/reactor, glowing grid floor, lights, shadows, drag-to-orbit interaction, responsive styling, and an FPS/status HUD. Create index.html, package.json, src/main.js, src/style.css, and README.md. Use your terminal to create the files, run npm install, then npm run build and fix errors. Do NOT start a dev server; CI will test HTTP. Write AGENT_REPORT.md with commands and real results. Only edit this project directory.'
-          timeout --signal=TERM 8m opencode run --model ollama/matrixflow-ling:latest --agent matrixflow --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
-          test -s agent-lab/three-d-world/index.html
-          test -s agent-lab/three-d-world/package.json
-          test -s agent-lab/three-d-world/AGENT_REPORT.md
-          (cd agent-lab/three-d-world && npm run build) 2>&1 | tee agent-lab/independent-build-check.txt
-          npm --prefix agent-lab/three-d-world run dev -- --host 127.0.0.1 > /tmp/vite.log 2>&1 &
+          prompt='Build the 3D page now in agent-lab-arm64/three-d-world. Use Vite + Three.js. Make a polished dark sci-fi scene with a rotating central geometric spacecraft/reactor, glowing grid floor, lights, shadows, drag-to-orbit interaction, responsive styling, and an FPS/status HUD. Create index.html, package.json, src/main.js, src/style.css, and README.md. Use your terminal to create the files, run npm install, then npm run build and fix errors. Do NOT start a dev server; CI will test HTTP. Write AGENT_REPORT.md with commands and real results. Only edit this project directory.'
+          timeout --signal=TERM 8m opencode run --model ollama/matrixflow-ling:latest --agent matrixflow --format json "$prompt" > agent-lab-arm64/opencode-session.jsonl 2>&1
+          test -s agent-lab-arm64/three-d-world/index.html
+          test -s agent-lab-arm64/three-d-world/package.json
+          test -s agent-lab-arm64/three-d-world/AGENT_REPORT.md
+          (cd agent-lab-arm64/three-d-world && npm run build) 2>&1 | tee agent-lab-arm64/independent-build-check.txt
+          npm --prefix agent-lab-arm64/three-d-world run dev -- --host 127.0.0.1 > /tmp/vite-arm64.log 2>&1 &
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:5173/ > agent-lab/http-smoke.html; then break; fi
+            if curl -fsS http://127.0.0.1:5173/ > agent-lab-arm64/http-smoke.html; then break; fi
             sleep 2
           done
-          test -s agent-lab/http-smoke.html
-          curl -sSI http://127.0.0.1:5173/ | tee agent-lab/http-status.txt
-          cp /tmp/vite.log agent-lab/vite-server.log
+          test -s agent-lab-arm64/http-smoke.html
+          curl -sSI http://127.0.0.1:5173/ | tee agent-lab-arm64/http-status.txt
+          cp /tmp/vite-arm64.log agent-lab-arm64/vite-server.log
       - name: Capture final model and workspace state
         if: always()
         shell: bash
         run: |
-          ollama ps > agent-lab/ollama-processes.txt 2>&1 || true
-          cp /tmp/ollama.log agent-lab/ollama-service.log 2>/dev/null || true
-          git status --short > agent-lab/git-status.txt 2>&1 || true
+          mkdir -p agent-lab-arm64
+          ollama ps > agent-lab-arm64/ollama-processes.txt 2>&1 || true
+          cp /tmp/ollama-arm64.log agent-lab-arm64/ollama-service.log 2>/dev/null || true
+          git status --short > agent-lab-arm64/git-status.txt 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-opencode-single-agent-lab
-          path: agent-lab/
+          name: matrixflow-opencode-arm64-single-agent-lab
+          path: agent-lab-arm64/
           if-no-files-found: warn
           retention-days: 30
