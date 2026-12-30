@@ -12,6 +12,7 @@ assert checks[0]["alu_ops"]==4 and checks[0]["alu_input_pairs"]==262144
 assert checks[0]["mux4_cases"]==262144
 assert checks[0]["compare_pairs"]==65536
 assert checks[0]["control_circuit_pairs"]==65536
+assert checks[0]["configurable_alu_cases"]==1048576
 assert len(benches)==30, len(benches)
 assert len(alu)==12, len(alu)
 assert len(add4)==3, len(add4)
