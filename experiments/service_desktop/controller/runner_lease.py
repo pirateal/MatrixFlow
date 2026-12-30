@@ -84,3 +84,79 @@ class ControllerLeaseManager:
 def lease_to_dict(lease: Lease) -> dict:
     """Credential-free serializable lease view for diagnostics."""
     return asdict(lease)
+
+
+class SQLAlchemyLeaseStore:
+    """Durable SQL compare-and-swap adapter for PostgreSQL or SQLite.
+
+    Every lease transition is one conditional UPDATE. The database, not an
+    in-process mutex, decides which independent controller wins.
+    """
+
+    def __init__(self, session_factory):
+        self.session_factory = session_factory
+        self._ensure_row()
+
+    def _ensure_row(self):
+        from models import ControllerLease as LeaseRow
+        from sqlalchemy.exc import IntegrityError
+
+        session = self.session_factory()
+        try:
+            if session.get(LeaseRow, 1) is None:
+                session.add(LeaseRow(lease_id=1, owner=None, generation=0, expires_at=0.0))
+                try:
+                    session.commit()
+                except IntegrityError:
+                    session.rollback()
+        finally:
+            session.close()
+
+    def read(self):
+        from models import ControllerLease as LeaseRow
+
+        session = self.session_factory()
+        try:
+            row = session.get(LeaseRow, 1)
+            if row is None:
+                raise LeaseError("controller lease row is missing; apply database migrations")
+            return Lease(row.owner, row.generation, row.expires_at)
+        finally:
+            session.close()
+
+    def compare_and_swap(self, expected, replacement):
+        from sqlalchemy import update
+        from models import ControllerLease as LeaseRow
+
+        session = self.session_factory()
+        try:
+            conditions = [LeaseRow.lease_id == 1]
+            if expected is None:
+                conditions.extend([
+                    LeaseRow.owner.is_(None),
+                    LeaseRow.generation == 0,
+                    LeaseRow.expires_at == 0.0,
+                ])
+            else:
+                conditions.extend([
+                    LeaseRow.owner.is_(None) if expected.owner is None
+                    else LeaseRow.owner == expected.owner,
+                    LeaseRow.generation == expected.generation,
+                    LeaseRow.expires_at == expected.expires_at,
+                ])
+            result = session.execute(
+                update(LeaseRow)
+                .where(*conditions)
+                .values(
+                    owner=replacement.owner,
+                    generation=replacement.generation,
+                    expires_at=replacement.expires_at,
+                )
+            )
+            session.commit()
+            return result.rowcount == 1
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()

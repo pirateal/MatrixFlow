@@ -8,6 +8,10 @@ on:
       - "experiments/service_desktop/controller/test_runner_pool.py"
       - "experiments/service_desktop/controller/cohort_rotation.py"
       - "experiments/service_desktop/controller/test_cohort_rotation.py"
+      - "experiments/service_desktop/controller/runner_lease.py"
+      - "experiments/service_desktop/controller/test_sqlalchemy_runner_lease.py"
+      - "experiments/service_desktop/controller/models.py"
+      - "experiments/service_desktop/controller/migrations/versions/0007_controller_lease.py"
       - "experiments/service_desktop/ci/qualify_runner.py"
       - "experiments/service_desktop/ci/verify_runner_cohort.py"
       - "experiments/service_desktop/ci/runner_pool_registry.py"
@@ -53,7 +57,8 @@ jobs:
       - name: Test admission, placement, health and safe rotation
         working-directory: experiments/service_desktop/controller
         run: |
-          python -m unittest -v test_runner_pool.py test_cohort_rotation.py
+          python -m pip install "SQLAlchemy==2.0.36"
+          python -m unittest -v test_runner_pool.py test_cohort_rotation.py test_sqlalchemy_runner_lease.py
           echo "MATRIXFLOW_POOL_TESTS_PASS architecture=${{ matrix.architecture }}"
       - name: Test durable cohort registry schema
         working-directory: experiments/service_desktop/ci

@@ -64,3 +64,14 @@ class ResourceFile(Base):
         DateTime(timezone=True), nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
+
+
+class ControllerLease(Base):
+    """Single durable active-controller lease row, updated with SQL CAS."""
+
+    __tablename__ = "controller_leases"
+
+    lease_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[float] = mapped_column(nullable=False, default=0.0)

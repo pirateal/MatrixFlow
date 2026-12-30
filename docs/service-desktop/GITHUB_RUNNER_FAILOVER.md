@@ -42,3 +42,28 @@ Runner filesystems are scratch. Persist committed task state and outputs before 
 5. Finally: browser desktop entrypoint and automatic runner rotation.
 
 Do not describe stage 1 as a deployed always-on server. Until stages 2–4 pass, this is a tested election primitive, not production failover.
+
+
+## SQL-backed lease adapter milestone
+
+The controller lease module now includes SQLAlchemyLeaseStore. It stores one
+controller lease row in the existing service database and performs lease
+transitions through a conditional SQL UPDATE, checking the previous owner,
+generation and expiry. The database, rather than a process-local mutex,
+decides which independent controller wins.
+
+Migration 0007_controller_lease creates and seeds the singleton row. The
+adapter supports the existing SQLAlchemy database configuration, including
+PostgreSQL and SQLite. SQLite is used for deterministic CI tests; production
+multi-controller deployment must use PostgreSQL or another database with
+reliable transactional concurrency semantics.
+
+The in-memory lease store remains test-only. The SQL adapter is a durable
+backend implementation, but has not yet been validated against a live
+multi-controller PostgreSQL deployment. The hosted runner pool workflow now
+runs persistence, takeover, stale-CAS and initialization tests on both x86-64
+and ARM64.
+
+This milestone does not yet start controller processes on GitHub-hosted
+runners, renew leases from live controllers, or automatically launch
+successor cohorts.
