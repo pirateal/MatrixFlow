@@ -22,6 +22,9 @@ type Summary = {
 type Service = { service_id: string; worker_id: string; worker_state: string; state: string; model_count: number; models: Array<{ name: string; size_bytes: number }>; heartbeat_age_seconds: number };
 type Model = { model: string; worker_id: string; size_bytes: number; worker_state: string; ollama_state: string; available: boolean; mux_connected: boolean };
 
+type SharedFile = { file_id: string; name: string; size_bytes: number; sha256: string; created_at: string };
+type FileQuota = { used_bytes: number; quota_bytes: number; max_file_bytes: number };
+
 type Job = {
   job_id: string;
   job_type: string;
@@ -63,6 +66,10 @@ export default function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [models, setModels] = useState<Model[]>([]);
+  const [sharedFiles, setSharedFiles] = useState<SharedFile[]>([]);
+  const [fileQuota, setFileQuota] = useState<FileQuota>({ used_bytes: 0, quota_bytes: 1073741824, max_file_bytes: 67108864 });
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [fileBusy, setFileBusy] = useState(false);
   const [selectedModel, setSelectedModel] = useState("");
   const [prompt, setPrompt] = useState("");
   const [chatResponse, setChatResponse] = useState("");
@@ -99,6 +106,14 @@ export default function App() {
     setServices(data.services ?? []);
   }, []);
 
+  const loadFiles = useCallback(async () => {
+    const response = await fetch("/api/v1/files", { credentials: "same-origin" });
+    if (!response.ok) throw new Error("Could not load shared files");
+    const data = await response.json();
+    setSharedFiles(data.files ?? []);
+    setFileQuota({ used_bytes: data.used_bytes ?? 0, quota_bytes: data.quota_bytes ?? 1073741824, max_file_bytes: data.max_file_bytes ?? 67108864 });
+  }, []);
+
   const loadJobs = useCallback(async () => {
     const response = await fetch("/api/v1/jobs", { credentials: "same-origin" });
     if (!response.ok) throw new Error("Could not load distributed jobs");
@@ -112,11 +127,11 @@ export default function App() {
       .then(async (data) => {
         setAuthenticated(Boolean(data.authenticated));
         setCsrf(data.csrf_token ?? "");
-        if (data.authenticated) { await loadWorkers(); await loadJobs(); await loadServices(); await loadModels(); }
+        if (data.authenticated) { await loadWorkers(); await loadJobs(); await loadServices(); await loadModels(); await loadFiles(); }
       })
       .catch(() => setNotice("Controller API is not reachable. Check the local deployment."))
       .finally(() => setLoading(false));
-  }, [loadWorkers, loadJobs, loadServices, loadModels]);
+  }, [loadWorkers, loadJobs, loadServices, loadModels, loadFiles]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -125,9 +140,10 @@ export default function App() {
       loadJobs().catch(() => setNotice("Job list refresh failed."));
       loadServices().catch(() => setNotice("Service inventory refresh failed."));
       loadModels().catch(() => setNotice("Model inventory refresh failed."));
+      if (page === "planned-files") loadFiles().catch(() => setNotice("Shared file refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [authenticated, loadWorkers, loadJobs, loadServices, loadModels]);
+  }, [authenticated, loadWorkers, loadJobs, loadServices, loadModels, loadFiles, page]);
 
   async function login(event: FormEvent) {
     event.preventDefault();
@@ -150,6 +166,7 @@ export default function App() {
     await loadJobs();
     await loadServices();
     await loadModels();
+    await loadFiles();
   }
 
   async function logout() {
@@ -164,6 +181,8 @@ export default function App() {
     setJobs([]);
     setServices([]);
     setModels([]);
+    setSharedFiles([]);
+    setSelectedFile(null);
     setChatResponse("");
     setSummary({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
     setPage("overview");
@@ -222,13 +241,57 @@ export default function App() {
     }
   }
 
+  async function uploadSharedFile() {
+    if (!selectedFile) return;
+    setFileBusy(true);
+    try {
+      const response = await fetch("/api/v1/files?name=" + encodeURIComponent(selectedFile.name), {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/octet-stream", "X-CSRF-Token": csrf },
+        body: selectedFile
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail ?? "File upload failed");
+      const uploadedName = selectedFile.name;
+      setSelectedFile(null);
+      const picker = document.getElementById("shared-file-picker") as HTMLInputElement | null;
+      if (picker) picker.value = "";
+      await loadFiles();
+      setNotice("Uploaded " + uploadedName + " · SHA-256 " + data.sha256);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "File upload failed."); }
+    finally { setFileBusy(false); }
+  }
+
+  async function downloadSharedFile(file: SharedFile) {
+    try {
+      const response = await fetch("/api/v1/files/" + encodeURIComponent(file.file_id), { credentials: "same-origin" });
+      if (!response.ok) throw new Error("File download failed");
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = file.name; anchor.click();
+      URL.revokeObjectURL(url);
+      setNotice("Downloaded " + file.name + ". Verify SHA-256: " + file.sha256);
+    } catch (error) { setNotice(error instanceof Error ? error.message : "File download failed."); }
+  }
+
+  async function deleteSharedFile(file: SharedFile) {
+    if (!window.confirm("Delete " + file.name + " from shared storage? This cannot be undone.")) return;
+    try {
+      const response = await fetch("/api/v1/files/" + encodeURIComponent(file.file_id), { method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrf } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.detail ?? "File deletion failed");
+      await loadFiles(); setNotice("Deleted " + file.name + ".");
+    } catch (error) { setNotice(error instanceof Error ? error.message : "File deletion failed."); }
+  }
+
   async function refresh() {
     try {
       await loadWorkers();
       await loadJobs();
       await loadServices();
       await loadModels();
-      setNotice("Worker, service, model and job inventory refreshed.");
+      await loadFiles();
+      setNotice("Worker, service, model, file and job inventory refreshed.");
     } catch {
       setNotice("Worker inventory refresh failed.");
     }
@@ -304,12 +367,25 @@ export default function App() {
         </>}
         {page === "planned-ai" && <><div className="page-heading"><div><p className="eyebrow">HYBRID INFERENCE</p><h1>AI Laboratory</h1><p className="muted">Models stay on worker machines. Requests travel over authenticated MatrixFlow Mux streams; raw Ollama ports are never exposed.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><section className="panel"><div className="panel-heading"><div><h2>Available worker models</h2><p className="muted">{models.filter((model) => model.available).length} model endpoint(s) currently reachable over Mux.</p></div></div>{models.length === 0 ? <p className="muted">No Ollama models have been discovered. Install Ollama and load a model on an enrolled worker.</p> : <div className="status-list">{models.map((model) => <div key={model.worker_id + model.model}><span><b>{model.model}</b><small className="muted"> · {model.worker_id} · {(model.size_bytes / (1024 ** 3)).toFixed(1)} GiB</small></span><b>{model.available ? "READY · Mux connected" : model.worker_state + " · " + model.ollama_state}</b></div>)}</div>}</section><section className="panel"><h2>Chat with a worker model</h2><div className="status-list"><div><label htmlFor="ai-model">Model</label><select id="ai-model" value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>{models.map((model) => <option key={model.worker_id + model.model} value={model.model}>{model.model} · {model.worker_id}{model.available ? "" : " (unavailable)"}</option>)}</select></div><div><label htmlFor="ai-prompt">Prompt</label><textarea id="ai-prompt" rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ask a model running on one of your workers…" /></div></div><button className="primary" disabled={chatBusy || !selectedModel || !prompt.trim() || !models.some((model) => model.model === selectedModel && model.available)} onClick={submitChat}>{chatBusy ? "Waiting for worker…" : "Send to worker model"}</button>{chatResponse && <div className="chat-response"><p className="eyebrow">MODEL RESPONSE</p><p>{chatResponse}</p></div>}</section></>}
         {page === "planned-services" && <><div className="page-heading"><div><p className="eyebrow">SERVICE OPERATIONS</p><h1>Service Manager</h1><p className="muted">Worker-local service discovery. This view reports health; it does not yet start or stop services.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><section className="panel"><div className="panel-heading"><div><h2>Discovered services</h2><p className="muted">Services are probed locally by each enrolled worker; raw service ports are not exposed.</p></div></div>{services.length === 0 ? <p className="muted">No service telemetry has been reported yet. Enroll a worker daemon to begin local Ollama discovery.</p> : <div className="status-list">{services.map((service) => <div key={service.worker_id + service.service_id}><span><b>{service.service_id === "native_fp4_fabric" ? "MatrixFlow FP4 Fabric" : service.service_id}</b><small className="muted"> · {service.worker_id} · worker {service.worker_state}</small>{service.models.length > 0 && <small className="muted"> · {service.models.map((model) => model.name).join(", ")}</small>}</span><b>{service.state}{service.service_id === "ollama" ? " · " + service.model_count + " model(s)" : ""}</b></div>)}</div>}</section></>}
+        {page === "planned-files" && <><div className="page-heading"><div><p className="eyebrow">PERSISTENT RESOURCES</p><h1>Shared Files</h1><p className="muted">Controller-owned storage with authenticated access and SHA-256 integrity metadata.</p></div><button className="secondary" onClick={() => loadFiles().catch((error) => setNotice(error.message))}>↻ Refresh</button></div>
+          <section className="panel"><div className="file-storage-heading"><div><h2>Storage capacity</h2><p className="muted">{formatBytes(fileQuota.used_bytes)} used of {formatBytes(fileQuota.quota_bytes)} · {formatBytes(fileQuota.max_file_bytes)} maximum per file</p></div><strong>{fileQuota.quota_bytes ? Math.min(100, (fileQuota.used_bytes / fileQuota.quota_bytes) * 100).toFixed(1) : "0.0"}%</strong></div><div className="storage-track"><div className="storage-fill" style={{ width: Math.min(100, (fileQuota.used_bytes / Math.max(1, fileQuota.quota_bytes)) * 100) + "%" }} /></div></section>
+          <section className="panel"><h2>Upload a file</h2><p className="muted">Maximum 64 MiB per file. Files remain on the controller volume; workers do not receive copies automatically.</p><div className="file-upload-row"><input id="shared-file-picker" type="file" onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)} /><button className="primary" disabled={!selectedFile || fileBusy || (selectedFile?.size ?? 0) > fileQuota.max_file_bytes || fileQuota.used_bytes + (selectedFile?.size ?? 0) > fileQuota.quota_bytes} onClick={uploadSharedFile}>{fileBusy ? "Uploading…" : "Upload file"}</button></div>{selectedFile && <small className="muted">Selected: {selectedFile.name} · {formatBytes(selectedFile.size)}</small>}</section>
+          <section className="panel"><div className="panel-heading"><div><h2>Stored files</h2><p className="muted">{sharedFiles.length} file(s) listed · latest 500</p></div></div>{sharedFiles.length === 0 ? <div className="empty"><div className="empty-icon">▧</div><h2>No shared files yet</h2><p className="muted">Upload a file to place it in the controller's persistent shared storage.</p></div> : <div className="shared-file-list">{sharedFiles.map((file) => <div className="shared-file-row" key={file.file_id}><div className="shared-file-main"><span className="app-icon">▤</span><div><strong>{file.name}</strong><small className="muted">{formatBytes(file.size_bytes)} · {new Date(file.created_at).toLocaleString()}</small><small className="file-hash" title={file.sha256}>SHA-256: {file.sha256}</small></div></div><div className="file-actions"><button className="secondary" onClick={() => downloadSharedFile(file)}>Download</button><button className="ghost danger" onClick={() => deleteSharedFile(file)}>Delete</button></div></div>)}</div>}</section>
+        </>}
         {page === "planned-monitoring" && <><div className="page-heading"><div><p className="eyebrow">OBSERVABILITY</p><h1>Monitoring</h1><p className="muted">Live inventory from authenticated worker heartbeats.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><div className="metric-grid"><Metric label="Online workers" value={String(summary.online_workers)} detail="Heartbeat age ≤ 90 seconds" /><Metric label="Registered workers" value={String(summary.registered_workers)} detail="Persistent inventory" /><Metric label="CPU cores" value={String(summary.reported_cpu_count)} detail="Reported by online workers" /><Metric label="RAM" value={(summary.reported_ram_total_mb / 1024).toFixed(1) + " GiB"} detail="Total installed RAM reported" /></div><section className="panel"><h2>Worker telemetry</h2><p className="muted">Detailed per-worker measurements are available in Machines. Data refreshes every 15 seconds.</p><button className="secondary" onClick={() => setPage("machines")}>View machine details</button></section></>}
-        {selected && page !== "overview" && page !== "machines" && page !== "planned-ai" && page !== "planned-monitoring" && page !== "planned-compute" && page !== "planned-services" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
+        {selected && page !== "overview" && page !== "machines" && page !== "planned-ai" && page !== "planned-monitoring" && page !== "planned-compute" && page !== "planned-services" && page !== "planned-files" && <div className="planned panel"><div className="empty-icon">{selected[0]}</div><p className="eyebrow">APPLICATION MODULE</p><h1>{selected[1]}</h1><p className="muted">{selected[3]}</p><p>This application is in the approved build specification. Its operational backend will be delivered in the corresponding implementation stage. This screen does not simulate a running service.</p><button className="secondary" onClick={() => setPage("overview")}>Return to Home</button></div>}
       </main>
     </div>
     <footer className="taskbar"><span>MatrixFlow Service Desktop</span><span>{summary.online_workers}/{summary.registered_workers} worker(s) online · Private control plane</span><span>Stage 2</span></footer>
   </div>;
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return bytes + " B";
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let value = bytes / 1024, index = 0;
+  while (value >= 1024 && index < units.length - 1) { value /= 1024; index += 1; }
+  return value.toFixed(1) + " " + units[index];
 }
 
 function Metric({ label, value, detail }: { label: string; value: string; detail: string }) {
