@@ -1,4 +1,4 @@
-name: MatrixFlow Distributed Storage Layout Benchmark
+name: MatrixFlow 8-Node Cache and Distributed Storage Benchmark
 on:
   workflow_dispatch:
     inputs:
@@ -27,13 +27,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   storage:
-    name: Storage node ${{ matrix.node }}
+    name: Storage/compute node ${{ matrix.node }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        node: [0, 1, 2, 3, 4]
+        node: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       NODE: ${{ matrix.node }}
       GH_RUN_ID: ${{ github.run_id }}
@@ -68,7 +68,7 @@ jobs:
           python3 runner-rpc/hardware_inventory.py --node "$NODE" --requested-threads 1 --output "hardware-node-$NODE.json"
 
       - name: Controller creates encrypted bootstrap and Pinggy ingress
-        if: matrix.node == 4
+        if: matrix.node == 7
         run: |
           set -euo pipefail
           mkdir -p controller-bootstrap
@@ -104,7 +104,7 @@ jobs:
           retention-days: 1
 
       - name: Workers fetch bootstrap and encrypt unique node credentials
-        if: matrix.node != 4
+        if: matrix.node != 7
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -163,7 +163,7 @@ jobs:
           ALL_READY=0
           for attempt in $(seq 1 900); do
             ALL_READY=1
-            for node in 0 1 2 3; do
+            for node in 0 1 2 3 4 5 6; do
               if [ ! -s "credentials/$node/token.enc" ]; then
                 mkdir -p "credentials/$node"
                 if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
@@ -180,16 +180,27 @@ jobs:
             sleep 2
           done
           test "$ALL_READY" -eq 1
-          for node in 0 1 2 3; do
+          for node in 0 1 2 3 4 5 6; do
             openssl pkeyutl -decrypt -inkey /tmp/mf-storage-controller-private.pem \
               -in "credentials/$node/token.enc" -out "/tmp/mf-storage-token-$node" \
               -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
             chmod 0600 "/tmp/mf-storage-token-$node"
           done
+          TOKEN=$(openssl rand -hex 32)
+          printf '%s' "$TOKEN" >/tmp/mf-storage-node-token-7
+          chmod 0600 /tmp/mf-storage-node-token-7
+          mkdir -p "$RUNNER_TEMP/mf-storage-node"
+          nohup python3 runner-rpc/mf_storage_node.py --root "$RUNNER_TEMP/mf-storage-node" --token-file /tmp/mf-storage-node-token-7 --host 127.0.0.1 --port 52052 >/tmp/mf-storage-node.log 2>&1 &
+          echo $! >/tmp/mf-storage-node.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:52052/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:52052/health
           python3 - <<'PY'
           import json
           auth = {}
-          for node in range(4):
+          for node in range(7):
               user = open(f"credentials/{node}/username.txt").read().strip()
               password = open(f"/tmp/mf-storage-token-{node}").read().strip()
               auth[f"{user}:{password}"] = [""]
@@ -255,7 +266,7 @@ jobs:
           if [ "$CONNECTED" -ne 1 ]; then cat /tmp/mf-storage-chisel-client.log; exit 1; fi
           echo "MF_STORAGE_TUNNEL_CONNECTED node=$NODE port=$REMOTE_PORT"
 
-      - name: Controller benchmarks span, stripe, mirror and parity across four runners
+      - name: Controller benchmarks cache staging and RAID layouts across eight nodes
         if: matrix.node == 4
         env:
           TEST_MIB: ${{ github.event.inputs.test_mib || '8' }}
@@ -292,16 +303,17 @@ jobs:
           import json
           nodes = [{"url": f"http://127.0.0.1:{52000 + node}",
                     "token": open(f"/tmp/mf-storage-token-{node}").read().strip()}
-                   for node in range(4)]
+                   for node in range(7)]
           with open("/tmp/mf-storage-nodes.json", "w") as stream: json.dump(nodes, stream)
           PY
           python3 -m unittest discover -s runner-rpc -p 'test_mf_storage_benchmark.py' -v
+          python3 runner-rpc/cache_network_probe.py --node 7 --nodes-json /tmp/mf-storage-nodes.json --output storage-results/cache-network-probe.json
           python3 runner-rpc/mf_storage_benchmark.py \
             --nodes-json /tmp/mf-storage-nodes.json \
             --output storage-results/storage-benchmark-results.json \
             --work-dir "$RUNNER_TEMP/mf-storage-benchmark" \
             --test-mib "$TEST_MIB" --failover-mib "$FAILOVER_MIB" \
-            --chunk-mib 1 --nominal-node-gb 100 --target-tb 1
+            --chunk-mib 4 --nominal-node-gb 100 --target-tb 1
 
       - name: Upload storage benchmark result and diagnostics
         if: always() && matrix.node == 4
@@ -310,7 +322,7 @@ jobs:
           name: mf-distributed-storage-coordinator
           path: |
             storage-results/
-            hardware-node-4.json
+            hardware-node-7.json
             /tmp/mf-storage-pinggy.log
             /tmp/mf-storage-chisel-server.log
           if-no-files-found: warn
