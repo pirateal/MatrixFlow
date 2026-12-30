@@ -97,6 +97,6 @@ jobs:
           tables = set(inspector.get_table_names())
           assert "desktop_jobs" in tables, tables
           job_columns = {c["name"] for c in inspector.get_columns("desktop_jobs")}
-          assert {"job_id", "job_type", "status", "lease_token_hash", "lease_expires_at", "result"} <= job_columns, job_columns
-          print("STAGE2_WORKER_AND_JOB_SCHEMA_PASS", sorted(columns), sorted(job_columns))
+          assert {"job_id", "job_type", "status", "lease_token_hash", "lease_expires_at", "resource_file_ids", "result"} <= job_columns, job_columns
+          print("STAGE2_WORKER_JOB_AND_RESOURCE_SCHEMA_PASS", sorted(columns), sorted(job_columns))
           PY
