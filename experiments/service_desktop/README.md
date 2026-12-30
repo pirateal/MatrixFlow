@@ -32,6 +32,9 @@ Stop with `docker compose down`. PostgreSQL data is stored in the named Compose 
 - Built-in SHA-256, CPU-prime, FP4 truth-table and system-inventory tasks.
 - Worker-local Ollama health and installed-model discovery, shown in Service Manager.
 - Optional persistent authenticated MatrixFlow Mux transport for worker API traffic, using the shared network-node `tcp_mux.py` implementation.
+- Named worker-to-worker Mux routes over the existing TLS 1.3 sessions. The first fixed services are an in-process echo endpoint and the worker-local Ollama API; routing is by authenticated worker ID, not a caller-supplied host or port.
+- Operator Network Manager reports connected Mux workers, negotiated TLS version, peer-route counts and quotas, and can queue SHA-256-verified worker-to-worker probe jobs pinned to a selected source worker.
+- Peer routes require a fresh target heartbeat and explicit target service capability advertisement; per-source and global route limits are enforced by the controller.
 - Native C FP4 logic-fabric execution and controller fan-out of one FP4 workload into independently leased shards.
 - Lease-scoped shared-file staging: files attached to a job are downloaded only by its assigned worker, then size and SHA-256 are checked in a temporary directory before the bounded resource-verification task runs.
 - Worker daemon executes only allowlisted built-in tasks; no remote shell or arbitrary command execution.
