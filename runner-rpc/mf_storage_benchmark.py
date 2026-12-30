@@ -5,7 +5,7 @@ Layouts: span (JBOD), stripe (RAID-0), mirror2 (two copies), parity (rotating XO
 Failover blacklists a node at the client, simulating an unreachable node/tunnel.
 """
 from __future__ import annotations
-import argparse, concurrent.futures, hashlib, json, math, os, pathlib, time, urllib.request, uuid
+import argparse, concurrent.futures, hashlib, http.client, json, math, os, pathlib, socket, threading, time, urllib.error, urllib.request, uuid
 
 
 def sha256(data: bytes) -> str:
@@ -20,18 +20,50 @@ def xor_parts(parts: list[bytes], size: int) -> bytes:
     return bytes(out)
 
 
+_NODE_LOCKS: dict[str, threading.Lock] = {}
+_NODE_LOCKS_GUARD = threading.Lock()
+
+
+def _node_lock(base_url: str) -> threading.Lock:
+    with _NODE_LOCKS_GUARD:
+        lock = _NODE_LOCKS.get(base_url)
+        if lock is None:
+            lock = threading.Lock()
+            _NODE_LOCKS[base_url] = lock
+        return lock
+
+
 def request(node: dict, key: str, method: str, payload: bytes | None = None) -> bytes:
-    url = node["url"].rstrip("/") + "/v1/shards/" + key
+    base_url = node["url"].rstrip("/")
+    url = base_url + "/v1/shards/" + key
     headers = {"Authorization": "Bearer " + node["token"]}
     if payload is not None:
         headers.update({"Content-Type": "application/octet-stream", "X-Content-SHA256": sha256(payload)})
-    req = urllib.request.Request(url, data=payload, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=120) as response:
-        body = response.read()
-        remote_hash = response.headers.get("X-Content-SHA256")
-    if method == "GET" and remote_hash and sha256(body) != remote_hash:
-        raise ValueError(f"transport checksum mismatch for {key}")
-    return body
+
+    # Pinggy free TCP ingress has a small practical concurrent-channel budget.
+    # Keep at most one in-flight HTTP request per worker tunnel while allowing
+    # all workers to operate in parallel. PUT keys are immutable per benchmark
+    # object and use atomic replacement, so retry after a lost response is safe.
+    with _node_lock(base_url):
+        last_error = None
+        for attempt in range(4):
+            req = urllib.request.Request(url, data=payload, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=90) as response:
+                    body = response.read()
+                    remote_hash = response.headers.get("X-Content-SHA256")
+                if method == "GET" and remote_hash and sha256(body) != remote_hash:
+                    raise ValueError(f"transport checksum mismatch for {key}")
+                return body
+            except urllib.error.HTTPError as exc:
+                if exc.code < 500:
+                    raise
+                last_error = exc
+            except (OSError, TimeoutError, http.client.HTTPException, urllib.error.URLError, socket.timeout) as exc:
+                last_error = exc
+            if attempt < 3:
+                time.sleep(0.5 * (2 ** attempt))
+        raise OSError(f"{method} failed after retries for node={base_url} key={key}: {last_error}") from last_error
 
 
 def parallel_map(fn, items, workers: int = 32):
