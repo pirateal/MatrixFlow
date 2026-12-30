@@ -27,6 +27,8 @@ env:
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   PIP_NO_CACHE_DIR: "1"
+  MFC_REQUIRE_RELAY_CIRCUIT: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
 
 jobs:
   preflight:
@@ -61,7 +63,7 @@ jobs:
     needs: preflight
     name: Petals native worker ${{ matrix.worker }}
     runs-on: ubuntu-latest
-    timeout-minutes: 19
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -91,12 +93,12 @@ jobs:
           free -h
           df -h .
       - name: Join Petals swarm with automatic block placement
-        timeout-minutes: 16
+        timeout-minutes: 22
         run: |
           set -euo pipefail
           set +e
-          timeout --foreground --signal=TERM --kill-after=10s 900s \
-            python -u -m petals.cli.run_server "$MODEL_NAME" \
+          timeout --foreground --signal=TERM --kill-after=10s 1260s \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
               --initial_peers "$BOOTSTRAP_PEER" \
               --dht_prefix "$DHT_PREFIX" \
               --public_name "matrixflow-${{ matrix.worker }}" \
@@ -130,7 +132,7 @@ jobs:
   native-inference:
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 17
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -154,6 +156,7 @@ jobs:
           PETALS_EXPECTED_WORKERS: "4"
           PETALS_NEW_TOKENS: "16"
           PETALS_ROUTE_TIMEOUT: "600"
+          MFC_REQUIRE_RELAY_CIRCUIT: "0"
           PETALS_TORCH_THREADS: "4"
         run: |
           set -euo pipefail
