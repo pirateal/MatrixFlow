@@ -1,0 +1,61 @@
+name: MatrixFlow Unified Swarm Demo - Validation
+
+on:
+  push:
+    branches: [matrixflow-unified-swarm-demo-v1]
+    paths:
+      - "experiments/unified_workstation/**"
+      - ".github/workflows/matrixflow-unified-swarm-demo-validate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and run workstation/swarm regression tests
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/unified_workstation/server.py experiments/unified_workstation/swarm.py experiments/unified_workstation/setup_local.py
+          cd experiments/unified_workstation
+          python -m unittest discover -v
+      - name: Syntax-check browser dashboard JavaScript
+        run: |
+          python - <<'PY' > /tmp/matrixflow-workstation.js
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.active=False; self.parts=[]
+              def handle_starttag(self, tag, attrs):
+                  if tag == "script" and not dict(attrs).get("src"): self.active=True
+              def handle_endtag(self, tag):
+                  if tag == "script": self.active=False
+              def handle_data(self, data):
+                  if self.active: self.parts.append(data)
+          parser=Scripts()
+          parser.feed(Path("experiments/unified_workstation/index.html").read_text())
+          assert parser.parts, "no inline script found"
+          print("\\n".join(parser.parts))
+          PY
+          node --check /tmp/matrixflow-workstation.js
+      - name: Smoke-test API and swarm registry
+        run: |
+          set -euo pipefail
+          cd experiments/unified_workstation
+          python server.py >/tmp/matrixflow-swarm-api.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8765/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8765/api/swarm/status | python -c 'import json,sys; d=json.load(sys.stdin); assert len(d["role_order"]) == 6; assert d["protocol"] == "matrixflow-swarm-state-v1"'
+          curl --fail --silent http://127.0.0.1:8765/ | grep -q 'Agent swarm control'
