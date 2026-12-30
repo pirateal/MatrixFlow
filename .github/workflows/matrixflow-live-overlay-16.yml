@@ -31,7 +31,9 @@ jobs:
       - name: Compile the 16-node overlay and run registry checks
         run: |
           python -m py_compile experiments/network_node/tun_mux_overlay.py
+          python -m py_compile experiments/three_civilizations/civworld.py
           python -m py_compile experiments/three_civilizations/live_fabric16.py
+          python experiments/three_civilizations/civworld.py self-test
           python experiments/three_civilizations/live_fabric16.py self-test
 
   controller:
