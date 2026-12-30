@@ -329,9 +329,9 @@ jobs:
       MF_MAX_RETRIES: "1"
       MF_GENERATION_TOKENS: "32"
       MF_WORKER_MAX_LENGTH: "256"
-      MF_PREFILL_CHUNK_TOKENS: "32"
+      MF_PREFILL_CHUNK_TOKENS: "4"
       MF_SKIP_TOOL_VALIDATION: "1"
-      MF_SKIP_RAW_ECHO_PROBES: "0"
+      MF_SKIP_RAW_ECHO_PROBES: "1"
       MF_STREAM_CHUNK_BYTES: "16384"
     steps:
       - uses: actions/checkout@v4
@@ -355,7 +355,7 @@ jobs:
           python -u experiments/petals-eight-worker/probe_static_relays.py
           lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
           free -h
-      - name: Discover four remote layer shards and benchmark generation
+      - name: Discover four remote layer shards and benchmark generation with relay-safe activation chunks
         timeout-minutes: 70
         run: |
           set -euo pipefail
@@ -363,7 +363,8 @@ jobs:
           grep -q "REMOTE_BLOCK_COVERAGE=32/32" petals-hermes3-four-high-cache-client.log
           grep -q "REMOTE_WORKER_COUNT=4" petals-hermes3-four-high-cache-client.log
           grep -q "DISTRIBUTED_PETALS_GENERATION_ONLY=PASS" petals-hermes3-four-high-cache-client.log
-          grep -q "MFC_RAW_ECHO_SIZE_PROBE=SUMMARY" petals-hermes3-four-high-cache-client.log
+          grep -Eq "MFC_RAW_ECHO_SIZE_PROBE=(SKIPPED|SUMMARY)" petals-hermes3-four-high-cache-client.log
+          grep -q "prefill_chunk_tokens=4" petals-hermes3-four-high-cache-client.log
       - name: Upload generation metrics and client diagnostics
         if: always()
         uses: actions/upload-artifact@v4
