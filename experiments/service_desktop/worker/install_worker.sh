@@ -14,7 +14,10 @@ if ! id "$SERVICE_USER" >/dev/null 2>&1; then
 fi
 
 install -d -o root -g root -m 0755 /opt/matrixflow
-REPO_ROOT="$(cd "$ROOT/../.." && pwd)"\ninstall -m 0755 "$ROOT/worker/matrixflow_worker.py" /opt/matrixflow/matrixflow_worker.py\ninstall -m 0644 "$ROOT/worker/mux_client.py" /opt/matrixflow/mux_client.py\ninstall -m 0644 "$REPO_ROOT/experiments/network_node/tcp_mux.py" /opt/matrixflow/tcp_mux.py
+REPO_ROOT="$(cd "$ROOT/../.." && pwd)"
+install -m 0755 "$ROOT/worker/matrixflow_worker.py" /opt/matrixflow/matrixflow_worker.py
+install -m 0644 "$ROOT/worker/mux_client.py" /opt/matrixflow/mux_client.py
+install -m 0644 "$REPO_ROOT/experiments/network_node/tcp_mux.py" /opt/matrixflow/tcp_mux.py
 install -m 0644 "$REPO_ROOT/experiments/cache_circuits/fp4_logic_fabric.c" /opt/matrixflow/fp4_logic_fabric.c
 if ! command -v cc >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
@@ -38,5 +41,6 @@ systemctl daemon-reload
 echo "Installed MatrixFlow worker service."
 echo "1. Edit /etc/matrixflow/worker.env with a private HTTPS controller origin, unique worker ID and Mux endpoint."
 echo "2. Start with: systemctl enable --now matrixflow-worker"
-echo "3. After first successful enrollment, remove MATRIXFLOW_WORKER_ENROLLMENT_TOKEN from the env file."\necho "4. Install the controller Mux CA at the configured MATRIXFLOW_MUX_CA path."
+echo "3. After first successful enrollment, remove MATRIXFLOW_WORKER_ENROLLMENT_TOKEN from the env file."
+echo "4. Install the controller Mux CA at the configured MATRIXFLOW_MUX_CA path."
 echo "5. Check: systemctl status matrixflow-worker"
