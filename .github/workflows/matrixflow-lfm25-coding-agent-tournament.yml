@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-lfm25-coding-agent-tournament-${{ github.ref }}
+  group: matrixflow-lfm25-coding-agent-tournament-v2-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
