@@ -235,7 +235,17 @@ jobs:
           export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
           export EXO_ZENOH_NAMESPACE="matrixflow-exo-${GITHUB_RUN_ID}"
           cd exo
-          uv run exo --namespace "$EXO_ZENOH_NAMESPACE" > "../runner-report/exo.log" 2>&1 &
+          # Keep exo alive through transient process exits. The wrapper PID is
+          # stable so the readiness probe can distinguish a live supervisor.
+          (
+            while true; do
+              echo "EXO_SUPERVISOR_START $(date -u +%FT%TZ)" >> "../runner-report/exo-supervisor.log"
+              uv run exo --namespace "$EXO_ZENOH_NAMESPACE" >> "../runner-report/exo.log" 2>&1
+              rc=$?
+              echo "EXO_SUPERVISOR_RESTART exit=$rc $(date -u +%FT%TZ)" >> "../runner-report/exo-supervisor.log"
+              sleep 5
+            done
+          ) &
           echo $! > "../runner-report/exo.pid"
           for attempt in $(seq 1 180); do
             if curl -fsS http://127.0.0.1:52415/state > "../runner-report/exo-state.json" 2>/dev/null; then
@@ -413,7 +423,7 @@ jobs:
               results.append(item)
 
           state = get("/state").json()
-          Path("runner-report/cluster-state.json").write_text(json.dumps(state, indent=2))
+          Path("../runner-report/cluster-state.json").write_text(json.dumps(state, indent=2))
           print("EXO_CLUSTER_STATE " + json.dumps(state, sort_keys=True)[:12000], flush=True)
           for model in MODELS:
               run_model(model)
@@ -424,7 +434,7 @@ jobs:
               "passed": sum(x.get("result") == "PASS" for x in results),
               "total": len(results),
           }
-          Path("runner-report/exo-benchmark.json").write_text(json.dumps(report, indent=2))
+          Path("../runner-report/exo-benchmark.json").write_text(json.dumps(report, indent=2))
           print("EXO_BENCHMARK_COMPLETE " + json.dumps(report, sort_keys=True), flush=True)
           if report["passed"] == 0:
               raise SystemExit("No model completed inference")
