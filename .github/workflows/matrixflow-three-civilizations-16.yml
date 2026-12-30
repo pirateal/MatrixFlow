@@ -2,6 +2,12 @@ name: MatrixFlow — Three Civilizations (16 runners)
 
 on:
   workflow_dispatch:
+    inputs:
+      seed:
+        description: Deterministic world seed (change it for a different world)
+        required: false
+        default: '20261230'
+        type: string
   push:
     branches:
       - matrixflow-three-civilizations-demo
@@ -9,6 +15,10 @@ on:
       - "experiments/three_civilizations/civworld.py"
       - "experiments/three_civilizations/dashboard_template.html"
       - ".github/workflows/matrixflow-three-civilizations-16.yml"
+
+env:
+  # Explicit default keeps both workflow_dispatch and push-triggered runs valid.
+  CIVWORLD_SEED: ${{ github.event.inputs.seed || '20261230' }}
 
 jobs:
   preflight:
