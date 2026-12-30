@@ -79,6 +79,37 @@ static int check_composed_adder(void) {
     }
     return 1;
 }
+static uint8_t alu4_gate(uint8_t a,uint8_t b,unsigned op) {
+    if(op==0u) return adder4_gate(a,b);
+    uint8_t out=0,truth=(op==1u)?0x6u:(op==2u)?0x8u:0xEu;
+    for(unsigned bit=0;bit<4;bit++)
+        out|=(uint8_t)(bit_lut2((uint8_t)((a>>bit)&1u),(uint8_t)((b>>bit)&1u),truth)<<bit);
+    return out;
+}
+static uint8_t packed_alu_gate(uint8_t a,uint8_t b,unsigned op) {
+    uint8_t lo=alu4_gate((uint8_t)(a&15u),(uint8_t)(b&15u),op);
+    uint8_t hi=alu4_gate((uint8_t)(a>>4),(uint8_t)(b>>4),op);
+    return (uint8_t)(lo|(uint8_t)(hi<<4));
+}
+static uint8_t packed_alu_native(uint8_t a,uint8_t b,unsigned op) {
+    uint8_t out=0;
+    for(unsigned lane=0;lane<2;lane++) {
+        uint8_t av=(uint8_t)((a>>(lane*4u))&15u);
+        uint8_t bv=(uint8_t)((b>>(lane*4u))&15u);
+        uint8_t value=op==0u?(uint8_t)((av+bv)&15u):
+                      op==1u?(uint8_t)(av^bv):
+                      op==2u?(uint8_t)(av&bv):(uint8_t)(av|bv);
+        out|=(uint8_t)(value<<(lane*4u));
+    }
+    return out;
+}
+static int check_composed_alu(void) {
+    for(unsigned op=0;op<4;op++)
+        for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++)
+            if(packed_alu_gate((uint8_t)a,(uint8_t)b,op)!=
+               packed_alu_native((uint8_t)a,(uint8_t)b,op)) return 0;
+    return 1;
+}
 static uint64_t checksum(const uint8_t *p, size_t n) {
     uint64_t h = UINT64_C(1469598103934665603);
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= UINT64_C(1099511628211); }
@@ -125,10 +156,53 @@ static double median7(double v[7]) { sort7(v); return v[3]; }
 static uint32_t next_rng(uint32_t *s) {
     *s ^= *s << 13; *s ^= *s >> 17; *s ^= *s << 5; return *s;
 }
+static int run_alu_bench(void) {
+    static const size_t sizes[]={256u<<10,4u<<20,16u<<20};
+    static const char *names[]={"ADD4","XOR4","AND4","OR4"};
+    for(size_t z=0;z<sizeof(sizes)/sizeof(sizes[0]);z++) {
+        size_t n=sizes[z];
+        uint8_t *a=malloc(n),*b=malloc(n),*gate=malloc(n),*native=malloc(n);
+        if(!a||!b||!gate||!native) return 0;
+        uint32_t rng=0x31415926u^(uint32_t)n;
+        for(size_t i=0;i<n;i++) {
+            a[i]=(uint8_t)next_rng(&rng);
+            b[i]=(uint8_t)next_rng(&rng);
+        }
+        for(unsigned op=0;op<4;op++) {
+            double gs[7],ns[7];
+            for(size_t i=0;i<n;i++) {
+                gate[i]=packed_alu_gate(a[i],b[i],op);
+                native[i]=packed_alu_native(a[i],b[i],op);
+            }
+            if(memcmp(gate,native,n)!=0) return 0;
+            uint32_t order_rng=0xa5a5a5a5u^(uint32_t)n^(op*0x9e3779b9u);
+            for(unsigned rep=0;rep<7;rep++) {
+                unsigned first=next_rng(&order_rng)&1u;
+                for(unsigned k=0;k<2;k++) {
+                    unsigned which=(first+k)&1u;
+                    double s=now_s();
+                    if(which==0u) for(size_t i=0;i<n;i++) gate[i]=packed_alu_gate(a[i],b[i],op);
+                    else for(size_t i=0;i<n;i++) native[i]=packed_alu_native(a[i],b[i],op);
+                    double elapsed=now_s()-s;
+                    if(which==0u) gs[rep]=elapsed; else ns[rep]=elapsed;
+                }
+            }
+            if(memcmp(gate,native,n)!=0 || checksum(gate,n)!=checksum(native,n)) return 0;
+            double g=median7(gs),v=median7(ns);
+            printf("{\"type\":\"alu_bench\",\"op\":\"%s\",\"working_set_bytes\":%zu,\"repetitions\":7,\"order\":\"randomized\",\"gate_ms\":%.6f,\"native_ms\":%.6f,\"gate_speedup\":%.4f,\"checksum\":\"%016" PRIx64 "\"}\n",
+                   names[op],n,g*1000.0,v*1000.0,v/g,checksum(gate,n));
+        }
+        free(a);free(b);free(gate);free(native);
+    }
+    return 1;
+}
+
 int main(void) {
     if(!exhaustive()) { fprintf(stderr,"exhaustive LUT test failed\n"); return 1; }
     if(!check_composed_adder()) { fprintf(stderr,"composed FP4 adder failed\n"); return 1; }
-    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536}");
+    if(!check_composed_alu()) { fprintf(stderr,"composed FP4 ALU failed\n"); return 1; }
+    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144}");
+    if(!run_alu_bench()) { fprintf(stderr,"FP4 ALU benchmark validation failed\n"); return 4; }
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
         size_t n=working_sets[z];
         uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*t1=malloc(n),*t2=malloc(n),*flat=malloc(n),*blocked=malloc(n),*tiled=malloc(n);
