@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import tempfile
+import uuid
 from typing import Iterable
 
 MAGIC = "matrixflow-raid4-xor-v1"
@@ -46,6 +47,7 @@ def encode_file(source: pathlib.Path, roots: list[pathlib.Path], output: pathlib
         raise ValueError("chunk_size must be at least 4096 bytes")
     size = source.stat().st_size
     stripe_count = (size + (3 * chunk_size) - 1) // (3 * chunk_size)
+    object_id = uuid.uuid4().hex
     records = []
     with source.open("rb") as stream:
         for stripe in range(stripe_count):
@@ -61,7 +63,7 @@ def encode_file(source: pathlib.Path, roots: list[pathlib.Path], output: pathlib
             hashes = []
             for node, payload in enumerate(shard_payloads):
                 assert payload is not None
-                target = roots[node] / "shards" / f"stripe-{stripe:08d}.bin"
+                target = roots[node] / "shards" / object_id / f"stripe-{stripe:08d}.bin"
                 target.parent.mkdir(parents=True, exist_ok=True)
                 fd, temp_name = tempfile.mkstemp(prefix=".shard-", dir=target.parent)
                 try:
@@ -79,6 +81,7 @@ def encode_file(source: pathlib.Path, roots: list[pathlib.Path], output: pathlib
     manifest = {
         "format": MAGIC,
         "source_name": source.name,
+        "object_id": object_id,
         "source_size": size,
         "chunk_size": chunk_size,
         "stripe_data_chunks": 3,
@@ -107,7 +110,7 @@ def restore_file(roots: list[pathlib.Path], manifest_path: pathlib.Path,
             stripe = int(record["stripe"])
             shards: list[bytes | None] = []
             for node in range(4):
-                path = roots[node] / "shards" / f"stripe-{stripe:08d}.bin"
+                path = roots[node] / "shards" / manifest["object_id"] / f"stripe-{stripe:08d}.bin"
                 if node in missing_nodes or not path.exists():
                     shards.append(None)
                     continue
