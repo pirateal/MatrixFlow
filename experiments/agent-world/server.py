@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """MatrixFlow Agent World runtime: shared voxel state, consensus and safe commands."""
-import json, threading, time, math
+import json, threading, time, math, os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -88,5 +88,5 @@ class Handler(SimpleHTTPRequestHandler):
   return self.send_json({"accepted":True,"command":cmd})
 def main():
  print("MatrixFlow Agent World runtime at http://127.0.0.1:8765",flush=True)
- ThreadingHTTPServer(("127.0.0.1",8765),Handler).serve_forever()
+ ThreadingHTTPServer(("127.0.0.1",int(os.environ.get("MATRIXFLOW_WORLD_PORT","8765"))),Handler).serve_forever()
 if __name__=="__main__": main()
