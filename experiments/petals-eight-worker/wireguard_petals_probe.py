@@ -167,7 +167,7 @@ def main():
                 parsed = parse_comment(comment, session)
                 if parsed and parsed[0] in primary:
                     records[parsed[0]] = parsed[1]
-            time.sleep(.75)
+            time.sleep(3)
         if len(records) != 4:
             state["error"] = f"peer_registration_timeout:{len(records)}/4"
             publish(root, token, session, args.worker_id, state, own_id)
@@ -197,7 +197,7 @@ def main():
                 parsed = parse_comment(comment, session)
                 if parsed and parsed[0] in primary[1:] and parsed[1].get("result") is not None:
                     results[parsed[0]] = parsed[1]["result"]
-            time.sleep(.75)
+            time.sleep(3)
         state["worker_results"] = results
         state["completed_workers"] = len(results)
         state["success"] = len(results) == 3 and all(x.get("handshake") for x in results.values())
@@ -213,13 +213,14 @@ def main():
                     break
             if state.get("hub") or state.get("error"):
                 break
-            time.sleep(.75)
+            time.sleep(3)
         if state.get("hub"):
             hub = state["hub"]
             configure_interface("/tmp/mf-wg-private", overlay_ip + "/32")
             run(["sudo", "wg", "set", "wg0", "peer", hub["public_key"],
                  "endpoint", f'{hub["endpoint"]["ip"]}:{hub["endpoint"]["port"]}',
-                 "allowed-ips", NETWORK, "persistent-keepalive", "5"])
+                 "allowed-ips", NETWORK, "persistent-keepalive", "5"]
+            run(["sudo", "ip", "route", "replace", NETWORK, "dev", "wg0"]))
             # Wait for a cryptographic handshake, then test the routed overlay.
             handshake = False
             end = time.monotonic() + 25
