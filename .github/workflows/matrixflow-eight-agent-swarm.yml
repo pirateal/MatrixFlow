@@ -35,11 +35,11 @@ jobs:
           curl -fsSL https://ollama.com/install.sh | sh
           ollama serve >/tmp/ollama.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
-          ollama pull mat hern/ling-3.0-tiny:8b
+          ollama pull maternion/ling-3.0-tiny:8b
       - name: Configure OpenCode
         shell: bash
         run: |
-          ollama cp mat hern/ling-3.0-tiny:8b matrixflow-agent
+          ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           npm install --global opencode-ai
           mkdir -p .opencode
           cat > .opencode/opencode.json <<'JSON'
@@ -121,7 +121,7 @@ jobs:
           lines=["# MatrixFlow eight-agent swarm — aggregate","",
             f"- Reports passing basic existence/size check: **{ok}/8**",
             "- This is a delivery check, not proof that the analysis is correct.",
-            "- Model: mat hern/ling-3.0-tiny:8b; harness: OpenCode; OS: Ubuntu 24.04.",
+            "- Model: maternion/ling-3.0-tiny:8b; harness: OpenCode; OS: Ubuntu 24.04.",
             "", "| Agent | Report present | Bytes |","|---|---:|---:|"]
           lines += [f"| {x['agent']} | {x['report_exists']} | {x['report_bytes']} |" for x in rows]
           out=pathlib.Path("SWARM_SUMMARY.md"); out.write_text("\n".join(lines)+"\n")
