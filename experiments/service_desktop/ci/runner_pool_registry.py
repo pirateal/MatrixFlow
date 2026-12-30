@@ -93,7 +93,7 @@ def main():
     if args.previous and args.previous.exists():
         previous_text = args.previous.read_text().strip()
         # Tolerate the literal backslash-n suffix written by the first prototype.
-        if previous_text.endswith("\\\\n"):
+        if previous_text.endswith(chr(92) + "n"):
             previous_text = previous_text[:-2]
         previous = json.loads(previous_text)
     state = build_snapshot(profiles, previous, args.observed_at)
