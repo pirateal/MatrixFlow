@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/matrixflow-petals-native-four-worker.yml
       - experiments/petals-native/benchmark_native_petals.py
+      - experiments/petals-native/run_server_ipfs.py
+      - experiments/petals-native/ipfs_hivemind_patch.py
 
 permissions:
   contents: read
@@ -70,6 +72,7 @@ jobs:
       matrix:
         worker: [worker-0, worker-1, worker-2, worker-3]
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
