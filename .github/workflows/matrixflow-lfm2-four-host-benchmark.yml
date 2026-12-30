@@ -1,0 +1,573 @@
+name: MatrixFlow Four-Host LFM2 Inference Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      cpu_threads:
+        description: Worker threads per CPU RPC server
+        required: true
+        default: "4"
+      predict_tokens:
+        description: Maximum tokens generated per benchmark request
+        required: true
+        default: "128"
+  push:
+    branches:
+      - matrixflow-four-worker-moe-toolcall-v1
+    paths:
+      - ".github/workflows/matrixflow-lfm2-four-host-benchmark.yml"
+      - "runner-rpc/run_lfm2_distributed_benchmark.py"
+      - "docs/LFM2_FOUR_HOST_BENCHMARK.md"
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: matrixflow-four-worker-moe-toolcall-v1
+  cancel-in-progress: true
+
+env:
+  LLAMA_CPP_COMMIT: "3c13a6e30951f860e91391cc898ed1407daa3c73"
+  CHISEL_VERSION: "1.13.1"
+  RPC_PORT: "50052"
+  CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
+  PREDICT_TOKENS: ${{ inputs.predict_tokens || '128' }}
+  MODEL_LOCAL_MIN_BYTES: "14000000000"
+  MODEL_DISTRIBUTED_MIN_BYTES: "25000000000"
+  MODEL_CONTEXT: "1024"
+
+jobs:
+  runner:
+    name: LFM2 CPU runner ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [0, 1, 2, 3]
+
+    steps:
+      - name: Checkout MatrixFlow experiment
+        uses: actions/checkout@v4
+
+      - name: Validate configuration and collect measured hardware
+        run: |
+          set -euo pipefail
+          case "$CPU_THREADS" in
+            ''|*[!0-9]*) echo "cpu_threads must be an integer"; exit 2 ;;
+          esac
+          if [ "$CPU_THREADS" -lt 1 ] || [ "$CPU_THREADS" -gt 4 ]; then
+            echo "This experiment allows 1..4 worker threads per runner."
+            exit 2
+          fi
+          case "$PREDICT_TOKENS" in
+            ''|*[!0-9]*) echo "predict_tokens must be an integer"; exit 2 ;;
+          esac
+          if [ "$PREDICT_TOKENS" -lt 32 ] || [ "$PREDICT_TOKENS" -gt 256 ]; then
+            echo "predict_tokens must be 32..256."
+            exit 2
+          fi
+          python3 runner-rpc/hardware_inventory.py \
+            --node "${{ matrix.node }}" \
+            --requested-threads "$CPU_THREADS" \
+            --output "hardware-runner-${{ matrix.node }}.json"
+          python3 - "hardware-runner-${{ matrix.node }}.json" "$MODEL_LOCAL_MIN_BYTES" "$MODEL_DISTRIBUTED_MIN_BYTES" "${{ matrix.node }}" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          local_bytes = int(sys.argv[2])
+          distributed_bytes = int(sys.argv[3])
+          node = int(sys.argv[4])
+          total = int(d.get("memory_total_bytes") or 0)
+          limit = d.get("cgroup_memory_limit_bytes")
+          if limit:
+              total = min(total, int(limit))
+          required_bytes = local_bytes + (distributed_bytes if node == 0 else 0)
+          headroom = total - local_bytes
+          disk_free = int(d.get("root_disk_free_bytes") or 0)
+          min_headroom = 1 * 1024**3
+          min_disk = (50 if node == 0 else 25) * 1024**3
+          print(f"runner={node} usable_memory={total/1024**3:.2f}GiB estimated_weight_share={local_bytes/1024**3:.2f}GiB headroom_before_runtime={headroom/1024**3:.2f}GiB disk_free={disk_free/1024**3:.2f}GiB")
+          if headroom < min_headroom:
+              raise SystemExit("Insufficient memory headroom for a complete LFM2 Q4_K_M model")
+          if disk_free < min_disk:
+              raise SystemExit("Insufficient free disk for LFM2 model/cache staging")
+          if node == 0 and disk_free < required_bytes + 5 * 1024**3:
+              raise SystemExit("Coordinator needs room for both Q4_K_M and Q8_0 model files")
+          PY
+
+      - name: Install build dependencies and Chisel
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl git libcurl4-openssl-dev
+          BASE="https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION"
+          curl -fsSL "$BASE/chisel_${CHISEL_VERSION}_linux_amd64.gz" -o /tmp/chisel.gz
+          echo "7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61  /tmp/chisel.gz" | sha256sum -c -
+          gzip -dc /tmp/chisel.gz > /tmp/chisel
+          chmod 0755 /tmp/chisel
+          /tmp/chisel --help >/dev/null
+
+      - name: Build pinned llama.cpp with CPU and RPC backends
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          git -C /tmp/llama.cpp checkout "$LLAMA_CPP_COMMIT"
+          test "$(git -C /tmp/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT"
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_RPC=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON \
+            -DGGML_BUILD_TESTS=OFF \
+            -DGGML_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_APP=OFF \
+            -DLLAMA_BUILD_UI=OFF \
+            -DLLAMA_USE_PREBUILT_UI=OFF
+          cmake --build /tmp/llama.cpp/build \
+            --target llama-server ggml-rpc-server \
+            --config Release -j4
+          test -x /tmp/llama.cpp/build/bin/llama-server
+          test -x /tmp/llama.cpp/build/bin/ggml-rpc-server
+          # llama.cpp writes the RPC server help text to stderr; capture both streams.
+          /tmp/llama.cpp/build/bin/ggml-rpc-server --help > /tmp/rpc-server-help.txt 2>&1
+          cat /tmp/rpc-server-help.txt
+          grep -q -- "--threads" /tmp/rpc-server-help.txt
+          grep -q -- "--host" /tmp/rpc-server-help.txt
+          grep -q -- "--port" /tmp/rpc-server-help.txt
+          grep -q -- "--cache" /tmp/rpc-server-help.txt
+          /tmp/llama.cpp/build/bin/llama-server --help > /tmp/llama-server-help.txt 2>&1
+          grep -q -- "--jinja" /tmp/llama-server-help.txt
+          grep -q -- "--rpc" /tmp/llama-server-help.txt
+          /tmp/llama.cpp/build/bin/llama-server --version
+
+      - name: Single-host LFM2 baseline (runner 0)
+        if: matrix.node == 0
+        continue-on-error: true
+        run: |
+          set +e
+          python3 runner-rpc/run_lfm2_distributed_benchmark.py \
+            --mode baseline --node 0 \
+            --llama-server /tmp/llama.cpp/build/bin/llama-server \
+            --model-dir model-cache --output-dir baseline-results \
+            --threads "$CPU_THREADS" --tokens "$PREDICT_TOKENS" \
+            --timeout 3600 --context "$MODEL_CONTEXT"
+          echo "LFM2_SINGLE_HOST_BASELINE_EXIT=$?"
+
+      - name: Four independent full-model replicas (one per runner)
+        continue-on-error: true
+        run: |
+          set +e
+          python3 runner-rpc/run_lfm2_distributed_benchmark.py \
+            --mode replica --node "${{ matrix.node }}" \
+            --llama-server /tmp/llama.cpp/build/bin/llama-server \
+            --model-dir model-cache --output-dir replica-results \
+            --threads "$CPU_THREADS" --tokens "$PREDICT_TOKENS" \
+            --timeout 3600 --context "$MODEL_CONTEXT"
+          echo "LFM2_REPLICA_EXIT=$?"
+      - name: Start this runner's loopback-only CPU RPC service
+        run: |
+          set -euo pipefail
+          LOG="/tmp/mf-rpc-server-${{ matrix.node }}.log"
+          nohup env GGML_RPC_DEBUG=2 \
+            /tmp/llama.cpp/build/bin/ggml-rpc-server \
+              --host 127.0.0.1 --port "$RPC_PORT" \
+              --threads "$CPU_THREADS" --cache >"$LOG" 2>&1 &
+          SERVER_PID=$!
+          echo "$SERVER_PID" > /tmp/mf-rpc-server.pid
+          nohup python3 runner-rpc/sample_rpc_memory.py \
+            --pid "$SERVER_PID" \
+            --output "/tmp/mf-rpc-memory-${{ matrix.node }}.csv" \
+            --interval 2 >/tmp/mf-rpc-memory-sampler.log 2>&1 &
+          echo "$!" > /tmp/mf-rpc-memory-sampler.pid
+          for i in $(seq 1 90); do
+            if grep -q "Starting RPC server" "$LOG" && \
+               ss -lnt | grep -q "127.0.0.1:$RPC_PORT"; then
+              break
+            fi
+            sleep 2
+          done
+          grep -q "Starting RPC server" "$LOG"
+          ss -lnt | grep -q "127.0.0.1:$RPC_PORT"
+          grep -E "Starting RPC server|endpoint|Devices:|CPU" "$LOG" | tail -12
+          echo "MF_RPC_LOCAL_SERVER=READY node=${{ matrix.node }} threads=$CPU_THREADS"
+
+      - name: Runner 0 creates encrypted bootstrap identity and HTTPS rendezvous
+        if: matrix.node == 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y openssl
+          mkdir -p bridge-bootstrap
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out /tmp/mf-rpc-bootstrap-private.pem
+          openssl pkey -in /tmp/mf-rpc-bootstrap-private.pem -pubout -out bridge-bootstrap/bootstrap-public.pem
+          curl -L --fail --silent --show-error \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
+            -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:9000 \
+            >/tmp/mf-rpc-cloudflared.log 2>&1 &
+          for i in $(seq 1 90); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' \
+              /tmp/mf-rpc-cloudflared.log | head -n1 || true)
+            if [ -n "$URL" ]; then
+              printf '%s\n' "$URL" > bridge-bootstrap/rendezvous-url.txt
+              break
+            fi
+            sleep 2
+          done
+          test -s bridge-bootstrap/rendezvous-url.txt
+          echo "Chisel rendezvous ready; RPC ports remain loopback-only."
+
+      - name: Publish run-scoped public bootstrap
+        if: matrix.node == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-lfm2-fourhost-bootstrap
+          path: bridge-bootstrap/
+          retention-days: 1
+
+      - name: Remote runners download bootstrap and encrypt unique credentials
+        if: matrix.node != 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          NODE: ${{ matrix.node }}
+        run: |
+          set -euo pipefail
+          BOOTSTRAP_READY=0
+          for attempt in $(seq 1 120); do
+            rm -rf bootstrap
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+              --name mf-moe-toolcall-bootstrap --dir bootstrap >/dev/null 2>&1 && \
+               [ -s bootstrap/bootstrap-public.pem ] && \
+               [ -s bootstrap/rendezvous-url.txt ]; then
+              BOOTSTRAP_READY=1
+              echo "MF_BOOTSTRAP_READY=1 after_attempt=$attempt"
+              break
+            fi
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for Runner 0 bootstrap: elapsed_seconds=$((attempt * 2))"
+            fi
+            sleep 2
+          done
+          if [ "$BOOTSTRAP_READY" -ne 1 ]; then
+            echo "::error::Timed out waiting 4 minutes for Runner 0 bootstrap artifact."
+            exit 1
+          fi
+          mkdir -p worker-auth
+          USERNAME="mf-llama-worker-$NODE"
+          PASSWORD=$(openssl rand -hex 32)
+          printf '%s' "$PASSWORD" > /tmp/mf-rpc-worker-password
+          chmod 0600 /tmp/mf-rpc-worker-password
+          openssl pkeyutl -encrypt -pubin -inkey bootstrap/bootstrap-public.pem \
+            -in /tmp/mf-rpc-worker-password -out worker-auth/password.enc \
+            -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          printf '%s\n' "$USERNAME" > worker-auth/username.txt
+          printf '%s\n' "$(cat bootstrap/rendezvous-url.txt)" > worker-auth/rendezvous-url.txt
+
+      - name: Publish encrypted worker credential
+        if: matrix.node != 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-moe-toolcall-auth-${{ matrix.node }}
+          path: worker-auth/
+          retention-days: 1
+
+      - name: Runner 0 builds temporary Chisel authentication file and starts pinned server
+        if: matrix.node == 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p auth-in server-pin
+          declare -A credential_ready=([1]=0 [2]=0 [3]=0)
+          ALL_CREDENTIALS_READY=0
+          for attempt in $(seq 1 720); do
+            ALL_CREDENTIALS_READY=1
+            for node in 1 2 3; do
+              if [ "${credential_ready[$node]}" -eq 0 ]; then
+                rm -rf "auth-in/$node"
+                if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+                  --name "mf-moe-toolcall-auth-$node" --dir "auth-in/$node" >/dev/null 2>&1 && \
+                   [ -s "auth-in/$node/password.enc" ] && \
+                   [ -s "auth-in/$node/username.txt" ]; then
+                  credential_ready[$node]=1
+                  echo "MF_WORKER_CREDENTIAL_READY=node_$node"
+                fi
+              fi
+              if [ "${credential_ready[$node]}" -eq 0 ]; then
+                ALL_CREDENTIALS_READY=0
+              fi
+            done
+            if [ "$ALL_CREDENTIALS_READY" -eq 1 ]; then
+              break
+            fi
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for worker credentials: elapsed_seconds=$((attempt * 5)) ready_nodes=${!credential_ready[*]}"
+            fi
+            sleep 5
+          done
+          if [ "$ALL_CREDENTIALS_READY" -ne 1 ]; then
+            echo "::error::Timed out waiting 60 minutes for all remote worker credentials."
+            exit 1
+          fi
+          for node in 1 2 3; do
+            openssl pkeyutl -decrypt -inkey /tmp/mf-rpc-bootstrap-private.pem \
+              -in "auth-in/$node/password.enc" -out "/tmp/mf-rpc-password-$node" \
+              -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+            chmod 0600 "/tmp/mf-rpc-password-$node"
+          done
+          python3 - <<'PY'
+          import json
+          entries = {}
+          for node in (1, 2, 3):
+              username = open(f"auth-in/{node}/username.txt").read().strip()
+              password = open(f"/tmp/mf-rpc-password-{node}").read().strip()
+              entries[f"{username}:{password}"] = [""]
+          with open("/tmp/mf-rpc-chisel-auth.json", "w") as stream:
+              json.dump(entries, stream)
+          PY
+          chmod 0600 /tmp/mf-rpc-chisel-auth.json
+          nohup /tmp/chisel server --host 127.0.0.1 --port 9000 \
+            --reverse --authfile /tmp/mf-rpc-chisel-auth.json \
+            >/tmp/mf-rpc-chisel-server.log 2>&1 &
+          for i in $(seq 1 45); do
+            FINGERPRINT=$(sed -n 's/.*Fingerprint //p' /tmp/mf-rpc-chisel-server.log | head -n1)
+            if [ -n "$FINGERPRINT" ]; then break; fi
+            sleep 1
+          done
+          test -n "$FINGERPRINT"
+          printf '%s\n' "$FINGERPRINT" > server-pin/fingerprint.txt
+
+      - name: Publish Chisel host-key fingerprint
+        if: matrix.node == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-moe-toolcall-server-pin
+          path: server-pin/fingerprint.txt
+          retention-days: 1
+
+      - name: Remote runners connect authenticated reverse TCP tunnels
+        if: matrix.node != 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          NODE: ${{ matrix.node }}
+        run: |
+          set -euo pipefail
+          PIN_READY=0
+          for attempt in $(seq 1 720); do
+            rm -rf server-pin
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+              --name mf-moe-toolcall-server-pin --dir server-pin >/dev/null 2>&1 && \
+               [ -s server-pin/fingerprint.txt ]; then
+              PIN_READY=1
+              break
+            fi
+            if (( attempt % 12 == 0 )); then
+              echo "Waiting for Runner 0 Chisel fingerprint: elapsed_seconds=$((attempt * 5))"
+            fi
+            sleep 5
+          done
+          if [ "$PIN_READY" -ne 1 ]; then
+            echo "::error::Timed out waiting 60 minutes for Chisel server fingerprint."
+            exit 1
+          fi
+          USERNAME=$(cat worker-auth/username.txt)
+          PASSWORD=$(cat /tmp/mf-rpc-worker-password)
+          URL=$(cat worker-auth/rendezvous-url.txt)
+          REMOTE_PORT=$((51000 + NODE))
+          nohup /tmp/chisel client \
+            --fingerprint "$(cat server-pin/fingerprint.txt)" \
+            --auth "${USERNAME}:${PASSWORD}" "$URL" \
+            "R:127.0.0.1:${REMOTE_PORT}:127.0.0.1:50052" \
+            >/tmp/mf-rpc-chisel-client.log 2>&1 &
+          for i in $(seq 1 90); do
+            if grep -q "Connected" /tmp/mf-rpc-chisel-client.log; then break; fi
+            sleep 2
+          done
+          grep -q "Connected" /tmp/mf-rpc-chisel-client.log
+          echo "MF_RPC_TUNNEL=CONNECTED worker=$NODE remote_port=$REMOTE_PORT"
+
+      - name: Runner 0 waits for all four RPC devices and runs the model comparison
+        if: matrix.node == 0
+        id: inference
+        timeout-minutes: 48
+        run: |
+          set +e
+          python3 - <<'PY'
+          import socket, time
+          endpoints = [("127.0.0.1", 50052), ("127.0.0.1", 51001),
+                       ("127.0.0.1", 51002), ("127.0.0.1", 51003)]
+          deadline = time.monotonic() + 180
+          pending = set(endpoints)
+          while pending and time.monotonic() < deadline:
+              for endpoint in tuple(pending):
+                  try:
+                      with socket.create_connection(endpoint, timeout=3):
+                          pending.remove(endpoint)
+                  except OSError:
+                      pass
+              if pending:
+                  time.sleep(2)
+          if pending:
+              raise SystemExit(f"RPC endpoints not ready: {sorted(pending)}")
+          print("MF_RPC_ENDPOINTS_READY=4")
+          PY
+          READY_RC=$?
+          if [ "$READY_RC" -ne 0 ]; then
+            mkdir -p coordinator-output
+            printf '{"status":"FAIL","error":"Four RPC endpoints did not become ready"}\n' \
+              > coordinator-output/status.json
+            echo "exit_code=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p coordinator-output
+          python3 runner-rpc/run_lfm2_distributed_benchmark.py \
+            --mode distributed --node 0 \
+            --llama-server /tmp/llama.cpp/build/bin/llama-server \
+            --model-dir model-cache --output-dir coordinator-output \
+            --threads "$CPU_THREADS" --tokens "$PREDICT_TOKENS" \
+            --timeout 3600 --context "$MODEL_CONTEXT" \
+            --rpc "127.0.0.1:50052,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
+          TEST_RC=$?
+          echo "exit_code=$TEST_RC" >> "$GITHUB_OUTPUT"
+          if [ ! -s coordinator-output/status.json ]; then
+            printf '{"status":"FAIL","error":"Inference test did not write status"}\n' \
+              > coordinator-output/status.json
+          fi
+          python3 runner-rpc/check_rpc_worker.py \
+            --node 0 --log /tmp/mf-rpc-server-0.log \
+            --status coordinator-output/status.json \
+            --output coordinator-output/worker-proof-0.json
+          PROOF_RC=$?
+          if [ "$PROOF_RC" -ne 0 ]; then
+            python3 - <<'PY'
+          import json
+          p = "coordinator-output/status.json"
+          d = json.load(open(p))
+          d["status"] = "FAIL"
+          d["error"] = "Runner 0 RPC server did not prove graph execution"
+          json.dump(d, open(p, "w"), indent=2)
+          PY
+            TEST_RC=1
+          fi
+          echo "exit_code=$TEST_RC" > coordinator-output/exit-code.txt
+          exit 0
+
+      - name: Stop coordinator memory sampler and stage trace
+        if: always() && matrix.node == 0
+        run: |
+          if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
+            kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
+          fi
+          mkdir -p coordinator-output
+          cp /tmp/mf-rpc-memory-0.csv coordinator-output/ 2>/dev/null || true
+
+      - name: Publish coordinator completion status for worker jobs
+        if: matrix.node == 0
+        run: |
+          set -euo pipefail
+          mkdir -p completion
+          if [ -s coordinator-output/status.json ]; then
+            cp coordinator-output/status.json completion/status.json
+          else
+            printf '{"status":"FAIL","error":"Coordinator stopped before writing inference status"}\n' \
+              > completion/status.json
+          fi
+
+      - name: Upload coordinator completion status
+        if: matrix.node == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-moe-toolcall-final-status
+          path: completion/status.json
+          retention-days: 1
+
+      - name: Remote workers verify they executed graph computations
+        if: matrix.node != 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          NODE: ${{ matrix.node }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 900); do
+            rm -rf completion
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+              --name mf-moe-toolcall-final-status --dir completion >/dev/null 2>&1; then
+              break
+            fi
+            if (( i % 12 == 0 )); then
+              echo "Waiting for coordinator inference result: elapsed_seconds=$((i * 5))"
+            fi
+            sleep 5
+          done
+          if [ ! -s completion/status.json ]; then
+            echo "::error::Timed out waiting 30 minutes for coordinator inference result."
+            exit 1
+          fi
+          mkdir -p worker-output
+          python3 runner-rpc/check_rpc_worker.py \
+            --node "$NODE" --log "/tmp/mf-rpc-server-$NODE.log" \
+            --status completion/status.json \
+            --output "worker-output/worker-proof-$NODE.json"
+          cp "hardware-runner-$NODE.json" worker-output/
+          cp "/tmp/mf-rpc-server-$NODE.log" worker-output/
+          cp /tmp/mf-rpc-chisel-client.log worker-output/ || true
+          cp /tmp/mf-rpc-chisel-server.log worker-output/ || true
+
+      - name: Stop worker memory sampler and stage trace
+        if: always() && matrix.node != 0
+        run: |
+          if [ -f /tmp/mf-rpc-memory-sampler.pid ]; then
+            kill "$(cat /tmp/mf-rpc-memory-sampler.pid)" 2>/dev/null || true
+          fi
+          mkdir -p worker-output
+          cp /tmp/mf-rpc-memory-${{ matrix.node }}.csv worker-output/ 2>/dev/null || true
+
+      - name: Upload remote worker evidence
+        if: always() && matrix.node != 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-moe-toolcall-worker-${{ matrix.node }}
+          path: |
+            worker-output/
+            replica-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload coordinator metrics and inference logs
+        if: always() && matrix.node == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-moe-toolcall-coordinator
+          path: |
+            coordinator-output/
+            baseline-results/
+            replica-results/
+            hardware-runner-0.json
+            /tmp/mf-rpc-server-0.log
+            /tmp/mf-rpc-memory-0.csv
+            /tmp/mf-rpc-chisel-server.log
+            /tmp/mf-rpc-cloudflared.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce successful local and distributed execution
+        if: matrix.node == 0 && steps.inference.outputs.exit_code != '0'
+        run: |
+          echo "Four-runner RPC inference validation failed; see uploaded coordinator and worker artifacts."
+          exit 1
