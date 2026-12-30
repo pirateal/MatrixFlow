@@ -67,3 +67,39 @@ This smaller model remains the current throughput reference, but the run was a d
 5. Record time-to-first-token, decode-only tokens/s, end-to-end tokens/s, per-worker span timings, and generated text.
 6. Compare against BLOOM-560M and BLOOM-3B only with matching prompt, output length, warm-up policy, and transport.
 
+
+
+## 2026-12-30: Four-worker BLOOM-560M transport diagnosis
+
+The completed run [52738902854](https://github.com/pirateal/MatrixFlow/actions/runs/52738902854) generated 16 tokens at 0.776 end-to-end tokens/s and 0.863 decode tokens/s. Its saved client and all four worker artifacts were inspected.
+
+### Confirmed bottleneck evidence
+
+- Each worker's six BLOOM-560M transformer blocks averaged approximately 15–21 ms of aggregate CPU kernel time per decode step (about 2.5–3.5 ms per block).
+- The corresponding client-observed RPC span times averaged:
+  - peer-0: 86.5 ms
+  - peer-1: 574.4 ms
+  - peer-2: 235.4 ms
+  - peer-3: 214.4 ms
+- Therefore the observed span wall time is much larger than measured transformer compute, especially on peer-1.
+- All four worker logs recorded 16 `MFC_SERVER_PUSH_OUTPUTS` events, and every one reported `next_server_count=0` and `pushed=false`.
+- The client gateway did calculate downstream candidates after prefill (`MFC_CLIENT_S2S_PUSH_PLAN` appeared), but no worker received a populated `next_servers` list and no server-to-server activation forwarding was observed.
+- The decode path therefore still makes the client wait on each of the four sequential worker RPC spans. This is the primary confirmed architecture-level performance issue to fix.
+- The measured worker CPU kernels are not currently the dominant part of the 1.16-second decode step. The next optimization must make server-to-server forwarding actually operate or otherwise remove the serial client-mediated round trips. Do not assume that setting `use_server_to_server=True` proves that forwarding is active.
+
+### New larger-model experiment
+
+- Added workflow: `.github/workflows/matrixflow-petals-four-worker-bloom7b1.yml`
+- Model: `bigscience/bloom-7b1` (7.069B parameters, 30 transformer layers).
+- Four-worker partition: 8 / 8 / 7 / 7 blocks.
+- Uses FP16 weights/activations to fit the model on CPU workers; client dtype is now configurable via `MFC_TORCH_DTYPE` (default remains float32).
+- Workflow run on the initial commit was cancelled by a subsequent shared-client-code update. The corrected run is [52741335540](https://github.com/pirateal/MatrixFlow/actions/runs/52741335540).
+- No BLOOM-7B1 inference result is claimed until all four workers load, all 30 blocks route, and the client generates tokens successfully.
+
+### Follow-up actions
+
+1. Fix the Petals server-to-server metadata/forwarding path and assert actual `rpc_push` activity, not just client-side push-plan creation.
+2. Repeat BLOOM-560M with identical four-worker placement and compare decode latency before/after.
+3. Repeat SmolLM-135M as the low-compute control.
+4. Complete BLOOM-7B1 FP16 four-worker inference and record memory, disk, worker kernel time, RPC span time, TTFT, decode speed, and end-to-end speed.
+5. Avoid launching multiple heavy Petals workflows concurrently; earlier multi-model runs suffered from runner-slot starvation and are not valid model compatibility tests.
