@@ -427,9 +427,11 @@ def main():
         while not stop.is_set():
             try:
                 _, capabilities, telemetry = inventory()
-                capabilities["peer_services"] = (
-                    ["matrixflow_echo", "ollama_api"] if mux_client is not None else []
-                )
+                peer_services = ["matrixflow_echo"] if mux_client is not None else []
+                ollama_state = ((telemetry.get("services") or {}).get("ollama") or {}).get("state")
+                if mux_client is not None and ollama_state == "RUNNING":
+                    peer_services.append("ollama_api")
+                capabilities["peer_services"] = peer_services
                 result = request_json(base + "/api/v1/workers/heartbeat", {
                     "capabilities": capabilities,
                     "telemetry": telemetry,
