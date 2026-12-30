@@ -1,0 +1,187 @@
+name: MatrixFlow High-Cache Four-Worker Live Fabric
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+  actions: read
+concurrency:
+  group: matrixflow-high-cache-live-fabric-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate existing secure relay and overlay implementation
+        run: |
+          set -euo pipefail
+          cd network-source
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/tun_mux_overlay.py
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create run-scoped end-to-end TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+      - name: Install temporary outbound ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Run authenticated four-worker overlay controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd network-source
+          cloudflared tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true; rm -f "$RUNNER_TEMP/matrixflow-controller.key"' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          test -n "$URL"
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 526 --timeout 300 --hold-after-report 20 \
+            --lattice-timeout 180
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { node_id: worker-01, virtual_ip: "10.239.0.11/24", probe_delay: 0 }
+          - { node_id: worker-02, virtual_ip: "10.239.0.12/24", probe_delay: 15 }
+          - { node_id: worker-03, virtual_ip: "10.239.0.13/24", probe_delay: 30 }
+          - { node_id: worker-04, virtual_ip: "10.239.0.14/24", probe_delay: 45 }
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: project
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-internal-network-secure-v1
+          path: network-source
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qualify worker cache and record topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/matrixflow-worker-report"
+          lscpu > "$RUNNER_TEMP/matrixflow-worker-report/lscpu.txt"
+          cat /proc/cpuinfo > "$RUNNER_TEMP/matrixflow-worker-report/cpuinfo.txt"
+          g++ -O3 -march=native -std=c++17 project/experiments/cache_fabric/cache_probe_bench.cpp -o "$RUNNER_TEMP/cache_probe"
+          "$RUNNER_TEMP/cache_probe" 0.02 > "$RUNNER_TEMP/matrixflow-worker-report/cache-probe.csv"
+          python3 - "$RUNNER_TEMP/matrixflow-worker-report/cache-probe.csv" "$RUNNER_TEMP/matrixflow-worker-report/worker.txt" "${{ matrix.node_id }}" <<'PY'
+          import csv,re,sys
+          from pathlib import Path
+          src,out,node=sys.argv[1:]
+          lines=Path(src).read_text(errors="replace").splitlines()
+          entries=set(); cpu="unknown"
+          for line in lines:
+              if line.startswith("META,cpu_model,"):
+                  try: cpu=next(csv.reader([line]))[2]
+                  except Exception: pass
+              if line.startswith("CACHE,"):
+                  row=next(csv.reader([line]))
+                  if len(row)>=6 and row[1]=="3": entries.add(tuple(row[1:6]))
+          def nbytes(s):
+              m=re.fullmatch(r"([0-9.]+)\\s*([KMG]?)",s.strip(),re.I)
+              return int(float(m.group(1))*{"":1,"K":1024,"M":1024**2,"G":1024**3}[m.group(2).upper()]) if m else 0
+          total=sum(nbytes(x[2]) for x in entries)
+          Path(out).write_text(f"worker_id={node}\ncpu_model={cpu}\nunique_l3_bytes={total}\nl3_256mib_qualified={'yes' if total>=256*1024**2 else 'no'}\n")
+          print(Path(out).read_text())
+          if total < 256*1024**2:
+              raise SystemExit("Worker does not meet the 256 MiB L3 qualification floor")
+          PY
+      - name: Establish secure overlay and test all peer routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd network-source
+          DEVICE=mftun0
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
+            --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" --virtual-ip "${{ matrix.virtual_ip }}" \
+            --issue-number 526 --timeout 300 --test-timeout 60 \
+            --probe-delay "${{ matrix.probe_delay }}" --lattice-test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: high-cache-live-worker-${{ matrix.node_id }}
+          path: ${{ runner.temp }}/matrixflow-worker-report/
+          if-no-files-found: warn
+          retention-days: 14
