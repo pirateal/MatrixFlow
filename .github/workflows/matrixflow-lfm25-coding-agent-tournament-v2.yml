@@ -271,7 +271,7 @@ jobs:
           }
           JSON
           set +e
-          opencode run --standalone --agent matrixflow-agent-test --model "$MODEL_ID" --format json \
+          timeout 180s opencode run --standalone --agent matrixflow-agent-test --model "$MODEL_ID" --format json \
             "Use the read tool to read INPUT.txt. Use the write tool to create result.json containing the exact token and product 323. Then use the shell tool to run exactly python3 verify.py. You must call each tool; do not describe a plan or output commands as text." \
             2>&1 | tee ../results/agent-run.jsonl
           RC=${PIPESTATUS[0]}
@@ -295,7 +295,7 @@ jobs:
           set -euo pipefail
           PROMPT="You must use tools rather than describe a plan. Use Read to read INPUT.txt, Write to create result.json containing exactly the token from the file and product 323, then use Bash to run exactly python3 verify.py. Do not guess the token and do not output commands as text."
           set +e
-          claude --model "$MODEL" -p "$PROMPT" \
+          timeout 180s claude --model "$MODEL" -p "$PROMPT" \
             --output-format stream-json --verbose --dangerously-skip-permissions \
             2>&1 | tee ../results/agent-run.jsonl
           RC=${PIPESTATUS[0]}
