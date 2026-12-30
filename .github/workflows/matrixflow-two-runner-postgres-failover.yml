@@ -1,0 +1,389 @@
+name: MatrixFlow — Two-Runner PostgreSQL Controller Failover
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - ".github/workflows/matrixflow-two-runner-postgres-failover.yml"
+      - "experiments/service_desktop/ci/postgres_probe_crypto.py"
+      - "experiments/service_desktop/ci/test_postgres_probe_crypto.py"
+      - "experiments/service_desktop/ci/prepare_postgres_probe_credentials.py"
+      - "experiments/service_desktop/ci/run_two_runner_postgres_failover.py"
+      - "experiments/service_desktop/controller/runner_lease.py"
+      - "experiments/service_desktop/controller/controller_reconciler.py"
+      - "experiments/service_desktop/controller/models.py"
+      - "experiments/service_desktop/controller/migrations/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-two-runner-postgres-failover-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  controllers:
+    name: ${{ matrix.slot }} (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slot: controller-a
+            architecture: x86_64
+            runner: ubuntu-24.04
+          - slot: controller-b
+            architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CONTROLLER_SLOT: __SLOT__
+      RUN_ID: ${{ github.run_id }}
+      RUN_ATTEMPT: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install controller database and encrypted-artifact dependencies
+        run: python -m pip install -r experiments/service_desktop/controller/requirements.txt
+      - name: Create runner-local ephemeral encryption key
+        run: |
+          set -euo pipefail
+          PRIVATE="$RUNNER_TEMP/matrixflow-pgprobe/private.key"
+          PUBLIC="$RUNNER_TEMP/matrixflow-pgprobe/public.json"
+          python experiments/service_desktop/ci/postgres_probe_crypto.py create-key \
+            --private "$PRIVATE" --public "$PUBLIC" \
+            --run-id "$RUN_ID" --slot "$CONTROLLER_SLOT"
+          test -s "$PRIVATE"
+          test -s "$PUBLIC"
+      - name: Publish only the ephemeral public key
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pgprobe-key-__SLOT__
+          path: ${{ runner.temp }}/matrixflow-pgprobe/public.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for shared PostgreSQL coordinates and encrypted credentials
+        run: |
+          set -euo pipefail
+          COORD_DIR="$RUNNER_TEMP/matrixflow-pgprobe/coordinates"
+          CRED_DIR="$RUNNER_TEMP/matrixflow-pgprobe/encrypted"
+          mkdir -p "$COORD_DIR" "$CRED_DIR" /tmp/matrixflow-pgprobe
+          artifact_id() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq ".artifacts[]? | select(.name == \"$1\" and .expired == false) | .id" \
+              2>/dev/null | head -n1 || true
+          }
+          FOUND=0
+          for attempt in $(seq 1 180); do
+            ID="$(artifact_id "mf-pgprobe-coordinates")"
+            if [ -n "$ID" ] && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name mf-pgprobe-coordinates --dir "$COORD_DIR" >/dev/null 2>&1; then
+              FOUND=1
+              break
+            fi
+            sleep 3
+          done
+          test "$FOUND" -eq 1
+          test -s "$COORD_DIR/coordinates.json"
+          test -s "$COORD_DIR/server-ca.crt"
+          cp "$COORD_DIR/server-ca.crt" /tmp/matrixflow-pgprobe/server-ca.crt
+          chmod 0644 /tmp/matrixflow-pgprobe/server-ca.crt
+
+          FOUND=0
+          for attempt in $(seq 1 180); do
+            ID="$(artifact_id "mf-pgprobe-credential-$CONTROLLER_SLOT")"
+            if [ -n "$ID" ] && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "mf-pgprobe-credential-$CONTROLLER_SLOT" --dir "$CRED_DIR" >/dev/null 2>&1; then
+              FOUND=1
+              break
+            fi
+            sleep 3
+          done
+          test "$FOUND" -eq 1
+          test -s "$CRED_DIR/credential.enc.json"
+          RACE_START_AT="$(jq -r '.race_start_at' "$COORD_DIR/coordinates.json")"
+          python experiments/service_desktop/ci/postgres_probe_crypto.py decrypt \
+            --private "$RUNNER_TEMP/matrixflow-pgprobe/private.key" \
+            --envelope "$CRED_DIR/credential.enc.json" \
+            --output "$RUNNER_TEMP/matrixflow-pgprobe/credential.json" \
+            --run-id "$RUN_ID" --slot "$CONTROLLER_SLOT"
+          echo "MATRIXFLOW_PG_PROBE_COORDINATES_READY slot=$CONTROLLER_SLOT"
+          echo "MATRIXFLOW_PG_PROBE_RACE_START_AT=$RACE_START_AT" >> "$GITHUB_ENV"
+      - name: Race PostgreSQL election, renew, stop and take over
+        run: |
+          set -euo pipefail
+          python experiments/service_desktop/ci/run_two_runner_postgres_failover.py \
+            --controller-id "$CONTROLLER_SLOT" \
+            --run-id "$RUN_ID" \
+            --run-attempt "$RUN_ATTEMPT" \
+            --race-start-at "$MATRIXFLOW_PG_PROBE_RACE_START_AT" \
+            --credential-file "$RUNNER_TEMP/matrixflow-pgprobe/credential.json" \
+            --output "$RUNNER_TEMP/matrixflow-pgprobe/result.json"
+      - name: Publish controller election result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pgprobe-result-__SLOT__
+          path: ${{ runner.temp }}/matrixflow-pgprobe/result.json
+          if-no-files-found: warn
+          retention-days: 1
+
+  postgres-host:
+    name: shared-temporary-postgresql-host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PG_PROBE_DIR: /tmp/matrixflow-pgprobe
+      PG_DATABASE_NAME: matrixflow_failover_probe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PostgreSQL tunnel and probe dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends openssh-client sshpass curl jq netcat-openbsd
+          python -m pip install -r experiments/service_desktop/controller/requirements.txt
+          python experiments/service_desktop/ci/test_postgres_probe_crypto.py
+      - name: Create TLS-only PostgreSQL and apply MatrixFlow migrations
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$PG_PROBE_DIR/certs"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$PG_PROBE_DIR/certs/ca.key" \
+            -out "$PG_PROBE_DIR/certs/server-ca.crt" \
+            -subj "/CN=MatrixFlow ephemeral PostgreSQL probe CA" \
+            -addext "basicConstraints=critical,CA:TRUE" \
+            -addext "keyUsage=critical,keyCertSign,cRLSign,digitalSignature"
+          openssl req -newkey rsa:2048 -nodes -sha256 \
+            -keyout "$PG_PROBE_DIR/certs/server.key" \
+            -out "$PG_PROBE_DIR/certs/server.csr" \
+            -subj "/CN=matrixflow-ci-postgres"
+          cat > "$PG_PROBE_DIR/certs/server.ext" <<'EOF'
+          subjectAltName=DNS:matrixflow-ci-postgres,IP:127.0.0.1
+          extendedKeyUsage=serverAuth
+          keyUsage=digitalSignature,keyEncipherment
+          EOF
+          openssl x509 -req -in "$PG_PROBE_DIR/certs/server.csr" \
+            -CA "$PG_PROBE_DIR/certs/server-ca.crt" \
+            -CAkey "$PG_PROBE_DIR/certs/ca.key" \
+            -CAcreateserial -out "$PG_PROBE_DIR/certs/server.crt" \
+            -days 1 -sha256 -extfile "$PG_PROBE_DIR/certs/server.ext"
+          cp "$PG_PROBE_DIR/certs/server-ca.crt" "$PG_PROBE_DIR/server-ca.crt"
+          chmod 0644 "$PG_PROBE_DIR/server-ca.crt" "$PG_PROBE_DIR/certs/server-ca.crt" "$PG_PROBE_DIR/certs/server.crt"
+          sudo chown 999:999 "$PG_PROBE_DIR/certs/server.key"
+          sudo chmod 0600 "$PG_PROBE_DIR/certs/server.key"
+          cat > "$PG_PROBE_DIR/pg_hba.conf" <<'EOF'
+          local all all trust
+          hostnossl all all 0.0.0.0/0 reject
+          hostssl all all 0.0.0.0/0 scram-sha-256
+          EOF
+          chmod 0644 "$PG_PROBE_DIR/pg_hba.conf"
+
+          ADMIN_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$ADMIN_PASSWORD"
+          docker run --detach --name matrixflow-pgprobe \
+            --publish 127.0.0.1:5432:5432 \
+            --env POSTGRES_USER=matrixflow_admin \
+            --env POSTGRES_PASSWORD="$ADMIN_PASSWORD" \
+            --env POSTGRES_DB="$PG_DATABASE_NAME" \
+            --env POSTGRES_INITDB_ARGS="--auth-host=scram-sha-256" \
+            --mount "type=bind,src=$PG_PROBE_DIR/certs/server.crt,dst=/var/lib/postgresql/server.crt,readonly" \
+            --mount "type=bind,src=$PG_PROBE_DIR/certs/server.key,dst=/var/lib/postgresql/server.key,readonly" \
+            --mount "type=bind,src=$PG_PROBE_DIR/pg_hba.conf,dst=/var/lib/postgresql/pg_hba.conf,readonly" \
+            postgres:16 \
+            -c ssl=on \
+            -c ssl_cert_file=/var/lib/postgresql/server.crt \
+            -c ssl_key_file=/var/lib/postgresql/server.key \
+            -c hba_file=/var/lib/postgresql/pg_hba.conf
+          READY=0
+          for attempt in $(seq 1 60); do
+            if docker exec matrixflow-pgprobe pg_isready -U matrixflow_admin -d "$PG_DATABASE_NAME" >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          DATABASE_URL='postgresql+psycopg://matrixflow_admin:'"$ADMIN_PASSWORD"'@127.0.0.1:5432/'"$PG_DATABASE_NAME"'?sslmode=verify-ca&sslrootcert=%2Ftmp%2Fmatrixflow-pgprobe%2Fserver-ca.crt'
+          echo "::add-mask::$DATABASE_URL"
+          printf 'DATABASE_URL=%s\n' "$DATABASE_URL" >> "$GITHUB_ENV"
+          (cd experiments/service_desktop/controller && alembic upgrade head)
+          echo "MATRIXFLOW_PG_PROBE_SCHEMA_MIGRATED"
+      - name: Publish PostgreSQL through a temporary TLS-protected TCP relay
+        run: |
+          set -euo pipefail
+          (tail -f /dev/null | sshpass -p '' ssh -tt -p 443 \
+            -o StrictHostKeyChecking=accept-new \
+            -o UserKnownHostsFile="$PG_PROBE_DIR/pinggy_known_hosts" \
+            -o ServerAliveInterval=25 \
+            -o ServerAliveCountMax=3 \
+            -o ExitOnForwardFailure=yes \
+            -R 0:127.0.0.1:5432 \
+            tcp@free.pinggy.io) > "$PG_PROBE_DIR/pinggy.log" 2>&1 &
+          echo $! > "$PG_PROBE_DIR/pinggy.pid"
+          ENDPOINT=""
+          for attempt in $(seq 1 60); do
+            ENDPOINT="$(grep -Eo 'tcp://[A-Za-z0-9.-]+:[0-9]+' "$PG_PROBE_DIR/pinggy.log" | tail -n1 | sed 's#^tcp://##' || true)"
+            if [ -n "$ENDPOINT" ]; then break; fi
+            if ! kill -0 "$(cat "$PG_PROBE_DIR/pinggy.pid")" 2>/dev/null; then
+              tail -80 "$PG_PROBE_DIR/pinggy.log" || true
+              echo "::error::Pinggy PostgreSQL relay exited before assigning an endpoint."
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ -z "$ENDPOINT" ]; then
+            tail -80 "$PG_PROBE_DIR/pinggy.log" || true
+            echo "::error::No public PostgreSQL endpoint was assigned."
+            exit 1
+          fi
+          PG_PUBLIC_HOST="$(echo "$ENDPOINT" | cut -d: -f1)"
+          PG_PUBLIC_PORT="$(echo "$ENDPOINT" | cut -d: -f2)"
+          READY=0
+          for attempt in $(seq 1 20); do
+            if nc -z -w 5 "$PG_PUBLIC_HOST" "$PG_PUBLIC_PORT"; then READY=1; break; fi
+            sleep 2
+          done
+          test "$READY" -eq 1
+          printf 'PG_PUBLIC_HOST=%s\nPG_PUBLIC_PORT=%s\n' "$PG_PUBLIC_HOST" "$PG_PUBLIC_PORT" >> "$GITHUB_ENV"
+          echo "MATRIXFLOW_EPHEMERAL_POSTGRES_RELAY_READY"
+      - name: Wait for runner public keys and create encrypted per-runner credentials
+        run: |
+          set -euo pipefail
+          KEYS_DIR="$PG_PROBE_DIR/public-keys"
+          RAW_DIR="$PG_PROBE_DIR/raw-credentials"
+          ENCRYPTED_DIR="$PG_PROBE_DIR/encrypted-credentials"
+          mkdir -p "$KEYS_DIR/controller-a" "$KEYS_DIR/controller-b" "$RAW_DIR" "$ENCRYPTED_DIR"
+          artifact_id() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq ".artifacts[]? | select(.name == \"$1\" and .expired == false) | .id" \
+              2>/dev/null | head -n1 || true
+          }
+          for slot in controller-a controller-b; do
+            FOUND=0
+            for attempt in $(seq 1 120); do
+              ID="$(artifact_id "mf-pgprobe-key-$slot")"
+              if [ -n "$ID" ] && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                --name "mf-pgprobe-key-$slot" --dir "$KEYS_DIR/$slot" >/dev/null 2>&1; then
+                FOUND=1
+                break
+              fi
+              sleep 3
+            done
+            test "$FOUND" -eq 1
+            test -s "$KEYS_DIR/$slot/public.json"
+          done
+
+          python experiments/service_desktop/ci/prepare_postgres_probe_credentials.py \
+            --admin-database-url "$DATABASE_URL" \
+            --public-host "$PG_PUBLIC_HOST" \
+            --public-port "$PG_PUBLIC_PORT" \
+            --database "$PG_DATABASE_NAME" \
+            --ca-file /tmp/matrixflow-pgprobe/server-ca.crt \
+            --run-id "$GITHUB_RUN_ID" \
+            --output-dir "$RAW_DIR"
+          for slot in controller-a controller-b; do
+            mkdir -p "$ENCRYPTED_DIR/$slot"
+            python experiments/service_desktop/ci/postgres_probe_crypto.py encrypt \
+              --public-key "$KEYS_DIR/$slot/public.json" \
+              --payload "$RAW_DIR/$slot.json" \
+              --output "$ENCRYPTED_DIR/$slot/credential.enc.json" \
+              --run-id "$GITHUB_RUN_ID" --slot "$slot"
+          done
+          RACE_START_AT="$(python -c 'import time; print(f"{time.time() + 45.0:.6f}")')"
+          jq -n --arg run_id "$GITHUB_RUN_ID" \
+            --arg host "$PG_PUBLIC_HOST" --argjson port "$PG_PUBLIC_PORT" \
+            --argjson race_start_at "$RACE_START_AT" \
+            '{run_id:$run_id,postgres_host:$host,postgres_port:$port,race_start_at:$race_start_at,ssl_mode:"verify-ca"}' \
+            > "$PG_PROBE_DIR/coordinates.json"
+          echo "MATRIXFLOW_PG_PROBE_CREDENTIALS_ENCRYPTED_FOR_BOTH_RUNNERS"
+      - name: Publish shared PostgreSQL coordinates and CA certificate
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pgprobe-coordinates
+          path: |
+            /tmp/matrixflow-pgprobe/coordinates.json
+            /tmp/matrixflow-pgprobe/server-ca.crt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish controller-a encrypted database credential
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pgprobe-credential-controller-a
+          path: /tmp/matrixflow-pgprobe/encrypted-credentials/controller-a/credential.enc.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish controller-b encrypted database credential
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-pgprobe-credential-controller-b
+          path: /tmp/matrixflow-pgprobe/encrypted-credentials/controller-b/credential.enc.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait for both independent controllers and verify election and queue takeover
+        run: |
+          set -euo pipefail
+          RESULTS="$PG_PROBE_DIR/results"
+          mkdir -p "$RESULTS/controller-a" "$RESULTS/controller-b"
+          artifact_id() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --jq ".artifacts[]? | select(.name == \"$1\" and .expired == false) | .id" \
+              2>/dev/null | head -n1 || true
+          }
+          for slot in controller-a controller-b; do
+            FOUND=0
+            for attempt in $(seq 1 150); do
+              ID="$(artifact_id "mf-pgprobe-result-$slot")"
+              if [ -n "$ID" ] && gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+                --name "mf-pgprobe-result-$slot" --dir "$RESULTS/$slot" >/dev/null 2>&1; then
+                FOUND=1
+                break
+              fi
+              sleep 3
+            done
+            test "$FOUND" -eq 1
+            test -s "$RESULTS/$slot/result.json"
+            jq -e '.status == "PASS"' "$RESULTS/$slot/result.json" >/dev/null
+          done
+          python - "$RESULTS/controller-a/result.json" "$RESULTS/controller-b/result.json" <<'PY'
+          import json
+          import sys
+          a, b = (json.load(open(path, encoding="utf-8")) for path in sys.argv[1:])
+          items = (a, b)
+          assert sum(bool(item.get("initial_acquired")) for item in items) == 1, items
+          assert sorted(item["role"] for item in items) == ["initial-primary", "standby-promoted"], items
+          primary = next(item for item in items if item["role"] == "initial-primary")
+          standby = next(item for item in items if item["role"] == "standby-promoted")
+          assert primary["generation_one"] == 1 and primary["generation_two"] == 2, primary
+          assert primary["stale_renewal_rejected"] is True, primary
+          assert primary["stale_reconciler_rejected"] is True, primary
+          assert primary["recovered_job"]["status"] == "PENDING", primary
+          assert standby["generation_two"] == 2, standby
+          assert standby["fenced_jobs"] == 1 and standby["requeued_jobs"] == 1, standby
+          assert standby["recovered_job"]["status"] == "PENDING", standby
+          print("MATRIXFLOW_TWO_INDEPENDENT_HOSTED_RUNNERS_POSTGRES_FAILOVER_PASS")
+          print("winner_generation=1 promoted_generation=2 stale_controller_fenced=true")
+          print("old_generation_job_recovered_before_worker_lease_expiry=true")
+          PY
+      - name: Stop TCP relay and remove ephemeral PostgreSQL
+        if: always()
+        run: |
+          set +e
+          if [ -f "$PG_PROBE_DIR/pinggy.pid" ]; then
+            kill "$(cat "$PG_PROBE_DIR/pinggy.pid")" 2>/dev/null || true
+          fi
+          docker rm -f matrixflow-pgprobe >/dev/null 2>&1 || true

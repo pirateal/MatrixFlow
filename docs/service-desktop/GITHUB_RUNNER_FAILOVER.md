@@ -315,3 +315,43 @@ with migrations 0007 and 0008 applied, plus
 The push gate now permits activation from this development branch; GitHub's
 scheduled event itself still runs only from the default branch. No changes
 were made to `main`.
+
+
+
+## Live two-runner PostgreSQL election and takeover experiment
+
+The workflow .github/workflows/matrixflow-two-runner-postgres-failover.yml
+runs one PostgreSQL host and two independent controller processes on separate
+GitHub-hosted VMs (x86-64 and ARM64). The PostgreSQL instance is created for
+the run on a third ephemeral hosted VM, migrated through Alembic to head, and
+published through a temporary Pinggy TCP tunnel. PostgreSQL TLS is required;
+the client runners verify the database certificate against the run's private
+CA certificate.
+
+Each controller runner creates an ephemeral X25519 key pair. Only its public
+key is uploaded. The database host creates a distinct, short-lived PostgreSQL
+login for each controller, then encrypts each connection payload using
+X25519, HKDF-SHA256 and AES-256-GCM for that runner's public key. Raw passwords
+and DSNs are not placed in artifacts or logs; private keys remain on the
+runner that generated them.
+
+The two controllers wait on a common start timestamp and race the actual
+PostgreSQL compare-and-swap lease from different runner VMs. The winner must
+acquire generation 1 and renew it repeatedly. It then stops renewing. The
+standby waits for lease expiry and must take generation 2. The first controller
+then proves that renewal and queue reconciliation under generation 1 are
+rejected. The promoted controller recovers a deliberately RUNNING job whose
+worker lease is still valid for another hour, proving that recovery is driven
+by the controller-generation fence rather than ordinary worker-lease expiry.
+
+The workflow passes only when exactly one runner initially wins, the other
+runner takes over as generation 2, stale generation 1 operations are fenced,
+and the old-generation job returns to PENDING. Both runners upload structured
+results; the database-host job validates both before reporting success.
+
+This experiment proves separate GitHub-hosted VMs sharing one live PostgreSQL
+server over a TLS-protected connection and a real TCP relay. The database
+server itself is created on an ephemeral GitHub runner for the duration of the
+workflow; it is not a persistent production database. Production activation
+still requires the external shared PostgreSQL secret on the hosted controller
+pool workflow.
