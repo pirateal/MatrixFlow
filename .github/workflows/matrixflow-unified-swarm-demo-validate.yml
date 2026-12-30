@@ -2,7 +2,7 @@ name: MatrixFlow Unified Swarm Demo - Validation
 
 on:
   push:
-    branches: [matrixflow-unified-workstation-v1]
+    branches: [matrixflow-unified-swarm-demo-v1]
     paths:
       - "experiments/unified_workstation/**"
       - ".github/workflows/matrixflow-unified-swarm-demo-validate.yml"
