@@ -84,7 +84,7 @@ def main():
     previous = json.loads(args.previous.read_text()) if args.previous and args.previous.exists() else None
     state = build_snapshot(profiles, previous, args.observed_at)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(state, indent=2, sort_keys=True) + "\\n")
+    args.output.write_text(json.dumps(state, indent=2, sort_keys=True) + chr(10))
     print(f"MATRIXFLOW_POOL_SNAPSHOT_READY run={state['latest_cohort']['run_id']} "
           f"workers={state['latest_cohort']['worker_count']} history={state['cohort_count']}")
 

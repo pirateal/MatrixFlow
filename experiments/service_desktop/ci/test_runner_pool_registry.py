@@ -54,7 +54,8 @@ class RunnerPoolRegistryTests(unittest.TestCase):
 
     def test_missing_architecture_rejected(self):
         data = profiles()
-        data[-1]["architecture"] = "x86_64"
+        data[2]["architecture"] = "x86_64"
+        data[3]["architecture"] = "x86_64"
         with self.assertRaises(ValueError):
             build_snapshot(data)
 
