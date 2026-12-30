@@ -116,7 +116,7 @@ def create_app(
         max_age=8 * 60 * 60,
     )
     app.state.engine = engine
-    app.state.resource_root = Path(storage_root or os.getenv('MATRIXFLOW_STORAGE_ROOT', '/data')) / 'files'
+    app.state.resource_root = Path(storage_root or os.getenv('MATRIXFLOW_STORAGE_ROOT', './data')) / 'files'
     app.state.resource_root.mkdir(parents=True, exist_ok=True)
     app.state.resource_lock = threading.Lock()
 
