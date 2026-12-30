@@ -59,6 +59,18 @@ ip -n "$WORKER_B" link add wg0 type wireguard
 
 ip netns exec "$ROUTER" wg set wg0 private-key "$TMP/router.key" listen-port 51820
 
+ip netns exec "$WORKER_A" wg set wg0 private-key "$TMP/a.key" listen-port 51821 \
+  peer "$R_PUB" endpoint 192.0.2.1:51820 allowed-ips 10.240.0.0/24 persistent-keepalive 1
+ip netns exec "$WORKER_B" wg set wg0 private-key "$TMP/b.key" listen-port 51822 \
+  peer "$R_PUB" endpoint 192.0.2.1:51820 allowed-ips 10.240.0.0/24 persistent-keepalive 1
+
+ip -n "$ROUTER" addr add 10.240.0.1/24 dev wg0
+ip -n "$WORKER_A" addr add 10.240.0.2/24 dev wg0
+ip -n "$WORKER_B" addr add 10.240.0.3/24 dev wg0
+ip -n "$ROUTER" link set wg0 mtu 1420 up
+ip -n "$WORKER_A" link set wg0 mtu 1420 up
+ip -n "$WORKER_B" link set wg0 mtu 1420 up
+
 # Build the same durable-registry snapshot consumed by the MatrixFlow runtime.
 python3 - "$TMP/router-snapshot.json" "$A_PUB" "$B_PUB" <<'PY'
 import json,sys
@@ -76,17 +88,6 @@ PY
 # reconciler inside the router namespace, not through hand-written wg peers.
 ip netns exec "$ROUTER" python3 experiments/network_node/wireguard_runtime.py \
   --snapshot "$TMP/router-snapshot.json" --interface wg0 --include-standby
-ip netns exec "$WORKER_A" wg set wg0 private-key "$TMP/a.key" listen-port 51821 \
-  peer "$R_PUB" endpoint 192.0.2.1:51820 allowed-ips 10.240.0.0/24 persistent-keepalive 1
-ip netns exec "$WORKER_B" wg set wg0 private-key "$TMP/b.key" listen-port 51822 \
-  peer "$R_PUB" endpoint 192.0.2.1:51820 allowed-ips 10.240.0.0/24 persistent-keepalive 1
-
-ip -n "$ROUTER" addr add 10.240.0.1/24 dev wg0
-ip -n "$WORKER_A" addr add 10.240.0.2/24 dev wg0
-ip -n "$WORKER_B" addr add 10.240.0.3/24 dev wg0
-ip -n "$ROUTER" link set wg0 mtu 1420 up
-ip -n "$WORKER_A" link set wg0 mtu 1420 up
-ip -n "$WORKER_B" link set wg0 mtu 1420 up
 ip netns exec "$ROUTER" sysctl -q -w net.ipv4.ip_forward=1
 
 ip netns exec "$WORKER_A" ping -c 5 -W 2 10.240.0.3
