@@ -48,7 +48,7 @@ jobs:
           TARGET_COUNT: ${{ inputs.target_count || '4' }}
         run: |
           set -euo pipefail
-          python3 experiments/cache_hunter_6975/acquire_6975.py gate --target "$TARGET_COUNT"
+          python3 experiments/high_cache_acquisition/acquire_6975.py gate --target "$TARGET_COUNT"
 
       - name: Inspect CPU model and unique L3 cache topology
         id: probe
@@ -58,12 +58,12 @@ jobs:
         run: |
           set -euo pipefail
           REPORT="candidate-${WORKER_ID}.json"
-          python3 experiments/cache_hunter/cache_hunter_probe.py \
+          python3 experiments/high_cache_acquisition/cache_hunter_probe.py \
             --worker-id "$WORKER_ID" \
             --min-l3-mib 0 \
             --hold-seconds 0 \
             --output "$REPORT"
-          python3 experiments/cache_hunter_6975/acquire_6975.py qualify --report "$REPORT"
+          python3 experiments/high_cache_acquisition/acquire_6975.py qualify --report "$REPORT"
 
       - name: Publish exact 6975P-C / 480 MiB qualification marker
         if: steps.probe.outputs.target_qualified == 'true'
@@ -85,7 +85,7 @@ jobs:
           MAX_WAIT_SECONDS: ${{ inputs.max_wait_seconds || '900' }}
         run: |
           set -euo pipefail
-          python3 experiments/cache_hunter_6975/acquire_6975.py hold \
+          python3 experiments/high_cache_acquisition/acquire_6975.py hold \
             --target "$TARGET_COUNT" \
             --max-wait-seconds "$MAX_WAIT_SECONDS" \
             --poll-seconds 15 \
