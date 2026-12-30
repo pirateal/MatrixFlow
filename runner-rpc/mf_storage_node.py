@@ -11,7 +11,8 @@ MAX_SHARD_BYTES = 64 * 1024 * 1024
 def make_handler(root: pathlib.Path, token: str):
     root.mkdir(parents=True, exist_ok=True)
     class Handler(http.server.BaseHTTPRequestHandler):
-        server_version = "MatrixFlowShardStore/0.2"
+        server_version = "MatrixFlowShardStore/0.3"
+        protocol_version = "HTTP/1.1"
         def _auth(self):
             return hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + token)
         def _path(self):

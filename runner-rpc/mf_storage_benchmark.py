@@ -5,7 +5,7 @@ Layouts: span (JBOD), stripe (RAID-0), mirror2 (two copies), parity (rotating XO
 Failover blacklists a node at the client, simulating an unreachable node/tunnel.
 """
 from __future__ import annotations
-import argparse, concurrent.futures, hashlib, http.client, json, math, os, pathlib, socket, threading, time, urllib.error, urllib.request, uuid
+import argparse, concurrent.futures, hashlib, http.client, json, math, os, pathlib, socket, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 
 def sha256(data: bytes) -> str:
@@ -33,38 +33,66 @@ def _node_lock(base_url: str) -> threading.Lock:
         return lock
 
 
+_NODE_CONNECTIONS: dict[str, http.client.HTTPConnection] = {}
+
+
 def request(node: dict, key: str, method: str, payload: bytes | None = None) -> bytes:
     base_url = node["url"].rstrip("/")
-    url = base_url + "/v1/shards/" + key
+    parsed = urllib.parse.urlsplit(base_url)
+    request_path = parsed.path.rstrip("/") + "/v1/shards/" + key
     headers = {"Authorization": "Bearer " + node["token"]}
     if payload is not None:
-        headers.update({"Content-Type": "application/octet-stream", "X-Content-SHA256": sha256(payload)})
+        headers.update({"Content-Type": "application/octet-stream",
+                        "X-Content-SHA256": sha256(payload)})
 
-    # Pinggy free TCP ingress has a small practical concurrent-channel budget.
-    # Keep at most one in-flight HTTP request per worker tunnel while allowing
-    # all workers to operate in parallel. PUT keys are immutable per benchmark
-    # object and use atomic replacement, so retry after a lost response is safe.
+    # Reuse one persistent HTTP/1.1 connection per worker tunnel. A new TCP
+    # connection per shard creates a new Chisel channel each time; the free
+    # ingress has a low channel budget. Keep requests serialized per node,
+    # but keep the tunnel channel alive for the whole benchmark.
     with _node_lock(base_url):
         last_error = None
-        for attempt in range(4):
-            req = urllib.request.Request(url, data=payload, headers=headers, method=method)
+        for attempt in range(3):
+            connection = _NODE_CONNECTIONS.get(base_url)
+            if connection is None:
+                connection = http.client.HTTPConnection(
+                    parsed.hostname, parsed.port or 80, timeout=25
+                )
+                _NODE_CONNECTIONS[base_url] = connection
             try:
-                with urllib.request.urlopen(req, timeout=90) as response:
-                    body = response.read()
-                    remote_hash = response.headers.get("X-Content-SHA256")
+                connection.request(method, request_path, body=payload, headers=headers)
+                response = connection.getresponse()
+                body = response.read()
+                remote_hash = response.getheader("X-Content-SHA256")
+                if response.status >= 500:
+                    raise OSError(f"remote HTTP {response.status} for {key}")
+                if response.status < 200 or response.status >= 300:
+                    raise RuntimeError(f"remote HTTP {response.status} for {key}: {body[:256]!r}")
                 if method == "GET" and remote_hash and sha256(body) != remote_hash:
                     raise ValueError(f"transport checksum mismatch for {key}")
                 return body
-            except urllib.error.HTTPError as exc:
-                if exc.code < 500:
-                    raise
+            except RuntimeError:
+                raise
+            except (OSError, TimeoutError, http.client.HTTPException, socket.timeout) as exc:
                 last_error = exc
-            except (OSError, TimeoutError, http.client.HTTPException, urllib.error.URLError, socket.timeout) as exc:
-                last_error = exc
-            if attempt < 3:
-                time.sleep(0.5 * (2 ** attempt))
-        raise OSError(f"{method} failed after retries for node={base_url} key={key}: {last_error}") from last_error
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+                _NODE_CONNECTIONS.pop(base_url, None)
+                if attempt < 2:
+                    time.sleep(0.25 * (2 ** attempt))
+        raise OSError(
+            f"{method} failed after retries for node={base_url} key={key}: {last_error}"
+        ) from last_error
 
+
+def close_connections() -> None:
+    for connection in list(_NODE_CONNECTIONS.values()):
+        try:
+            connection.close()
+        except Exception:
+            pass
+    _NODE_CONNECTIONS.clear()
 
 def parallel_map(fn, items, workers: int = 32):
     if not items:
@@ -314,6 +342,7 @@ def main():
                "nodes": health, "throughput": {}, "failover": {}}
     layouts = ("span", "stripe", "mirror2", "parity")
     for layout in layouts:
+        print(f"MF_STORAGE_PROGRESS phase=layout_start layout={layout}", flush=True)
         write_start = time.perf_counter()
         manifest, physical_written = store_layout(layout, source, nodes, chunk_size)
         write_seconds = time.perf_counter() - write_start
@@ -332,6 +361,12 @@ def main():
             "physical_write_mib_per_second": round(physical_written / (1024 * 1024) / write_seconds, 2) if write_seconds else None,
             "sha256": source_hash
         }
+        print(
+            f"MF_STORAGE_PROGRESS phase=layout_complete layout={layout} "
+            f"write_mib_s={results['throughput'][layout]['write_mib_per_second']} "
+            f"read_mib_s={results['throughput'][layout]['read_mib_per_second']}",
+            flush=True
+        )
 
     failover_source = work / "failover-input.bin"
     failover_hash = make_input(failover_source, args.failover_mib * 1024 * 1024)
@@ -350,6 +385,7 @@ def main():
                 outcomes.append({"failed_node": failed_node, "recovered": passed,
                                  "read_seconds": round(elapsed, 4),
                                  "read_mib_per_second": round(len(restored) / (1024 * 1024) / elapsed, 2) if elapsed else None})
+                print(f"MF_STORAGE_PROGRESS phase=failover layout={layout} failed_node={failed_node} recovered={passed}", flush=True)
             except (OSError, urllib.error.URLError, TimeoutError) as exc:
                 outcomes.append({"failed_node": failed_node, "recovered": False,
                                  "error": f"{type(exc).__name__}: {exc}"})
@@ -371,6 +407,7 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(results, indent=2) + "\n")
     print(json.dumps(results, indent=2), flush=True)
+    close_connections()
 
 
 if __name__ == "__main__":
