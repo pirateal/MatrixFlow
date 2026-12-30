@@ -20,6 +20,7 @@ concurrency:
 env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
   DHT_PREFIX: matrixflow-hc-hermes3-${{ github.run_id }}
+  MF_DHT_PREFIX: matrixflow-hc-hermes3-${{ github.run_id }}
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
   MF_CLIENT_JOB_NAME: "Generate Hermes 3 8B using four high-cache Xeon workers"
   OPENBLAS_NUM_THREADS: "1"
