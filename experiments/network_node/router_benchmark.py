@@ -75,6 +75,8 @@ def main():
     report={"schema":"matrixflow.router-benchmark.v1",
             "scope":"single GitHub runner, local loopback only; not a WAN/network qualification",
             "tcp_mux_hub":[],"direct_tcp_loopback":[],"quic_loopback":{}}
+    def checkpoint():
+        Path(a.output).write_text(json.dumps(report,indent=2)+"\\n")
     echo_a=EchoServer(("127.0.0.1",0),EchoHandler)
     echo_b=EchoServer(("127.0.0.1",0),EchoHandler)
     for server in (echo_a,echo_b):
@@ -85,9 +87,11 @@ def main():
     try:
         for size in sizes:
             print(f"BENCH_STAGE=direct_tcp size={size} concurrency=1",flush=True)
-            report["direct_tcp_loopback"].append(batch(ep_b[1],size,1,7))
+            item=batch(ep_b[1],size,1,7); report["direct_tcp_loopback"].append(item); checkpoint()
+            print("BENCH_RESULT=direct_tcp "+json.dumps(item,sort_keys=True),flush=True)
             print(f"BENCH_STAGE=direct_tcp size={size} concurrency=4",flush=True)
-            report["direct_tcp_loopback"].append(batch(ep_b[1],size,4,7))
+            item=batch(ep_b[1],size,4,7); report["direct_tcp_loopback"].append(item); checkpoint()
+            print("BENCH_RESULT=direct_tcp "+json.dumps(item,sort_keys=True),flush=True)
         with tempfile.TemporaryDirectory(prefix="mf-router-bench-") as td:
             cert=Path(td)/"cert.pem"; key=Path(td)/"key.pem"
             subprocess.run(["openssl","req","-x509","-newkey","rsa:2048",
@@ -126,7 +130,8 @@ def main():
                             print(f"BENCH_STAGE=tls_mux_hub direction={direction} size={size} concurrency={concurrency}",flush=True)
                             item=batch(port,size,concurrency,11)
                             item["direction"]=direction
-                            report["tcp_mux_hub"].append(item)
+                            report["tcp_mux_hub"].append(item); checkpoint()
+                            print("BENCH_RESULT=tls_mux_hub "+json.dumps(item,sort_keys=True),flush=True)
             finally:
                 for proc in workers:
                     proc.terminate()
@@ -163,6 +168,7 @@ def main():
             "ping_rtt_ms_p50":client_result["ping_rtt_ms_p50"],
             "sha256_verified":client_result["sha256_verified"],
             "server_bytes":server_result["bytes_received"]}
+        checkpoint()
     finally:
         for server in (echo_a,echo_b):
             server.shutdown(); server.server_close()
