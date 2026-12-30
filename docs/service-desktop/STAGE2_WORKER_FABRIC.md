@@ -102,12 +102,24 @@ Set these values in `/etc/matrixflow/service-desktop.env`:
 
 ```ini
 MATRIXFLOW_MUX_ENABLED=true
-MATRIXFLOW_MUX_BIND=PRIVATE_CONTROLLER_IP
+# Inside the controller container, listen on its container interface.
+MATRIXFLOW_MUX_BIND=0.0.0.0
 MATRIXFLOW_MUX_PORT=9445
-MATRIXFLOW_MUX_CERT_DIR=./secrets/mux
+MATRIXFLOW_MUX_CERT_DIR=/opt/MatrixFlow/experiments/service_desktop/secrets/mux
+# Docker publishes this listener only on the controller's private host interface.
+MATRIXFLOW_MUX_HOST_BIND=PRIVATE_CONTROLLER_IP
+MATRIXFLOW_MUX_HOST_PORT=9445
 ```
 
-Set `MATRIXFLOW_MUX_BIND` to the controller's private interface address, not `0.0.0.0` or the public browser hostname. Configure the host firewall to allow TCP 9445 only from the trusted worker network, then restart the controller service.
+The Compose file maps host TCP 9445 to the controller container's Mux listener. `MATRIXFLOW_MUX_HOST_BIND` must be the controller's private interface address; the default in `.env.example` is `127.0.0.1` and is intentionally unreachable from remote workers until changed. Do not bind it to a public interface. Configure the host firewall to allow TCP 9445 only from the trusted worker network, then recreate the stack so Docker applies the port mapping:
+
+```bash
+cd /opt/MatrixFlow/experiments/service_desktop
+sudo docker compose --env-file /etc/matrixflow/service-desktop.env up -d --build --force-recreate
+sudo ss -lntp | grep ':9445'
+```
+
+The listener must appear on the private controller address, not `0.0.0.0` or the public browser hostname. The browser gateway remains separately bound to loopback and published through Cloudflare Access.
 
 Copy `server.crt` securely to each worker as `/etc/matrixflow/mux-ca.crt`. Configure the worker environment:
 
@@ -118,11 +130,11 @@ MATRIXFLOW_MUX_CA=/etc/matrixflow/mux-ca.crt
 MATRIXFLOW_MUX_SERVER_NAME=controller.internal
 ```
 
-The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start, the worker uses the enrollment token only to establish its bootstrap Mux session and enroll. It then saves its individual credential with mode 0600 and reconnects using that credential. Remove the enrollment token from the worker environment file after enrollment.
+The `MATRIXFLOW_MUX_SERVER_NAME` must match the certificate SAN. On first start, the worker uses the enrollment token only to establish its bootstrap Mux session and enroll. It then saves its individual credential with mode 0600 and reconnects using that credential. Remove the enrollment token from the worker environment file after enrollment. The worker's API requests, heartbeats and job claims then travel through the authenticated Mux stream; its local proxy listens only on `127.0.0.1:18777`.
 
 ### Qualification boundary
 
-The Mux bridge and worker client passed an end-to-end local test with four simultaneous worker TLS/Mux sessions, concurrent API proxy traffic, and one forced reconnect while three peers stayed live in Stage 2 run #52595731993 (14 tests total). The production deployment still requires a real private-interface test across independent hosts, firewall qualification, reconnect testing and load testing before the Mux transport is considered production-qualified.
+The Mux bridge and worker client passed an end-to-end local test with four simultaneous worker TLS/Mux sessions, concurrent API proxy traffic, and one forced reconnect while three peers stayed live in Stage 2 run #52595731993 (14 tests total). The production deployment still requires a real private-interface test across independent hosts, firewall qualification, reconnect testing and load testing before the Mux transport is considered production-qualified. The Mux port publication is now configurable in Compose, but a CI-local TLS/Mux test does not substitute for that host-level network proof.
 
 ## Local service discovery
 
@@ -137,7 +149,7 @@ Workers compile `experiments/cache_circuits/fp4_logic_fabric.c` into `libmatrixf
 
 Each shard is deterministic from its global start index, seed, mode and repetition count. The worker returns output length, elapsed time and SHA-256 digest rather than sending the full output buffer back to the controller. Compute Laboratory can submit a single batch of 1–64 independent shards. The controller partitions the index range, queues every shard independently, and exposes per-shard worker assignment and batch completion counts. This enables several connected workers to process one logical FP4 workload concurrently.
 
-The CI test compiles the native C ABI, checks deterministic shard outputs, validates work budgets, distributes four shards to four distinct worker identities, verifies batch completion aggregation, and checks that Service Manager reports native FP4 fabric readiness. This is still a queue-level multi-worker qualification; actual four-host compute timing remains pending.
+The CI test compiles the native C ABI, checks deterministic shard outputs, validates work budgets, distributes four shards to four distinct worker identities, verifies batch completion aggregation, and checks that Service Manager reports native FP4 fabric readiness. This is still a queue-level multi-worker qualification; actual four-host compute timing remains pending. The service desktop demo workflow itself remains a single-runner UI demo; it must not be described as a connected multi-worker deployment until a separate hosted multi-runner qualification has completed.
 
 ## Durable distributed job queue
 
