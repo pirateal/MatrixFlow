@@ -79,7 +79,7 @@ class MuxBridgeServer:
         self.api_host, self.api_port = api_host, int(api_port)
         self.enrollment_token = enrollment_token
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_3
         self.context.load_cert_chain(certfile, keyfile)
         self.sessions = {}
         self.lock = threading.RLock()
