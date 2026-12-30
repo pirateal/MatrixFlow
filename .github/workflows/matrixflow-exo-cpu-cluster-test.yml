@@ -413,7 +413,7 @@ jobs:
             sleep 5400
           fi
 
-      - name: Capture diagnostics and upload exo benchmark
+      - name: Capture diagnostics
         if: always()
         shell: bash
         run: |
@@ -424,6 +424,9 @@ jobs:
           tail -n 200 runner-report/controller.log 2>/dev/null || true
           free -h
           df -h /
+
+      - name: Upload exo benchmark artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-exo-${{ matrix.node_id }}-${{ github.run_id }}
