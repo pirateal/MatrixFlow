@@ -64,7 +64,7 @@ jobs:
           assert "workers" in tables, tables
           assert "alembic_version" in tables, tables
           job_columns = {c["name"] for c in inspect(engine).get_columns("desktop_jobs")}
-          assert {"job_id", "resource_file_ids", "requested_worker_id", "assigned_worker_id"} <= job_columns, job_columns
+          assert {"job_id", "resource_file_ids", "requested_worker_id", "assigned_worker_id", "controller_generation"} <= job_columns, job_columns
           print("POSTGRES_MIGRATION_PASS", sorted(tables), sorted(job_columns))
           PY
       - name: Race independent PostgreSQL controllers and validate queue fencing

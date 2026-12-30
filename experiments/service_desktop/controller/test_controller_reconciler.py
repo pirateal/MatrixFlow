@@ -42,7 +42,7 @@ class ControllerReconcilerTests(unittest.TestCase):
                 )
             )
 
-    def add_job(self, job_id, *, attempts, max_attempts, expires_at):
+    def add_job(self, job_id, *, attempts, max_attempts, expires_at, generation=1):
         with self.sessions.begin() as session:
             session.add(
                 Job(
@@ -56,6 +56,7 @@ class ControllerReconcilerTests(unittest.TestCase):
                     max_attempts=max_attempts,
                     lease_token_hash="a" * 64,
                     lease_expires_at=self.dt(expires_at),
+                    controller_generation=generation,
                     created_at=self.dt(900),
                     claimed_at=self.dt(950),
                 )
@@ -113,15 +114,19 @@ class ControllerReconcilerTests(unittest.TestCase):
         )
         replacement = replacement_manager.acquire("replacement", now + 31)
         self.assertEqual(replacement.generation, old.generation + 1)
-        self.add_job("fenced-job", attempts=1, max_attempts=3, expires_at=now - 1)
+        self.add_job("fenced-job", attempts=1, max_attempts=3, expires_at=now + 100)
         reconciler = ControllerReconciler(self.sessions)
         with self.assertRaises(ControllerLeaseLost):
             reconciler.reconcile("primary", old.generation, now=now + 32)
         with self.sessions() as session:
             self.assertEqual(session.get(Job, "fenced-job").status, "RUNNING")
-        reconciler.reconcile("replacement", replacement.generation, now=now + 32)
+        recovered = reconciler.reconcile("replacement", replacement.generation, now=now + 32)
+        self.assertEqual(recovered["fenced_jobs"], 1)
+        self.assertEqual(recovered["requeued_jobs"], 1)
         with self.sessions() as session:
-            self.assertEqual(session.get(Job, "fenced-job").status, "PENDING")
+            job = session.get(Job, "fenced-job")
+            self.assertEqual(job.status, "PENDING")
+            self.assertIsNone(job.controller_generation)
 
     def test_batch_limit_bounds_each_maintenance_pass(self):
         now = 4000.0

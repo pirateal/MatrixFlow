@@ -181,3 +181,37 @@ SKIP LOCKED recovery for expired jobs, matching the controller reconciler's
 retry/exhaustion rules. A worker can reclaim an expired job on its next poll
 without racing a concurrent controller sweep; tests verify that the same claim
 request can recover and lease the work again.
+
+
+
+## Controller-generation-fenced durable job queue
+
+The active hosted controller agent already runs `ControllerReconciler`
+against the shared Service Desktop database. Reconciliation now also detects
+RUNNING jobs assigned under an older controller generation, even when the
+worker's task lease has not expired. Such jobs return to PENDING for retry,
+or become FAILED when the attempt budget is exhausted. Expired worker leases
+continue to be recovered, and stale worker heartbeats continue to be marked
+OFFLINE. Reconciliation remains batch-bounded and runs only under the matching
+current controller lease.
+
+Worker assignments record `desktop_jobs.controller_generation` through
+migration `0008_job_controller_generation`. The job-claim endpoint stamps
+the active generation. Claim, attached-resource download and result-submit
+paths lock/check the controller lease and reject work from fenced generations.
+While election has been enabled, worker claims pause if no unexpired active
+controller owns the lease. Pre-election development databases retain the
+generation-zero legacy behavior.
+
+An end-to-end Service Desktop test covers: primary claims a task under
+generation 1; standby takes over as generation 2; generation 1's result is
+rejected; the task is reclaimed and completed under generation 2. Reconciler
+tests prove an old-generation job is recovered immediately even if its worker
+lease remains valid. The PostgreSQL integration test exercises independent
+database sessions racing to win the lease and runs recovery against PostgreSQL.
+
+A passing CI run validates this behavior against the disposable PostgreSQL
+service in GitHub Actions. It is not yet a live multi-runner production
+database test: that still requires `MATRIXFLOW_RUNNER_DATABASE_URL` and
+activation of the hosted-controller pool. GitHub-hosted runners remain
+finite, disposable VMs.

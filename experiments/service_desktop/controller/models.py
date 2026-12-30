@@ -32,6 +32,7 @@ class Job(Base):
     __table_args__ = (
         Index("ix_desktop_jobs_status_created", "status", "created_at"),
         Index("ix_desktop_jobs_requested_worker_status", "requested_worker_id", "status"),
+        Index("ix_desktop_jobs_controller_generation_status", "controller_generation", "status"),
     )
 
     job_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -47,6 +48,8 @@ class Job(Base):
     max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
     lease_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Fences this assignment to the controller epoch that authorised it.
+    controller_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

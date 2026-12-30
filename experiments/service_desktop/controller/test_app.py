@@ -689,3 +689,102 @@ def test_worker_claim_recovers_expired_job_in_same_poll(client):
     assert recovered["status"] == "RUNNING"
     assert recovered["attempts"] == 2
     assert recovered["assigned_worker_id"] == "worker-expiry-recovery"
+
+
+
+def test_controller_failover_fences_old_worker_and_requeues_job(client):
+    operator = client.post(
+        "/api/v1/auth/login", json={"password": "test-operator-password"}
+    )
+    csrf = operator.json()["csrf_token"]
+    created = client.post(
+        "/api/v1/jobs",
+        headers={"X-CSRF-Token": csrf},
+        json={
+            "job_type": "matrixflow.sha256",
+            "payload": {"data": "failover-integrated-queue"},
+            "max_attempts": 3,
+        },
+    )
+    assert created.status_code == 200
+    job_id = created.json()["job"]["job_id"]
+
+    enrollment = client.post(
+        "/api/v1/workers/enroll",
+        headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+        json={
+            "worker_id": "worker-failover-queue",
+            "display_name": "Failover queue worker",
+            "architecture": "x86_64",
+        },
+    )
+    worker_token = enrollment.json()["worker_credential"]
+    controller_headers = {
+        "Authorization": "Bearer test-controller-token-12345678901234567890"
+    }
+
+    primary = client.post(
+        "/api/v1/controller/lease/acquire",
+        headers=controller_headers,
+        json={"owner": "controller-primary"},
+    )
+    assert primary.status_code == 200
+    generation_one = primary.json()["generation"]
+
+    first_claim = client.post(
+        "/api/v1/jobs/claim",
+        headers={"Authorization": "Bearer " + worker_token},
+    )
+    first_job = first_claim.json()["job"]
+    assert first_job["job_id"] == job_id
+    assert first_job["controller_generation"] == generation_one
+
+    released = client.post(
+        "/api/v1/controller/lease/release",
+        headers=controller_headers,
+        json={"owner": "controller-primary", "generation": generation_one},
+    )
+    assert released.status_code == 200
+    standby = client.post(
+        "/api/v1/controller/lease/acquire",
+        headers=controller_headers,
+        json={"owner": "controller-standby"},
+    )
+    assert standby.status_code == 200
+    generation_two = standby.json()["generation"]
+    assert generation_two == generation_one + 1
+
+    stale_completion = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={
+            "Authorization": "Bearer " + worker_token,
+            "X-Job-Lease": first_job["lease_token"],
+        },
+        json={"success": True, "result": {"should_not_commit": True}},
+    )
+    assert stale_completion.status_code == 409
+
+    replacement_claim = client.post(
+        "/api/v1/jobs/claim",
+        headers={"Authorization": "Bearer " + worker_token},
+    )
+    replacement_job = replacement_claim.json()["job"]
+    assert replacement_job["job_id"] == job_id
+    assert replacement_job["attempts"] == 2
+    assert replacement_job["controller_generation"] == generation_two
+    assert replacement_job["lease_token"] != first_job["lease_token"]
+
+    accepted = client.post(
+        f"/api/v1/jobs/{job_id}/complete",
+        headers={
+            "Authorization": "Bearer " + worker_token,
+            "X-Job-Lease": replacement_job["lease_token"],
+        },
+        json={"success": True, "result": {"committed_generation": generation_two}},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["status"] == "SUCCEEDED"
+    visible = client.get("/api/v1/jobs").json()["jobs"]
+    saved = next(item for item in visible if item["job_id"] == job_id)
+    assert saved["controller_generation"] == generation_two
+    assert saved["result"]["committed_generation"] == generation_two

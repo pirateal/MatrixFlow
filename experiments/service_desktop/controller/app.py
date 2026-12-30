@@ -670,6 +670,24 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid worker credential")
         return worker
 
+    def current_controller_generation(db: Session, now: datetime) -> int | None:
+        """Lock and validate the active controller epoch for worker queue writes."""
+        row = db.execute(
+            select(ControllerLease)
+            .where(ControllerLease.lease_id == 1)
+            .with_for_update()
+        ).scalar_one_or_none()
+        # Databases not yet using controller election retain legacy local mode.
+        if row is None or row.generation == 0:
+            return None
+        if not row.owner or row.expires_at <= now.timestamp():
+            raise HTTPException(
+                status_code=503,
+                detail="MatrixFlow controller lease is not active; worker queue is paused",
+            )
+        return row.generation
+
+
     def job_view(job: Job):
         return {
             "job_id": job.job_id,
@@ -683,6 +701,7 @@ def create_app(
             "error": job.error,
             "attempts": job.attempts,
             "max_attempts": job.max_attempts,
+            "controller_generation": job.controller_generation,
             "created_at": job.created_at.isoformat(),
             "claimed_at": job.claimed_at.isoformat() if job.claimed_at else None,
             "completed_at": job.completed_at.isoformat() if job.completed_at else None,
@@ -983,31 +1002,48 @@ def create_app(
     def claim_job(authorization: str | None = Header(default=None), db: Session = Depends(db_session)):
         worker = resolve_worker(authorization, db)
         now = datetime.now(timezone.utc)
-        # Keep the API fallback reaper coordinated with the controller's
-        # fenced reconciler: lock expired rows and bound every sweep.
+        controller_generation = current_controller_generation(db, now)
+        stale_conditions = [
+            Job.lease_expires_at.is_(None),
+            Job.lease_expires_at <= now,
+        ]
+        if controller_generation is not None:
+            stale_conditions.extend([
+                Job.controller_generation.is_(None),
+                Job.controller_generation != controller_generation,
+            ])
+        # Reconcile expired and previous-generation assignments in bounded,
+        # row-locked batches. The controller lease row is locked above, so
+        # failover cannot interleave with this claim transaction.
         expired = db.scalars(
             select(Job)
-            .where(
-                Job.status == "RUNNING",
-                Job.lease_expires_at.is_not(None),
-                Job.lease_expires_at <= now,
-            )
+            .where(Job.status == "RUNNING", or_(*stale_conditions))
             .order_by(Job.lease_expires_at, Job.job_id)
             .limit(250)
             .with_for_update(skip_locked=True)
         ).all()
         for item in expired:
+            generation_stale = (
+                controller_generation is not None
+                and item.controller_generation != controller_generation
+            )
             item.assigned_worker_id = None
             item.lease_token_hash = None
             item.lease_expires_at = None
-            item.error = "worker lease expired; recovered during claim"
+            item.result = None
+            item.error = (
+                "controller generation fenced; recovered during claim"
+                if generation_stale
+                else "worker lease expired; recovered during claim"
+            )
             if item.attempts >= item.max_attempts:
                 item.status = "FAILED"
                 item.completed_at = now
             else:
                 item.status = "PENDING"
+                item.controller_generation = None
                 item.completed_at = None
-        # This makes newly requeued work visible to the pending-job query below.
+        # Make newly requeued work visible to the pending-job query below.
         db.flush()
         job = db.scalars(
             select(Job)
@@ -1030,6 +1066,7 @@ def create_app(
         job.claimed_at = now
         job.lease_expires_at = now + timedelta(seconds=120)
         job.lease_token_hash = _credential_hash(lease_token)
+        job.controller_generation = controller_generation
         job.error = None
         resources = []
         for file_id in (job.resource_file_ids or []):
@@ -1052,10 +1089,13 @@ def create_app(
         db: Session = Depends(db_session),
     ):
         worker = resolve_worker(authorization, db)
+        now = datetime.now(timezone.utc)
+        controller_generation = current_controller_generation(db, now)
         job = db.get(Job, job_id)
         if job is None or job.assigned_worker_id != worker.worker_id or job.status != "RUNNING":
             raise HTTPException(status_code=403, detail="file is not assigned to this worker")
-        now = datetime.now(timezone.utc)
+        if controller_generation is not None and job.controller_generation != controller_generation:
+            raise HTTPException(status_code=409, detail="job belongs to a fenced controller generation")
         expires = job.lease_expires_at
         if expires is None or (expires.replace(tzinfo=timezone.utc) if expires.tzinfo is None else expires) <= now:
             raise HTTPException(status_code=409, detail="job lease has expired")
@@ -1083,10 +1123,13 @@ def create_app(
         db: Session = Depends(db_session),
     ):
         worker = resolve_worker(authorization, db)
+        now = datetime.now(timezone.utc)
+        controller_generation = current_controller_generation(db, now)
         job = db.get(Job, job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="job not found")
-        now = datetime.now(timezone.utc)
+        if controller_generation is not None and job.controller_generation != controller_generation:
+            raise HTTPException(status_code=409, detail="job belongs to a fenced controller generation")
         expires = job.lease_expires_at
         if expires is not None and expires.tzinfo is None:
             expires = expires.replace(tzinfo=timezone.utc)
@@ -1107,6 +1150,7 @@ def create_app(
         job.status = "SUCCEEDED" if payload.success else ("PENDING" if job.attempts < job.max_attempts else "FAILED")
         if job.status == "PENDING":
             job.assigned_worker_id = None
+            job.controller_generation = None
         else:
             job.completed_at = now
         job.lease_token_hash = None

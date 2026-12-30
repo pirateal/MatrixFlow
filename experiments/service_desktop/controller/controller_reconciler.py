@@ -7,7 +7,7 @@ so a competing takeover serializes behind an in-flight reconciliation.
 from datetime import datetime, timedelta, timezone
 import time
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from models import ControllerLease, Job, Worker
 
@@ -43,6 +43,7 @@ class ControllerReconciler:
         offline_workers = 0
         requeued_jobs = 0
         failed_jobs = 0
+        fenced_jobs = 0
         with self.session_factory() as session:
             with session.begin():
                 # Lock order is always controller lease, then workers/jobs. A
@@ -78,30 +79,44 @@ class ControllerReconciler:
                     select(Job)
                     .where(
                         Job.status == "RUNNING",
-                        Job.lease_expires_at.is_not(None),
-                        Job.lease_expires_at <= now_dt,
+                        or_(
+                            Job.lease_expires_at.is_(None),
+                            Job.lease_expires_at <= now_dt,
+                            Job.controller_generation.is_(None),
+                            Job.controller_generation != generation,
+                        ),
                     )
                     .order_by(Job.lease_expires_at, Job.created_at, Job.job_id)
                     .limit(self.max_batch_size)
                     .with_for_update(skip_locked=True)
                 ).all()
                 for job in expired:
+                    generation_stale = job.controller_generation != generation
                     job.assigned_worker_id = None
                     job.lease_token_hash = None
                     job.lease_expires_at = None
-                    job.error = "worker lease expired; recovered by active controller"
+                    job.result = None
+                    job.error = (
+                        "controller generation fenced; recovered by active controller"
+                        if generation_stale
+                        else "worker lease expired; recovered by active controller"
+                    )
                     if job.attempts >= job.max_attempts:
                         job.status = "FAILED"
                         job.completed_at = now_dt
                         failed_jobs += 1
                     else:
                         job.status = "PENDING"
+                        job.controller_generation = None
                         job.completed_at = None
                         requeued_jobs += 1
+                    if generation_stale:
+                        fenced_jobs += 1
 
         return {
             "offline_workers": offline_workers,
             "requeued_jobs": requeued_jobs,
             "failed_jobs": failed_jobs,
+            "fenced_jobs": fenced_jobs,
             "batch_limit": self.max_batch_size,
         }
