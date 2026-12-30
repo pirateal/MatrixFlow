@@ -262,16 +262,27 @@ jobs:
           path: server-pin/fingerprint.txt
           retention-days: 1
 
-      - name: Allow authenticated Chisel server fingerprint to publish
+      - name: Download authenticated Chisel server fingerprint with retry
         if: matrix.node != 7
-        run: sleep 90
-
-      - name: Download authenticated Chisel server fingerprint
-        if: matrix.node != 7
-        uses: actions/download-artifact@v4
-        with:
-          name: mf-storage-server-pin
-          path: server-pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p server-pin
+          for attempt in $(seq 1 18); do
+            rm -f server-pin/fingerprint.txt
+            if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name mf-storage-server-pin --dir server-pin 2>/tmp/mf-pin-download.err \
+              && test -s server-pin/fingerprint.txt; then
+              echo "MF_STORAGE_SERVER_PIN_READY attempt=$attempt"
+              exit 0
+            fi
+            echo "Fingerprint artifact not visible yet (attempt $attempt/18)"
+            cat /tmp/mf-pin-download.err || true
+            sleep 10
+          done
+          echo "::error::Controller Chisel fingerprint artifact unavailable after 180 seconds"
+          exit 1
 
       - name: Workers connect authenticated reverse tunnels
         if: matrix.node != 7
