@@ -51,7 +51,7 @@ jobs:
       MATRIXFLOW_MUX_CERT: /tmp/matrixflow-ci/server.crt
       MATRIXFLOW_MUX_KEY: /tmp/matrixflow-ci/server.key
       MATRIXFLOW_GITHUB_OIDC_ENABLED: "true"
-      MATRIXFLOW_GITHUB_OIDC_AUDIENCE_PREFIX: matrixflow-service-desktop-mesh-v1:
+      MATRIXFLOW_GITHUB_OIDC_AUDIENCE_PREFIX: "matrixflow-service-desktop-mesh-v1:"
       MATRIXFLOW_GITHUB_OIDC_REPOSITORY: ${{ github.repository }}
       MATRIXFLOW_GITHUB_OIDC_REPOSITORY_ID: ${{ github.repository_id }}
       MATRIXFLOW_GITHUB_OIDC_REF: ${{ github.ref }}
