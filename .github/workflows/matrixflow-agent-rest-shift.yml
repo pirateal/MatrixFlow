@@ -1,0 +1,207 @@
+name: MatrixFlow Rest-Shift Agent Team
+on:
+  push:
+    branches: [matrixflow-agent-rest-shift-v1]
+    paths:
+      - ".github/workflows/matrixflow-agent-rest-shift.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-agent-rest-shift-v1
+  cancel-in-progress: false
+jobs:
+  agents:
+    name: "Agent ${{ matrix.id }} — ${{ matrix.title }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - id: networking
+            title: Internal networking and routing
+            focus: |
+              MatrixFlow's internal runner networking, routing, reconnect and security.
+              Read docs/networking/ACHIEVEMENT_LEDGER.md, docs/networking/INTERNAL_RUNNER_NETWORK_SECURITY.md,
+              and docs/networking/NETWORK_SCENARIO_MATRIX.md first if present. Preserve the existing
+              authenticated TLS/Mux controller relay as the authoritative fallback. Do not introduce
+              Tailscale, public ingress, or an unqualified direct mesh.
+            deliverable: |
+              Audit the existing implementation against the documented architecture. Identify one
+              concrete, bounded correctness or observability gap that can be improved safely. Implement
+              a focused fix and regression test where practical, or a precise implementation-ready patch
+              if the safe fix requires infrastructure unavailable in CI. Update a task report with
+              evidence, files changed, exact tests run, results, residual risks and next steps.
+          - id: memory
+            title: Agent memory and session continuity
+            focus: |
+              MatrixFlow agent runtime, OpenCode session portability, checkpointing and durable project memory.
+              Read docs/agent-runtime/ and inspect the existing agent harnesses and handover experiments.
+            deliverable: |
+              Build a small, testable persistent project-memory prototype or improve an existing experiment.
+              It must distinguish session transcript/checkpoint state from durable curated project memory,
+              define safe atomic writes and versioning, and include tests for fresh-session retrieval and
+              continuation after restoring state. Do not claim shared multi-writer memory unless you test
+              concurrency and conflict handling. Record limitations and a migration path.
+          - id: skills
+            title: OpenCode tools and reusable skills
+            focus: |
+              OpenCode V2 configuration, tool calling, agent definitions, skill discovery and the MatrixFlow
+              agent runtime. Inspect existing .opencode configuration, experiments and documentation.
+            deliverable: |
+              Create a compact reusable MatrixFlow skill set for repository investigation, safe code changes,
+              test execution/evidence capture, and handover/memory. Include clear tool permissions, invocation
+              instructions and small verification tasks. Test at least one skill end-to-end with OpenCode
+              if the current runner supports it. Document which parts are actually loaded and executed.
+          - id: fp4
+            title: FP4 fabric and cache execution
+            focus: |
+              MatrixFlow FP4 logic fabric, CPU cache-resident execution, multidimensional lattice and
+              reproducible benchmarks. Inspect existing source, experiments and benchmark reports first.
+            deliverable: |
+              Find one meaningful correctness, reproducibility or measurement gap in the FP4/cache experiments.
+              Implement a bounded improvement with a test or benchmark if practical. Preserve CPU-first
+              semantics and distinguish cache-local emulation from physical FPGA hardware. Record baseline,
+              exact commands, results, and what remains unproven.
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner and prepare isolated workspace
+        shell: bash
+        env:
+          TASK_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p team-results
+          { uname -a; uname -m; lscpu; free -h; df -h .; } | tee "team-results/${TASK_ID}-runner.txt"
+          git clone --shared "$GITHUB_WORKSPACE" "$RUNNER_TEMP/matrixflow-agent-worktree"
+          cd "$RUNNER_TEMP/matrixflow-agent-worktree"
+          git checkout -b "agent-task-${TASK_ID}"
+          git status --short
+      - name: Install local CPU model
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          OLLAMA_LLM_LIBRARY=cpu_avx2 OLLAMA_CONTEXT_LENGTH=16384 OLLAMA_NUM_PARALLEL=1 OLLAMA_MAX_LOADED_MODELS=1 ollama serve > /tmp/ollama-team.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull maternion/ling-3.0-tiny:8b
+          cat > /tmp/MatrixFlow.Modelfile <<'MODEL'
+          FROM maternion/ling-3.0-tiny:8b
+          PARAMETER num_ctx 16384
+          MODEL
+          ollama create matrixflow-ling -f /tmp/MatrixFlow.Modelfile
+          ollama run matrixflow-ling "Reply with exactly READY." | tee "$GITHUB_WORKSPACE/team-results/model-smoke.txt"
+          grep -q READY "$GITHUB_WORKSPACE/team-results/model-smoke.txt"
+          ollama list | tee "$GITHUB_WORKSPACE/team-results/ollama-models.txt"
+      - name: Install OpenCode V2
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://opencode.ai/install | bash
+          export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          opencode --version | tee "$GITHUB_WORKSPACE/team-results/opencode-version.txt"
+          grep -Eq 'v?2\.' "$GITHUB_WORKSPACE/team-results/opencode-version.txt"
+      - name: Configure isolated OpenCode agent
+        shell: bash
+        env:
+          TASK_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/matrixflow-agent-worktree"
+          export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$PATH"
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-ling:latest",
+            "default_agent": "matrixflow",
+            "providers": {
+              "ollama": {
+                "settings": { "baseURL": "http://127.0.0.1:11434/v1" },
+                "models": {
+                  "matrixflow-ling:latest": {
+                    "name": "MatrixFlow Ling 8B",
+                    "tool_call": true,
+                    "limit": { "context": 16384, "output": 4096 }
+                  }
+                }
+              }
+            },
+            "permissions": [
+              { "action": "*", "resource": "*", "effect": "allow" },
+              { "action": "shell", "resource": "git push *", "effect": "deny" },
+              { "action": "shell", "resource": "gh *", "effect": "deny" },
+              { "action": "read", "resource": "*.env", "effect": "deny" },
+              { "action": "read", "resource": "*.env.*", "effect": "deny" },
+              { "action": "external_directory", "resource": "*", "effect": "deny" }
+            ]
+          }
+          JSON
+          mkdir -p .opencode/agents
+          cat > .opencode/agents/matrixflow.md <<'AGENT'
+          ---
+          description: MatrixFlow engineering agent working in an isolated disposable clone
+          mode: primary
+          steps: 80
+          permissions:
+            - action: "*"
+              resource: "*"
+              effect: allow
+          ---
+          You are an independent MatrixFlow engineering worker. You have a disposable clone of the repository on a local branch. You may edit repository source, tests and docs only as required by your assigned task. Never access parent directories or other runner files. Never use git push, gh, secrets, credentials, or change main. Do not use subagents. Read existing evidence before changing anything. Run focused tests. Never fabricate test results. Create TASK_REPORT.md in the repository root. The user's task description is provided in the prompt. Work independently and leave a reviewable local patch; do not attempt to publish it.
+          AGENT
+          opencode models | tee "$GITHUB_WORKSPACE/team-results/opencode-models.txt"
+          grep -q matrixflow-ling "$GITHUB_WORKSPACE/team-results/opencode-models.txt"
+      - name: Execute assigned engineering task
+        shell: bash
+        env:
+          TASK_ID: ${{ matrix.id }}
+          TASK_TITLE: ${{ matrix.title }}
+          TASK_FOCUS: ${{ matrix.focus }}
+          TASK_DELIVERABLE: ${{ matrix.deliverable }}
+          PATH: /home/runner/.opencode/bin:/home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/matrixflow-agent-worktree"
+          prompt="You are Agent ${TASK_ID}: ${TASK_TITLE}.
+
+          ASSIGNED DOMAIN:
+          ${TASK_FOCUS}
+
+          REQUIRED WORK:
+          ${TASK_DELIVERABLE}
+
+          Work for up to 100 minutes. Start by inspecting the existing repository and its tests. Make a focused, reviewable improvement in this isolated clone. Avoid broad rewrites and avoid duplicating existing infrastructure. Preserve compatibility and document any assumptions. Run relevant tests and record exact commands and their actual exit status. Create TASK_REPORT.md containing: executive summary; repository evidence and paths; design decisions; every changed file; tests and exact results; limitations; recommended next steps. If you cannot safely implement a fix, produce a precise technical proposal and supporting test instead. Do not push or publish anything."
+          timeout --signal=TERM 100m opencode run --model ollama/matrixflow-ling:latest --agent matrixflow --format json "$prompt" > "$GITHUB_WORKSPACE/team-results/${TASK_ID}-opencode-session.jsonl" 2>&1
+          test -s TASK_REPORT.md
+          test "$(wc -c < TASK_REPORT.md)" -ge 500
+      - name: Export reviewable patch and evidence
+        if: always()
+        shell: bash
+        env:
+          TASK_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable"
+          cd "$RUNNER_TEMP/matrixflow-agent-worktree"
+          git add -N -- . || true
+          git diff --check > "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/diff-check.txt" 2>&1 || true
+          git diff --binary HEAD -- . ':(exclude)opencode.json' ':(exclude).opencode/**' > "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/agent.patch"
+          git status --short > "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/git-status.txt"
+          git diff --stat HEAD > "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/diff-stat.txt"
+          cp TASK_REPORT.md "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/" 2>/dev/null || true
+          ollama ps > "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/model-processes.txt" 2>&1 || true
+          cp /tmp/ollama-team.log "$GITHUB_WORKSPACE/team-results/${TASK_ID}-deliverable/ollama-service.log" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-rest-shift-${{ matrix.id }}
+          path: team-results/
+          if-no-files-found: warn
+          retention-days: 30
