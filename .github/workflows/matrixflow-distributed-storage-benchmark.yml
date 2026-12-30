@@ -27,7 +27,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   storage:
-    name: Storage node ${{ matrix.node }
+    name: Storage node ${{ matrix.node }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -35,9 +35,9 @@ jobs:
       matrix:
         node: [0, 1, 2, 3, 4]
     env:
-      NODE: ${{ matrix.node }
-      GH_RUN_ID: ${{ github.run_id }
-      GH_REPOSITORY: ${{ github.repository }
+      NODE: ${{ matrix.node }}
+      GH_RUN_ID: ${{ github.run_id }}
+      GH_REPOSITORY: ${{ github.repository }}
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
@@ -94,7 +94,7 @@ jobs:
       - name: Workers fetch bootstrap and encrypt unique node credentials
         if: matrix.node != 4
         env:
-          GH_TOKEN: ${{ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           READY=0
@@ -137,14 +137,14 @@ jobs:
         if: matrix.node != 4
         uses: actions/upload-artifact@v4
         with:
-          name: mf-storage-credential-${{ matrix.node }
+          name: mf-storage-credential-${{ matrix.node }}
           path: node-credential/
           retention-days: 1
 
       - name: Controller waits for workers and starts authenticated Chisel server
         if: matrix.node == 4
         env:
-          GH_TOKEN: ${{ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p credentials
@@ -209,7 +209,7 @@ jobs:
       - name: Workers connect authenticated reverse tunnels
         if: matrix.node != 4
         env:
-          GH_TOKEN: ${{ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           READY=0
@@ -246,8 +246,8 @@ jobs:
       - name: Controller benchmarks span, stripe, mirror and parity across four runners
         if: matrix.node == 4
         env:
-          TEST_MIB: ${{ inputs.test_mib || '128' }
-          FAILOVER_MIB: ${{ inputs.failover_mib || '16' }
+          TEST_MIB: ${{ inputs.test_mib || '128' }}
+          FAILOVER_MIB: ${{ inputs.failover_mib || '16' }}
         run: |
           set -euo pipefail
           mkdir -p storage-results
@@ -293,7 +293,7 @@ jobs:
       - name: Workers wait for coordinator result before closing tunnels
         if: matrix.node != 4
         env:
-          GH_TOKEN: ${{ github.token }
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           READY=0
@@ -319,9 +319,9 @@ jobs:
         if: always() && matrix.node != 4
         uses: actions/upload-artifact@v4
         with:
-          name: mf-distributed-storage-worker-${{ matrix.node }
+          name: mf-distributed-storage-worker-${{ matrix.node }}
           path: |
-            hardware-node-${{ matrix.node }.json
+            hardware-node-${{ matrix.node }}.json
             /tmp/mf-storage-node.log
             /tmp/mf-storage-chisel-client.log
           if-no-files-found: warn
