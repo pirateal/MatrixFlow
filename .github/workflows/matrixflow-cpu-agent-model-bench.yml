@@ -72,6 +72,7 @@ jobs:
           open("model-results/strata-eco-tool-test.json","w").write(json.dumps(result,indent=2))
           print(json.dumps(result,indent=2))
           PY
+          python3 .github/scripts/opencode_ollama_probe.py vaultbox/strata:eco model-results/strata-eco-opencode.json || true
           free -h | tee model-results/strata-eco-memory.txt
           ollama stop vaultbox/strata:eco || true
 
