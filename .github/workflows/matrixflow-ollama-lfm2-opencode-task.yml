@@ -122,6 +122,31 @@ jobs:
           # Agent task workspace
           Follow TASK.md. This workspace is disposable and isolated from the MatrixFlow source.
           MD
+          cat > task-workspace/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "provider": {
+              "ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Ollama (local)",
+                "options": {
+                  "baseURL": "http://127.0.0.1:11434/v1"
+                },
+                "models": {
+                  "lfm2.5:8b": {
+                    "name": "LFM2.5 8B",
+                    "tool_call": true,
+                    "limit": {
+                      "context": 16384,
+                      "output": 4096
+                    }
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          cat task-workspace/opencode.json > reports/opencode-config.json
 
       - name: Run OpenCode against local Ollama model
         if: steps.ollama_smoke.outcome == 'success'
