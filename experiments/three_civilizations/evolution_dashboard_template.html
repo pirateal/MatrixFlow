@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow — Three Civilizations · Evolution Observatory</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.0/three.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#07111b;--panel:#101e2c;--line:#294157;--muted:#9ab0c4;--text:#edf5fc}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -20%,#18364d 0,#07111b 58%);color:var(--text);font:14px/1.45 Inter,Segoe UI,Arial,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;padding:17px 22px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border:1px solid #4ca8b9;border-radius:12px;display:grid;place-items:center;color:#86e8e2;font-size:22px;background:#0c2934}
+h1{font-size:19px;margin:0;letter-spacing:.04em}header p{margin:2px 0 0;color:var(--muted);font-size:12px}
+.pill{border:1px solid #35736d;color:#9cf0dc;border-radius:20px;padding:6px 11px;font-size:11px;letter-spacing:.07em;text-transform:uppercase}
+main{max-width:1750px;margin:auto;padding:16px;display:grid;gap:13px}
+.stats{display:grid;grid-template-columns:repeat(6,minmax(100px,1fr));gap:9px}.stat,.panel{background:linear-gradient(160deg,#14283a,#0d1a27);border:1px solid var(--line);border-radius:13px;box-shadow:0 10px 30px #0003}
+.stat{padding:11px 13px}.stat label{display:block;color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.09em}.stat strong{font-size:22px;display:block;margin-top:3px}.stat small{color:var(--muted);font-size:10px}
+.panel{padding:13px;min-width:0}.panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}.panel h2{font-size:13px;margin:0;letter-spacing:.06em}.sub{font-size:10px;color:var(--muted)}
+.timeline{display:grid;grid-template-columns:auto minmax(100px,1fr) auto auto auto;align-items:center;gap:10px}.timeline strong{font-size:14px;white-space:nowrap}.timeline input{width:100%;accent-color:#70d9d1}.controls{display:flex;gap:6px;flex-wrap:wrap}.controls button{background:#173047;color:var(--text);border:1px solid #3b607b;border-radius:8px;padding:7px 10px;cursor:pointer;font-size:11px}.controls button:hover{border-color:#83e4dc}.controls button.primary{background:#15534f;border-color:#388f83}
+.layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(300px,.8fr);gap:13px}#world{height:550px;position:relative;overflow:hidden;border-radius:10px;background:radial-gradient(ellipse at 50% 42%,#1b3548,#07101a)}#world canvas{width:100%;height:100%;display:block}.legend{position:absolute;bottom:10px;left:10px;background:#07111be8;border:1px solid #31485c;border-radius:8px;padding:7px 10px;display:flex;gap:12px;flex-wrap:wrap;font-size:10px}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px}
+.factions{display:grid;gap:9px}.faction{border:1px solid var(--line);border-radius:10px;padding:10px;background:#0b1926}.faction-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.faction-name{font-weight:700;font-size:12px}.tag{font-size:9px;text-transform:uppercase;letter-spacing:.07em;color:#adc1d4;border:1px solid #39546d;border-radius:12px;padding:2px 6px;white-space:nowrap}.tech{color:var(--muted);font-size:10px;margin:5px 0 8px}.meter{height:5px;background:#22394d;border-radius:8px;overflow:hidden}.meter span{height:100%;display:block;border-radius:8px}.faction-meta{display:flex;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:9px;margin-top:7px}
+.lower{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:13px}.list{display:grid;gap:6px;max-height:300px;overflow:auto}.item{border-bottom:1px solid #21364a;padding:6px 0}.item:last-child{border:0}.item strong{font-size:11px}.item p{font-size:10px;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}.worker-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.worker{border:1px solid #2c4860;background:#0a1b29;border-radius:7px;padding:6px;font-size:9px}.worker b{display:block}.worker small{color:var(--muted);font-size:8px}
+.fabric{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.fabric-card{background:#0a1926;border:1px solid var(--line);border-radius:9px;padding:9px}.fabric-card strong{font-size:11px}.fabric-card p{font-size:9px;color:var(--muted);margin:4px 0}
+.footer{text-align:center;color:var(--muted);font-size:10px;padding:5px 0 16px}
+@media(max-width:1100px){.stats{grid-template-columns:repeat(3,1fr)}.layout{grid-template-columns:1fr}.lower{grid-template-columns:1fr 1fr}}
+@media(max-width:680px){main{padding:9px}.stats{grid-template-columns:repeat(2,1fr)}#world{height:390px}.lower{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr}.timeline input{grid-column:1/-1;grid-row:2}.fabric{grid-template-columns:repeat(2,1fr)}.worker-grid{grid-template-columns:repeat(2,1fr)}header{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+ <div class="brand"><div class="logo">M</div><div><h1>MATRIXFLOW / THREE CIVILIZATIONS</h1><p>16-worker computational world · three technology doctrines · multi-year society evolution</p></div></div>
+ <div class="pill" id="cohort">16 workers · verifying</div>
+</header>
+<main>
+ <section class="stats" id="stats"></section>
+ <section class="panel">
+  <div class="timeline">
+   <strong id="year-label">SIMULATED YEAR 0</strong>
+   <input id="year-range" type="range" min="0" max="30" value="0" step="1" aria-label="Simulation year">
+   <button id="prev" class="controls">◀</button>
+   <button id="play" class="controls primary">▶ PLAY</button>
+   <button id="next" class="controls">▶</button>
+  </div>
+  <div class="sub" style="margin-top:7px" id="year-summary">A reproducible society-evolution replay. Use play, pause or the slider to inspect each simulated year.</div>
+ </section>
+ <section class="layout">
+  <div class="panel">
+   <div class="panel-head"><div><h2>PLANETARY OBSERVER</h2><div class="sub">Orbit and zoom the world · moving markers represent the faction's specialist agents</div></div><span class="tag">3D TERRAIN</span></div>
+   <div id="world"><div class="legend" id="legend"></div></div>
+  </div>
+  <div class="panel">
+   <div class="panel-head"><div><h2>THREE TECHNOLOGY PATHS</h2><div class="sub">Same world and physical rules; different pre-prompts and research doctrines</div></div></div>
+   <div class="factions" id="factions"></div>
+   <div style="margin-top:13px"><h2>INTER-CIVILISATION RELATIONS</h2><div class="list" id="relations" style="margin-top:6px"></div></div>
+  </div>
+ </section>
+ <section class="lower">
+  <div class="panel"><div class="panel-head"><div><h2>AGENT OPERATIONS</h2><div class="sub">Specialists, current assignments and decision provenance</div></div><span class="tag" id="agent-count"></span></div><div class="list" id="agents"></div></div>
+  <div class="panel"><div class="panel-head"><div><h2>WORLD EVENT LEDGER</h2><div class="sub">Research discoveries, policies, diplomacy and abstract physics engagements</div></div><span class="tag" id="event-count"></span></div><div class="list" id="events"></div></div>
+  <div class="panel"><div class="panel-head"><div><h2>COMPUTE FABRIC</h2><div class="sub">Same-run guest-visible inventory and integrity receipts</div></div><span class="tag" id="mesh-count"></span></div><div class="worker-grid" id="workers"></div><div class="list" id="fabric-notes" style="margin-top:8px"></div></div>
+ </section>
+ <section class="panel">
+  <div class="panel-head"><div><h2>BACKEND AND EXPERIMENT BOUNDARIES</h2><div class="sub">Measured infrastructure and explicit simulation scope</div></div></div>
+  <div class="fabric" id="backend"></div>
+  <div class="list" id="limits" style="margin-top:9px"></div>
+ </section>
+ <div class="footer">MatrixFlow research demonstrator · controller-routed TLS 1.3 / MuxTunnel / IPv4 TUN · 16 workers + 1 controller · model policy is optional and auditable</div>
+</main>
+<script>
+const W=__WORLD_DATA__;
+const T=W.timeline||[];
+const byId=Object.fromEntries(W.factions.map(f=>[f.id,f]));
+const fmt=n=>Number(n||0).toLocaleString();
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const colors=W.factions.map(f=>new THREE.Color(f.color));
+const cohort=document.getElementById("cohort");
+cohort.textContent=(W.mesh.worker_count||0)+"/16 workers · "+((W.mesh.verified_directed_edges||0)+"/240 routes");
+cohort.style.color=W.mesh.worker_count===16&&W.mesh.verified_directed_edges===240?"#9cf0dc":"#ffd18a";
+document.getElementById("stats").innerHTML=[
+ ["Worker nodes",(W.mesh.worker_count||0)+"/16","independent runner jobs"],
+ ["Directed routes",fmt(W.mesh.verified_directed_edges)+"/240","authenticated logical peer checks"],
+ ["World cells",fmt(W.compute.cells),"distributed terrain field"],
+ ["Tile task calls",fmt(W.compute.distributed_tile_task_calls),"primary plus replica tasks"],
+ ["Simulated years",fmt(W.evolution?.simulated_years||0),"replayable society history"],
+ ["Agent decisions",fmt(W.evolution?.structured_agent_decisions||0),"auditable specialist actions"]
+].map(s=>'<div class="stat"><label>'+esc(s[0])+'</label><strong>'+esc(s[1])+'</strong><small>'+esc(s[2])+'</small></div>').join("");
+document.getElementById("legend").innerHTML=W.factions.map(f=>'<span><i class="dot" style="background:'+esc(f.color)+'"></i>'+esc(f.name.split(" ")[0])+'</span>').join("")+"<span>● Specialists</span>";
+document.getElementById("mesh-count").textContent=(W.mesh.worker_count||0)+"/16 NODES";
+document.getElementById("workers").innerHTML=(W.workers||[]).map(w=>'<div class="worker"><b>'+esc(w.worker_id)+'</b><small>'+esc(w.architecture)+' · '+esc(w.logical_cpus)+' vCPU<br>L3 '+esc(w.visible_l3_mib)+' MiB · '+esc(w.shards)+' tasks</small></div>').join("");
+document.getElementById("fabric-notes").innerHTML=[
+ "Transport: "+(W.mesh.transport||"not reported")+".",
+ "Verified directed routes: "+(W.mesh.verified_directed_edges||0)+"/"+(W.mesh.expected_directed_edges||0)+".",
+ "Exact redundant tile pairs: "+(W.compute.redundant_result_pairs_exact||0)+". Replica fallbacks: "+(W.compute.replica_fallbacks||0)+".",
+ "Scheduler: "+(W.compute.scheduler||"guest-visible inventory weighted round-robin")+"."
+].map(x=>'<div class="item"><p>'+esc(x)+'</p></div>').join("");
+document.getElementById("backend").innerHTML=[
+ ["Distributed fabric","16 workers + 1 controller","Pinned inner TLS 1.3, authenticated MuxTunnel and routed IPv4 TUN."],
+ ["Scheduler","Smooth weighted round-robin","Worker weights use simultaneous CPU/cache inventory from this run."],
+ ["Redundancy","2 copies per terrain tile","A distinct worker computes each replica; digests and exact results are checked."],
+ ["Agent cognition",W.evolution?.model_backend||"structured-policy baseline",fmt(W.evolution?.model_calls_used||0)+" accepted model policies from "+fmt(W.evolution?.model_calls_attempted||0)+" attempts."]
+].map(x=>'<div class="fabric-card"><strong>'+esc(x[0])+'</strong><p>'+esc(x[1])+'</p><p>'+esc(x[2])+'</p></div>').join("");
+document.getElementById("limits").innerHTML=[
+ W.mesh.transport_boundary||"The overlay is controller-routed, not a direct physical all-to-all mesh.",
+ W.world.physics.model+"; gravity "+W.world.physics.gravity_m_s2+" m/s².",
+ W.world.physics.limitations||"The environment is a research simulation, not a scientific-grade climate or materials solver.",
+ W.evolution?.physics_scope||"Engagements use abstract Newtonian vehicle motion; no real weapon models are represented.",
+ W.compute.execution_model||"Distributed tile computation and integrity checking.",
+ W.evolution?.model_calls_used ? "Some annual faction-budget decisions used the configured OpenAI-compatible MatrixFlow model endpoint. Receipts are recorded in the report." : "No live model endpoint was configured or accepted during this run; the replay uses explicit structured-policy agents rather than claiming live LLM conversations."
+].map(x=>'<div class="item"><p>'+esc(x)+'</p></div>').join("");
+
+let renderer=null,scene=null,camera=null,terrain=null,agentMeshes=[],spin=true;
+function setupWorld(){
+ const host=document.getElementById("world");
+ if(!window.THREE){host.textContent="Three.js did not load. Faction and simulation data remain available in the panels.";return;}
+ scene=new THREE.Scene();scene.fog=new THREE.Fog(0x07111b,115,270);
+ camera=new THREE.PerspectiveCamera(48,host.clientWidth/host.clientHeight,.1,600);
+ renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));renderer.setSize(host.clientWidth,host.clientHeight);host.insertBefore(renderer.domElement,host.firstChild);
+ scene.add(new THREE.HemisphereLight(0xb9d9ff,0x263c35,2.0));
+ const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(-80,120,70);scene.add(sun);
+ const width=W.world.width,height=W.world.height,heights=W.world.height_m,owners=W.world.owner,biomes=W.world.biome;
+ const positions=[],vertexColors=[],indices=[];
+ for(let z=0;z<height;z++)for(let x=0;x<width;x++){
+   const i=z*width+x;positions.push(x-width/2,heights[i]*.007,z-height/2);
+   const owner=Math.max(0,Math.min(2,owners[i]));const c=colors[owner].clone();
+   c.multiplyScalar(.62+(heights[i]/3200)*.52+(biomes[i]===2?.06:0));vertexColors.push(c.r,c.g,c.b);
+ }
+ for(let z=0;z<height-1;z++)for(let x=0;x<width-1;x++){const a=z*width+x,b=a+1,c=a+width,d=c+1;indices.push(a,c,b,b,c,d);}
+ const geo=new THREE.BufferGeometry();geo.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));geo.setAttribute("color",new THREE.Float32BufferAttribute(vertexColors,3));geo.setIndex(indices);geo.computeVertexNormals();
+ terrain=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.03,side:THREE.DoubleSide}));scene.add(terrain);
+ const floor=new THREE.GridHelper(150,30,0x31536b,0x183044);floor.position.y=-.2;scene.add(floor);
+ W.factions.forEach(f=>{
+   const x=f.capital[0],z=f.capital[1],idx=z*width+x,g=new THREE.Group();
+   g.position.set(x-width/2,heights[idx]*.007+1,z-height/2);
+   const city=new THREE.Mesh(new THREE.CylinderGeometry(1.9,.8,3.5,8),new THREE.MeshStandardMaterial({color:f.color,emissive:f.color,emissiveIntensity:.32}));
+   city.position.y=1.6;g.add(city);
+   const ring=new THREE.Mesh(new THREE.TorusGeometry(2.8,.13,6,32),new THREE.MeshBasicMaterial({color:f.color}));
+   ring.rotation.x=Math.PI/2;ring.position.y=1.0;g.add(ring);scene.add(g);
+ });
+ const agentGeo=new THREE.SphereGeometry(.72,10,8);
+ (W.agents||[]).forEach(a=>{
+   const f=byId[a.faction_id],m=new THREE.Mesh(agentGeo,new THREE.MeshStandardMaterial({color:f?.color||"#ffffff",emissive:f?.color||"#ffffff",emissiveIntensity:.38}));
+   scene.add(m);agentMeshes.push(m);
+ });
+ let theta=.72,phi=1.02,radius=158,drag=false,lastX=0,lastY=0;
+ function cameraUpdate(){phi=Math.max(.22,Math.min(1.48,phi));camera.position.set(Math.sin(phi)*Math.sin(theta)*radius,Math.cos(phi)*radius,Math.sin(phi)*Math.cos(theta)*radius);camera.lookAt(0,4,0);}
+ cameraUpdate();
+ renderer.domElement.addEventListener("pointerdown",e=>{drag=true;lastX=e.clientX;lastY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId);});
+ renderer.domElement.addEventListener("pointerup",()=>drag=false);
+ renderer.domElement.addEventListener("pointermove",e=>{if(!drag)return;theta-=(e.clientX-lastX)*.006;phi+=(e.clientY-lastY)*.006;lastX=e.clientX;lastY=e.clientY;cameraUpdate();});
+ renderer.domElement.addEventListener("wheel",e=>{radius=Math.max(72,Math.min(245,radius+e.deltaY*.08));cameraUpdate();},{passive:true});
+ document.getElementById("world").addEventListener("dblclick",()=>{theta=.72;phi=1.02;radius=158;cameraUpdate();});
+ window.updateAgentMeshes=(rows)=>{
+   rows.forEach((a,i)=>{const m=agentMeshes[i];if(!m)return;const x=Math.max(0,Math.min(width-1,Math.round(a.position?.[0]||0)));const z=Math.max(0,Math.min(height-1,Math.round(a.position?.[1]||0)));const idx=z*width+x;m.position.set(x-width/2,heights[idx]*.007+1.5,z-height/2);});
+ };
+ let frame=0;
+ function animate(){requestAnimationFrame(animate);frame++;if(spin&&!drag){theta+=.0007;cameraUpdate();}agentMeshes.forEach((m,i)=>{m.position.y+=Math.sin(frame*.03+i)*.0007;});renderer.render(scene,camera);}
+ animate();
+ window.addEventListener("resize",()=>{camera.aspect=host.clientWidth/host.clientHeight;camera.updateProjectionMatrix();renderer.setSize(host.clientWidth,host.clientHeight);});
+}
+function renderYear(index){
+ if(!T.length)return;
+ const i=Math.max(0,Math.min(T.length-1,index)),s=T[i];
+ document.getElementById("year-range").value=i;
+ document.getElementById("year-label").textContent="SIMULATED YEAR "+s.year;
+ document.getElementById("year-summary").textContent="Year "+s.year+" · "+s.events.length+" recent events · "+s.conflicts.length+" recorded physics engagements · seed "+W.seed;
+ document.getElementById("factions").innerHTML=s.factions.map(f=>{
+   const research=Number(f.research_level||0),tech=Number(f.technology_score||0),progress=Math.min(100,tech*4);
+   return '<div class="faction"><div class="faction-head"><span class="faction-name" style="color:'+esc(f.color)+'">'+esc(f.name)+'</span><span class="tag">Tech '+fmt(tech)+'</span></div><div class="tech">'+esc(f.doctrine)+'</div><div class="meter"><span style="width:'+progress+'%;background:'+esc(f.color)+'"></span></div><div class="faction-meta"><span>Research '+fmt(research)+'</span><span>Population '+fmt(f.population_index)+'</span><span>Supply '+fmt(f.supply)+'%</span><span>Infrastructure '+fmt(f.infrastructure_level)+'</span></div><div class="faction-meta"><span>Discoveries '+fmt((f.discoveries||[]).length)+'</span><span>Energy efficiency '+fmt(f.energy_efficiency)+'</span><span>Resilience '+fmt(f.resilience)+'</span></div></div>';
+ }).join("");
+ document.getElementById("relations").innerHTML=s.diplomacy.map(r=>'<div class="item"><strong>'+esc(byId[r.a]?.name||r.a)+' ↔ '+esc(byId[r.b]?.name||r.b)+'</strong><p>'+esc(r.status)+' · cooperation '+esc(r.cooperation)+' · tension '+esc(r.tension)+'</p></div>').join("");
+ document.getElementById("agent-count").textContent=s.agents.length+" SPECIALISTS";
+ document.getElementById("agents").innerHTML=s.agents.map(a=>'<div class="item"><strong style="color:'+esc(byId[a.faction_id]?.color||"#fff")+'">'+esc(a.agent_id)+'</strong> <span class="tag">'+esc(a.role)+'</span><p>'+esc(a.action)+' · '+esc(a.worker_id)+' · '+esc(a.decision_source||"structured-policy")+'</p><p>'+esc(a.reasoning_summary)+'</p></div>').join("");
+ document.getElementById("events").innerHTML=s.events.slice().reverse().map(e=>'<div class="item"><strong><span class="tag">Year '+esc(e.year)+'</span>'+esc(String(e.type||"EVENT").replaceAll("_"," "))+'</strong><p>'+esc(e.detail||e.status||"")+'</p></div>').join("");
+ document.getElementById("event-count").textContent=s.events.length+" RECENT";
+ if(window.updateAgentMeshes)window.updateAgentMeshes(s.agents);
+}
+setupWorld();
+document.getElementById("legend").style.pointerEvents="none";
+let current=0,timer=null;
+function stop(){if(timer){clearInterval(timer);timer=null;}document.getElementById("play").textContent="▶ PLAY";}
+function start(){stop();document.getElementById("play").textContent="Ⅱ PAUSE";timer=setInterval(()=>{if(current>=T.length-1){stop();return;}current++;renderYear(current);},650);}
+document.getElementById("year-range").max=Math.max(0,T.length-1);
+document.getElementById("year-range").addEventListener("input",e=>{stop();current=Number(e.target.value);renderYear(current);});
+document.getElementById("prev").addEventListener("click",()=>{stop();current=Math.max(0,current-1);renderYear(current);});
+document.getElementById("next").addEventListener("click",()=>{stop();current=Math.min(T.length-1,current+1);renderYear(current);});
+document.getElementById("play").addEventListener("click",()=>timer?stop():start());
+renderYear(0);
+</script>
+</body>
+</html>
