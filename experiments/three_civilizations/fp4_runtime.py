@@ -142,6 +142,8 @@ def self_test() -> None:
     assert len(first) == 256 and all(0 <= value <= 15 for value in first)
     assert meta["verified_against_reference"] is True
     assert meta["sha256"] == hashlib.sha256(bytes(first)).hexdigest()
+    if platform.system() == "Linux" and shutil.which("cc") is not None:
+        assert meta["backend"] == "native-c-lut2-bitsliced64", meta
     print("MATRIXFLOW_NATIVE_FP4_RUNTIME_SELF_TEST_PASS")
     print({"backend": meta["backend"], "outputs": len(first), "sha256": meta["sha256"]})
 
