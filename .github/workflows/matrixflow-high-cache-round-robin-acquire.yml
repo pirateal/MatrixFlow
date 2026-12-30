@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       target_count:
-        description: Acquire eight exact 6975P-C / 480 MiB runners: four primary plus four warm standby
+        description: "Acquire eight exact 6975P-C / 480 MiB runners: four primary plus four warm standby"
         required: false
         default: "8"
       max_wait_seconds:
@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check whether four exact machines have already been retained
+      - name: Check whether eight exact machines have already been retained
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
