@@ -239,7 +239,7 @@ def _load_distributed_model():
     torch.set_num_threads(TORCH_THREADS)
     torch.set_num_interop_threads(1)
     print(
-        f"MFC_API_MODEL_LOAD=START model={MODEL_NAME} torch_threads={TORCH_THREADS} "
+        f"MFC_API_MODEL_LOAD=START model={MODEL_NAME} torch_threads={TORCH_THREADS} dtype={TORCH_DTYPE_NAME} "
         f"cpu_count={os.cpu_count()}",
         flush=True,
     )
@@ -248,7 +248,7 @@ def _load_distributed_model():
         MODEL_NAME,
         initial_peers=[BOOTSTRAP],
         dht_prefix=DHT_PREFIX,
-        torch_dtype=torch.float32,
+        torch_dtype=TORCH_DTYPE,
         low_cpu_mem_usage=True,
     )
 
