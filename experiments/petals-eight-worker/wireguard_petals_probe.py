@@ -275,4 +275,11 @@ def main():
     return 0
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        result = {"success": False, "error": f"{type(exc).__name__}:{str(exc)[:300]}"}
+        print("MFC_WG_RESULT=" + json.dumps(result, sort_keys=True), flush=True)
+        subprocess.run(["sudo", "ip", "link", "del", "wg0"], check=False,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        raise SystemExit(0)
