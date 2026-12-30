@@ -44,7 +44,7 @@ jobs:
               print("Runner RAM exceeds expected standard-host range; continue but record it.")
           PY
           sudo apt-get update
-          sudo apt-get install -y jq curl git build-essential cmake ninja-build libopenblas-dev nodejs npm python3-psutil
+          sudo apt-get install -y jq curl git nodejs npm python3-psutil
           npm install -g opencode-ai
           opencode --version | tee model-results/opencode-version.txt
 
@@ -76,12 +76,13 @@ jobs:
           free -h | tee model-results/strata-eco-memory.txt
           ollama stop vaultbox/strata:eco || true
 
-      - name: Build current llama.cpp CPU server
+      - name: Install prebuilt llama.cpp CPU server
         run: |
-          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
-          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=ON -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=OpenBLAS
-          cmake --build /tmp/llama.cpp/build --target llama-server -j 2
-          /tmp/llama.cpp/build/bin/llama-server --version | tee model-results/llama-version.txt
+          mkdir -p /tmp/llama-bin
+          curl -fL --retry 5 --retry-delay 3 -o /tmp/llama-bin.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b13809/llama-b13809-bin-ubuntu-x64.tar.gz
+          tar -xzf /tmp/llama-bin.tar.gz -C /tmp/llama-bin --strip-components=1
+          test -x /tmp/llama-bin/llama-server
+          /tmp/llama-bin/llama-server --version | tee model-results/llama-version.txt
           python3 -m pip install --user --upgrade huggingface_hub psutil
 
       - name: Test GLM-4.7-Flash low-memory quant
@@ -103,7 +104,7 @@ jobs:
           hf download unsloth/GLM-4.7-Flash-GGUF "$GLM_FILE" --local-dir /tmp/glm-model
           MODEL="$(find /tmp/glm-model -name '*.gguf' -type f | head -n1)"
           test -s "$MODEL"
-          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias glm47-iq2xxs --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --temp 0.7 --top-p 1.0 --min-p 0.01 --repeat-penalty 1.0 --no-webui > /tmp/glm-server.log 2>&1 &
+          /tmp/llama-bin/llama-server --model "$MODEL" --alias glm47-iq2xxs --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --temp 0.7 --top-p 1.0 --min-p 0.01 --repeat-penalty 1.0 --no-webui > /tmp/glm-server.log 2>&1 &
           echo $! >/tmp/model-server.pid
           for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:8081/health
@@ -132,7 +133,7 @@ jobs:
           hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF "$BONSAI_FILE" --local-dir /tmp/bonsai-model
           MODEL="$(find /tmp/bonsai-model -name '*.gguf' -type f | head -n1)"
           test -s "$MODEL"
-          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias bonsai25-q2 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --cache-ram 0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --repeat-penalty 1.0 --no-webui > /tmp/bonsai-server.log 2>&1 &
+          /tmp/llama-bin/llama-server --model "$MODEL" --alias bonsai25-q2 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --cache-ram 0 --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0 --repeat-penalty 1.0 --no-webui > /tmp/bonsai-server.log 2>&1 &
           echo $! >/tmp/model-server.pid
           for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:8081/health
@@ -161,7 +162,7 @@ jobs:
           hf download gguf/Qwen3.5-4B-GGUF "$QFILE" --local-dir /tmp/qwen4-model
           MODEL="$(find /tmp/qwen4-model -name '*.gguf' -type f | head -n1)"
           test -s "$MODEL"
-          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias qwen35-4b-q4 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/qwen4-server.log 2>&1 &
+          /tmp/llama-bin/llama-server --model "$MODEL" --alias qwen35-4b-q4 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/qwen4-server.log 2>&1 &
           echo $! >/tmp/model-server.pid
           for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:8081/health
@@ -189,7 +190,7 @@ jobs:
           hf download gguf/Qwen3.5-9B-GGUF "$QFILE" --local-dir /tmp/qwen9-model
           MODEL="$(find /tmp/qwen9-model -name '*.gguf' -type f | head -n1)"
           test -s "$MODEL"
-          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias qwen35-9b-q4 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/qwen9-server.log 2>&1 &
+          /tmp/llama-bin/llama-server --model "$MODEL" --alias qwen35-9b-q4 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/qwen9-server.log 2>&1 &
           echo $! >/tmp/model-server.pid
           for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
           curl -fsS http://127.0.0.1:8081/health
