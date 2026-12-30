@@ -42,6 +42,17 @@ jobs:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
 
+      - name: Measure local cache hierarchy on every runner
+        run: |
+          set -euo pipefail
+          python3 runner-rpc/cache_network_probe.py --node "$NODE" --output "cache-probe-node-$NODE.json"
+      - name: Upload local cache hierarchy measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-cache-probe-node-${{ matrix.node }}
+          path: cache-probe-node-${{ matrix.node }}.json
+          retention-days: 30
+
       - name: Install tunnel dependencies and record hardware
         run: |
           set -euo pipefail

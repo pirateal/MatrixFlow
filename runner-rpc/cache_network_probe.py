@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Separate local cache/memory bandwidth from tunneled shard HTTP throughput."""
+from __future__ import annotations
+import argparse, hashlib, http.client, json, os, pathlib, platform, random, shutil, subprocess, tempfile, time, urllib.parse
+
+C_SOURCE = r"""
+#define _POSIX_C_SOURCE 200809L
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+static double now(void){struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec+t.tv_nsec/1e9;}
+int main(int argc,char**argv){
+  size_t n=(size_t)strtoull(argv[1],0,10); int rounds=atoi(argv[2]);
+  uint64_t *p=0; if(posix_memalign((void**)&p,64,n)) return 2;
+  size_t words=n/8; for(size_t i=0;i<words;i++) p[i]=(uint64_t)i*0x9e3779b97f4a7c15ULL;
+  volatile uint64_t sum=0; double t0=now();
+  for(int r=0;r<rounds;r++) for(size_t i=0;i<words;i++) sum += p[i];
+  double elapsed=now()-t0;
+  printf("{\"bytes\":%zu,\"rounds\":%d,\"seconds\":%.9f,\"read_mib_s\":%.2f,\"checksum\":%llu}\n",
+    n,rounds,elapsed,((double)n*rounds/1048576.0)/elapsed,(unsigned long long)sum);
+  free(p); return 0;
+}
+"""
+
+def cache_inventory():
+    rows=[]
+    root=pathlib.Path("/sys/devices/system/cpu/cpu0/cache")
+    for p in sorted(root.glob("index*")):
+        try:
+            rows.append({"level":int((p/"level").read_text()),"type":(p/"type").read_text().strip(),
+                         "size":(p/"size").read_text().strip(),"line_size_bytes":int((p/"coherency_line_size").read_text())})
+        except (OSError,ValueError): pass
+    return rows
+
+def local_cache_probe():
+    cc=shutil.which("cc") or shutil.which("gcc")
+    if not cc: raise RuntimeError("C compiler unavailable; cannot run low-overhead cache probe")
+    with tempfile.TemporaryDirectory(prefix="mf-cache-probe-") as td:
+        src=pathlib.Path(td)/"probe.c"; exe=pathlib.Path(td)/"probe"
+        src.write_text(C_SOURCE)
+        subprocess.run([cc,"-O3","-march=native",str(src),"-o",str(exe)],check=True,capture_output=True,text=True)
+        sizes=[32*1024,256*1024,1024*1024,4*1024*1024,16*1024*1024,64*1024*1024]
+        results=[]
+        for size in sizes:
+            rounds=max(4,min(256,(256*1024*1024)//size))
+            p=subprocess.run([str(exe),str(size),str(rounds)],check=True,capture_output=True,text=True)
+            results.append(json.loads(p.stdout))
+    return {"cpu":platform.processor(),"architecture":platform.machine(),"cache_topology":cache_inventory(),
+            "working_set_read_tests":results,
+            "method":"C -O3 native sequential reads; working-set sizes sweep cache hierarchy into DRAM; results are read-stream bandwidth, not application throughput"}
+
+def remote_probe(nodes):
+    all_results=[]
+    for index,node in enumerate(nodes):
+        parsed=urllib.parse.urlsplit(node["url"].rstrip("/"))
+        conn=http.client.HTTPConnection(parsed.hostname,parsed.port or 80,timeout=60)
+        node_result={"node":index,"url_host":parsed.hostname,"tests":[]}
+        try:
+            for size in (64*1024,1024*1024,4*1024*1024):
+                payload=os.urandom(size); key=f"matrixflow-bench/network-probe/{os.urandom(12).hex()}.bin"
+                headers={"Authorization":"Bearer "+node["token"],"Content-Type":"application/octet-stream",
+                         "X-Content-SHA256":hashlib.sha256(payload).hexdigest()}
+                base=parsed.path.rstrip("/")
+                t=time.perf_counter()
+                conn.request("PUT",base+"/v1/shards/"+key,body=payload,headers=headers)
+                response=conn.getresponse(); response_body=response.read()
+                put_s=time.perf_counter()-t
+                if response.status<200 or response.status>=300: raise RuntimeError(f"PUT HTTP {response.status}: {response_body[:200]!r}")
+                t=time.perf_counter()
+                conn.request("GET",base+"/v1/shards/"+key,headers={"Authorization":"Bearer "+node["token"]})
+                response=conn.getresponse(); restored=response.read()
+                get_s=time.perf_counter()-t
+                if response.status<200 or response.status>=300: raise RuntimeError(f"GET HTTP {response.status}: {restored[:200]!r}")
+                if hashlib.sha256(restored).digest()!=hashlib.sha256(payload).digest(): raise RuntimeError("SHA-256 mismatch")
+                mib=size/1048576
+                node_result["tests"].append({"bytes":size,"put_seconds":round(put_s,5),"get_seconds":round(get_s,5),
+                    "put_mib_s":round(mib/put_s,2),"get_mib_s":round(mib/get_s,2),"sha256_verified":True})
+            node_result["status"]="PASS"
+        except Exception as exc:
+            node_result["status"]="FAIL"; node_result["error"]=f"{type(exc).__name__}: {exc}"
+        finally: conn.close()
+        all_results.append(node_result)
+    return all_results
+
+def main():
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--node",type=int,default=-1)
+    ap.add_argument("--nodes-json")
+    ap.add_argument("--output",default="cache-network-probe.json")
+    args=ap.parse_args()
+    result={"format":"matrixflow-cache-network-probe-v1","runner_node":args.node,
+            "local_cache":local_cache_probe()}
+    if args.nodes_json:
+        result["tunneled_network"]=remote_probe(json.loads(pathlib.Path(args.nodes_json).read_text()))
+    pathlib.Path(args.output).write_text(json.dumps(result,indent=2)+"\n")
+    print(json.dumps(result,indent=2),flush=True)
+    if any(x.get("status")!="PASS" for x in result.get("tunneled_network",[])): raise SystemExit(1)
+
+if __name__=="__main__": main()

@@ -34,3 +34,16 @@ GitHub-hosted runners are ephemeral. The benchmark proves cross-runner placement
 The HTTP shard service is a prototype, not a mounted filesystem. It has atomic shard writes, request checksums, per-node bearer authentication, bounded shard size, and safe relative-key validation. It does not yet implement POSIX locking, cross-node rename consistency, concurrent writers, quotas, scrubbing, or automatic repair.
 
 No validation emails are configured. This branch is experimental and is not merged to \`main\`.
+
+
+## Cache and network bottleneck isolation
+
+The follow-on probe records the CPU cache topology on every runner and measures sequential-read bandwidth at 32 KiB, 256 KiB, 1 MiB, 4 MiB, 16 MiB and 64 MiB working-set sizes using a small native C loop. This distinguishes cache-sized working sets from DRAM-sized ones; it is not presented as application throughput.
+
+The controller also probes each worker through the same Pinggy + Chisel reverse tunnel + authenticated HTTP shard endpoint, using persistent HTTP connections and 64 KiB, 1 MiB and 4 MiB payloads. Each PUT and GET is timed separately and SHA-256 verified. Compare these numbers with local cache bandwidth and the full layout benchmark:
+
+- Fast local cache, slow tunneled PUT/GET: network/tunnel or HTTP service is the limiting layer.
+- Fast tunneled PUT/GET, slow full layout: client serialization, chunk scheduling, parity/mirroring overhead, or disk service is implicated.
+- Similar local working-set performance across cache sizes: likely memory/DRAM bandwidth rather than an L3-resident result.
+
+The current storage client serializes requests per node over one HTTP/1.1 connection. This probe intentionally establishes a baseline before changing to connection pools or parallel streams; a later experiment should compare 1, 2, 4 and 8 concurrent streams per worker. The C cache probe is a read-bandwidth microbenchmark and does not imply that remote storage data is resident in L3.
