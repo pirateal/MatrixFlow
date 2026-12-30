@@ -175,6 +175,17 @@ The aggregator requires one supported host report per worker and every directed 
 
 Run this on every independent host before qualifying heartbeats, job claims, resource staging and reconnect behaviour across the host cohort.
 
+### Full directed worker-mesh test
+
+The Network Manager exposes **Run full directed mesh test** when 2–9 workers have live Mux sessions and advertise `matrixflow_echo`. The controller validates every worker's fresh heartbeat, live Mux session and capability before creating any jobs. For `n` workers it creates exactly `n × (n − 1)` durable route jobs. Each job is pinned to its source worker, so another worker cannot claim it.
+
+The operator API is:
+
+- `POST /api/v1/jobs/network-mesh-probes` with `worker_ids`, `byte_count` (1–1,048,576) and `seed`.
+- `GET /api/v1/jobs/network-mesh-probes/{mesh_run_id}` for route-by-route status, successful/failed counts and average verified throughput.
+
+The UI refreshes the durable job list every 15 seconds and shows every directed edge in the latest mesh run. A successful full-mesh run means every directed source-to-target edge completed its payload length and SHA-256 check. A queued run is not a passed run; wait for all directed edges to reach `SUCCEEDED`.
+
 ### x86-64 and ARM64 acceptance
 
 The Stage 2 workflow now runs the worker-fabric integration suite on native Ubuntu x86-64 and ARM64 GitHub-hosted virtual machines. Each architecture compiles the same native C FP4 shared library, executes deterministic `lut2` and `alu4` shards through the production worker function, and checks the worker's reported architecture/cache inventory.

@@ -66,4 +66,6 @@ The persistent controller installer expects the repository at `/opt/MatrixFlow` 
 
 Review the deployment guide before enabling the systemd service.
 
+The Network Manager can queue a full directed peer-mesh acceptance run across 2–9 connected workers. It creates one source-pinned integrity job for every direction and reports each edge as it completes.
+
 The local address is not a public service. Before Cloudflare publication, configure the existing domain, Cloudflare Access, origin restrictions, HTTPS, secret injection, backups and external acceptance tests. Do not expose worker enrollment, heartbeat, raw Ollama or arbitrary worker services to the public browser ingress.

@@ -121,6 +121,7 @@ export default function App() {
   const [networkProbeTarget, setNetworkProbeTarget] = useState("");
   const [networkProbeBytes, setNetworkProbeBytes] = useState("262144");
   const [networkProbeBusy, setNetworkProbeBusy] = useState(false);
+  const [networkMeshBusy, setNetworkMeshBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
 
@@ -310,6 +311,38 @@ export default function App() {
     }
   }
 
+  async function submitNetworkMeshProbe() {
+    const capable = peerCapableWorkers;
+    if (capable.length < 2 || capable.length > 9) {
+      setNotice("A full mesh requires 2–9 connected workers advertising peer-route capability.");
+      return;
+    }
+    setNetworkMeshBusy(true);
+    try {
+      const response = await fetch("/api/v1/jobs/network-mesh-probes", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          worker_ids: capable.map((worker) => worker.worker_id),
+          byte_count: Number(networkProbeBytes),
+          seed: 1
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Full mesh test submission failed");
+      await loadJobs();
+      setNotice(
+        "Full mesh " + data.mesh_run_id + " queued: " + data.directed_route_count
+        + " directed routes across " + data.worker_count + " workers."
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Full mesh test submission failed.");
+    } finally {
+      setNetworkMeshBusy(false);
+    }
+  }
+
   async function submitChat() {
     if (!selectedModel || !prompt.trim()) return;
     setChatBusy(true);
@@ -432,6 +465,22 @@ export default function App() {
   const peerTargets = peerCapableWorkers.filter((worker) => worker.worker_id !== effectiveProbeSource);
   const effectiveProbeTarget = networkProbeTarget && networkProbeTarget !== effectiveProbeSource
     ? networkProbeTarget : peerTargets[0]?.worker_id || "";
+  const meshJobs = jobs.filter((job) =>
+    job.job_type === "matrixflow.network_probe"
+    && typeof job.payload?.mesh_run_id === "string"
+  );
+  const latestMeshId = meshJobs[0] ? String(meshJobs[0].payload?.mesh_run_id) : "";
+  const latestMeshJobs = latestMeshId
+    ? meshJobs.filter((job) => job.payload?.mesh_run_id === latestMeshId)
+    : [];
+  const latestMeshCounts = latestMeshJobs.reduce((counts, job) => {
+    counts.total += 1;
+    if (job.status === "SUCCEEDED") counts.succeeded += 1;
+    else if (job.status === "FAILED") counts.failed += 1;
+    else if (job.status === "RUNNING") counts.running += 1;
+    else counts.pending += 1;
+    return counts;
+  }, { total: 0, succeeded: 0, failed: 0, running: 0, pending: 0 });
 
   return <div className="desktop">
     <header className="topbar">
@@ -483,7 +532,29 @@ export default function App() {
                 <div><label htmlFor="network-probe-bytes">Payload bytes (1–1,048,576)</label><input id="network-probe-bytes" type="number" min="1" max="1048576" value={networkProbeBytes} onChange={(event) => setNetworkProbeBytes(event.target.value)} /></div>
               </div>
               <button className="primary" disabled={networkProbeBusy || !effectiveProbeSource || !effectiveProbeTarget || Number(networkProbeBytes) < 1 || Number(networkProbeBytes) > 1048576} onClick={submitNetworkProbe}>{networkProbeBusy ? "Queueing route test…" : "Run worker-to-worker integrity test"}</button>
+              <div className="divider-line" />
+              <h3>Full worker mesh</h3>
+              <p className="muted">Test every direction between all connected peer-capable workers. For n workers, MatrixFlow queues n × (n − 1) source-pinned route jobs. Maximum nine workers per run.</p>
+              <button className="primary" disabled={networkMeshBusy || peerCapableWorkers.length > 9 || Number(networkProbeBytes) < 1 || Number(networkProbeBytes) > 1048576} onClick={submitNetworkMeshProbe}>
+                {networkMeshBusy ? "Queueing full mesh…" : "Run full directed mesh test (" + (peerCapableWorkers.length * Math.max(0, peerCapableWorkers.length - 1)) + " routes)"}
+              </button>
             </>}
+            {latestMeshJobs.length > 0 && <div className="mesh-run">
+              <h3>Latest full-mesh run</h3>
+              <p className="tiny muted">{latestMeshId}</p>
+              <div className="mesh-summary">
+                <span>{latestMeshCounts.succeeded}/{latestMeshCounts.total} successful</span>
+                <span>{latestMeshCounts.running} running</span>
+                <span>{latestMeshCounts.pending} pending</span>
+                <span>{latestMeshCounts.failed} failed</span>
+              </div>
+              <div className="status-list">
+                {latestMeshJobs.map((job) => <div key={job.job_id}>
+                  <span>{String(job.payload?.source_worker_id)} → {String(job.payload?.target_worker_id)}</span>
+                  <b className={job.status === "SUCCEEDED" ? "good" : job.status === "FAILED" ? "error" : ""}>{job.status}</b>
+                </div>)}
+              </div>
+            </div>}
           </section>
           <section className="panel"><h2>Current routing boundary</h2><div className="status-list">
             <div><span>Worker API route</span><b>{networkStatus.controller_routes.join(", ") || "—"}</b></div>
