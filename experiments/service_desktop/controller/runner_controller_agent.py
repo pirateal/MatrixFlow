@@ -107,9 +107,10 @@ def main():
         if expected_arch and architecture != expected_arch:
             raise RuntimeError(f"runner architecture mismatch: expected {expected_arch}, got {architecture}")
         telemetry.pop("hostname", None)
+        cohort_id = os.getenv("MATRIXFLOW_COHORT_ID")
         worker = SQLWorkerAgent(
             sessions, worker_id, slot, architecture, capabilities, telemetry,
-            executor=runtime.execute_job, lease_seconds=120,
+            executor=runtime.execute_job, lease_seconds=120, cohort_id=cohort_id,
         )
 
         stopped = False
@@ -123,7 +124,7 @@ def main():
         emit(
             "agent_started", owner=owner, worker_id=worker_id,
             architecture=architecture, native_fp4=bool(capabilities.get("native_fp4_fabric")),
-            slot=slot, duration_seconds=args.duration_seconds, ttl_seconds=args.ttl_seconds,
+            slot=slot, cohort_id=cohort_id, duration_seconds=args.duration_seconds, ttl_seconds=args.ttl_seconds,
         )
 
         end_at = time.monotonic() + args.duration_seconds

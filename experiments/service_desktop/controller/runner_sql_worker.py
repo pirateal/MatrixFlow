@@ -61,6 +61,7 @@ class SQLWorkerAgent:
         *,
         lease_seconds: float = 120.0,
         supported_job_types=SUPPORTED_JOB_TYPES,
+        cohort_id: str | None = None,
     ):
         if not isinstance(worker_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", worker_id):
             raise ValueError("worker_id must be a valid identifier of at most 96 characters")
@@ -78,7 +79,10 @@ class SQLWorkerAgent:
             raise ValueError("worker job types must use the bounded built-in allowlist")
 
         self.session_factory = session_factory
+        if cohort_id is not None and (not isinstance(cohort_id, str) or not cohort_id or len(cohort_id) > 96):
+            raise ValueError("cohort_id must contain 1 to 96 characters")
         self.worker_id = worker_id
+        self.cohort_id = cohort_id
         self.display_name = display_name
         self.architecture = architecture
         self.capabilities = dict(capabilities)
@@ -100,6 +104,7 @@ class SQLWorkerAgent:
                     display_name=self.display_name,
                     architecture=self.architecture,
                     state="ONLINE",
+                    cohort_id=self.cohort_id,
                     capabilities=self.capabilities,
                     telemetry=self.telemetry,
                     daemon_version="0.3.0-hosted-sql",
@@ -111,6 +116,7 @@ class SQLWorkerAgent:
                 row.display_name = self.display_name
                 row.architecture = self.architecture
                 row.state = "ONLINE"
+                row.cohort_id = self.cohort_id
                 row.capabilities = self.capabilities
                 row.telemetry = self.telemetry
                 row.daemon_version = "0.3.0-hosted-sql"

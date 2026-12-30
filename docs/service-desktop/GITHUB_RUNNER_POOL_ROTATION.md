@@ -85,3 +85,26 @@ This is currently a deterministic controller model tested in CI, not yet a
 live cross-runner checkpoint transfer. The current GitHub-hosted cohort
 workflow still terminates after acquisition and registry persistence. It does
 not autonomously start a successor run or keep worker processes alive.
+
+
+## Durable live cohort registry (migration 0009)
+
+A PostgreSQL-backed cohort registry is now part of the Service Desktop schema.
+Each cohort has a stable ID, GitHub run/attempt identity, required worker count,
+required architecture set and lifecycle state. Worker registrations can be
+associated with a cohort through `workers.cohort_id`; the hosted controller
+agent reads `MATRIXFLOW_COHORT_ID` and attaches its worker heartbeat to that
+cohort.
+
+The registry supports idempotent cohort registration, readiness qualification
+from live ONLINE worker records, promotion under the current fenced controller
+lease, automatic transition of the previous ACTIVE cohort to DRAINING, and
+retirement only after no RUNNING jobs remain assigned to its workers. The
+singleton controller lease row serializes promotion attempts in PostgreSQL.
+The new tests cover identity reuse, architecture/capacity qualification,
+stale-controller rejection, overlap promotion and drain-before-retire.
+
+This is the durable coordination layer, not yet a self-launching workflow
+scheduler. Successor workflow dispatch and real multi-cohort overlap testing
+remain the next acceptance gate. The temporary PostgreSQL failover workflow
+continues to be an experiment and is not a production database.

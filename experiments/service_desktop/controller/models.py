@@ -8,11 +8,13 @@ from database import Base
 
 class Worker(Base):
     __tablename__ = "workers"
+    __table_args__ = (Index("ix_workers_cohort_state", "cohort_id", "state"),)
 
     worker_id: Mapped[str] = mapped_column(String(96), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(160), nullable=False)
     architecture: Mapped[str] = mapped_column(String(32), nullable=False)
     state: Mapped[str] = mapped_column(String(24), nullable=False, default="REGISTERED")
+    cohort_id: Mapped[str | None] = mapped_column(String(96), nullable=True)
     capabilities: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     telemetry: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     daemon_version: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
@@ -78,3 +80,25 @@ class ControllerLease(Base):
     owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
     generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     expires_at: Mapped[float] = mapped_column(nullable=False, default=0.0)
+
+
+class RunnerCohort(Base):
+    """Durable lifecycle record for one ephemeral GitHub-hosted runner cohort."""
+
+    __tablename__ = "runner_cohorts"
+    __table_args__ = (
+        Index("ix_runner_cohorts_state_created", "state", "created_at"),
+    )
+
+    cohort_id: Mapped[str] = mapped_column(String(96), primary_key=True)
+    workflow_run_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    run_attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="ACQUIRING")
+    expected_workers: Mapped[int] = mapped_column(Integer, nullable=False)
+    required_architectures: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    ready_workers: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    controller_generation: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

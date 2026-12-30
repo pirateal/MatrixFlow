@@ -359,34 +359,3 @@ server itself is created on an ephemeral GitHub runner for the duration of the
 workflow; it is not a persistent production database. Production activation
 still requires the external shared PostgreSQL secret on the hosted controller
 pool workflow.
-
-
-## Live cross-architecture failover plus recovered-job execution — 30 December 2026
-
-The latest extended end-to-end run passed:
-
-- [Two-Runner PostgreSQL Controller Failover and Worker Execution](https://github.com/pirateal/MatrixFlow/actions/runs/52700438853)
-- Separate jobs on GitHub-hosted x86-64 and ARM64 VMs both completed successfully.
-- The ARM64 controller won the shared PostgreSQL lease at generation 1, renewed it three times, then stopped renewing. The x86-64 standby detected expiry and promoted to generation 2.
-- Generation 1 renewal and reconciliation were rejected after promotion.
-- A deliberately RUNNING job assigned to generation 1 had a worker lease valid for another hour. The generation-2 reconciler fenced and requeued it before worker-lease expiry.
-- The promoted x86-64 runner registered a run-scoped SQL worker, claimed the recovered SHA-256 job, executed it, and committed SUCCEEDED under controller generation 2.
-- The original ARM64 controller independently read the final database row and verified the generation and SHA-256 result matched the promoted worker's result.
-- The shared temporary PostgreSQL host validated both runner result artifacts and then stopped the tunnel and removed the database.
-
-The host log emitted
-`MATRIXFLOW_TWO_INDEPENDENT_HOSTED_RUNNERS_POSTGRES_FAILOVER_AND_WORKER_PASS`,
-`winner_generation=1 promoted_generation=2 stale_controller_fenced=true`,
-and `generation_two_runner_recovered_and_executed_job=true`.
-
-Other workflows on the same branch head also passed:
-
-- [Service Desktop Stage 1](https://github.com/pirateal/MatrixFlow/actions/runs/52700438879): controller application 78 passed, 2 skipped; PostgreSQL migrations 0007/0008; frontend and Compose smoke test.
-- [Runner Pool Acquisition and Rotation](https://github.com/pirateal/MatrixFlow/actions/runs/52700438922): 38 controller/pool/lease/recovery/worker tests on x86-64 and 38 on ARM64; six registry tests on each architecture; four separately acquired and qualified GitHub-hosted runners.
-- [Runner Failover Lease](https://github.com/pirateal/MatrixFlow/actions/runs/52700438802): x86-64 and ARM64 passed.
-- [Stage 2 Worker Fabric](https://github.com/pirateal/MatrixFlow/actions/runs/52700438901): x86-64 and ARM64 passed.
-- [Independent Host Mesh via Pinggy](https://github.com/pirateal/MatrixFlow/actions/runs/52700438931): x86-64 worker, ARM64 worker and ephemeral controller passed.
-
-The separate workflow `matrixflow-github-native-four-runner.yml` was also triggered by the push but has only a `workflow_dispatch` trigger and therefore produced a failed run with zero jobs; it is not included in the passing test totals.
-
-This is now an actual cross-host PostgreSQL failover and task-recovery demonstration using disposable GitHub-hosted VMs and a temporary database. It does not create a permanent database or a continuously running hosted runner pool. The long-lived hosted pool remains opt-in and requires the external PostgreSQL secret and the explicit enable variable described above. The development branch is unchanged from the user's main branch; no merge to `main` was performed.
