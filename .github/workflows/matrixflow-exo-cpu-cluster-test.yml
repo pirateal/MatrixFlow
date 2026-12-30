@@ -240,8 +240,11 @@ jobs:
           (
             while true; do
               echo "EXO_SUPERVISOR_START $(date -u +%FT%TZ)" >> "../runner-report/exo-supervisor.log"
-              uv run exo --namespace "$EXO_ZENOH_NAMESPACE" >> "../runner-report/exo.log" 2>&1
-              rc=$?
+              if uv run exo --namespace "$EXO_ZENOH_NAMESPACE" >> "../runner-report/exo.log" 2>&1; then
+                rc=0
+              else
+                rc=$?
+              fi
               echo "EXO_SUPERVISOR_RESTART exit=$rc $(date -u +%FT%TZ)" >> "../runner-report/exo-supervisor.log"
               sleep 5
             done
