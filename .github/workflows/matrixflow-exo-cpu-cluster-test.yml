@@ -133,20 +133,10 @@ jobs:
           p.write_text(source)
           print("EXO_DISCOVERY_MULTICAST_RELAY_PATCHED")
           PY
+          python -m py_compile experiments/network_node/tun_mux_overlay.py
 
           if [ "$NODE_ID" = "worker-01" ]; then
-            curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
-            chmod +x "$RUNNER_TEMP/cloudflared"
-            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8766 --no-autoupdate --loglevel info > runner-report/cloudflared.log 2>&1 &
-            echo $! > runner-report/cloudflared.pid
-            URL=""
-            for attempt in $(seq 1 90); do
-              URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' runner-report/cloudflared.log | head -n 1 || true)"
-              [ -n "$URL" ] && break
-              sleep 1
-            done
-            if [ -z "$URL" ]; then cat runner-report/cloudflared.log; exit 1; fi
-            WS_URL="${URL/https:/wss:}/mfrpc"
+            # Create the pinned inner TLS certificate before publishing the tunnel.
             openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
               -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
               -out "$RUNNER_TEMP/matrixflow-controller.crt" \
@@ -156,20 +146,38 @@ jobs:
               -addext "extendedKeyUsage=serverAuth"
             chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
             chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+
+            STATE_FILE="$RUNNER_TEMP/matrixflow-exo-ingress-state.json"
+            WATCHDOG_LOG="$RUNNER_TEMP/matrixflow-exo-ingress-watchdog.log"
+            python -u experiments/network_node/ingress_watchdog.py pinggy \
+              --local-port 8766 \
+              --state-file "$STATE_FILE" \
+              --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+              --startup-timeout 90 \
+              --health-timeout 60 \
+              --health-interval 1 \
+              --health-check-interval 15 \
+              --health-check-timeout 12 \
+              --restart-delay 2 \
+              --max-restarts 2 \
+              --fallback-provider cloudflare \
+              > "$WATCHDOG_LOG" 2>&1 &
+            echo $! > runner-report/ingress-watchdog.pid
+
             python experiments/network_node/tun_mux_overlay.py controller \
               --bind 127.0.0.1 --port 8766 \
               --workers worker-01,worker-02,worker-03,worker-04 \
-              --public-url "$WS_URL" \
+              --public-url-file "$STATE_FILE" \
+              --relay-url-timeout 300 --relay-failure-window 4 \
               --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
               --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
               --github-token "$GITHUB_TOKEN" \
               --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
               --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-              --issue-number 526 --timeout 300 --hold-after-report 5400 \
+              --issue-number 526 --timeout 480 --hold-after-report 5400 \
               > runner-report/controller.log 2>&1 &
             echo $! > runner-report/controller.pid
           fi
-
           sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_OVERLAY_MAX_TOTAL_PACKETS,MATRIXFLOW_OVERLAY_MAX_TOTAL_BYTES,MATRIXFLOW_OVERLAY_MAX_NODE_PACKETS,MATRIXFLOW_OVERLAY_MAX_NODE_BYTES \
             python experiments/network_node/tun_mux_overlay.py worker \
             --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --issue-number 526 --timeout 300 --test-timeout 60 \
