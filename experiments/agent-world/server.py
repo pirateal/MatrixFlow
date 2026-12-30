@@ -13,7 +13,7 @@ AGENTS=[
  {"id":"artist","name":"Artist","role":"Materials and detail","model":"specialist worker","color":COLORS[3],"position":[4,0,4],"status":"observing","task":"Choosing a material palette."},
  {"id":"tester","name":"Tester","role":"Validation","model":"specialist worker","color":COLORS[4],"position":[-4,0,4],"status":"observing","task":"Checking world bounds and build integrity."},
 ]
-STATE={"project":"MatrixFlow Agent World","mode":"autonomous-runtime","live_agents":5,"agents":AGENTS,"tasks":[],"events":[],"voxels":[],"consensus":{"status":"waiting","votes":{},"proposal":"A shared research pavilion"},"command_log":[],"tick":0}
+STATE={"project":"MatrixFlow Agent World","mode":"voxel-simulation","live_agents":0,"runtime_workers":5,"llm_agents":0,"agents":AGENTS,"tasks":[],"events":[],"voxels":[],"consensus":{"status":"waiting","votes":{},"proposal":"A shared research pavilion"},"command_log":[],"tick":0}
 def event(agent,message):
  STATE["events"].insert(0,{"agent":agent,"message":message,"time":time.time()}); STATE["events"]=STATE["events"][:40]
 def add_voxel(x,y,z,material,owner):
@@ -61,7 +61,7 @@ class Handler(SimpleHTTPRequestHandler):
   b=json.dumps(d).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.send_header("Cache-Control","no-store"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b)
  def do_GET(self):
   p=urlparse(self.path).path
-  if p=="/api/health": return self.send_json({"status":"ok","service":"matrixflow-agent-world","mode":STATE["mode"]})
+  if p=="/api/health": return self.send_json({"status":"ok","service":"matrixflow-agent-world","mode":STATE["mode"],"llm_agents":STATE["llm_agents"],"runtime_workers":STATE["runtime_workers"]})
   if p=="/api/state":
    with LOCK: return self.send_json(STATE)
   if p=="/": self.path="/index.html"
