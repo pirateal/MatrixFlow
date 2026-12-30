@@ -1,7 +1,7 @@
 # FP4 minimal-LUT compiler and ALU results — 2026-12-30
 
-**Workflow:** [run 52754808999](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999)  
-**Commit tested:** `9c748f982b96cded04567845de01999bbe7f6a9c`  
+**Latest validation:** [run 52755164733](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)  
+**Commit tested:** `f003766ee6b33cb1d1f3e8e3f3c989d98b871e52`  
 **Branch:** `matrixflow-cache-expansion-fp4-fabric-v2`  
 **Result:** all six jobs passed (three fresh x86-64 and three fresh ARM64 allocations).
 
@@ -42,6 +42,14 @@ Interpretation:
 - ARM64 ADD4 remains slower than native nibble addition (about 1.78× slower at the median). This is a real remaining optimization target.
 - These are software implementations on CPU runners. They demonstrate descriptor compilation and packed execution, not physical FPGA-like hardware or a physical cache expansion.
 
+## Composed FP4 control circuit: 2:1 multiplexer
+
+A two-source four-bit multiplexer was added using three LUT2 descriptors: AND the A input with the inverted selector, AND the B input with the selector, then OR the two paths. The low and high FP4 lanes use independent selector bits.
+
+The test exhaustively covers all 256 × 256 packed data-byte pairs and all four selector combinations: **262,144 cases per allocation**. All six x86-64 and ARM64 allocations passed, and the validator now requires the mux-case count in the correctness record.
+
+This gives the fabric a small control primitive in addition to its Boolean LUT library and arithmetic operations.
+
 ## Cache pipeline after LUT compilation
 
 The fused pipeline was remeasured in the same six-allocation run. The table gives the median of each allocation's best tile from the full sweep.
@@ -55,10 +63,10 @@ These are per-allocation best-tile envelopes, not fixed-tile guarantees. The ful
 
 ## Evidence
 
-- [Six-allocation workflow run](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999)
-- x86-64 allocation 1: [artifact 18242257349](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999/artifacts/18242257349)
-- x86-64 allocation 2: [artifact 18240984487](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999/artifacts/18240984487)
-- x86-64 allocation 3: [artifact 18241409542](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999/artifacts/18241409542)
-- ARM64 allocation 1: [artifact 18243470136](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999/artifacts/18243470136)
-- ARM64 allocation 2: [artifact 18242237484](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999/artifacts/18242237484)
-- ARM64 allocation 3: [artifact 18242306977](https://github.com/pirateal/MatrixFlow/actions/runs/52754808999/artifacts/18242306977)
+- [Latest six-allocation workflow run, including required mux validation](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733)
+- x86-64 allocation 1: [artifact 18242079901](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18242079901)
+- x86-64 allocation 2: [artifact 18241868153](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18241868153)
+- x86-64 allocation 3: [artifact 18242937428](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18242937428)
+- ARM64 allocation 1: [artifact 18243585162](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18243585162)
+- ARM64 allocation 2: [artifact 18243255719](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18243255719)
+- ARM64 allocation 3: [artifact 18243525469](https://github.com/pirateal/MatrixFlow/actions/runs/52755164733/artifacts/18243525469)
