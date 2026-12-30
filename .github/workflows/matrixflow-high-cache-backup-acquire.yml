@@ -1,0 +1,260 @@
+name: MatrixFlow acquire four backup Intel Xeon 6975P-C high-cache workers
+
+on:
+  push:
+    branches: [matrixflow-high-cache-dev-fabric-v1]
+    paths:
+      - "experiments/high_cache_acquisition/**"
+      - ".github/workflows/matrixflow-high-cache-backup-acquire.yml"
+  workflow_dispatch:
+    inputs:
+      target_count:
+        description: Number of exact 6975P-C / 480 MiB runners to acquire together
+        required: false
+        default: "4"
+      max_wait_seconds:
+        description: Maximum time a qualified worker remains active while recruiting the cohort
+        required: false
+        default: "900"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: matrixflow-high-cache-backup-round-robin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidates:
+    name: Candidate ${{ matrix.candidate }} (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        candidate: ["000", "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "087", "088", "089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "099"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check whether four exact machines have already been retained
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          TARGET_COUNT: ${{ inputs.target_count || '4' }}
+        run: |
+          set -euo pipefail
+          python3 experiments/high_cache_acquisition/acquire_6975.py gate --target "$TARGET_COUNT"
+
+      - name: Inspect CPU model and unique L3 cache topology
+        id: probe
+        if: steps.gate.outputs.continue == 'true'
+        env:
+          WORKER_ID: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          REPORT="candidate-${WORKER_ID}.json"
+          python3 experiments/high_cache_acquisition/cache_hunter_probe.py \
+            --worker-id "$WORKER_ID" \
+            --min-l3-mib 0 \
+            --hold-seconds 0 \
+            --output "$REPORT"
+          python3 experiments/high_cache_acquisition/acquire_6975.py qualify --report "$REPORT"
+
+      - name: Publish exact 6975P-C / 480 MiB qualification marker
+        if: steps.probe.outputs.target_qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-hunter-6975-${{ matrix.candidate }}
+          path: candidate-${{ matrix.candidate }}.json
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Retain qualified runner and perform cache-resident work
+        if: steps.probe.outputs.target_qualified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          TARGET_COUNT: ${{ inputs.target_count || '4' }}
+          MAX_WAIT_SECONDS: ${{ inputs.max_wait_seconds || '900' }}
+        run: |
+          set -euo pipefail
+          python3 experiments/high_cache_acquisition/acquire_6975.py hold \
+            --target "$TARGET_COUNT" \
+            --max-wait-seconds "$MAX_WAIT_SECONDS" \
+            --poll-seconds 15 \
+            --cycle-seconds 4 \
+            --final-benchmark-seconds 60 \
+            --working-set-mib 256 \
+            --result "acquisition-result-${{ matrix.candidate }}.json"
+
+  coordinator:
+    name: Verify four distinct 6975P-C runners active together
+    needs: candidates
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download only exact-target worker records
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: cache-hunter-6975-*
+          path: reports
+          merge-multiple: true
+
+      - name: Verify exact CPU, 480 MiB L3, distinct runners, and common overlap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          TARGET_COUNT: ${{ inputs.target_count || '4' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          from datetime import datetime
+
+          target = int(os.environ.get("TARGET_COUNT", "4"))
+          reports_dir = pathlib.Path("reports")
+          reports = [json.loads(p.read_text()) for p in sorted(reports_dir.glob("*.json"))]
+          print(f"qualified_artifact_reports={len(reports)} target={target}")
+
+          api = os.environ["GH_API_URL"].rstrip("/")
+          repo = os.environ["GH_REPOSITORY"]
+          run_id = os.environ["GH_RUN_ID"]
+          token = os.environ["GH_TOKEN"]
+          jobs = []
+          page = 1
+          while True:
+              url = f"{api}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}"
+              req = urllib.request.Request(url, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  data = json.load(response)
+              batch = data.get("jobs", [])
+              jobs.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          by_name = {job["name"]: job for job in jobs}
+          parse = lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))
+          accepted = []
+          seen_worker_ids = set()
+          seen_runner_ids = set()
+          errors = []
+
+          for report in reports:
+              worker_id = str(report.get("worker_id", ""))
+              cpu = str(report.get("cpu_model", ""))
+              l3_bytes = int(report.get("unique_visible_l3_bytes", 0))
+              runner_name = str(report.get("runner_name", ""))
+              job_name = f"Candidate {worker_id} (ubuntu-24.04)"
+              job = by_name.get(job_name)
+
+              if not worker_id or worker_id in seen_worker_ids:
+                  errors.append(f"duplicate_or_missing_worker_id={worker_id!r}")
+                  continue
+              seen_worker_ids.add(worker_id)
+              if "6975P-C" not in cpu.upper():
+                  errors.append(f"wrong_cpu worker={worker_id} cpu={cpu}")
+                  continue
+              if l3_bytes != 480 * 1024 * 1024:
+                  errors.append(f"wrong_l3 worker={worker_id} bytes={l3_bytes}")
+                  continue
+              if not job or not job.get("started_at") or not job.get("completed_at"):
+                  errors.append(f"missing_job_interval worker={worker_id}")
+                  continue
+              runner_id = job.get("runner_id")
+              if runner_id is None or runner_id in seen_runner_ids:
+                  errors.append(f"duplicate_or_missing_runner_id worker={worker_id} runner_id={runner_id}")
+                  continue
+              seen_runner_ids.add(runner_id)
+              accepted.append({
+                  "worker_id": worker_id,
+                  "cpu_model": cpu,
+                  "l3_mib": 480,
+                  "runner_name": runner_name,
+                  "runner_id": runner_id,
+                  "job_name": job_name,
+                  "started_at": job["started_at"],
+                  "completed_at": job["completed_at"],
+              })
+
+          accepted.sort(key=lambda item: (item["started_at"], item["worker_id"]))
+          if len(accepted) < target:
+              errors.append(f"target_not_reached qualified_distinct_workers={len(accepted)} target={target}")
+
+          selected = accepted[:target]
+          if selected:
+              latest_start = max(parse(x["started_at"]) for x in selected)
+              earliest_finish = min(parse(x["completed_at"]) for x in selected)
+              common_overlap = (earliest_finish - latest_start).total_seconds()
+          else:
+              common_overlap = 0.0
+
+          events = []
+          for item in selected:
+              events.append((parse(item["started_at"]), 1))
+              events.append((parse(item["completed_at"]), -1))
+          active = peak = 0
+          for _, delta in sorted(events, key=lambda event: (event[0], event[1])):
+              active += delta
+              peak = max(peak, active)
+
+          total_l3_mib = sum(item["l3_mib"] for item in selected)
+          print(f"verified_exact_workers={len(accepted)}")
+          print(f"selected_target_workers={len(selected)}")
+          print(f"unique_runner_ids={len(seen_runner_ids)}")
+          print(f"common_overlap_seconds={common_overlap:.3f}")
+          print(f"peak_simultaneous_qualified_workers={peak}")
+          print(f"aggregate_vm_visible_l3_mib={total_l3_mib}")
+          print(f"aggregate_vm_visible_l3_gib={total_l3_mib / 1024:.3f}")
+          for item in selected:
+              print(
+                  f"worker={item['worker_id']} runner_id={item['runner_id']} "
+                  f"cpu={item['cpu_model']} l3_mib=480 "
+                  f"interval={item['started_at']}..{item['completed_at']}"
+              )
+          for error in errors:
+              print(f"VERIFICATION_WARNING={error}")
+
+          summary = {
+              "target": target,
+              "qualified_distinct_workers": len(accepted),
+              "selected_workers": selected,
+              "common_overlap_seconds": common_overlap,
+              "peak_simultaneous_qualified_workers": peak,
+              "aggregate_vm_visible_l3_mib": total_l3_mib,
+              "aggregate_vm_visible_l3_gib": total_l3_mib / 1024,
+              "errors": errors,
+              "interpretation": "Guest-visible L3 capacity only; physical-host cache independence is not established."
+          }
+          pathlib.Path("acquisition-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+          if len(selected) != target or common_overlap <= 0 or peak < target:
+              raise SystemExit("TARGET_4_SIMULTANEOUS_6975P_C_ASSERTION=FAIL")
+          print("TARGET_4_SIMULTANEOUS_6975P_C_ASSERTION=PASS")
+          PY
+
+      - name: Upload acquisition verification summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-hunter-6975-acquisition-summary
+          path: acquisition-summary.json
+          if-no-files-found: warn
+          retention-days: 30
