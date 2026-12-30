@@ -2,7 +2,7 @@ name: MatrixFlow Unified Workstation - Live Runner Session
 
 on:
   push:
-    branches: [matrixflow-unified-workstation-v1]
+    branches: [matrixflow-unified-workstation-v1, matrixflow-unified-swarm-demo-v1]
     paths:
       - "experiments/unified_workstation/**"
       - ".github/workflows/matrixflow-unified-workstation-live.yml"
@@ -110,7 +110,8 @@ jobs:
             exit 1
           fi
           curl --fail --silent http://127.0.0.1:8765/api/models | jq -e '.online and (.models | any(.name == "qwen3:4b" and .installed))' >/dev/null
-          echo "Workstation API and Ollama model discovery passed."
+          curl --fail --silent http://127.0.0.1:8765/api/swarm/status | jq -e '.role_order | length == 6' >/dev/null
+          echo "Workstation API, Ollama model discovery and six-role swarm registry passed."
 
       - name: Configure authenticated reverse proxies for all browser services
         shell: bash
@@ -137,7 +138,7 @@ jobs:
                   proxy_set_header Origin http://127.0.0.1:8765;
                   proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
-                  proxy_read_timeout 360s;
+                  proxy_read_timeout 3600s;
               }
           }
 
