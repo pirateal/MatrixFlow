@@ -13,17 +13,6 @@ on:
         required: false
         default: '30'
         type: string
-  push:
-    branches:
-      - matrixflow-three-civilizations-demo
-    paths:
-      - "experiments/three_civilizations/live_fabric16.py"
-      - "experiments/three_civilizations/civworld.py"
-      - "experiments/three_civilizations/dashboard_template.html"
-      - "experiments/three_civilizations/evolution_engine.py"
-      - "experiments/three_civilizations/evolution_dashboard_template.html"
-      - "experiments/network_node/tun_mux_overlay.py"
-      - ".github/workflows/matrixflow-live-overlay-16.yml"
 
 permissions:
   contents: read
@@ -54,7 +43,9 @@ jobs:
           python -m py_compile experiments/three_civilizations/live_fabric16.py
           python -m py_compile experiments/three_civilizations/evolution_engine.py
           python -m py_compile experiments/three_civilizations/fp4_runtime.py
+          python -m py_compile experiments/three_civilizations/fabric_iris.py
           python experiments/three_civilizations/fp4_runtime.py self-test
+          python experiments/three_civilizations/fabric_iris.py self-test
           python experiments/three_civilizations/civworld.py self-test
           python experiments/three_civilizations/evolution_engine.py self-test
           python experiments/three_civilizations/live_fabric16.py self-test
