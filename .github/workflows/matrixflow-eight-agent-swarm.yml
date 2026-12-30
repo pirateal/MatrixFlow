@@ -1,0 +1,135 @@
+name: MatrixFlow Eight-Agent Swarm
+on:
+  push:
+    branches: [matrixflow-eight-agent-swarm-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-eight-agent-swarm-v1
+  cancel-in-progress: false
+jobs:
+  agents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {agent: "01", focus: "FP4 logic fabric", paths: "experiments/ src/ docs/"}
+          - {agent: "02", focus: "CPU cache and lattice execution", paths: "experiments/ src/ docs/"}
+          - {agent: "03", focus: "internal networking and routing", paths: "docs/networking/ src/ experiments/"}
+          - {agent: "04", focus: "agent runtime and harnesses", paths: "docs/agent-runtime/ scripts/ experiments/"}
+          - {agent: "05", focus: "GitHub runner orchestration", paths: ".github/workflows/ scripts/ docs/"}
+          - {agent: "06", focus: "distributed compute and scheduling", paths: "src/ experiments/ docs/"}
+          - {agent: "07", focus: "test coverage and reproducibility", paths: "tests/ .github/workflows/ scripts/ docs/"}
+          - {agent: "08", focus: "independent architecture review", paths: "README.md docs/ src/ experiments/"}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ollama and model
+        shell: bash
+        run: |
+          mkdir -p swarm-results
+          { uname -a; lscpu; free -h; df -h .; } > swarm-results/runner.txt
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama pull mat hern/ling-3.0-tiny:8b
+      - name: Configure OpenCode
+        shell: bash
+        run: |
+          ollama cp mat hern/ling-3.0-tiny:8b matrixflow-agent
+          npm install --global opencode-ai
+          mkdir -p .opencode
+          cat > .opencode/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/matrixflow-agent",
+            "provider": {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
+              "options": {"baseURL": "http://127.0.0.1:11434/v1"},
+              "models": {"matrixflow-agent": {"name": "MatrixFlow Ling 8B", "tool_call": true,
+                "limit": {"context": 16384, "output": 4096}}}}},
+            "tools": {"bash": false, "read": true, "write": true, "edit": false,
+              "glob": true, "grep": true, "task": false, "todowrite": false,
+              "webfetch": false, "skill": false},
+            "permission": {"*": "deny", "read": "allow", "glob": "allow", "grep": "allow",
+              "write": {"swarm-results/**": "allow"}},
+            "agents": {"matrixflow": {"mode": "primary",
+              "description": "Read-only analyst; may write only its report",
+              "system": "Analyze repository evidence carefully. Distinguish implemented from planned. Cite exact paths and symbols. Never invent test results. Do not modify project source.",
+              "steps": 18,
+              "tools": {"bash": false, "read": true, "write": true, "edit": false,
+                "glob": true, "grep": true, "task": false, "todowrite": false,
+                "webfetch": false, "skill": false},
+              "permissions": [
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "read", "resource": "**", "effect": "allow"},
+                {"action": "glob", "resource": "**", "effect": "allow"},
+                {"action": "grep", "resource": "**", "effect": "allow"},
+                {"action": "edit", "resource": "swarm-results/**", "effect": "allow"}
+              ]}}
+          }
+          JSON
+      - name: Run bounded agent task
+        env:
+          AGENT_ID: ${{ matrix.agent }}
+          FOCUS: ${{ matrix.focus }}
+          PATHS: ${{ matrix.paths }}
+        shell: bash
+        run: |
+          prompt="Investigate MatrixFlow for: ${FOCUS}. Start with: ${PATHS}. Read relevant source and docs. Do not edit source, workflows, tests, or existing docs. Report implemented/evidenced versus planned, risks, and three concrete next tasks. Cite exact paths and symbols. Write at least 400 characters to swarm-results/agent-${AGENT_ID}.md. State uncertainties; do not claim tests passed without evidence."
+          set +e
+          opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$prompt" > "swarm-results/agent-${AGENT_ID}.jsonl" 2>&1
+          code=$?
+          set -e
+          echo "$code" > "swarm-results/agent-${AGENT_ID}.exit"
+          test -s "swarm-results/agent-${AGENT_ID}.md"
+          test "$(wc -c < "swarm-results/agent-${AGENT_ID}.md")" -ge 400
+      - name: Capture worker metadata
+        if: always()
+        run: |
+          curl -fsS http://127.0.0.1:11434/api/ps > swarm-results/model-processes.json || true
+          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nharness=OpenCode\n' "${{ matrix.agent }}" "${{ matrix.focus }}" > swarm-results/metadata.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-swarm-agent-${{ matrix.agent }}
+          path: swarm-results/
+          if-no-files-found: warn
+          retention-days: 30
+  aggregate:
+    if: always()
+    needs: agents
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-swarm-agent-*
+          path: collected
+          merge-multiple: false
+      - name: Verify report delivery
+        run: |
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path("collected")
+          rows=[]
+          for i in range(1,9):
+              p=root/f"matrixflow-swarm-agent-{i:02d}"/f"agent-{i:02d}.md"
+              rows.append({"agent":f"{i:02d}","report_exists":p.exists(),"report_bytes":p.stat().st_size if p.exists() else 0})
+          ok=sum(x["report_exists"] and x["report_bytes"]>=400 for x in rows)
+          lines=["# MatrixFlow eight-agent swarm — aggregate","",
+            f"- Reports passing basic existence/size check: **{ok}/8**",
+            "- This is a delivery check, not proof that the analysis is correct.",
+            "- Model: mat hern/ling-3.0-tiny:8b; harness: OpenCode; OS: Ubuntu 24.04.",
+            "", "| Agent | Report present | Bytes |","|---|---:|---:|"]
+          lines += [f"| {x['agent']} | {x['report_exists']} | {x['report_bytes']} |" for x in rows]
+          out=pathlib.Path("SWARM_SUMMARY.md"); out.write_text("\n".join(lines)+"\n")
+          pathlib.Path("SWARM_SUMMARY.json").write_text(json.dumps({"reports":rows,"valid_report_count":ok},indent=2))
+          print(out.read_text())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-eight-agent-swarm-aggregate
+          path: SWARM_SUMMARY.*
+          retention-days: 30
