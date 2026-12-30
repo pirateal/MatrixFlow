@@ -22,6 +22,14 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def sha256_file(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def xor_bytes(parts: Iterable[bytes], size: int) -> bytes:
     out = bytearray(size)
     for part in parts:
@@ -126,7 +134,7 @@ def restore_file(roots: list[pathlib.Path], manifest_path: pathlib.Path,
                 written += len(payload)
     with destination.open("r+b") as stream:
         stream.truncate(int(manifest["source_size"]))
-    actual = sha256(destination.read_bytes())
+    actual = sha256_file(destination)
     return {"status": "PASS", "bytes": destination.stat().st_size,
             "sha256": actual, "stripes": len(manifest["stripes"]),
             "recovered_nodes": sorted(missing_nodes)}
