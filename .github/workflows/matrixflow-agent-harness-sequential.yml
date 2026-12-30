@@ -1,0 +1,129 @@
+name: MatrixFlow CPU Model Harness Comparison (Sequential)
+
+on:
+  push:
+    branches:
+      - matrixflow-agent-harness-sequential-v1
+    paths:
+      - ".github/workflows/matrixflow-agent-harness-sequential.yml"
+      - "scripts/run_agent_harness_matrix.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-harness-sequential-v1
+  cancel-in-progress: false
+
+jobs:
+  compare-model:
+    name: ${{ matrix.model }} / OpenCode + Claude Code + DSH
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        model:
+          - lfm2.5:8b
+          - qwen3.5:4b
+          - maternion/ling-3.0-tiny:8b
+
+    env:
+      MODEL: ${{ matrix.model }}
+      OLLAMA_HOST: http://127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "30m"
+
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Record runner hardware
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          uname -a > results/uname.txt
+          lscpu > results/lscpu.txt
+          free -h > results/memory-before.txt
+          cat /sys/fs/cgroup/memory.max > results/cgroup-memory-max.txt 2>/dev/null || true
+          python3 - <<'PY' > results/hardware.json
+          import json, os, platform
+          from pathlib import Path
+          mem = {}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith(("MemTotal:", "MemAvailable:")):
+                  key, value = line.split(":", 1)
+                  mem[key] = int(value.split()[0]) * 1024
+          print(json.dumps({"platform": platform.platform(), "machine": platform.machine(),
+                            "cpu_count": os.cpu_count(), "memory_bytes": mem}, indent=2))
+          PY
+
+      - name: Install Ollama and pull model
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-harness.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=8192"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_KEEP_ALIVE=30m"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for i in $(seq 1 60); do
+            curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null && break
+            sleep 2
+          done
+          ollama --version | tee results/ollama-version.txt
+          ollama pull "$MODEL"
+          ollama show "$MODEL" > results/model-info.txt
+
+      - name: Install OpenCode, Claude Code and DeepSeek Harness
+        timeout-minutes: 20
+        continue-on-error: true
+        run: |
+          set -u
+          curl -fsSL https://opencode.ai/install | bash || true
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          curl -fsSL https://claude.ai/install.sh | bash || true
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.claude/bin" >> "$GITHUB_PATH"
+          ollama launch dsh --model "$MODEL" --yes --config > results/dsh-config.log 2>&1 || true
+          export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.claude/bin:$PATH"
+          opencode --version > results/opencode-version.txt 2>&1 || true
+          claude --version > results/claude-version.txt 2>&1 || true
+          dsh --version > results/dsh-version.txt 2>&1 || true
+
+      - name: Run matched direct benchmark and all three harnesses
+        timeout-minutes: 65
+        continue-on-error: true
+        env:
+          PATH: /home/runner/.opencode/bin:/home/runner/.local/bin:/home/runner/.claude/bin:${{ env.PATH }}
+        run: |
+          set -euo pipefail
+          python3 scripts/run_agent_harness_matrix.py
+
+      - name: Capture final resource state
+        if: always()
+        continue-on-error: true
+        run: |
+          ollama ps > results/ollama-ps-final.txt 2>&1 || true
+          free -h > results/memory-after.txt || true
+          sudo journalctl -u ollama --no-pager -n 150 > results/ollama-service.log 2>&1 || true
+
+      - name: Upload complete model and harness evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-model-harness-${{ strategy.job-index }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
