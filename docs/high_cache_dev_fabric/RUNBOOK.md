@@ -24,3 +24,10 @@ The coordinator uploads `matrixflow-high-cache-acquisition-report`, including th
 ## Next engineering step
 
 Once hardware acquisition is repeatable, build Phase 2 as a separate workflow that keeps four selected jobs alive simultaneously and tests the existing authenticated internal transport. Do not expose the coordinator externally until authentication, reconnect, failover and audit behaviour have passed.
+
+
+## Primary and backup pools
+
+The standard target is four exact 6975P-C / 480 MiB L3 primary workers plus four separately acquired backup workers. Run the [backup acquisition workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-high-cache-backup-acquire.yml) independently and require its own coordinator PASS, four distinct runner IDs and positive common overlap. Do not merge evidence from two runs to claim one simultaneous eight-worker cohort.
+
+GitHub-hosted workers are ephemeral and are released when their jobs finish. To run the networked fabric, a later eight-worker live workflow must reacquire and hold all eight workers together while MatrixFlow networking and cache-resident workloads execute. The separate 4+4 acquisition runs are qualification evidence, not persistent reservations.
