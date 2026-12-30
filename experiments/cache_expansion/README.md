@@ -33,3 +33,7 @@ cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache_expansion/fp4_cache_expa
 ## Three-way control
 
 The benchmark includes a **blocked but non-fused** control: it processes one tile at a time, but still writes and rereads the two intermediate arrays inside that tile. This distinguishes gains from cache blocking alone from gains due to eliminating intermediate-array traffic through fusion.
+
+## Composed FP4 arithmetic check
+
+A 4-bit ripple-carry adder is now built from the same 2-input truth-table gates (XOR, AND and OR). The test exhaustively checks every pair of packed input bytes, which covers 65,536 combinations and two independent FP4 adders per byte. Carry-out is intentionally discarded to match modulo-16 FP4 addition.
