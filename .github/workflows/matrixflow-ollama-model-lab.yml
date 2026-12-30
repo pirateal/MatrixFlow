@@ -141,3 +141,5 @@ jobs:
           path: results/
           if-no-files-found: warn
           retention-days: 30
+
+# corrected harness configuration and session-resume qualification
