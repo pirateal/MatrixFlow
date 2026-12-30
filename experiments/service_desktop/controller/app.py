@@ -983,13 +983,32 @@ def create_app(
     def claim_job(authorization: str | None = Header(default=None), db: Session = Depends(db_session)):
         worker = resolve_worker(authorization, db)
         now = datetime.now(timezone.utc)
-        expired = db.scalars(select(Job).where(Job.status == "RUNNING", Job.lease_expires_at < now)).all()
+        # Keep the API fallback reaper coordinated with the controller's
+        # fenced reconciler: lock expired rows and bound every sweep.
+        expired = db.scalars(
+            select(Job)
+            .where(
+                Job.status == "RUNNING",
+                Job.lease_expires_at.is_not(None),
+                Job.lease_expires_at <= now,
+            )
+            .order_by(Job.lease_expires_at, Job.job_id)
+            .limit(250)
+            .with_for_update(skip_locked=True)
+        ).all()
         for item in expired:
-            item.status = "FAILED" if item.attempts >= item.max_attempts else "PENDING"
             item.assigned_worker_id = None
             item.lease_token_hash = None
             item.lease_expires_at = None
-            item.error = "worker lease expired"
+            item.error = "worker lease expired; recovered during claim"
+            if item.attempts >= item.max_attempts:
+                item.status = "FAILED"
+                item.completed_at = now
+            else:
+                item.status = "PENDING"
+                item.completed_at = None
+        # This makes newly requeued work visible to the pending-job query below.
+        db.flush()
         job = db.scalars(
             select(Job)
             .where(

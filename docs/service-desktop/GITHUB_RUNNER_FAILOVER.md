@@ -174,3 +174,10 @@ rejects the old generation, and runs the active controller reconciler against
 real PostgreSQL worker and job rows. It verifies stale-worker offline marking,
 job requeue, attempt exhaustion and stale-controller fencing. This is a
 database-backed CI test, not an external production-database deployment.
+
+
+The authenticated worker claim fallback now uses bounded SELECT FOR UPDATE
+SKIP LOCKED recovery for expired jobs, matching the controller reconciler's
+retry/exhaustion rules. A worker can reclaim an expired job on its next poll
+without racing a concurrent controller sweep; tests verify that the same claim
+request can recover and lease the work again.

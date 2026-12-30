@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -6,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import create_app
+from models import Job
 from sqlalchemy.orm import sessionmaker
 from mux_bridge import validate_worker_credential, worker_proof
 
@@ -652,3 +654,38 @@ def test_controller_lease_api_rejects_missing_generation(client):
         "/api/v1/controller/lease/renew", headers=headers, json={"owner": "primary"}
     )
     assert response.status_code == 422
+
+
+def test_worker_claim_recovers_expired_job_in_same_poll(client):
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    created = client.post(
+        "/api/v1/jobs",
+        headers={"X-CSRF-Token": csrf},
+        json={"job_type": "matrixflow.sha256", "payload": {"data": "recover me"}, "max_attempts": 3},
+    )
+    job_id = created.json()["job"]["job_id"]
+
+    enrolled = client.post(
+        "/api/v1/workers/enroll",
+        headers={"Authorization": "Bearer test-worker-enrollment-token-123456"},
+        json={"worker_id": "worker-expiry-recovery", "display_name": "Expiry recovery", "architecture": "x86_64"},
+    )
+    credential = enrolled.json()["worker_credential"]
+    first = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + credential})
+    assert first.status_code == 200
+    assert first.json()["job"]["job_id"] == job_id
+    assert first.json()["job"]["attempts"] == 1
+
+    sessions = sessionmaker(bind=client.app.state.engine, autoflush=False, autocommit=False)
+    with sessions.begin() as db:
+        row = db.get(Job, job_id)
+        row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+
+    second = client.post("/api/v1/jobs/claim", headers={"Authorization": "Bearer " + credential})
+    assert second.status_code == 200
+    recovered = second.json()["job"]
+    assert recovered["job_id"] == job_id
+    assert recovered["status"] == "RUNNING"
+    assert recovered["attempts"] == 2
+    assert recovered["assigned_worker_id"] == "worker-expiry-recovery"
