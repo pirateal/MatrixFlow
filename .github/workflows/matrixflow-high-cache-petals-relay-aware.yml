@@ -1,0 +1,371 @@
+name: MatrixFlow relay-aware Petals Hermes 3 8B on high-cache Xeon workers
+
+on:
+  push:
+    branches: [matrixflow-high-cache-petals-relay-aware-v1]
+    paths:
+      - ".github/workflows/matrixflow-high-cache-petals-four-worker.yml"
+      - "experiments/high_cache_acquisition/**"
+      - "experiments/petals-eight-worker/**"
+      - "experiments/network_node/wireguard_runtime.py"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: matrixflow-high-cache-petals-relay-aware-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
+  DHT_PREFIX: matrixflow-hc-hermes3-${{ github.run_id }}
+  MF_DHT_PREFIX: matrixflow-hc-hermes3-${{ github.run_id }}
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  MF_CLIENT_JOB_NAME: "Generate Hermes 3 8B using four high-cache Xeon workers"
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  HF_HUB_ENABLE_HF_TRANSFER: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MF_WORKER_MAX_LENGTH: "256"
+  MF_WORKER_MAX_BATCH_TOKENS: "256"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
+
+jobs:
+  preflight:
+    name: Validate Hermes 3 8B model and Petals runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.2.0+cpu"
+          printf 'numpy==1.26.4\n' > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install hf_transfer
+      - name: Validate model layout, tokenizer and four-way layer partition
+        run: |
+          set -euo pipefail
+          python -u - <<'PY'
+          import json, os
+          from huggingface_hub import hf_hub_download
+          from transformers import AutoTokenizer
+          from petals.utils import AutoDistributedConfig
+          from petals.models.llama.model import DistributedLlamaForCausalLM
+          model = os.environ["MODEL_NAME"]
+          config = AutoDistributedConfig.from_pretrained(model)
+          tokenizer = AutoTokenizer.from_pretrained(model)
+          index_path = hf_hub_download(model, "model.safetensors.index.json")
+          with open(index_path, encoding="utf-8") as stream:
+              index = json.load(stream)
+          weights = index["weight_map"]
+          assert config.model_type == "llama"
+          assert int(config.num_hidden_layers) == 32
+          assert int(config.hidden_size) == 4096
+          assert len(set(weights.values())) == 4
+          assert tokenizer.chat_template
+          assert DistributedLlamaForCausalLM is not None
+          print("MODEL_PREFLIGHT=PASS")
+          print("MODEL=" + model)
+          print("MODEL_BLOCKS=32")
+          print("MODEL_HIDDEN_SIZE=4096")
+          print("MODEL_WEIGHT_SHARDS=" + str(len(set(weights.values()))))
+          print("MODEL_WEIGHT_SIZE_ESTIMATE_FP32_GB=32")
+          for worker, (first,last) in enumerate(((0,8),(8,16),(16,24),(24,32))):
+              names = sorted({weights[k] for k in weights if any(k.startswith(f"model.layers.{i}.") for i in range(first,last))})
+              print(f"WORKER_SHARDS worker={worker} layers={first}:{last} files={json.dumps(names)}")
+          print("HERMES3_8B_FOUR_WAY_SHARD_PLAN=PASS")
+          PY
+          python -m py_compile experiments/petals-eight-worker/ipfs_hivemind_patch.py experiments/petals-eight-worker/run_server_hermes_stream_probe.py experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py experiments/petals-eight-worker/run_worker_supervised.py experiments/high_cache_acquisition/cache_hunter_probe.py experiments/high_cache_acquisition/acquire_6975.py experiments/network_node/wireguard_runtime.py experiments/petals-eight-worker/wireguard_petals_probe.py experiments/petals-eight-worker/petals_relay_circuit_probe.py experiments/petals-eight-worker/wait_for_petals_relay_reports.py
+
+  high-cache-candidates:
+    name: Candidate ${{ matrix.candidate }} — acquire exact Xeon 6975P-C
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        candidate: ["000", "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "087", "088", "089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "099"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Stop recruiting once eight exact workers have been retained
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 experiments/high_cache_acquisition/acquire_6975.py gate --target 8
+      - name: Probe guest-visible CPU cache topology
+        id: probe
+        if: steps.gate.outputs.continue == 'true'
+        env:
+          WORKER_ID: ${{ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          python3 experiments/high_cache_acquisition/cache_hunter_probe.py --worker-id "$WORKER_ID" --min-l3-mib 0 --hold-seconds 0 --output "candidate-$WORKER_ID.json"
+          python3 experiments/high_cache_acquisition/acquire_6975.py qualify --report "candidate-$WORKER_ID.json"
+      - name: Publish exact 480 MiB Xeon qualification marker
+        if: steps.probe.outputs.target_qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache-hunter-6975-${{ matrix.candidate }}
+          path: candidate-${{ matrix.candidate }}.json
+          retention-days: 1
+      - name: Retain eight-node cohort and run cache-resident qualification
+        if: steps.probe.outputs.target_qualified == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 experiments/high_cache_acquisition/acquire_6975.py hold --target 8 --max-wait-seconds 1200 --poll-seconds 15 --cycle-seconds 4 --final-benchmark-seconds 20 --working-set-mib 256 --result "acquisition-${{ matrix.candidate }}.json"
+      - name: Download selected high-cache cohort reports
+        if: steps.probe.outputs.target_qualified == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cache-hunter-6975-*
+          path: selected-workers
+          merge-multiple: true
+      - name: Install pinned Petals runtime for relay qualification on all eight workers
+        if: steps.probe.outputs.target_qualified == 'true'
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.2.0+cpu"
+          printf 'numpy==1.26.4\n' > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install hf_transfer
+          python - <<'PY'
+          import sys, torch
+          print("WORKER_PYTHON=" + sys.version)
+          print("WORKER_TORCH=" + torch.__version__)
+          print("TORCH_JIT_SCRIPT_AVAILABLE=" + str(callable(torch.jit.script)))
+          assert callable(torch.jit.script)
+          PY
+      - name: Probe Petals relay circuits on this Xeon worker
+        if: steps.probe.outputs.target_qualified == 'true'
+        timeout-minutes: 8
+        env:
+          WORKER_ID: ${ matrix.candidate }}
+          BOOTSTRAP_PEER: ${ env.BOOTSTRAP_PEER }}
+          MFC_STATIC_RELAY_ADDRESSES: ${ env.MFC_STATIC_RELAY_ADDRESSES }}
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/petals_relay_circuit_probe.py --timeout-seconds 45 --output "petals-relay-$WORKER_ID.json" 2>&1 | tee "petals-relay-$WORKER_ID.log"
+          grep -q "MFC_PETALS_RELAY_CIRCUIT_COUNT=" "petals-relay-$WORKER_ID.log"
+      - name: Publish relay qualification report
+        if: steps.probe.outputs.target_qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-relay-${ matrix.candidate }}
+          path: petals-relay-${ matrix.candidate }}.json
+          retention-days: 1
+      - name: Wait for all eight relay qualification reports
+        if: steps.probe.outputs.target_qualified == 'true'
+        env:
+          GH_TOKEN: ${ github.token }}
+          GH_API_URL: ${ github.api_url }}
+          GH_REPOSITORY: ${ github.repository }}
+          GH_RUN_ID: ${ github.run_id }}
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/wait_for_petals_relay_reports.py --reports-dir selected-workers --timeout-seconds 360
+      - name: Download all eight relay qualification reports
+        if: steps.probe.outputs.target_qualified == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: petals-relay-*
+          path: relay-workers
+          merge-multiple: true
+      - name: Assign four best-connected primary workers and four warm standbys
+        id: role
+        if: steps.probe.outputs.target_qualified == 'true'
+        env:
+          WORKER_ID: ${ matrix.candidate }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, json, os
+          cache_reports = [json.load(open(p, encoding="utf-8")) for p in glob.glob("selected-workers/*.json")]
+          relay_reports = [json.load(open(p, encoding="utf-8")) for p in glob.glob("relay-workers/*.json")]
+          cache_ids = {str(x["worker_id"]) for x in cache_reports}
+          relay_reports = [x for x in relay_reports if str(x.get("worker_id")) in cache_ids]
+          if len(cache_ids) != 8 or len(relay_reports) != 8:
+              raise SystemExit(f"expected eight cache and relay reports; cache={len(cache_ids)} relay={len(relay_reports)}")
+          relay_reports.sort(key=lambda x: (-int(x.get("circuit_count", 0)), -int(x.get("peer_count", 0)), str(x["worker_id"])))
+          eligible = [x for x in relay_reports if int(x.get("circuit_count", 0)) > 0]
+          if len(eligible) < 4:
+              print("MFC_PETALS_RELAY_COHORT=FAIL")
+              print("MFC_PETALS_RELAY_ELIGIBLE=" + str(len(eligible)))
+              print("MFC_PETALS_RELAY_COUNTS=" + json.dumps({str(x["worker_id"]): int(x.get("circuit_count", 0)) for x in relay_reports}, sort_keys=True))
+              raise SystemExit("fewer than four workers have a verified Petals relay circuit")
+          primary = eligible[:4]
+          primary_ids = [str(x["worker_id"]) for x in primary]
+          current = os.environ["WORKER_ID"]
+          role = "primary" if current in primary_ids else "standby"
+          index = primary_ids.index(current) if role == "primary" else -1
+          ranges = ["0:8", "8:16", "16:24", "24:32"]
+          block_range = ranges[index] if role == "primary" else "none"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"role={role}\n")
+              out.write(f"worker_index={index}\n")
+              out.write(f"block_range={block_range}\n")
+              out.write("primary_workers=" + ",".join(primary_ids) + "\n")
+          print("MFC_PETALS_PRIMARY_WORKERS=" + ",".join(primary_ids))
+          print("MFC_PETALS_PRIMARY_RELAY_COUNTS=" + json.dumps({str(x["worker_id"]): int(x.get("circuit_count", 0)) for x in primary}, sort_keys=True))
+          print(f"COHORT_ROLE={role} worker_id={current} cohort_index={index} blocks={block_range}")
+          print("COHORT_PRIMARY_COUNT=4 COHORT_STANDBY_COUNT=4")
+          PY
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          free -h
+          df -h .
+      - name: Configure and benchmark MatrixFlow WireGuard overlay on relay-qualified primary workers
+        if: steps.role.outputs.role == 'primary'
+        timeout-minutes: 8
+        env:
+          GITHUB_TOKEN: ${ github.token }}
+          GITHUB_REPOSITORY: ${ github.repository }}
+          GITHUB_RUN_ID: ${ github.run_id }}
+          GITHUB_SHA: ${ github.sha }}
+          WORKER_ID: ${ matrix.candidate }}
+          MF_PRIMARY_WORKERS: ${ steps.role.outputs.primary_workers }}
+          MF_WG_ISSUE_NUMBER: "526"
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools iperf3 iproute2 iputils-ping
+          python -u experiments/petals-eight-worker/wireguard_petals_probe.py --worker-id "$WORKER_ID" --reports-dir selected-workers --timeout 180 2>&1 | tee "wireguard-$WORKER_ID.log"
+          grep -q "MFC_WG_RESULT=" "wireguard-$WORKER_ID.log"
+      - name: Serve assigned Hermes 3 8B layers on primary Xeon workers
+        if: steps.role.outputs.role == 'primary'
+        timeout-minutes: 90
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MFC_REQUIRE_RELAY_CIRCUIT: "1"
+          WORKER_INDEX: ${{ steps.role.outputs.worker_index }}
+          BLOCK_RANGE: ${{ steps.role.outputs.block_range }}
+        run: |
+          set -euo pipefail
+          LOG="petals-hermes3-worker-${WORKER_INDEX}.log"
+          echo "WORKER_ROLE=primary WORKER_INDEX=$WORKER_INDEX BLOCK_RANGE=$BLOCK_RANGE"
+          echo "MODEL=$MODEL_NAME DHT_PREFIX=$DHT_PREFIX"
+          timeout --foreground --signal=TERM --kill-after=20s 5400s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$DHT_PREFIX" --public_name "matrixflow-hc-hermes3-$GITHUB_RUN_ID-worker-$WORKER_INDEX" --daemon_startup_timeout 300 --throughput 1.0 --device cpu --torch_dtype float32 --block_indices "$BLOCK_RANGE" --num_handlers 1 --sender_threads 1 --max_batch_size 256 --inference_max_length 256 --max_disk_space 10GB --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee "$LOG"
+          grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG"
+          echo "PETALS_HIGH_CACHE_PRIMARY_WORKER=PASS"
+      - name: Hold warm-standby worker until inference completes
+        if: steps.role.outputs.role == 'standby'
+        timeout-minutes: 90
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo "WORKER_ROLE=warm-standby WORKER_INDEX=${{ steps.role.outputs.worker_index }}"
+          python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u -c 'import time; time.sleep(5400)'
+          echo "PETALS_HIGH_CACHE_STANDBY_HELD=PASS"
+      - name: Upload candidate, worker and acquisition diagnostics
+        if: always() && steps.probe.outputs.target_qualified == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-high-cache-candidate-${{ matrix.candidate }}
+          path: |
+            candidate-${{ matrix.candidate }}.json
+            acquisition-${{ matrix.candidate }}.json
+            petals-hermes3-worker-*.log
+            wireguard-*.json
+            wireguard-*.log
+            petals-relay-*.json
+            petals-relay-*.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  distributed-generation:
+    name: Generate Hermes 3 8B using four high-cache Xeon workers
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      MFC_REQUIRE_RELAY_CIRCUIT: "0"
+      MF_EXPECTED_BLOCKS: "32"
+      MF_EXPECTED_WORKERS: "4"
+      MF_ROUTE_TIMEOUT: "900"
+      MF_REQUEST_TIMEOUT: "180"
+      MF_MAX_RETRIES: "1"
+      MF_GENERATION_TOKENS: "32"
+      MF_WORKER_MAX_LENGTH: "256"
+      MF_PREFILL_CHUNK_TOKENS: "32"
+      MF_SKIP_TOOL_VALIDATION: "1"
+      MF_SKIP_RAW_ECHO_PROBES: "0"
+      MF_STREAM_CHUNK_BYTES: "16384"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU client
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools==79.0.1" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.2.0+cpu"
+          printf 'numpy==1.26.4\n' > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python -m pip install hf_transfer
+      - name: Probe public Petals relays and report client host
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/probe_static_relays.py
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          free -h
+      - name: Discover four remote layer shards and benchmark generation
+        timeout-minutes: 70
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py 2>&1 | tee petals-hermes3-four-high-cache-client.log
+          grep -q "REMOTE_BLOCK_COVERAGE=32/32" petals-hermes3-four-high-cache-client.log
+          grep -q "REMOTE_WORKER_COUNT=4" petals-hermes3-four-high-cache-client.log
+          grep -q "DISTRIBUTED_PETALS_GENERATION_ONLY=PASS" petals-hermes3-four-high-cache-client.log
+          grep -q "MFC_RAW_ECHO_SIZE_PROBE=SUMMARY" petals-hermes3-four-high-cache-client.log
+      - name: Upload generation metrics and client diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-hermes3-four-high-cache-${{ github.run_id }}
+          path: |
+            petals_hermes3_tool_metrics.json
+            petals-hermes3-four-high-cache-client.log
+          if-no-files-found: ignore
+          retention-days: 30
