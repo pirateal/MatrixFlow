@@ -11,7 +11,7 @@ concurrency:
 jobs:
   agents:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 36
     strategy:
       fail-fast: false
       max-parallel: 8
