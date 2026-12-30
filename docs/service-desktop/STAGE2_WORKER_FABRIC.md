@@ -169,7 +169,7 @@ Initial allowlisted job types implemented in the worker daemon:
 - `matrixflow.fp4_truth_table`: generate all 16 two-input Boolean truth tables.
 - `system.inventory`: return the worker's current hardware inventory.
 
-This is a safe built-in task runner, not arbitrary command execution. It is an initial distributed-processing foundation; it is not yet integrated with the MatrixFlow Mux/TUN transport.
+This is a safe built-in task runner, not arbitrary command execution. When the worker is configured with `MATRIXFLOW_MUX_CONTROLLER`, its API calls (including heartbeats, job claims and result submission) traverse the authenticated Mux stream. Without that setting, it uses the configured private HTTPS controller origin. The queue and Mux components have local integration coverage, but independent-host deployment and real multi-worker compute timing remain pending.
 
 
 ### Persistent Ubuntu service installation
@@ -211,4 +211,9 @@ Set a unique `MATRIXFLOW_WORKER_ID` and a private HTTPS controller origin in the
 
 ## Next work
 
-Stage 2.1: integrate the worker daemon with the existing MatrixFlow authenticated Mux/TUN worker fabric, replacing the temporary HTTPS heartbeat transport for worker control messages. Stage 2.2: service registry and narrowly allowlisted service health/start/stop operations. Stage 2.3: real multi-worker qualification and browser monitoring.
+- **Stage 2.1 — independent-host worker fabric qualification:** deploy the Mux listener on the controller's private interface; connect at least three independent Ubuntu workers; verify worker-specific authentication, heartbeat, queue claim/result traffic, reconnect, stale-worker handling and FP4 shard completion across the same Mux path. Retain HTTPS only as an explicit private-network fallback.
+- **Stage 2.2 — shared resources:** implement controller-owned shared-file APIs with per-operator authorization, quotas, content hashes, atomic writes and durable metadata; expose the same resource IDs to the desktop and agent APIs. Workers use temporary scratch space unless a job explicitly stages an input/output.
+- **Stage 2.3 — application integration:** connect Development Studio, Search, Automation and Database views to real service APIs; keep unimplemented modules visibly marked as planned rather than simulated.
+- **Stage 2.4 — operational services:** add narrowly allowlisted service health/start/stop controls with audit logs, then remote desktop through a separately authenticated service gateway.
+
+The Service Desktop live-demo workflow remains a one-runner UI demonstration. It does not yet prove a connected multi-worker workstation.
