@@ -103,6 +103,10 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
     ollama_thread = threading.Thread(target=ollama_server.serve_forever, daemon=True)
     ollama_thread.start()
 
+    # Service Desktop Mux is TLS 1.3 only on both sides of the worker link.
+    assert "TLSv1_3" in Path(__file__).with_name("mux_bridge.py").read_text()
+    assert "TLSv1_3" in (Path(__file__).resolve().parents[1] / "worker" / "mux_client.py").read_text()
+
     bridge = MuxBridgeServer(
         "127.0.0.1", 0, str(cert), str(key), session_factory,
         api_host="127.0.0.1", api_port=api_server.server_address[1],
