@@ -2,74 +2,64 @@
 
 Branch: `matrixflow-lfm2-four-host-benchmark-v1`
 
-This experiment measures three different execution layouts on four Ubuntu 24.04 GitHub-hosted CPU runners. It does not assume that four hosts form one shared RAM pool.
+This experiment compares one-host inference, four independent replicas, and one larger model using four remote CPU RPC workers. It uses five Ubuntu 24.04 GitHub-hosted runners: four compute workers and one dedicated controller.
 
-## Model
+## Model and test layout
 
-- Family: Liquid AI LFM2-24B-A2B MoE
-- Architecture: 24B total parameters, approximately 2B active per token
-- Single-host and replica model: `LFM2-24B-A2B-Q4_K_M.gguf` (approximately 14.4 GB)
-- Distributed capacity model: `LFM2-24B-A2B-Q8_0.gguf` (approximately 25.4 GB)
-- Source: https://huggingface.co/LiquidAI/LFM2-24B-A2B-GGUF
-- Inference engine: pinned llama.cpp CPU + RPC build
+- Model family: Liquid AI LFM2-24B-A2B MoE (24B total parameters; approximately 2B active per token).
+- Local baseline and replica model: Q4_K_M, approximately 14.4 GB.
+- Distributed capacity model: Q8_0, approximately 25.4 GB.
+- Model source: https://huggingface.co/LiquidAI/LFM2-24B-A2B-GGUF
+- Inference engine: pinned llama.cpp CPU + RPC build.
+- Runner 0: single-host baseline and one replica.
+- Runners 0–3: independent Q4 replicas and CPU RPC services.
+- Runner 4: control plane, secure rendezvous, tunnel monitor, and distributed inference coordinator.
 
-## Test A — single-host baseline
+Test A is the one-host baseline. Test B runs four complete Q4 replicas concurrently; the sum of their token rates is aggregate independent-request throughput, not one request becoming four times faster. Test C attempts one Q8 model over four remote RPC devices and is primarily a capacity test.
 
-Runner 0 loads one complete Q4_K_M model and generates the benchmark response. This provides the one-host reference speed.
+## Secure internal transport
 
-## Test B — four independent replicas
+Each worker's llama.cpp RPC listener is bound to `127.0.0.1:50052`. A per-run Chisel identity, unique worker credentials, pinned server fingerprint, and Pinggy raw-TCP ingress establish authenticated encrypted reverse tunnels. The controller's reverse-forward ports are loopback-only. No RPC listener is exposed directly to the public internet.
 
-Each runner loads its own complete Q4_K_M copy and generates the same prompt concurrently. The four per-runner rates can be summed to estimate aggregate throughput for four independent requests. This is request-level parallelism, not a claim that one answer is four times faster.
+The controller records a TCP reachability time series for all four reverse-forward ports. A TCP listener being reachable is only a tunnel-level check; it does not prove that the remote RPC process is healthy or that it received model tensors. The workflow now also requests llama.cpp's RPC device inventory before downloading the large model.
 
-## Test C — one distributed model
+## Evidence from run 52691916776
 
-Runner 0 loads the larger Q8_0 model through four llama.cpp RPC devices. The model weights are distributed across the four hosts using equal tensor-split weights. The run records whether all four RPC workers actually execute graph work.
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/52691916776
 
-This is primarily a capacity test. It uses Q8_0 while tests A and B use Q4_K_M, so its token rate is not a strict apples-to-apples speed comparison. A follow-up can run Q4_K_M distributed as a matched-speed comparison after the transport is qualified.
+- All four Chisel reverse tunnels connected, and the controller reported four tunnel endpoints ready.
+- The Q8_0 file downloaded completely: 25,351,965,984 bytes (23.611 GiB) in 350.01 seconds. SHA-256: `d73bdefc2180b34eb5fec15c9ffa8cec0c2f61d5bc501e2f5de2f3b2e7664293`.
+- The coordinator's llama-server then aborted with return code `-6`.
+- Its log reported `send failed` and `Remote RPC server crashed or returned malformed response` from `ggml-rpc.cpp`.
+- The captured worker memory samples showed worker 0's RPC process growing to about 2.25 GiB RSS, while workers 1–3 stayed near 10 MiB. The coordinator still had about 12.5 GiB of memory available near the end of the run.
+- The tunnel monitor showed the reverse-forward listeners remained reachable until the coordinator process failed. Some worker Chisel logs later recorded timeouts dialing their local RPC service.
 
-## Measurements
+Interpretation: the run did not prove distributed inference. It did prove that Pinggy/Chisel rendezvous and all four reverse-forward listeners came up. The immediate failure was during llama.cpp RPC tensor transfer, not during the 23.6 GiB download. The exact remote process failure remains to be confirmed from richer per-worker RPC logs.
 
-Each status JSON records model SHA-256 and byte size, model load time, prompt/completion token counts, prompt tokens/sec, server decode tokens/sec (when the server reports it), and end-to-end effective completion tokens/sec. Hardware inventory and RPC memory samples are retained as artifacts.
+## Diagnostic changes
 
-## Secure transport
+The next attempt:
+- Uses llama.cpp row-split placement with equal tensor-split weights to force tensors across the four remote CPU RPC devices. This is a capacity-first diagnostic and may increase inter-node communication.
+- Captures llama.cpp's remote RPC device inventory before downloading Q8_0.
+- Raises llama.cpp client verbosity and records each worker's actual RPC server log and memory samples as artifacts.
+- Runs a local four-node storage-codec test before the long model benchmark.
+- Does not report a pass unless inference completes and every worker provides graph-execution evidence.
 
-RPC listeners remain bound to loopback. Worker RPC ports are exposed only through authenticated Chisel reverse tunnels, reached through a temporary Cloudflare HTTPS rendezvous. Credentials are generated per run, encrypted to the coordinator's public key, and decrypted only on runner 0. The Chisel server fingerprint is pinned. This is not a public RPC service.
+## Distributed storage prototype: 3+1 XOR
 
-## Interpretation
+The repository now includes `runner-rpc/mf_raid4.py` and tests in `runner-rpc/test_mf_raid4.py`. This prototype stripes three data chunks plus one XOR parity chunk across four node roots. It validates checksums and can reconstruct any one missing node's shard for each stripe.
 
-- A: one host's generation speed.
-- B: sum of four independent inference rates; useful for throughput under concurrent requests.
-- C: one inference using four remote memory/compute resources; useful for fitting a larger model, but network and RPC overhead may reduce tokens/sec.
-- Aggregate nominal RAM is not automatically pooled RAM. The model must be explicitly partitioned and loaded on the remote RPC devices.
-- A run is not a pass unless the distributed result succeeds and all four worker graph-execution proofs are present.
+With four 100 GB disks, this layout offers about 300 GB usable before filesystem/metadata overhead and tolerates one node failure. A simple 2-copy mirror would offer about 200 GB usable and tolerate one copy loss. A pure four-way stripe could expose close to 400 GB but has no redundancy. The prototype currently tests the layout on four local directories; it is not yet a network-mounted filesystem or a production storage service.
 
-No workflow emails or validation-mail notifications are configured. No changes are made to `main`.
+Important GitHub Actions limitation: hosted runner disks are ephemeral and are destroyed when the job ends. A shared 400 GB pool across separate workflow runs requires persistent self-hosted workers or external storage nodes. Within a single five-runner job, the prototype can test placement and recovery, but it cannot make ephemeral runner disks persistent.
 
+## What counts as success
 
-## Networking update — Pinggy TCP + Chisel
+A distributed inference pass requires:
+1. Four authenticated reverse tunnels and four actual RPC devices in the device inventory.
+2. Q8_0 model loading without RPC aborts.
+3. Verified graph execution on all four worker RPC servers.
+4. A completed response with prompt/completion timing.
+5. Saved logs, memory traces, tunnel telemetry, and model checksum.
 
-The initial distributed attempt and the diagnostics retry both failed before RPC transport establishment because worker runners could not resolve the ephemeral `trycloudflare.com` hostname (`no such host`). Chisel server startup and its pinned host fingerprint completed; the failure was DNS resolution of the Cloudflare Quick Tunnel name, not an LFM2 or llama.cpp RPC error.
-
-The benchmark workflow now uses the previously cross-runner-qualified Pinggy TCP ingress instead of Cloudflare Quick Tunnel for the Chisel rendezvous:
-
-- Runner 0 requests a temporary Pinggy TCP endpoint forwarding to its loopback-only Chisel server port.
-- Workers connect to that endpoint using Chisel's authenticated, encrypted transport and the published server fingerprint.
-- llama.cpp RPC listeners remain bound to `127.0.0.1`; no RPC port is directly exposed.
-- The benchmark records the Pinggy tunnel log as run evidence.
-
-Pinggy is the selected ingress for this benchmark retry; this change does not claim the distributed Q8_0 inference has passed. That remains unproven until all four RPC devices join, the Q8_0 model loads, remote graph execution is verified, and a completion response is recorded.
-
-
-## Fifth-runner control plane and tunnel monitoring
-
-The cancelled Pinggy retry exposed a workflow formatting defect: the rendezvous URL was written with a literal backslash-n suffix, so Chisel rejected the port as invalid. Pinggy itself had allocated a TCP endpoint, and the Chisel server had started. The failure occurred before a Chisel handshake; it was not a DNS failure or an RPC server timeout.
-
-The benchmark now uses five GitHub-hosted runners:
-
-- Runners 0–3 are the four CPU RPC workers. They keep their RPC services bound to loopback and expose them only through authenticated Chisel reverse forwards.
-- Runner 4 is a dedicated control plane and distributed inference coordinator. It hosts the Pinggy TCP ingress, Chisel server, per-run authentication, and the Q8_0 coordinator process.
-- Runner 4 monitors the four reverse-forward ports continuously and records timestamped up/down state and connection latency in `tunnel-monitor.jsonl` while inference runs.
-- Runner 0 still performs the single-host baseline; runners 0–3 perform the independent Q4_K_M replica tests.
-- The controller waits up to 10 minutes for the four worker RPC paths and up to 60 minutes for worker credentials, rather than failing on the earlier short artifact-polling window.
-
-The Q8_0 distributed result is still pending. A pass requires all four worker paths to be healthy, the model to load, graph-execution proof from all four workers, and a completed response.
+No workflow validation emails are configured. Changes remain on this experiment branch; nothing is merged to `main`.
