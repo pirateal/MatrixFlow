@@ -1,0 +1,275 @@
+name: MatrixFlow Agent Harness Comparison
+
+on:
+  push:
+    branches:
+      - matrixflow-agent-harness-comparison-v1
+    paths:
+      - ".github/workflows/matrixflow-agent-harness-comparison.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-harness-comparison-v1
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    name: ${{ matrix.model }} / ${{ matrix.harness }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - model: lfm2.5:8b
+            harness: opencode
+          - model: lfm2.5:8b
+            harness: claude-code
+          - model: lfm2.5:8b
+            harness: deepseek-harness
+          - model: qwen3.5:4b
+            harness: opencode
+          - model: qwen3.5:4b
+            harness: claude-code
+          - model: qwen3.5:4b
+            harness: deepseek-harness
+          - model: maternion/ling-3.0-tiny:8b
+            harness: opencode
+          - model: maternion/ling-3.0-tiny:8b
+            harness: claude-code
+          - model: maternion/ling-3.0-tiny:8b
+            harness: deepseek-harness
+
+    env:
+      MODEL: ${{ matrix.model }}
+      HARNESS: ${{ matrix.harness }}
+      OLLAMA_HOST: http://127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "30m"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record CPU and memory
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          uname -a > results/uname.txt
+          lscpu > results/lscpu.txt
+          free -h > results/memory-before.txt
+          cat /sys/fs/cgroup/memory.max > results/cgroup-memory-max.txt 2>/dev/null || true
+          python3 - <<'PY' > results/hardware.json
+          import json, os, platform
+          from pathlib import Path
+          mem = {}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith(("MemTotal:", "MemAvailable:")):
+                  k, v = line.split(":", 1)
+                  mem[k] = int(v.split()[0]) * 1024
+          print(json.dumps({"platform":platform.platform(),"machine":platform.machine(),
+              "cpu_count":os.cpu_count(),"memory_bytes":mem},indent=2))
+          PY
+
+      - name: Install Ollama and pull selected model
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-harness.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=8192"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_KEEP_ALIVE=30m"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for i in $(seq 1 60); do
+            curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null && break
+            sleep 2
+          done
+          ollama --version | tee results/ollama-version.txt
+          ollama pull "$MODEL"
+          ollama show "$MODEL" > results/model-info.txt
+          ollama ps > results/ollama-ps-after-pull.txt
+
+      - name: Measure direct CPU generation and native function calling
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          base=os.environ["OLLAMA_HOST"]; model=os.environ["MODEL"]
+          def post(path, payload):
+              req=urllib.request.Request(base+path,data=json.dumps(payload).encode(),
+                  headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=900) as r: return json.loads(r.read())
+          post("/api/chat",{"model":model,"messages":[{"role":"user","content":"Reply READY"}],
+              "stream":False,"options":{"num_predict":16}})
+          samples=[]
+          for _ in range(2):
+              t=time.time()
+              out=post("/api/chat",{"model":model,"messages":[{"role":"user","content":
+                  "Explain in about 100 words why CPU cache locality improves program performance."}],
+                  "stream":False,"options":{"num_predict":128,"temperature":0.2}})
+              eval_n=out.get("eval_count",0); eval_ns=out.get("eval_duration",0)
+              samples.append({"completion_tokens":eval_n,"generation_tps":eval_n/(eval_ns/1e9) if eval_ns else None,
+                  "prompt_tokens":out.get("prompt_eval_count"),
+                  "prompt_tps":out.get("prompt_eval_count",0)/(out.get("prompt_eval_duration",1)/1e9),
+                  "wall_seconds":time.time()-t,"response":out.get("message",{}).get("content","")})
+          tool=post("/api/chat",{"model":model,"messages":[
+              {"role":"system","content":"You MUST call multiply. Do not calculate in text."},
+              {"role":"user","content":"Call multiply with a=17 and b=19."}],
+              "tools":[{"type":"function","function":{"name":"multiply","description":"Multiply two integers.",
+                "parameters":{"type":"object","properties":{"a":{"type":"integer"},"b":{"type":"integer"}},
+                "required":["a","b"],"additionalProperties":False}}}],
+              "stream":False,"options":{"temperature":0,"num_predict":128}})
+          calls=(tool.get("message") or {}).get("tool_calls") or []
+          parsed=[{"name":(c.get("function") or {}).get("name"),
+                   "arguments":(c.get("function") or {}).get("arguments")} for c in calls]
+          passed=len(parsed)==1 and parsed[0]["name"]=="multiply" and parsed[0]["arguments"]=={"a":17,"b":19}
+          result={"model":model,"samples":samples,"median_generation_tps":sorted(
+              [x["generation_tps"] for x in samples if x["generation_tps"] is not None])[len(samples)//2],
+              "native_tool_call":{"passed":passed,"calls":parsed,"raw_message":tool.get("message")}}
+          json.dump(result,open("results/direct-benchmark.json","w"),indent=2)
+          print(json.dumps(result,indent=2))
+          PY
+
+      - name: Prepare isolated coding task
+        run: |
+          set -euo pipefail
+          mkdir -p agent-workspace
+          TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+          printf 'token=%s\na=17\nb=19\n' "$TOKEN" > agent-workspace/INPUT.txt
+          cat > agent-workspace/verify.py <<'PY'
+          import json, pathlib
+          values=dict(line.split("=",1) for line in pathlib.Path("INPUT.txt").read_text().splitlines())
+          actual=json.loads(pathlib.Path("answer.json").read_text())
+          expected={"token":values["token"],"product":int(values["a"])*int(values["b"])}
+          if actual != expected: raise SystemExit(f"FAIL expected={expected!r} actual={actual!r}")
+          print("MATRIXFLOW_HARNESS_TASK_PASS")
+          print(json.dumps({"status":"passed","product":expected["product"]}))
+          PY
+          echo "$TOKEN" > results/expected-token.txt
+          echo "MODEL=$MODEL HARNESS=$HARNESS" > results/target.txt
+
+      - name: Run OpenCode harness
+        if: matrix.harness == 'opencode'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          curl -fsSL https://opencode.ai/install | bash
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode --version | tee results/harness-version.txt
+          cd agent-workspace
+          cat > opencode.json <<JSON
+          {
+            "$schema":"https://opencode.ai/config.json",
+            "model":"ollama/$MODEL",
+            "provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","name":"Ollama",
+              "options":{"baseURL":"http://127.0.0.1:11434/v1"},
+              "models":{"$MODEL":{"name":"$MODEL","tool_call":true,
+                "limit":{"context":8192,"output":2048}}}}},
+            "tools":{"bash":true,"read":true,"write":true,"edit":true,
+              "glob":false,"grep":false,"task":false,"todowrite":false,"webfetch":false,"skill":false},
+            "permission":{"*":"deny","read":"allow","edit":"allow",
+              "bash":{"*":"deny","python3 verify.py":"allow"}}
+          }
+          JSON
+          PROMPT='Read INPUT.txt. Create answer.json containing exactly two keys: token (copy the token from INPUT.txt) and product (a multiplied by b). Then run exactly python3 verify.py. Use only the read, write and bash tools. Do not use explore, subagents, or any other tool.'
+          set +e
+          opencode run --model "ollama/$MODEL" --agent build --auto --format json "$PROMPT" > ../results/opencode-session.jsonl 2>&1
+          echo "$?" > ../results/harness-exit-code.txt
+          set -e
+
+      - name: Run Claude Code harness
+        if: matrix.harness == 'claude-code'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          curl -fsSL https://claude.ai/install.sh | bash
+          export PATH="$HOME/.local/bin:$HOME/.claude/bin:$PATH"
+          claude --version | tee results/harness-version.txt
+          cd agent-workspace
+          PROMPT='Read INPUT.txt. Create answer.json containing exactly two keys: token (copy the token from INPUT.txt) and product (a multiplied by b). Then run exactly python3 verify.py. Do not use web search or other tools.'
+          set +e
+          ANTHROPIC_BASE_URL=http://127.0.0.1:11434 ANTHROPIC_AUTH_TOKEN=ollama ANTHROPIC_API_KEY=""             claude -p "$PROMPT" --output-format stream-json --verbose --dangerously-skip-permissions             > ../results/claude-session.jsonl 2>&1
+          echo "$?" > ../results/harness-exit-code.txt
+          set -e
+
+      - name: Run DeepSeek Harness headless
+        if: matrix.harness == 'deepseek-harness'
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          ollama launch dsh --model "$MODEL" --config | tee results/dsh-config.log
+          dsh --version | tee results/harness-version.txt
+          cd agent-workspace
+          PROMPT='Read INPUT.txt. Create answer.json containing exactly two keys: token (copy the token from INPUT.txt) and product (a multiplied by b). Then run exactly python3 verify.py. Use the workspace tools; do not merely describe the commands.'
+          set +e
+          dsh --profile headless --json --permission-mode workspace-write "$PROMPT"             > ../results/dsh-session.jsonl 2>&1
+          echo "$?" > ../results/harness-exit-code.txt
+          set -e
+
+      - name: Independently verify harness deliverable
+        if: always()
+        run: |
+          set -euo pipefail
+          cd agent-workspace
+          if [ -f answer.json ]; then
+            set +e
+            python3 verify.py | tee ../results/independent-verification.txt
+            RC=$?
+            set -e
+          else
+            echo "MISSING answer.json" | tee ../results/independent-verification.txt
+            RC=1
+          fi
+          echo "$RC" > ../results/verification-exit-code.txt
+          if [ "$RC" -eq 0 ]; then echo "HARNESS_TASK_PASS=true" >> ../results/summary.env
+          else echo "HARNESS_TASK_PASS=false" >> ../results/summary.env; fi
+          cd ..
+          python3 - <<'PY'
+          import json, os
+          direct=json.load(open("results/direct-benchmark.json"))
+          status=open("results/summary.env").read().strip().split("=",1)[1]
+          result={"model":os.environ["MODEL"],"harness":os.environ["HARNESS"],
+              "median_generation_tps":direct.get("median_generation_tps"),
+              "native_tool_call_passed":direct.get("native_tool_call",{}).get("passed"),
+              "harness_task_passed":status=="true"}
+          json.dump(result,open("results/summary.json","w"),indent=2)
+          print(json.dumps(result,indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("| {model} | {harness} | {tps} | {tool} | {task} |\n".format(
+                model=result["model"],harness=result["harness"],tps=result["median_generation_tps"],
+                tool=result["native_tool_call_passed"],task=result["harness_task_passed"]))
+          PY
+
+      - name: Capture final memory and upload evidence
+        if: always()
+        run: |
+          ollama ps > results/ollama-ps-final.txt 2>&1 || true
+          free -h > results/memory-after.txt || true
+          sudo journalctl -u ollama --no-pager -n 120 > results/ollama-service.log 2>&1 || true
+        continue-on-error: true
+
+      - name: Upload full evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-harness-${{ strategy.job-index }}-${{ matrix.harness }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
