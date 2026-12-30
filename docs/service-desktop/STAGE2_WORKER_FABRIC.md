@@ -218,3 +218,17 @@ Set a unique `MATRIXFLOW_WORKER_ID` and a private HTTPS controller origin in the
 - **Stage 2.4 — operational services:** add narrowly allowlisted service health/start/stop controls with audit logs, then remote desktop through a separately authenticated service gateway.
 
 The Service Desktop live-demo workflow remains a one-runner UI demonstration. It does not yet prove a connected multi-worker workstation.
+
+
+## Stage 2.2 — controller-owned shared resources (initial API)
+
+The controller now provides a first shared-file service for the operator desktop and future agent clients. File bytes are stored under `MATRIXFLOW_STORAGE_ROOT/files` (the Compose persistent `/data` volume); PostgreSQL stores the file ID, original safe filename, byte count, SHA-256 and opaque storage key.
+
+- `GET /api/v1/files`: operator-authenticated metadata listing and quota usage.
+- `POST /api/v1/files?name=...`: operator session plus CSRF required; raw binary request body, streamed to a temporary file before atomic publication.
+- `GET /api/v1/files/{file_id}`: operator-authenticated download with `X-Content-SHA256`.
+- `DELETE /api/v1/files/{file_id}`: operator session plus CSRF required.
+- Per-file limit: 64 MiB; total controller storage quota: 1 GiB. Empty files and path-like filenames are rejected.
+- Metadata uses UUID resource IDs; storage uses opaque random keys, never caller-supplied paths. Filesystem writes are atomic; the database and bytes persist on the controller volume.
+
+This is the initial operator API, not yet a complete multi-user ACL/share-link system. Agent API identities and role-based resource permissions will be layered on the same resource IDs before agents receive access. Workers do not get direct filesystem access: future task staging must explicitly copy resources into bounded worker scratch and verify the SHA-256 digest at both ends.
