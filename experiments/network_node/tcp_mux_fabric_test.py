@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from tcp_mux_fabric import FabricController
+from tcp_mux_fabric import FabricController, tune_tcp_socket
 
 
 class UpperHandler(socketserver.BaseRequestHandler):
@@ -73,7 +73,25 @@ def exercise(port, index):
     return {"stream": index, "bytes": len(actual), "sha256": digest}
 
 
+def test_low_latency_socket_options():
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    client = socket.create_connection(listener.getsockname())
+    accepted, _ = listener.accept()
+    try:
+        tune_tcp_socket(accepted)
+        assert accepted.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY) == 1
+        assert accepted.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE) == 1
+        print("TCP_NODELAY_AND_KEEPALIVE_PASS")
+    finally:
+        accepted.close()
+        client.close()
+        listener.close()
+
+
 def main():
+    test_low_latency_socket_options()
     with tempfile.TemporaryDirectory() as td:
         cert, key = Path(td) / "cert.pem", Path(td) / "key.pem"
         subprocess.run([
