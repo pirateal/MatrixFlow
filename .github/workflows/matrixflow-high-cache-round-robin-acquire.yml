@@ -246,8 +246,8 @@ jobs:
           pathlib.Path("acquisition-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
           if len(selected) != target or common_overlap <= 0 or peak < target:
-              raise SystemExit("TARGET_20_SIMULTANEOUS_6975P_C_ASSERTION=FAIL")
-          print("TARGET_20_SIMULTANEOUS_6975P_C_ASSERTION=PASS")
+              raise SystemExit("TARGET_4_SIMULTANEOUS_6975P_C_ASSERTION=FAIL")
+          print("TARGET_4_SIMULTANEOUS_6975P_C_ASSERTION=PASS")
           PY
 
       - name: Upload acquisition verification summary
