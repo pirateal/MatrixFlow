@@ -112,9 +112,13 @@ GitHub-hosted VMs remain ephemeral and are discarded when their jobs end.
 Before scheduled operation, configure repository secret
 MATRIXFLOW_RUNNER_DATABASE_URL with the shared PostgreSQL connection string
 and repository variable MATRIXFLOW_RUNNER_POOL_ENABLED=true. The schedule is
-opt-in to avoid consuming hosted-runner minutes before configuration.
-Manual dispatch also requires the database secret. The database must already
-have Alembic migration 0007_controller_lease applied.
+opt-in to avoid consuming hosted-runner minutes before configuration. GitHub
+only executes scheduled workflows from the repository default branch. Since
+MatrixFlow work remains on matrixflow-service-desktop-v1 and main has not been
+changed, this schedule is not active yet. The workflow can be manually
+-dispatched from the development branch once the secret is configured; an
+-approved default-branch installation is required for automatic scheduling.
+The database must already have Alembic migration 0007_controller_lease applied.
 
 The agent implements controller election, renewal, fencing and graceful or
 expiry takeover. It is not yet a full workload scheduler: the next

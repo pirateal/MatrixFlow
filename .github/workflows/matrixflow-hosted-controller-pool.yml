@@ -18,7 +18,7 @@ permissions:
 # Scheduled operation is opt-in to protect hosted-runner minutes.
 jobs:
   controller-agent:
-    if: ${{ github.event_name == 'workflow_dispatch' || vars.MATRIXFLOW_RUNNER_POOL_ENABLED == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.MATRIXFLOW_RUNNER_POOL_ENABLED == 'true') }}
     strategy:
       fail-fast: false
       matrix:
