@@ -89,7 +89,13 @@ def main():
     parser.add_argument("--observed-at")
     args = parser.parse_args()
     profiles = load_profiles(args.profiles_dir)
-    previous = json.loads(args.previous.read_text()) if args.previous and args.previous.exists() else None
+    previous = None
+    if args.previous and args.previous.exists():
+        previous_text = args.previous.read_text().strip()
+        # Tolerate the literal backslash-n suffix written by the first prototype.
+        if previous_text.endswith("\\\\n"):
+            previous_text = previous_text[:-2]
+        previous = json.loads(previous_text)
     state = build_snapshot(profiles, previous, args.observed_at)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(state, indent=2, sort_keys=True) + chr(10))
