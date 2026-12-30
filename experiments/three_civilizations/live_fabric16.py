@@ -45,6 +45,11 @@ NODE_IPS_16 = {worker: f"10.239.0.{10 + index}" for index, worker in enumerate(W
 ISSUE_NUMBER = 526
 
 
+class PeerEchoServer(OverlayEchoServer):
+    request_queue_size = 64
+    daemon_threads = True
+
+
 def _identity_from_env() -> tuple[str, str, str, str, str]:
     token = os.environ.get("GITHUB_TOKEN", "")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -192,7 +197,7 @@ def _worker(args: argparse.Namespace) -> int:
         rendezvous["epoch"], timeout=args.rendezvous_timeout,
     )
 
-    echo = OverlayEchoServer((expected_ip, SERVICE_PORT), EchoHandler)
+    echo = PeerEchoServer((expected_ip, SERVICE_PORT), EchoHandler)
     echo_thread = threading.Thread(target=echo.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True)
     echo_thread.start()
     tun_fd = None
