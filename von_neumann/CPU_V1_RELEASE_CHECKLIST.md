@@ -35,3 +35,12 @@ The CPU is a functional synchronous 16-bit RTL candidate. Do not describe it as 
 - [ ] Integration topology needs an explicit decision: CPU implementation [PR #17](https://github.com/pirateal/MatrixFlow/pull/17) has head `mf-von-neumann-architecture` but currently targets `mf-npu/olmoe-expert-v1`; independent review [PR #22](https://github.com/pirateal/MatrixFlow/pull/22) and memory backend [PR #24](https://github.com/pirateal/MatrixFlow/pull/24) target `mf-von-neumann-architecture`. Do not retarget or merge until this branch topology is confirmed.
 - [ ] PR #22 and #24 are based on earlier CPU branch commits (`84f87b6c` and `ff2872d6` respectively), not current head `162735d5`; reconcile their diffs and revalidate before integration. No approvals were present in inspected PR metadata.
 - [ ] Remaining v1 acceptance: exhaustive opcode/reserved-bit and operand-boundary coverage; independent ISA/hazard review; explicit memory contract and backend integration; final candidate freeze and human approval. Green RTL simulation is not silicon/FPGA sign-off.
+
+
+## Verification refresh — 2026-12-31
+
+- [x] Exact branch-head CPU commit `4e05b24715d418767642e39880025403670c3b32` passed [CPU/RTL run #587](https://github.com/pirateal/MatrixFlow/actions/runs/52625180584): `cpu-reference` and `rtl-simulation` both completed successfully on 2026-12-29 UTC.
+- [x] Run #587 uploaded non-expired `full-cpu-mapping-report` and `controller-layout-mapping-report`. These are mapping reports, not physical FPGA/silicon sign-off.
+- [ ] PR #17 remains draft and targets `mf-npu/olmoe-expert-v1`; PRs #22–25 target the CPU branch. Existing integration note is recorded in the PR discussion. Confirm the topology before retargeting or merging.
+- [ ] PR #22 still has no submitted review. Independent ISA/hazard acceptance, exhaustive opcode/reserved-bit and operand-boundary coverage, physical memory contract and human release approval remain open.
+- [ ] External ready/valid backend PR #24 and multidimensional RTL PR #25 remain separate draft changes; reconcile their base snapshots and rerun integrated validation before promotion.
