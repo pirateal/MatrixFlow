@@ -76,7 +76,7 @@ def main():
             "scope":"single GitHub runner, local loopback only; not a WAN/network qualification",
             "tcp_mux_hub":[],"direct_tcp_loopback":[],"quic_loopback":{}}
     def checkpoint():
-        Path(a.output).write_text(json.dumps(report,indent=2)+"\\n")
+        Path(a.output).write_text(json.dumps(report,indent=2)+"\n")
     echo_a=EchoServer(("127.0.0.1",0),EchoHandler)
     echo_b=EchoServer(("127.0.0.1",0),EchoHandler)
     for server in (echo_a,echo_b):
