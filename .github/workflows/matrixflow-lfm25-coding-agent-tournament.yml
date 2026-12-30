@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-lfm25-coding-agent-tournament-v2-${{ github.ref }}
+  group: matrixflow-lfm25-coding-agent-tournament-v3-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -327,7 +327,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-${{ matrix.agent }}-${{ strategy.job-index }}-${{ matrix.model }}
+          name: matrixflow-agent-${{ matrix.agent }}-${{ strategy.job-index }}
           path: results/
           if-no-files-found: warn
           retention-days: 30
