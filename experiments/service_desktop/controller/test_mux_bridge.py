@@ -28,6 +28,7 @@ def client(tmp_path):
         enrollment_token="test-worker-enrollment-token-123456",
         cookie_secure=False,
         create_schema=True,
+        storage_root=str(tmp_path / "storage"),
     )
     with TestClient(app) as test_client:
         yield test_client
