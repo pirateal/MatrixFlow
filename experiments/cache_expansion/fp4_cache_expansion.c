@@ -92,6 +92,23 @@ static uint8_t packed_alu_native(uint8_t a,uint8_t b,unsigned op) {
     }
     return out;
 }
+/* 4-bit two-source multiplexer built from LUT2 AND/OR descriptors.
+   The two selector bits choose independently for the low and high FP4 lanes. */
+static uint8_t packed_mux4(uint8_t a,uint8_t b,uint8_t selector) {
+    uint8_t mask=(uint8_t)(((selector&1u)?0x0Fu:0u)|((selector&2u)?0xF0u:0u));
+    uint8_t left=packed_lut2(a,mask,0x4u);
+    uint8_t right=packed_lut2(b,mask,0x8u);
+    return packed_lut2(left,right,0xEu);
+}
+static int check_composed_mux4(void) {
+    for(unsigned selector=0;selector<4;selector++)
+        for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
+            uint8_t want=(uint8_t)(((selector&1u)?(b&15u):(a&15u)) |
+                              (((selector&2u)?(b>>4):(a>>4))<<4));
+            if(packed_mux4((uint8_t)a,(uint8_t)b,(uint8_t)selector)!=want) return 0;
+        }
+    return 1;
+}
 static int check_composed_alu(void) {
     for(unsigned op=0;op<4;op++)
         for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++)
@@ -190,7 +207,8 @@ int main(void) {
     if(!exhaustive()) { fprintf(stderr,"exhaustive LUT test failed\n"); return 1; }
     if(!check_composed_adder()) { fprintf(stderr,"composed FP4 adder failed\n"); return 1; }
     if(!check_composed_alu()) { fprintf(stderr,"composed FP4 ALU failed\n"); return 1; }
-    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144}");
+    if(!check_composed_mux4()) { fprintf(stderr,"composed FP4 mux failed\n"); return 1; }
+    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144,\"mux4_cases\":262144}");
     if(!run_alu_bench()) { fprintf(stderr,"FP4 ALU benchmark validation failed\n"); return 4; }
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
         size_t n=working_sets[z];
