@@ -9,6 +9,14 @@ on:
       - "experiments/service_desktop/controller/test_runner_controller_agent.py"
       - "experiments/service_desktop/controller/runner_sql_worker.py"
       - "experiments/service_desktop/controller/test_runner_sql_worker.py"
+      - "experiments/service_desktop/controller/runner_lease.py"
+      - "experiments/service_desktop/controller/test_sqlalchemy_runner_lease.py"
+      - "experiments/service_desktop/controller/controller_reconciler.py"
+      - "experiments/service_desktop/controller/test_controller_reconciler.py"
+      - "experiments/service_desktop/controller/models.py"
+      - "experiments/service_desktop/controller/migrations/versions/0007_controller_lease.py"
+      - "experiments/service_desktop/controller/migrations/versions/0008_job_controller_generation.py"
+      - "experiments/service_desktop/controller/requirements.txt"
       - "experiments/service_desktop/worker/matrixflow_worker.py"
       - "experiments/cache_circuits/fp4_logic_fabric.c"
   schedule:
@@ -107,5 +115,5 @@ jobs:
           MATRIXFLOW_SLOT: ${{ matrix.slot }}
         run: |
           DURATION='${{ inputs.duration_seconds || '1800' }}'
-          python -m unittest -v test_runner_controller_agent.py test_controller_reconciler.py test_runner_sql_worker.py
+          python -m unittest -v test_sqlalchemy_runner_lease.py test_runner_controller_agent.py test_controller_reconciler.py test_runner_sql_worker.py
           python runner_controller_agent.py --duration-seconds "$DURATION" --ttl-seconds 45 --renew-seconds 15 --standby-poll-seconds 5
