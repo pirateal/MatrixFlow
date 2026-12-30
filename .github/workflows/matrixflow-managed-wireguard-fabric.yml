@@ -89,5 +89,12 @@ jobs:
             wireguard-ab.json
             wireguard-ba.json
             wireguard-router-state.txt
+            wireguard-ping.txt
+            wireguard-throughput-sweep.csv
+            wireguard-diagnostic-summary.json
+            wireguard-a-to-b-*.json
+            wireguard-b-to-a-*.json
+            wireguard-router-link-stats.txt
+            wireguard-router-transfer.txt
           if-no-files-found: warn
           retention-days: 30
