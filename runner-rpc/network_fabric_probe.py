@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure payload-size and stream-concurrency limits through MatrixFlow node tunnels."""
 from __future__ import annotations
-import argparse, concurrent.futures, hashlib, http.client, json, pathlib, statistics, time, urllib.parse
+import argparse, concurrent.futures, hashlib, http.client, json, pathlib, statistics, threading, time, urllib.parse
 
 SIZES = [64, 1024, 16384, 65536, 262144, 1048576, 4194304, 16777216]
 STREAMS = [1, 4, 8]
@@ -66,7 +66,7 @@ def main():
     nodes=json.loads(pathlib.Path(args.nodes_json).read_text())
     report={"format":"matrixflow-network-fabric-probe-v1",
             "topology":"controller-to-seven-workers via authenticated Pinggy/Chisel reverse tunnels; controller-local node excluded",
-            "payload_sizes_bytes":SIZES,"stream_counts":STREAMS,"repeats":REPEATS,"nodes":[]}
+            "payload_sizes_bytes":SIZES,"stream_counts":STREAMS,"repeats":REPEATS,"global_connection_limit":GLOBAL_CONNECTION_LIMIT,"nodes":[]}
     failures=[]
     def run_node(item):
         index,node=item
