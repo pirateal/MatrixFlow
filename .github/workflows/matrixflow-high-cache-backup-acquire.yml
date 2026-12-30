@@ -1,11 +1,6 @@
 name: MatrixFlow acquire four backup Intel Xeon 6975P-C high-cache workers
 
 on:
-  push:
-    branches: [matrixflow-high-cache-dev-fabric-v1]
-    paths:
-      - "experiments/high_cache_acquisition/**"
-      - ".github/workflows/matrixflow-high-cache-backup-acquire.yml"
   workflow_dispatch:
     inputs:
       target_count:
