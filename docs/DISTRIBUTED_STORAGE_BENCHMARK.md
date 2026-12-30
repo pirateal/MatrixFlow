@@ -25,7 +25,7 @@ All GB values use decimal units (1 GB = 1,000,000,000 bytes). The workflow repor
 - Degraded read throughput for mirror/parity and expected data-unavailable results for span/stripe.
 - Per-runner root-disk total/free bytes and capacity projections for measured runners and a 10 × 100 GB scenario.
 
-The failover test simulates an unavailable storage node at the client (the same read-path behavior as a dead process or broken tunnel) but does not terminate the GitHub runner. A separate physical process/tunnel termination test is a later extension.
+The failover test forces one node endpoint to refuse connections, then verifies that mirror reads use the alternate copy and parity reads reconstruct the missing shard. It tests the real client transport-error path but does not terminate the GitHub runner or Chisel process; physical process/tunnel termination remains a later extension.
 
 ## Limits and interpretation
 
