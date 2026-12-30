@@ -6,7 +6,7 @@ Model payloads never traverse GitHub. This is a direct UDP WireGuard test;
 it intentionally does not create public ingress or a relay fallback.
 """
 from __future__ import annotations
-import argparse, json, os, secrets, socket, struct, subprocess, time, urllib.parse, urllib.request
+import argparse, json, os, secrets, socket, struct, subprocess, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -181,8 +181,9 @@ def main():
              "overlay_ip": records[worker]["overlay_ip"], "active": True}
             for worker in primary[1:]
         ]}
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "network_node"))
         from wireguard_runtime import WireGuardReconciler
-        reconciliation = WireGuardReconciler("wg0").reconcile(snapshot)
+        reconciliation = WireGuardReconciler("wg0", runner=lambda cmd, **kw: subprocess.run(["sudo"] + list(cmd), **kw)).reconcile(snapshot)
         for worker in primary[1:]:
             run(["sudo", "wg", "set", "wg0", "peer", records[worker]["public_key"],
                  "persistent-keepalive", "15"])
