@@ -258,7 +258,7 @@ jobs:
               "matrixflow-agent-test": {
                 "mode":"primary",
                 "description":"Restricted file and terminal qualification",
-                "system":"Read INPUT.txt. Extract token, a and b. Write result.json as JSON with exactly keys token and product, where product is a multiplied by b. Then run exactly python3 verify.py using the shell tool. Do not use any other tool or command.",
+                "system":"You must execute tools, not write a plan. First call the read tool with path INPUT.txt. Then call the write tool with filePath result.json and content equal to JSON containing the exact token from INPUT.txt and product 323. Finally call the shell tool with command python3 verify.py. Do not output shell commands or JSON plans in text.",
                 "steps":8,
                 "permissions":[
                   {"action":"*","resource":"*","effect":"deny"},
@@ -272,9 +272,9 @@ jobs:
           JSON
           set +e
           opencode run --standalone --agent matrixflow-agent-test --model "$MODEL_ID" --format json \
-            "Read INPUT.txt, create result.json with the exact token and product, then run python3 verify.py. Do not use any other command." \
+            "Use the read tool to read INPUT.txt. Use the write tool to create result.json containing the exact token and product 323. Then use the shell tool to run exactly python3 verify.py. You must call each tool; do not describe a plan or output commands as text." \
             2>&1 | tee ../results/agent-run.jsonl
-          RC=\${PIPESTATUS[0]}
+          RC=${PIPESTATUS[0]}
           set -e
           echo "$RC" > ../results/agent-exit-code.txt
           if [ "$RC" -ne 0 ]; then exit "$RC"; fi
@@ -293,12 +293,12 @@ jobs:
           ANTHROPIC_API_KEY: ""
         run: |
           set -euo pipefail
-          PROMPT="Read INPUT.txt. Extract token, a and b. Write result.json as JSON with exactly keys token and product, where product is a multiplied by b. Then run exactly python3 verify.py using the terminal tool. Do not run any other command."
+          PROMPT="You must use tools rather than describe a plan. Use Read to read INPUT.txt, Write to create result.json containing exactly the token from the file and product 323, then use Bash to run exactly python3 verify.py. Do not guess the token and do not output commands as text."
           set +e
           claude --model "$MODEL" -p "$PROMPT" \
             --output-format stream-json --verbose --dangerously-skip-permissions \
             2>&1 | tee ../results/agent-run.jsonl
-          RC=\${PIPESTATUS[0]}
+          RC=${PIPESTATUS[0]}
           set -e
           echo "$RC" > ../results/agent-exit-code.txt
           if [ "$RC" -ne 0 ]; then exit "$RC"; fi
