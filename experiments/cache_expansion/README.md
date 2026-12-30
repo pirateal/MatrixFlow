@@ -65,3 +65,9 @@ The composed FP4 adder now uses packed XOR and AND LUT outputs to form propagate
 ## FP4 2:1 multiplexer
 
 A two-source, four-bit multiplexer is now composed from the same LUT2 AND and OR descriptors. The low and high FP4 lanes have independent selector bits. Exhaustive validation covers all 256 × 256 packed data-byte pairs and all four selector combinations (262,144 cases) per runner allocation.
+
+## FP4 comparison and conditional control circuit
+
+The fabric now includes an unsigned 4-bit comparator operating independently on both packed FP4 lanes. It emits per-lane less-than/equal/greater-than flags and a selector bit. The selector drives the existing LUT-composed 2:1 mux.
+
+A three-stage example composes the existing modulo-16 ADD4, the comparator, and the mux: calculate A+B, then select the sum when A<B or B otherwise. The validator exhaustively checks all 65,536 packed input-byte pairs (two independent FP4 lanes) against a scalar reference. These are logical/software circuit semantics; they do not imply physical FPGA hardware.
