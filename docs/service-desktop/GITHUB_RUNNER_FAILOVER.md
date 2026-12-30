@@ -89,3 +89,36 @@ controller's configured shared database and the 0007 migration being applied.
 A GitHub-hosted runner can use this API as its election point once the shared
 database endpoint and controller credential are provisioned. No claim is made
 that hosted runner jobs are already running a continuous controller loop.
+
+
+## Live GitHub-hosted controller agent
+
+The new runner_controller_agent.py process runs directly on GitHub-hosted
+x86-64 and ARM64 runners and connects to the shared PostgreSQL database.
+Each process uses a unique workflow-run/attempt/slot/runner identity, tries
+to acquire the same fenced lease, renews every 15 seconds, and polls for
+takeover while on standby. A process that cannot renew its exact
+owner/generation pair is fenced. Graceful shutdown releases the lease;
+abrupt runner loss is recovered after the 45-second lease expires.
+
+Workflow matrixflow-hosted-controller-pool.yml starts four agents per
+cohort (two x86-64 and two ARM64) for 30 minutes. It is scheduled every 15
+minutes, with no workflow concurrency lock, so a successor cohort overlaps
+the previous cohort. This provides a planned 15-minute handover window.
+GitHub-hosted VMs remain ephemeral and are discarded when their jobs end.
+
+### Activation requirements and cost guard
+
+Before scheduled operation, configure repository secret
+MATRIXFLOW_RUNNER_DATABASE_URL with the shared PostgreSQL connection string
+and repository variable MATRIXFLOW_RUNNER_POOL_ENABLED=true. The schedule is
+opt-in to avoid consuming hosted-runner minutes before configuration.
+Manual dispatch also requires the database secret. The database must already
+have Alembic migration 0007_controller_lease applied.
+
+The agent implements controller election, renewal, fencing and graceful or
+expiry takeover. It is not yet a full workload scheduler: the next
+integration is to make the elected controller claim durable MatrixFlow jobs,
+publish worker heartbeats and route/checkpoint work. CI tests cover the
+agent state transitions; a real multi-runner PostgreSQL election requires
+the shared database secret and a hosted workflow execution.
