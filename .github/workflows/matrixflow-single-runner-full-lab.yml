@@ -1,0 +1,105 @@
+name: MatrixFlow Single-Runner Full Research Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-mfvol2-tiled-controller-v1
+    paths:
+      - ".github/workflows/matrixflow-single-runner-full-lab.yml"
+      - "experiments/fractal_storage/**"
+      - "experiments/reversible_storage/**"
+      - "docs/storage/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-single-runner-full-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-lab:
+    name: Full MatrixFlow research suite (single x86-64 runner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact experiment revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned dependencies
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6 Pillow==11.2.1
+      - name: Record runner and resource profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p single-runner-results
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "arch=$(uname -m)"
+            echo "kernel=$(uname -sr)"
+            echo "cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)"
+            echo "logical_cpus=$(nproc)"
+            echo "memory_kib=$(awk '/MemTotal/ {print \$2}' /proc/meminfo)"
+            echo "started_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } | tee single-runner-results/runner-profile.txt
+      - name: Run controller, codecs, lattice and fault tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/fractal_storage/test_fractal_model_storage.py
+          python experiments/reversible_storage/test_tape_volume.py
+          python experiments/reversible_storage/test_mfvol2_controller.py
+          python experiments/reversible_storage/test_mfvol2_computational_codec.py
+          python experiments/reversible_storage/test_mfvol2_tiled_record.py --output single-runner-results/tiled-record-report.json
+          python experiments/reversible_storage/test_mfvol2_computed_records.py --output single-runner-results/computed-record-report.json
+          python experiments/reversible_storage/test_mfvol2_tiled_records.py --output single-runner-results/tiled-controller-report.json
+          python experiments/reversible_storage/mfvol2_neural_lattice.py --output single-runner-results/neural-lattice-report.json
+          python experiments/reversible_storage/mfvol2_wind_search.py --output single-runner-results/wind-search-report.json
+          python experiments/reversible_storage/mfvol2_adaptive_tiles.py --output single-runner-results/adaptive-tile-report.json
+          python experiments/reversible_storage/test_reversible_wavelet.py
+          python experiments/reversible_storage/test_fp4_state_lattice_codec.py
+          python experiments/reversible_storage/test_matrixflow_lattice_reconstruction.py
+          python -c "import json; from experiments.reversible_storage.matrixflow_lattice_reconstruction import benchmark_summary; json.dump(benchmark_summary(), open('single-runner-results/lattice-reconstruction-report.json', 'w'), sort_keys=True, indent=2)"
+          python experiments/reversible_storage/test_matrixflow_cube_routing.py
+          python -c "from experiments.reversible_storage.matrixflow_cube_routing import write_report; write_report('single-runner-results/cube-routing-report.json')"
+          python experiments/reversible_storage/test_parallel_pair_cube.py
+          python -c "from experiments.reversible_storage.parallel_pair_cube_fabric import write_report; write_report('single-runner-results/parallel-pair-cube-report.json')"
+          python experiments/reversible_storage/test_pair_cube_mesh_2x2.py
+          python -c "from experiments.reversible_storage.pair_cube_mesh_2x2 import write_report; write_report('single-runner-results/pair-cube-mesh-report.json')"
+          python experiments/reversible_storage/test_fault_tolerant_lattice_mesh.py
+          python -c "from experiments.reversible_storage.fault_tolerant_lattice_mesh import write_report; write_report('single-runner-results/fault-tolerant-lattice-report.json')"
+      - name: Run fractal, wavelet and FP4 image-storage sweeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -fPIC -shared -fno-fast-math -ffp-contract=off experiments/fractal_storage/mandelbrot_kernel.c -o "$RUNNER_TEMP/libmatrixflow_mandelbrot.so"
+          python experiments/fractal_storage/fractal_model_storage.py --input-image Architecture.png --output-dir single-runner-results/baseline --label single-runner --kernel-library "$RUNNER_TEMP/libmatrixflow_mandelbrot.so" --kernel-source experiments/fractal_storage/mandelbrot_kernel.c
+          python experiments/reversible_storage/ifs_sweep.py --input-image Architecture.png --output-dir single-runner-results/sweep --label single-runner
+          python -m json.tool single-runner-results/sweep/reversible-storage-report-single-runner.json > /dev/null
+          python experiments/reversible_storage/wavelet_sweep.py --input-image Architecture.png --kernel-library "$RUNNER_TEMP/libmatrixflow_mandelbrot.so" --output-dir single-runner-results/wavelet --label single-runner
+          python -m json.tool single-runner-results/wavelet/wavelet-report-single-runner.json > /dev/null
+          python experiments/reversible_storage/fp4_lattice_image_sweep.py --input-image Architecture.png --kernel-library "$RUNNER_TEMP/libmatrixflow_mandelbrot.so" --output-dir single-runner-results/fp4-lattice --label single-runner
+          python -m json.tool single-runner-results/fp4-lattice/fp4-lattice-report-single-runner.json > /dev/null
+          python experiments/reversible_storage/test_seed_lattice_expansion.py
+          python experiments/reversible_storage/seed_lattice_expansion.py --output single-runner-results/seed-lattice-report.json
+      - name: Record completion and test summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "finished_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "job_status=${{ job.status }}"
+          } >> single-runner-results/runner-profile.txt
+      - name: Upload complete single-runner dataset
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-single-runner-full-lab
+          path: single-runner-results/
+          if-no-files-found: warn
+          retention-days: 14
