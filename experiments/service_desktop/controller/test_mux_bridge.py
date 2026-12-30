@@ -294,6 +294,85 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         assert completed_probe.status_code == 200, completed_probe.text
         assert completed_probe.json()["status"] == "SUCCEEDED"
 
+        mesh_worker_ids = [
+            "worker-mux-integration-0",
+            "worker-mux-integration-1",
+            "worker-mux-integration-2",
+        ]
+        mesh_created = client.post(
+            "/api/v1/jobs/network-mesh-probes",
+            headers={"X-CSRF-Token": csrf},
+            json={"worker_ids": mesh_worker_ids, "byte_count": 32771, "seed": 91},
+        )
+        assert mesh_created.status_code == 201, mesh_created.text
+        mesh_body = mesh_created.json()
+        assert mesh_body["worker_count"] == 3
+        assert mesh_body["directed_route_count"] == 6
+        mesh_id = mesh_body["mesh_run_id"]
+        mesh_edges = {
+            (job["payload"]["source_worker_id"], job["payload"]["target_worker_id"])
+            for job in mesh_body["jobs"]
+        }
+        assert mesh_edges == {
+            (source, target)
+            for source in mesh_worker_ids
+            for target in mesh_worker_ids
+            if source != target
+        }
+        assert all(
+            job["requested_worker_id"] == job["payload"]["source_worker_id"]
+            for job in mesh_body["jobs"]
+        )
+
+        mesh_status = client.get("/api/v1/jobs/network-mesh-probes/" + mesh_id)
+        assert mesh_status.status_code == 200, mesh_status.text
+        assert mesh_status.json()["status_counts"] == {"PENDING": 6}
+        assert mesh_status.json()["complete"] is False
+        for source_index, source_worker_id in enumerate(mesh_worker_ids):
+            source_credential = credentials[source_index]
+            for target_worker_id in mesh_worker_ids:
+                if target_worker_id == source_worker_id:
+                    continue
+                claim = client.post(
+                    "/api/v1/jobs/claim",
+                    headers={"Authorization": "Bearer " + source_credential},
+                    json={},
+                )
+                assert claim.status_code == 200, claim.text
+                leased = claim.json()["job"]
+                assert leased is not None
+                assert leased["payload"]["mesh_run_id"] == mesh_id
+                assert leased["payload"]["source_worker_id"] == source_worker_id
+                route_result = execute_network_probe(
+                    leased["payload"], clients[source_index], source_worker_id
+                )
+                completed = client.post(
+                    "/api/v1/jobs/" + leased["job_id"] + "/complete",
+                    headers={
+                        "Authorization": "Bearer " + source_credential,
+                        "X-Job-Lease": leased["lease_token"],
+                    },
+                    json={"success": True, "result": route_result},
+                )
+                assert completed.status_code == 200, completed.text
+                assert completed.json()["status"] == "SUCCEEDED"
+
+        mesh_status = client.get("/api/v1/jobs/network-mesh-probes/" + mesh_id)
+        assert mesh_status.status_code == 200, mesh_status.text
+        mesh_result = mesh_status.json()
+        assert mesh_result["complete"] is True
+        assert mesh_result["successful_routes"] == 6
+        assert mesh_result["failed_routes"] == 0
+        assert mesh_result["average_mib_per_second"] > 0
+        assert len(mesh_result["routes"]) == 6
+
+        duplicate_mesh = client.post(
+            "/api/v1/jobs/network-mesh-probes",
+            headers={"X-CSRF-Token": csrf},
+            json={"worker_ids": [mesh_worker_ids[0], mesh_worker_ids[0]]},
+        )
+        assert duplicate_mesh.status_code == 422
+
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and bridge.status()["active_peer_routes"]:
             time.sleep(0.02)

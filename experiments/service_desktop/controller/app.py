@@ -70,6 +70,12 @@ class NetworkProbeCreate(BaseModel):
     seed: int = Field(default=1, ge=0, le=0xFFFFFFFF)
 
 
+class NetworkMeshProbeCreate(BaseModel):
+    worker_ids: list[str] = Field(min_length=2, max_length=9)
+    byte_count: int = Field(default=262144, ge=1, le=1_048_576)
+    seed: int = Field(default=1, ge=0, le=0xFFFFFFFF)
+
+
 class JobComplete(BaseModel):
     success: bool
     result: dict = Field(default_factory=dict)
@@ -692,6 +698,133 @@ def create_app(
         db.add(job)
         db.commit()
         return {"created": True, "job": job_view(job)}
+
+    @app.post("/api/v1/jobs/network-mesh-probes", status_code=201)
+    def create_network_mesh_probe(
+        payload: NetworkMeshProbeCreate,
+        _operator=Depends(operator_session),
+        db: Session = Depends(db_session),
+    ):
+        worker_ids = payload.worker_ids
+        if len(worker_ids) != len(set(worker_ids)):
+            raise HTTPException(status_code=422, detail="worker_ids must be unique")
+        if any(
+            not isinstance(worker_id, str)
+            or not worker_id
+            or len(worker_id) > 96
+            or not all(ch.isalnum() or ch in "._-" for ch in worker_id)
+            for worker_id in worker_ids
+        ):
+            raise HTTPException(status_code=422, detail="worker_ids contain an invalid worker identity")
+
+        bridge = app.state.mux_bridge
+        if bridge is None:
+            raise HTTPException(status_code=503, detail="MatrixFlow Mux is not enabled")
+        now = datetime.now(timezone.utc)
+        for worker_id in worker_ids:
+            row = db.get(Worker, worker_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="worker is not registered: " + worker_id)
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            if row.state != "ONLINE" or (now - seen).total_seconds() > 90:
+                raise HTTPException(status_code=409, detail="worker heartbeat is stale or offline: " + worker_id)
+            if not bridge.has_worker(worker_id):
+                raise HTTPException(status_code=409, detail="worker has no live Mux session: " + worker_id)
+            peer_services = (row.capabilities or {}).get("peer_services", [])
+            if not isinstance(peer_services, list) or "matrixflow_echo" not in peer_services:
+                raise HTTPException(status_code=409, detail="worker does not advertise matrixflow_echo: " + worker_id)
+
+        mesh_run_id = str(uuid.uuid4())
+        jobs = []
+        for source_worker_id in worker_ids:
+            for target_worker_id in worker_ids:
+                if source_worker_id == target_worker_id:
+                    continue
+                jobs.append(Job(
+                    job_id=str(uuid.uuid4()),
+                    job_type="matrixflow.network_probe",
+                    payload={
+                        "mesh_run_id": mesh_run_id,
+                        "source_worker_id": source_worker_id,
+                        "target_worker_id": target_worker_id,
+                        "byte_count": payload.byte_count,
+                        "seed": payload.seed,
+                    },
+                    resource_file_ids=[],
+                    requested_worker_id=source_worker_id,
+                    status="PENDING",
+                    attempts=0,
+                    max_attempts=1,
+                    created_at=now,
+                ))
+        db.add_all(jobs)
+        db.commit()
+        return {
+            "created": True,
+            "mesh_run_id": mesh_run_id,
+            "worker_ids": worker_ids,
+            "worker_count": len(worker_ids),
+            "directed_route_count": len(jobs),
+            "payload_bytes": payload.byte_count,
+            "jobs": [job_view(job) for job in jobs],
+        }
+
+    @app.get("/api/v1/jobs/network-mesh-probes/{mesh_run_id}")
+    def get_network_mesh_probe(
+        mesh_run_id: str,
+        _operator=Depends(require_operator),
+        db: Session = Depends(db_session),
+    ):
+        try:
+            mesh_run_id = str(uuid.UUID(mesh_run_id))
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(status_code=404, detail="network mesh run not found")
+        rows = db.scalars(
+            select(Job)
+            .where(
+                Job.job_type == "matrixflow.network_probe",
+                Job.payload["mesh_run_id"].as_string() == mesh_run_id,
+            )
+            .order_by(Job.created_at, Job.job_id)
+        ).all()
+        if not rows:
+            raise HTTPException(status_code=404, detail="network mesh run not found")
+        counts = {}
+        for row in rows:
+            counts[row.status] = counts.get(row.status, 0) + 1
+        complete = all(row.status in ("SUCCEEDED", "FAILED") for row in rows)
+        routes = [
+            {
+                "job_id": row.job_id,
+                "source_worker_id": (row.payload or {}).get("source_worker_id"),
+                "target_worker_id": (row.payload or {}).get("target_worker_id"),
+                "status": row.status,
+                "result": row.result,
+                "error": row.error,
+            }
+            for row in rows
+        ]
+        throughputs = [
+            float(row.result.get("mib_per_second", 0))
+            for row in rows
+            if row.status == "SUCCEEDED" and row.result
+            and isinstance(row.result.get("mib_per_second", 0), (int, float))
+        ]
+        return {
+            "mesh_run_id": mesh_run_id,
+            "worker_count": len({
+                (row.payload or {}).get("source_worker_id") for row in rows
+            }),
+            "directed_route_count": len(rows),
+            "status_counts": counts,
+            "complete": complete,
+            "successful_routes": counts.get("SUCCEEDED", 0),
+            "failed_routes": counts.get("FAILED", 0),
+            "average_mib_per_second": round(sum(throughputs) / len(throughputs), 3) if throughputs else None,
+            "routes": routes,
+        }
 
     @app.post("/api/v1/jobs/fp4-batches")
     def create_fp4_batch(payload: FP4BatchCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
