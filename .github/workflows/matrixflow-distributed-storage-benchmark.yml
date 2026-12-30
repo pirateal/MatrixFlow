@@ -19,6 +19,7 @@ on:
       - "runner-rpc/mf_storage_benchmark.py"
       - "runner-rpc/test_mf_storage_benchmark.py"
       - "runner-rpc/hardware_inventory.py"
+      - "runner-rpc/download_run_artifact.py"
 permissions:
   actions: write
   contents: read
@@ -112,7 +113,7 @@ jobs:
           READY=0
           for attempt in $(seq 1 300); do
             rm -rf bootstrap
-            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-storage-bootstrap --dir bootstrap >/dev/null 2>&1 \
+            if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-bootstrap --destination bootstrap >/dev/null 2>&1 \
               && [ -s bootstrap/public.pem ] && [ -s bootstrap/rendezvous-url.txt ]; then
               READY=1
               break
@@ -166,8 +167,7 @@ jobs:
             for node in 0 1 2 3 4 5 6; do
               if [ ! -s "credentials/$node/token.enc" ]; then
                 mkdir -p "credentials/$node"
-                if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-                  --name "mf-storage-credential-$node" --dir "credentials/$node" >/dev/null 2>&1 \
+                if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name "mf-storage-credential-$node" --destination "credentials/$node" >/dev/null 2>&1 \
                   && [ -s "credentials/$node/token.enc" ] && [ -s "credentials/$node/username.txt" ]; then
                   echo "credential ready for node $node"
                 else
@@ -238,8 +238,7 @@ jobs:
           READY=0
           for attempt in $(seq 1 300); do
             rm -rf server-pin
-            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-storage-server-pin --dir server-pin >/dev/null 2>&1 \
+            if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-server-pin --destination server-pin >/dev/null 2>&1 \
               && [ -s server-pin/fingerprint.txt ]; then
               READY=1
               break
@@ -339,8 +338,7 @@ jobs:
           READY=0
           for attempt in $(seq 1 1500); do
             rm -rf coordinator-result
-            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-distributed-storage-coordinator --dir coordinator-result >/dev/null 2>&1; then
+            if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-distributed-storage-coordinator --destination coordinator-result >/dev/null 2>&1; then
               READY=1
               break
             fi
