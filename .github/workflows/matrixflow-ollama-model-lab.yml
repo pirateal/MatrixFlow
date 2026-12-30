@@ -1,83 +1,48 @@
-name: MatrixFlow CPU Model and Harness Qualification
+name: MatrixFlow OpenCode Cross-Runner Session Handover
 
 on:
   push:
     branches:
-      - matrixflow-agent-harness-qualification-v1
+      - matrixflow-agent-opencode-handover-v1
     paths:
       - ".github/workflows/matrixflow-ollama-model-lab.yml"
-      - "scripts/run_agent_harness_matrix.py"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: matrixflow-agent-harness-qualification-v1
-  cancel-in-progress: true
+  group: matrixflow-agent-opencode-handover-v1
+  cancel-in-progress: false
 
 jobs:
-  compare-model:
-    name: ${{ matrix.model }} / OpenCode + Claude Code + DeepSeek Harness
+  handover:
+    name: Restore Ling-3.0-tiny OpenCode session on a replacement runner
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        model:
-          - lfm2.5:8b
-          - qwen3.5:4b
-          - maternion/ling-3.0-tiny:8b
-
+    timeout-minutes: 45
     env:
-      MODEL: ${{ matrix.model }}
+      MODEL: maternion/ling-3.0-tiny:8b
       MODEL_ALIAS: matrixflow-agent
       OLLAMA_HOST: http://127.0.0.1:11434
       OLLAMA_CONTEXT_LENGTH: "16384"
-      OLLAMA_NUM_PARALLEL: "1"
-      OLLAMA_MAX_LOADED_MODELS: "1"
-      OLLAMA_KEEP_ALIVE: "30m"
-      DSH_HOME: /home/runner/.dsh
-      OLLAMA_LAUNCH_DSH_API_KEY: ollama
-
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
 
-      - name: Record CPU and memory
-        run: |
-          set -euo pipefail
-          mkdir -p results
-          uname -a > results/uname.txt
-          lscpu > results/lscpu.txt
-          free -h > results/memory-before.txt
-          cat /sys/fs/cgroup/memory.max > results/cgroup-memory-max.txt 2>/dev/null || true
-          python3 - <<'PY' > results/hardware.json
-          import json, os, platform
-          from pathlib import Path
-          mem = {}
-          for line in Path("/proc/meminfo").read_text().splitlines():
-              if line.startswith(("MemTotal:", "MemAvailable:")):
-                  key, value = line.split(":", 1)
-                  mem[key] = int(value.split()[0]) * 1024
-          print(json.dumps({"platform": platform.platform(), "machine": platform.machine(),
-                            "cpu_count": os.cpu_count(), "memory_bytes": mem}, indent=2))
-          PY
-
-      - name: Install Ollama and pull model
+      - name: Install Ollama and recreate model alias
         timeout-minutes: 30
         run: |
           set -euo pipefail
+          mkdir -p results
           curl -fsSL https://ollama.com/install.sh | sh
           sudo systemctl stop ollama || true
           sudo mkdir -p /etc/systemd/system/ollama.service.d
-          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-harness.conf >/dev/null <<'EOF'
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-handover.conf >/dev/null <<'EOF'
           [Service]
           Environment="OLLAMA_CONTEXT_LENGTH=16384"
           Environment="OLLAMA_NUM_PARALLEL=1"
           Environment="OLLAMA_MAX_LOADED_MODELS=1"
-          Environment="OLLAMA_KEEP_ALIVE=30m"
           EOF
           sudo systemctl daemon-reload
           sudo systemctl restart ollama
@@ -85,61 +50,95 @@ jobs:
             curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null && break
             sleep 2
           done
-          ollama --version | tee results/ollama-version.txt
           ollama pull "$MODEL"
-          ollama show "$MODEL" > results/model-info.txt
           ollama cp "$MODEL" "$MODEL_ALIAS"
-          ollama cp "$MODEL_ALIAS" claude-haiku-4-5
-          ollama cp "$MODEL_ALIAS" claude-haiku-4-5-20251001
-          ollama list > results/ollama-model-aliases.txt
+          ollama ps > results/ollama-ps.txt
 
-      - name: Install Node 24 for DeepSeek Harness
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24.22.3"
-
-      - name: Install OpenCode, Claude Code and DeepSeek Harness
-        timeout-minutes: 25
-        continue-on-error: true
+      - name: Install OpenCode
         run: |
           set -euo pipefail
           curl -fsSL https://opencode.ai/install | bash
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
-          curl -fsSL https://claude.ai/install.sh | bash
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.claude/bin" >> "$GITHUB_PATH"
-          npm config set prefix "$HOME/.local"
-          npm install -g @deepseek-ai/dsh@latest
-          export PATH="$HOME/.opencode/bin:$HOME/.local/bin:$HOME/.claude/bin:$PATH"
+          export PATH="$HOME/.opencode/bin:$PATH"
           opencode --version | tee results/opencode-version.txt
-          claude --version | tee results/claude-version.txt
-          dsh --version | tee results/dsh-version.txt
-          ollama launch dsh --model "$MODEL_ALIAS" --yes --config > results/dsh-config.log 2>&1
-          test -s "$HOME/.ollama/launch/dsh/ollama.cordis.yml"
 
-      - name: Run direct CPU benchmark and three harnesses with session-resume checks
-        timeout-minutes: 65
-        continue-on-error: true
+      - name: Download previous runner session artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-cpu-harness-2
+          run-id: 52765584326
+          github-token: ${{ github.token }}
+          path: handover-artifact
+
+      - name: Restore OpenCode database and session metadata
         run: |
           set -euo pipefail
-          python3 scripts/run_agent_harness_matrix.py
+          test -s handover-artifact/session-state.tar.gz
+          tar -xzf handover-artifact/session-state.tar.gz -C "$HOME"
+          mkdir -p workspace-opencode
+          python3 - <<'PY'
+          import json, pathlib
+          summary=json.load(open("handover-artifact/opencode-summary.json"))
+          token=pathlib.Path("handover-artifact/opencode-expected-token.txt").read_text().strip()
+          sid=summary["session_id"]
+          if not summary["task_passed"] or not summary["session_resume_passed"]:
+              raise SystemExit("Source session was not qualified for handover")
+          with open("results/handover-metadata.json","w") as f:
+              json.dump({"source_run":52765584326,"session_id":sid,"expected_token":token},f,indent=2)
+          pathlib.Path("results/session-id.txt").write_text(sid)
+          pathlib.Path("results/expected-token.txt").write_text(token)
+          config={
+            "$schema":"https://opencode.ai/config.json",
+            "model":"ollama/matrixflow-agent",
+            "provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","name":"Ollama",
+              "options":{"baseURL":"http://127.0.0.1:11434/v1"},
+              "models":{"matrixflow-agent":{"name":"matrixflow-agent","tool_call":True,
+                "limit":{"context":16384,"output":4096}}}}},
+            "tools":{"bash":True,"read":True,"write":True,"edit":True,
+              "glob":False,"grep":False,"task":False,"todowrite":False,"webfetch":False,"skill":False},
+            "agents":{"matrixflow":{"mode":"primary","description":"MatrixFlow resumed session agent",
+              "system":"Continue the existing session. Do not create a new task or read any files.",
+              "steps":4}}
+          }
+          pathlib.Path("workspace-opencode/opencode.json").write_text(json.dumps(config,indent=2))
+          print("RESTORED_SESSION_ID="+sid)
+          PY
 
-      - name: Capture session stores and final resources
-        if: always()
-        continue-on-error: true
+      - name: Resume the previous session on this replacement runner
+        timeout-minutes: 10
+        env:
+          PATH: /home/runner/.opencode/bin:${{ env.PATH }}
         run: |
-          ollama ps > results/ollama-ps-final.txt 2>&1 || true
-          free -h > results/memory-after.txt || true
-          sudo journalctl -u ollama --no-pager -n 150 > results/ollama-service.log 2>&1 || true
-          tar -czf results/session-state.tar.gz -C "$HOME" .dsh .claude .local/share/opencode .config/opencode .ollama/launch/dsh 2>/dev/null || true
+          set -euo pipefail
+          SID="$(cat results/session-id.txt)"
+          TOKEN="$(cat results/expected-token.txt)"
+          cd workspace-opencode
+          set +e
+          opencode run --session "$SID" --model ollama/matrixflow-agent --agent matrixflow --auto --format json             "Return the exact token from the previous runner's conversation. Do not read files or use tools."             > ../results/cross-runner-resume.jsonl 2>&1
+          RC=$?
+          set -e
+          echo "$RC" > ../results/opencode-exit-code.txt
+          if [ "$RC" -ne 0 ]; then
+            echo "CROSS_RUNNER_RESUME_FAIL: opencode exit $RC"
+            exit "$RC"
+          fi
+          if ! grep -Fq "$TOKEN" ../results/cross-runner-resume.jsonl; then
+            echo "CROSS_RUNNER_RESUME_FAIL: token not recovered"
+            exit 1
+          fi
+          echo "CROSS_RUNNER_SESSION_RESUME_PASS" | tee ../results/handover-verification.txt
 
-      - name: Upload full model, harness and persistence evidence
+      - name: Capture replacement runner state
+        if: always()
+        run: |
+          free -h > results/memory-after.txt || true
+          tar -czf results/restored-session-state.tar.gz -C "$HOME" .local/share/opencode .config/opencode 2>/dev/null || true
+
+      - name: Upload cross-runner handover evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-cpu-harness-${{ strategy.job-index }}
+          name: matrixflow-opencode-cross-runner-handover
           path: results/
           if-no-files-found: warn
           retention-days: 30
-
-# corrected harness configuration and session-resume qualification
