@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """MatrixFlow Three Civilizations: deterministic distributed-world demonstrator.
 
+# The recovery self-test derives loss expectations from actual emitted shard receipts.
+
 The first hosted cohort uses GitHub Actions artifacts as an authenticated,
 run-scoped store-and-forward coordination bus. It validates 16 independent
 runner jobs and 240 directed application messages; it is not a 16-peer raw
