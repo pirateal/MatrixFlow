@@ -2,7 +2,6 @@
 """Create private local workstation secrets and prepare persistent workspaces."""
 from __future__ import annotations
 import argparse
-import secrets
 import time
 import urllib.request
 from pathlib import Path
@@ -19,22 +18,11 @@ def ensure_setup() -> None:
         (STATE / "workspaces" / role).mkdir(parents=True, exist_ok=True)
     env_file = ROOT / ".env"
     if env_file.exists():
-        print("Existing .env preserved; no passwords were changed.")
+        print("Existing local .env preserved.")
         return
-    web_password = secrets.token_urlsafe(24)
-    code_password = secrets.token_urlsafe(24)
-    content = (
-        "WEBTOP_USER=operator\n"
-        "WEBTOP_PASSWORD=" + web_password + "\n"
-        "CODE_SERVER_PASSWORD=" + code_password + "\n"
-        "TZ=Australia/Sydney\nPUID=1000\nPGID=1000\n"
-    )
+    content = "TZ=Australia/Sydney\nPUID=1000\nPGID=1000\n"
     env_file.write_text(content, encoding="utf-8")
-    print("Created private .env. Save these credentials somewhere safe:")
-    print("Linux desktop user: operator")
-    print("Linux desktop password: " + web_password)
-    print("Code workspace password: " + code_password)
-    print("The .env file is excluded from Git; never upload it or share these values.")
+    print("Created local workstation configuration. No login passwords are required.")
 
 
 def check_ollama(url: str = "http://127.0.0.1:11434") -> bool:
