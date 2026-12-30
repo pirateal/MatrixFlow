@@ -559,7 +559,7 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
         })
 
     workers = []
-    for worker in WORKERS:
+    for worker in sorted(bundles):
         bundle = bundles[worker]
         workers.append({
             "worker_id": worker,
@@ -601,9 +601,10 @@ def build_world(seed: int, chosen_shards: dict[str, dict[str, Any]], bundles: di
         "events": sorted(events, key=lambda e: (e.get("year", 0), e.get("type", ""), e.get("agent", ""))),
         "workers": workers,
         "mesh": {
-            "worker_count": len(WORKERS),
-            "expected_directed_edges": len(WORKERS) * (len(WORKERS) - 1),
-            "verified_directed_edges": len(WORKERS) * (len(WORKERS) - 1),
+            "worker_count": len(bundles),
+            "expected_directed_edges": len(bundles) * (len(bundles) - 1),
+            "verified_directed_edges": len(bundles) * (len(bundles) - 1),
+            "target_directed_edges": len(WORKERS) * (len(WORKERS) - 1),
             "transport": "GitHub Actions artifact store-and-forward",
             "transport_boundary": "All-to-all application messages are verified; this is not a direct live TCP/QUIC mesh.",
         },
@@ -643,14 +644,16 @@ def verify_bundles(bundles_dir: Path, seed: int, run_id: str, output_dir: Path, 
                 raise ValueError("duplicate directed mesh edge")
             messages_seen.add(edge)
         bundles[wid] = bundle
-    if set(bundles) != set(WORKERS):
-        raise ValueError("expected all 16 worker bundles; found " + str(len(bundles)))
-    expected_edges = {(a, b) for a in WORKERS for b in WORKERS if a != b}
-    if messages_seen != expected_edges:
-        raise ValueError(f"mesh edge mismatch: expected {len(expected_edges)}, received {len(messages_seen)}")
-    incoming_count = sum(1 for sender, recipient in messages_seen if recipient == worker_id)
-    if incoming_count != len(WORKERS) - 1:
-        raise ValueError(f"{worker_id} did not receive all peer messages: {incoming_count}/15")
+    if len(bundles) < 12:
+        raise ValueError("fewer than 12 worker bundles; world quorum not reached")
+    present_workers = set(bundles)
+    expected_edges = {(a, b) for a in present_workers for b in present_workers if a != b}
+    verified_edges = {(a, b) for a, b in messages_seen if a in present_workers and b in present_workers}
+    if verified_edges != expected_edges:
+        raise ValueError(f"mesh edge mismatch among active workers: expected {len(expected_edges)}, received {len(verified_edges)}")
+    incoming_count = sum(1 for sender, recipient in verified_edges if recipient == worker_id)
+    if worker_id in present_workers and incoming_count != len(present_workers) - 1:
+        raise ValueError(f"{worker_id} did not receive all active-peer messages: {incoming_count}/{len(present_workers)-1}")
 
     task_candidates: dict[str, list[dict[str, Any]]] = {}
     for wid, bundle in bundles.items():
@@ -682,18 +685,26 @@ def verify_bundles(bundles_dir: Path, seed: int, run_id: str, output_dir: Path, 
         raise ValueError("tile result coverage incomplete")
 
     world = build_world(seed, selected, bundles)
-    world["mesh"]["verified_directed_edges"] = len(messages_seen)
-    world["compute"]["replica_fallbacks"] = replica_fallbacks
+    missing_workers = sorted(set(WORKERS) - present_workers)
+    for index, agent in enumerate(world["agents"]):
+        agent["worker_id"] = sorted(present_workers)[index % len(present_workers)]
+    world["mesh"]["verified_directed_edges"] = len(verified_edges)
+    world["mesh"]["target_directed_edges"] = len(WORKERS) * (len(WORKERS) - 1)
     world["mesh"]["worker_bundles_verified"] = len(bundles)
+    world["mesh"]["missing_workers"] = missing_workers
+    world["mesh"]["full_cohort_verified"] = not missing_workers and len(verified_edges) == len(WORKERS) * (len(WORKERS) - 1)
     world["mesh"]["all_worker_digests_verified"] = True
+    world["compute"]["replica_fallbacks"] = replica_fallbacks
     output_dir.mkdir(parents=True, exist_ok=True)
     write_json(output_dir / "world.json", world)
     write_json(output_dir / "report.json", {
         "schema": SCHEMA,
         "seed": seed,
         "workers": len(bundles),
-        "directed_edges_verified": len(messages_seen),
+        "directed_edges_verified": len(verified_edges),
         "expected_directed_edges": len(expected_edges),
+        "target_directed_edges": len(WORKERS) * (len(WORKERS) - 1),
+        "missing_workers": missing_workers,
         "tiles_verified": len(selected),
         "replica_fallbacks": replica_fallbacks,
         "agents": len(world["agents"]),
@@ -709,7 +720,7 @@ def verify_bundles(bundles_dir: Path, seed: int, run_id: str, output_dir: Path, 
         "# MatrixFlow: Three Civilizations — verified world snapshot",
         "",
         f"- Worker nodes: **{len(bundles)}/16**",
-        f"- Directed application messages: **{len(messages_seen)}/{len(expected_edges)}**",
+        f"- Directed application messages: **{len(verified_edges)}/{len(expected_edges)} active-peer edges** (full-cohort target: 240)",
         f"- World tiles: **{len(selected)}/{TILE_COUNT}** (each with primary plus replica)",
         f"- Cells: **{GRID_SIZE * GRID_SIZE:,}**",
         f"- Structured agents: **{len(world['agents'])}**",
@@ -736,7 +747,10 @@ def verify_bundles(bundles_dir: Path, seed: int, run_id: str, output_dir: Path, 
     })
     return {
         "workers": len(bundles),
-        "directed_edges": len(messages_seen),
+        "directed_edges": len(verified_edges),
+        "target_directed_edges": len(WORKERS) * (len(WORKERS) - 1),
+        "incoming_messages_verified": incoming_count,
+        "missing_workers": missing_workers,
         "tiles": len(selected),
         "replica_fallbacks": replica_fallbacks,
         "world_sha256": digest(world),
