@@ -1,0 +1,198 @@
+name: MatrixFlow Petals 1-2-4 Peer Scaling Benchmark
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/matrixflow-petals-scaling.yml
+      - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_worker_supervised.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
+  push:
+    branches: [matrixflow-petals-scaling-benchmark]
+    paths:
+      - .github/workflows/matrixflow-petals-scaling.yml
+      - experiments/petals-eight-worker/run_client_ipfs.py
+      - experiments/petals-eight-worker/run_server_ipfs.py
+      - experiments/petals-eight-worker/run_worker_supervised.py
+      - experiments/petals-eight-worker/ipfs_hivemind_patch.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-petals-scaling-${{ github.run_id }}
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+  MFC_REQUIRE_RELAY_CIRCUIT: "1"
+  MFC_STATIC_RELAY_ADDRESSES: "/ip4/75.119.150.71/tcp/4001/p2p/12D3KooWNZPVCWb67M1pk8spbT1tSA7eRGFRPcQoSaXDsjDkkiWn,/ip4/47.108.58.134/tcp/4001/p2p/12D3KooWL9SUUXmQ4DcxsQ1k41h29vcMJLHJMukQTtez3jKCKXQ4,/ip4/194.163.146.3/tcp/4001/p2p/12D3KooWEZJMPG68JenGShepK9VuXVsJmnTWsJtdcgfCWCpHJYBW,/ip4/5.183.32.133/tcp/4041/p2p/12D3KooWHun5M3ckhqZ9bz1NtUDJfMdbbtChHRWG2vY9UVNq4SMQ,/ip4/172.245.224.22/tcp/4001/p2p/12D3KooWCE1ijsnT9LyGU16WZZNwQTmWNegpp9VrrzVYrk583Lbr,/ip4/34.135.197.156/tcp/4001/p2p/12D3KooWDHYUFKeq4j8WZy9xDXRtyoTom8H56Ri1oj336sJBtMNY"
+
+jobs:
+  petals-peer:
+    name: "${{ matrix.peer.scenario }} / ${{ matrix.peer.name }} (${{ matrix.peer.blocks }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        peer:
+          - { scenario: one, name: peer-0, blocks: "0:24" }
+          - { scenario: two, name: peer-0, blocks: "0:12" }
+          - { scenario: two, name: peer-1, blocks: "12:24" }
+          - { scenario: four, name: peer-0, blocks: "0:6" }
+          - { scenario: four, name: peer-1, blocks: "6:12" }
+          - { scenario: four, name: peer-2, blocks: "12:18" }
+          - { scenario: four, name: peer-3, blocks: "18:24" }
+    env:
+      MF_DHT_PREFIX: matrixflow-scaling-${{ github.run_id }}-${{ matrix.peer.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Report runner hardware and peer assignment
+        run: |
+          echo "SCENARIO=${{ matrix.peer.scenario }}"
+          echo "PEER=${{ matrix.peer.name }}"
+          echo "MODEL=$MODEL_NAME"
+          echo "BLOCK_RANGE=${{ matrix.peer.blocks }}"
+          echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          free -h
+      - name: Load assigned blocks and serve until scenario client completes
+        timeout-minutes: 14
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          MF_CLIENT_JOB_NAME: "Measure ${{ matrix.peer.scenario }}-peer inference"
+        run: |
+          set +e
+          timeout --foreground --signal=TERM --kill-after=12s 780s \
+            python -u experiments/petals-eight-worker/run_worker_supervised.py \
+              --max-runtime 750 \
+              --client-job-name "$MF_CLIENT_JOB_NAME" \
+              -- \
+            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$MF_DHT_PREFIX" \
+              --public_name "${{ matrix.peer.scenario }}-${{ matrix.peer.name }}" \
+              --daemon_startup_timeout 240 \
+              --throughput 1.0 \
+              --device cpu \
+              --torch_dtype float32 \
+              --block_indices "${{ matrix.peer.blocks }}" \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --max_disk_space 3GB \
+              --update_period 15 \
+              --expiration 180 \
+              --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.scenario }}-${{ matrix.peer.name }}.log
+          server_status=${PIPESTATUS[0]}
+          set -e
+          echo "PEER_SUPERVISOR_EXIT=$server_status"
+          if ! grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" petals-${{ matrix.peer.scenario }}-${{ matrix.peer.name }}.log; then
+            echo "PETALS_RELAY_TRANSPORT=FAIL"
+            exit 1
+          fi
+          grep -Eqi "Loaded .* block" petals-${{ matrix.peer.scenario }}-${{ matrix.peer.name }}.log
+          if [ "$server_status" -ne 0 ] && [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then exit "$server_status"; fi
+          echo "PETALS_PEER_READY=PASS"
+      - name: Upload peer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scaling-${{ matrix.peer.scenario }}-${{ matrix.peer.name }}-log
+          path: petals-${{ matrix.peer.scenario }}-${{ matrix.peer.name }}.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  distributed-generation:
+    name: "Measure ${{ matrix.scenario }}-peer inference"
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scenario: one, workers: 1 }
+          - { scenario: two, workers: 2 }
+          - { scenario: four, workers: 4 }
+    env:
+      MF_DHT_PREFIX: matrixflow-scaling-${{ github.run_id }}-${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pinned Petals CPU client
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          printf 'numpy==1.26.4\n' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Discover scenario peers and measure forward plus token generation
+        timeout-minutes: 13
+        env:
+          SCENARIO: "${{ matrix.scenario }}"
+          MF_EXPECTED_BLOCKS: "24"
+          MF_EXPECTED_WORKERS: "${{ matrix.workers }}"
+          MF_ROUTE_TIMEOUT: "480"
+          MF_GENERATION_TOKENS: "12"
+          MFC_REQUIRE_RELAY_CIRCUIT: "0"
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-eight-worker/run_client_ipfs.py 2>&1 | tee scaling-${{ matrix.scenario }}-client.log
+          grep -q "REMOTE_BLOCK_COVERAGE=24/24" scaling-${{ matrix.scenario }}-client.log
+          grep -q "REMOTE_WORKER_COUNT=${{ matrix.workers }}" scaling-${{ matrix.scenario }}-client.log
+          grep -q "DISTRIBUTED_PETALS_FORWARD=PASS" scaling-${{ matrix.scenario }}-client.log
+          grep -q "TOKEN_GENERATION=PASS" scaling-${{ matrix.scenario }}-client.log
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path("petals_distributed_metrics.json")
+          data = json.loads(p.read_text())
+          data["scenario"] = os.environ["SCENARIO"]
+          data["expected_workers"] = int(os.environ["MF_EXPECTED_WORKERS"])
+          data["generation_tokens_per_second_including_session"] = data["generated_tokens"] / data["generation_seconds"]
+          p.write_text(json.dumps(data, indent=2) + "\n")
+          print("SCALING_METRICS=" + json.dumps(data, sort_keys=True))
+          PY
+      - name: Upload scenario metrics and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scaling-${{ matrix.scenario }}-metrics
+          path: |
+            petals_distributed_metrics.json
+            scaling-${{ matrix.scenario }}-client.log
+          if-no-files-found: ignore
+          retention-days: 30
