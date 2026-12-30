@@ -1,0 +1,158 @@
+name: MatrixFlow CPU Agent Model Tournament
+
+on:
+  push:
+    branches: [matrixflow-cpu-agent-model-bench-v1]
+    paths:
+      - ".github/workflows/matrixflow-cpu-agent-model-bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-agent-model-bench
+  cancel-in-progress: false
+
+jobs:
+  cpu-agent-models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      HF_HUB_ENABLE_HF_TRANSFER: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inventory and enforce CPU-only memory budget
+        run: |
+          mkdir -p model-results
+          echo "## Hardware inventory" | tee model-results/README.txt
+          uname -a | tee -a model-results/README.txt
+          lscpu | tee model-results/lscpu.txt
+          free -h | tee model-results/memory-start.txt
+          df -h . | tee model-results/disk-start.txt
+          python3 - <<'PY'
+          import psutil
+          m=psutil.virtual_memory()
+          print(f"Detected RAM: {m.total/1024**3:.2f} GiB")
+          if m.total > 18*1024**3:
+              print("Runner RAM exceeds expected standard-host range; continue but record it.")
+          PY
+          sudo apt-get update
+          sudo apt-get install -y jq curl git build-essential cmake ninja-build libopenblas-dev nodejs npm
+          npm install -g opencode-ai
+          opencode --version | tee model-results/opencode-version.txt
+
+      - name: Install Ollama and test Strata Eco
+        id: strata
+        continue-on-error: true
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl enable ollama
+          sudo systemctl start ollama
+          for i in $(seq 1 40); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama pull vaultbox/strata:eco
+          ollama show vaultbox/strata:eco | tee model-results/strata-eco-model-info.txt
+          python3 - <<'PY'
+          import json,time,urllib.request
+          base="http://127.0.0.1:11434/api/chat"
+          def call(body):
+              req=urllib.request.Request(base,data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=900) as r:return json.loads(r.read())
+          tool={"type":"function","function":{"name":"matrixflow_probe","description":"Return the exact string MATRIXFLOW_TOOL_OK.","parameters":{"type":"object","properties":{},"required":[]}}}
+          t=time.perf_counter()
+          r=call({"model":"vaultbox/strata:eco","messages":[{"role":"user","content":"Call matrixflow_probe now. Do not answer in prose."}],"tools":[tool],"stream":False,"options":{"num_ctx":2048,"num_thread":4}})
+          msg=r.get("message",{})
+          result={"model":"vaultbox/strata:eco","tool_calls":msg.get("tool_calls",[]),"tool_call_pass":bool(msg.get("tool_calls") and msg["tool_calls"][0].get("function",{}).get("name")=="matrixflow_probe"),"total_duration_ns":r.get("total_duration"),"load_duration_ns":r.get("load_duration"),"prompt_eval_count":r.get("prompt_eval_count"),"eval_count":r.get("eval_count"),"eval_duration_ns":r.get("eval_duration"),"wall_seconds":round(time.perf_counter()-t,3)}
+          open("model-results/strata-eco-tool-test.json","w").write(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+          free -h | tee model-results/strata-eco-memory.txt
+          ollama stop vaultbox/strata:eco || true
+
+      - name: Build current llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=ON -DGGML_BLAS=ON -DGGML_BLAS_VENDOR=OpenBLAS
+          cmake --build /tmp/llama.cpp/build --target llama-server -j 2
+          /tmp/llama.cpp/build/bin/llama-server --version | tee model-results/llama-version.txt
+          python3 -m pip install --user --upgrade huggingface_hub psutil
+
+      - name: Test GLM-4.7-Flash low-memory quant
+        id: glm
+        continue-on-error: true
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 - <<'PY'
+          import json,urllib.request
+          repo="bartowski/zai-org_GLM-4.7-Flash-GGUF"
+          u=f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
+          files=json.load(urllib.request.urlopen(u,timeout=60))
+          matches=[x["path"] for x in files if x.get("path","").endswith(".gguf") and "IQ2_XXS" in x["path"]]
+          if not matches: raise SystemExit("No IQ2_XXS GGUF found in GLM repo")
+          open("/tmp/glm-file","w").write(matches[0])
+          print("Selected",matches[0])
+          PY
+          GLM_FILE="$(cat /tmp/glm-file)"
+          hf download bartowski/zai-org_GLM-4.7-Flash-GGUF "$GLM_FILE" --local-dir /tmp/glm-model
+          MODEL="$(find /tmp/glm-model -name '*.gguf' -type f | head -n1)"
+          test -s "$MODEL"
+          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias glm47-iq2xxs --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/glm-server.log 2>&1 &
+          echo $! >/tmp/model-server.pid
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
+          curl -fsS http://127.0.0.1:8081/health
+          python3 .github/scripts/model_tool_test.py glm47-iq2xxs http://127.0.0.1:8081 model-results/glm-tool-test.json
+          OPENAI_API_KEY=local OPENAI_BASE_URL=http://127.0.0.1:8081/v1 opencode run --model openai/glm47-iq2xxs --format json "Use your bash tool to create a file named opencode-proof.txt containing exactly MATRIXFLOW_OPENCODE_OK, then read it back and report the contents." > model-results/glm-opencode.json 2>&1 || true
+          cp /tmp/glm-server.log model-results/glm-server.log
+          kill "$(cat /tmp/model-server.pid)" || true
+          free -h | tee model-results/glm-memory-after.txt
+
+      - name: Test Ternary Bonsai 2 27B stock Q2_0
+        id: bonsai
+        continue-on-error: true
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 - <<'PY'
+          import json,urllib.request
+          repo="prism-ml/Ternary-Bonsai-2-27B-gguf"
+          u=f"https://huggingface.co/api/models/{repo}/tree/main?recursive=true"
+          files=json.load(urllib.request.urlopen(u,timeout=60))
+          matches=[x["path"] for x in files if x.get("path","").endswith(".gguf") and "Q2_0" in x["path"]]
+          if not matches: raise SystemExit("No stock Q2_0 GGUF found in Bonsai repo")
+          open("/tmp/bonsai-file","w").write(matches[0])
+          print("Selected",matches[0])
+          PY
+          BONSAI_FILE="$(cat /tmp/bonsai-file)"
+          hf download prism-ml/Ternary-Bonsai-2-27B-gguf "$BONSAI_FILE" --local-dir /tmp/bonsai-model
+          MODEL="$(find /tmp/bonsai-model -name '*.gguf' -type f | head -n1)"
+          test -s "$MODEL"
+          /tmp/llama.cpp/build/bin/llama-server --model "$MODEL" --alias bonsai2-q2 --host 127.0.0.1 --port 8081 --ctx-size 2048 --threads 4 --threads-batch 4 --batch-size 128 --ubatch-size 64 --n-gpu-layers 0 --jinja --no-webui > /tmp/bonsai-server.log 2>&1 &
+          echo $! >/tmp/model-server.pid
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8081/health >/dev/null && break; sleep 5; done
+          curl -fsS http://127.0.0.1:8081/health
+          python3 .github/scripts/model_tool_test.py bonsai2-q2 http://127.0.0.1:8081 model-results/bonsai-tool-test.json
+          OPENAI_API_KEY=local OPENAI_BASE_URL=http://127.0.0.1:8081/v1 opencode run --model openai/bonsai2-q2 --format json "Use your bash tool to create a file named opencode-proof.txt containing exactly MATRIXFLOW_OPENCODE_OK, then read it back and report the contents." > model-results/bonsai-opencode.json 2>&1 || true
+          cp /tmp/bonsai-server.log model-results/bonsai-server.log
+          kill "$(cat /tmp/model-server.pid)" || true
+          free -h | tee model-results/bonsai-memory-after.txt
+
+      - name: Upload results even when individual models fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cpu-agent-model-results
+          path: model-results/
+          retention-days: 30
+
+      - name: Summarize
+        if: always()
+        run: |
+          echo "## CPU-only agent model tournament" >> "$GITHUB_STEP_SUMMARY"
+          echo "16 GB class memory target; no GPU layers; 2K context; models run sequentially." >> "$GITHUB_STEP_SUMMARY"
+          for f in model-results/*tool-test.json; do
+            [ -f "$f" ] && { echo "`$f`" >> "$GITHUB_STEP_SUMMARY"; cat "$f" >> "$GITHUB_STEP_SUMMARY"; }
+          done
+          echo "Individual model steps are allowed to fail so remaining candidates still run." >> "$GITHUB_STEP_SUMMARY"
