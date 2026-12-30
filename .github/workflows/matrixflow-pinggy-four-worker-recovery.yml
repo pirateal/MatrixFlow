@@ -1,3 +1,4 @@
+# Re-run using the previously hosted-qualified Pinggy raw-TCP ingress path; do not substitute Cloudflare Quick Tunnel here.
 name: MatrixFlow Pinggy TCP Four-Worker Recovery Qualification
 
 on:
