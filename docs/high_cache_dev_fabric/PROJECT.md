@@ -28,9 +28,11 @@ The 256 MiB threshold is a qualification floor, not a promise that GitHub will s
 
 ### Phase 2 — four-worker live cohort
 
-Acquire four workers that overlap in time and keep their jobs alive together. Validate authenticated bidirectional tile transfer, bounded queues, reconnect, health/heartbeat, coordinator failover and exact end-to-end checksums. GitHub-hosted runners are ephemeral; this phase is a temporary live cohort, not a permanent server pool.
+The dedicated `.github/workflows/matrixflow-high-cache-live-fabric.yml` workflow now combines the high-cache project with the already-qualified internal networking implementation from `matrixflow-internal-network-secure-v1`. It runs local TLS/Mux/TUN tests first, then starts one controller and four simultaneous worker jobs. Each worker records its CPU/cache topology and must expose at least 256 MiB unique L3 before joining the overlay. The secure overlay then checks all peer routes and the distributed lattice test.
 
-The Phase 1 artifact aggregation is store-and-forward. It is useful for parallel compute and reproducible results, but it is **not** proof of direct peer-to-peer networking.
+The first live-cohort gate is 256 MiB per worker because the 12-candidate acquisition run found four such workers, but only two at 480 MiB. A 480 MiB-only cohort remains a preferred follow-up experiment and must not be claimed until four matching workers overlap in time. The workflow is manually dispatched to avoid accidental runner-pool consumption.
+
+GitHub-hosted runners are ephemeral; this is a temporary live cohort, not a permanent server pool. The Phase 1 artifact aggregation is store-and-forward and is **not** proof of live networking.
 
 ### Phase 3 — cache-aware MatrixFlow execution
 
