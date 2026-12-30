@@ -34,17 +34,36 @@ requested in each cohort; GitHub may queue them subject to account limits.
   systems doctrine.
 - Morphic Collective: adaptive, embodied, event-driven and swarm-intelligence
   doctrine.
-- A deterministic 128 × 128 terrain, climate and resource field.
+- A deterministic 256 × 256 terrain, climate and resource field (65,536 cells).
 - Fifteen structured policy agents: strategist, scientist, engineer, diplomat
   and scout for each faction.
 - Bilateral diplomacy, research events and a physically constrained abstract
   border-skirmish model.
-- Sixty-four 16 × 16 terrain tiles, each computed twice on distinct workers.
+- Two hundred and fifty-six 16 × 16 terrain tiles, each computed twice on distinct workers (512 distributed tile calls).
 - A 16-worker task-placement and message-verification record.
 
 The 3D dashboard shows terrain/territory, capitals, agents, faction research,
 diplomacy, event history and per-run worker inventory. It is a completed-run
 snapshot, not a permanently running live world.
+
+## Live authenticated 16-node overlay
+
+The experimental live workflow is `.github/workflows/matrixflow-live-overlay-16.yml`.
+It requests one controller job plus sixteen worker jobs. It extends the existing
+MatrixFlow controller-routed overlay with a 16-address TUN registry, active-job
+identity validation, pinned inner TLS, worker inventory registration, 240
+directed peer-to-peer TCP checks, and distributed tile task/replica streams.
+
+Ingress uses the already-qualified Pinggy raw-TCP WebSocket path first, with
+Cloudflare Quick Tunnel as a fallback. Both paths retain the same pinned inner
+TLS certificate and worker identity checks. Pinggy/Cloudflare ingress is a
+reachability edge only; it is not the identity or route-policy authority.
+
+The 16-worker live path is experimental until a completed run proves that all
+16 workers authenticated, all 240 peer routes passed, all 256 primary and 256
+replica tile calls completed or recovered, and every returned tile SHA-256
+matched. A workflow being queued or a tunnel hostname being allocated is not
+evidence of a successful overlay.
 
 ## Transport boundary — important
 
