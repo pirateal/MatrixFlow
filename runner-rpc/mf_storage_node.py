@@ -39,6 +39,34 @@ def make_handler(root: pathlib.Path, token: str):
             if not self._auth():
                 self.send_error(401)
                 return
+            request_path = urlsplit(self.path).path
+            if request_path.startswith("/v1/stream/"):
+                try:
+                    length = int(request_path.rsplit("/", 1)[1])
+                except ValueError:
+                    self.send_error(400, "invalid stream size")
+                    return
+                if length <= 0 or length > MAX_SHARD_BYTES:
+                    self.send_error(413)
+                    return
+                block = bytes((i * 29 + 7) & 255 for i in range(65536))
+                digest = hashlib.sha256()
+                remaining = length
+                while remaining:
+                    chunk = block[:min(len(block), remaining)]
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(length))
+                self.send_header("X-Content-SHA256", digest.hexdigest())
+                self.end_headers()
+                remaining = length
+                while remaining:
+                    chunk = block[:min(len(block), remaining)]
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+                return
             target = self._path()
             if target is None or not target.is_file():
                 self.send_error(404)
@@ -53,6 +81,36 @@ def make_handler(root: pathlib.Path, token: str):
         def do_PUT(self):
             if not self._auth():
                 self.send_error(401)
+                return
+            request_path = urlsplit(self.path).path
+            if request_path == "/v1/ingest":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    self.send_error(400, "invalid Content-Length")
+                    return
+                if length <= 0 or length > MAX_SHARD_BYTES:
+                    self.send_error(413)
+                    return
+                digest = hashlib.sha256()
+                remaining = length
+                while remaining:
+                    chunk = self.rfile.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        self.send_error(400, "short body")
+                        return
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                actual = digest.hexdigest()
+                if not hmac.compare_digest(actual, self.headers.get("X-Content-SHA256", "")):
+                    self.send_error(422, "checksum mismatch")
+                    return
+                body = json.dumps({"status": "received", "bytes": length, "sha256": actual}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
             target = self._path()
             if target is None:

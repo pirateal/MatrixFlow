@@ -62,3 +62,14 @@ The eight-node layout uses one-megabyte chunks for the initial 8 MiB smoke objec
 The current shard service is a threaded HTTP server, but its durable PUT path fsyncs each individual shard. That cost is intentionally retained for the first diagnostic baseline. If single-stream network throughput is poor while local cache bandwidth is high, compare the per-node service and tunnel results before changing durability. A later cache-tier design should stage hot chunks in bounded RAM buffers, batch writes and flushes, and expose explicit durability barriers. L3 itself is hardware-managed: software can shape working-set size and reuse, but cannot reserve or directly address a specific CPU's L3 cache.
 
 GitHub-hosted runner disks are ephemeral. This eight-node run proves temporary distributed RAID behavior and performance only; durable storage requires persistent hosts or attached persistent volumes.
+
+
+## MatrixFlow network-fabric packet and concurrency probe
+
+The network-fabric probe separates transport throughput from shard disk durability. The authenticated shard service exposes two benchmark-only endpoints: `PUT /v1/ingest` consumes and SHA-256 verifies a body without writing it to disk; `GET /v1/stream/{bytes}` streams deterministic bytes and supplies their SHA-256 digest. Both endpoints require the node bearer token and enforce the 64 MiB request cap.
+
+The controller sweeps 64 B, 256 B, 512 B, 1 KiB, 4 KiB, 16 KiB, 64 KiB, 256 KiB, 1 MiB, 4 MiB and 16 MiB application payloads with 1, 2, 4, 8 and 16 concurrent connections, three repetitions, separately in each direction. Results include median wall time, aggregate MiB/s, stream time and checksum verification. This is an application-payload sweep, not a claim that each payload is one IP packet.
+
+The current topology is hub-and-spoke: seven workers connect outbound to the controller's authenticated reverse-tunnel ingress. The controller can therefore measure seven worker paths in both directions, but it cannot claim a full 56-link worker-to-worker mesh. Peer-to-peer measurements require a later worker ingress/rendezvous design. The Pinggy relay remains part of this measurement, so the result characterizes the complete available path, not a direct physical link.
+
+The probe's ingest/stream endpoints are diagnostic-only and do not persist data. Compare these results with the existing shard PUT/GET benchmark to isolate relay/transport throughput from filesystem writes, fsync, and RAID layout overhead.

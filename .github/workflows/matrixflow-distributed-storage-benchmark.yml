@@ -342,6 +342,7 @@ jobs:
           PY
           python3 -m unittest discover -s runner-rpc -p 'test_mf_storage_benchmark.py' -v
           python3 runner-rpc/cache_network_probe.py --node 7 --nodes-json /tmp/mf-storage-nodes.json --output storage-results/cache-network-probe.json
+          python3 runner-rpc/network_fabric_probe.py --nodes-json /tmp/mf-storage-nodes.json --output storage-results/network-fabric-results.json
           python3 runner-rpc/mf_storage_benchmark.py \
             --nodes-json /tmp/mf-storage-nodes.json \
             --output storage-results/storage-benchmark-results.json \
