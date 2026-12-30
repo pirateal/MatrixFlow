@@ -213,9 +213,11 @@ Set a unique `MATRIXFLOW_WORKER_ID` and a private HTTPS controller origin in the
 ## Next work
 
 - **Stage 2.1 — independent-host worker fabric qualification:** deploy the Mux listener on the controller's private interface; connect at least three independent Ubuntu workers; verify worker-specific authentication, heartbeat, queue claim/result traffic, reconnect, stale-worker handling and FP4 shard completion across the same Mux path. Retain HTTPS only as an explicit private-network fallback.
-- **Stage 2.2 — shared resources:** implement controller-owned shared-file APIs with per-operator authorization, quotas, content hashes, atomic writes and durable metadata; expose the same resource IDs to the desktop and agent APIs. Workers use temporary scratch space unless a job explicitly stages an input/output.
-- **Stage 2.3 — application integration:** connect Development Studio, Search, Automation and Database views to real service APIs; keep unimplemented modules visibly marked as planned rather than simulated.
-- **Stage 2.4 — operational services:** add narrowly allowlisted service health/start/stop controls with audit logs, then remote desktop through a separately authenticated service gateway.
+- **Stage 2.2 — controller-owned shared resources (operator UI + API): delivered.** Controller-owned shared-file APIs provide durable metadata, quota enforcement, SHA-256 integrity, safe filenames and atomic publication.
+- **Stage 2.3 — lease-scoped worker staging: delivered in this branch.** Workers can download only files attached to their current job, under their worker identity and active lease. The daemon verifies content length and SHA-256 before the bounded resource-verification task runs.
+- **Stage 2.4 — independent-host worker fabric qualification:** connect at least three independent Ubuntu x86-64/ARM64 hosts through the private TLS 1.3 Mux listener; verify repeated heartbeats, reconnect, queue claims, result submission and resource staging across independent machines.
+- **Stage 2.5 — application integration:** connect Development Studio, Search, Automation and Database views to real service APIs; keep unimplemented modules visibly marked as planned rather than simulated.
+- **Stage 2.6 — operational services:** add narrowly allowlisted service health/start/stop controls with audit logs, then remote desktop through a separately authenticated service gateway.
 
 The Service Desktop live-demo workflow remains a one-runner UI demonstration. It does not yet prove a connected multi-worker workstation.
 
@@ -231,4 +233,19 @@ The controller now provides a first shared-file service for the operator desktop
 - Per-file limit: 64 MiB; total controller storage quota: 1 GiB. Empty files and path-like filenames are rejected.
 - Metadata uses UUID resource IDs; storage uses opaque random keys, never caller-supplied paths. Filesystem writes are atomic; the database and bytes persist on the controller volume.
 
-The operator desktop integration is now implemented. This is not yet a complete multi-user ACL/share-link system. Agent API identities and role-based resource permissions will be layered on the same resource IDs before agents receive access. Workers do not get direct filesystem access: future task staging must explicitly copy resources into bounded worker scratch and verify the SHA-256 digest at both ends.
+The operator desktop integration is implemented. This is not yet a complete multi-user ACL/share-link system. Agent API identities and role-based resource permissions will be layered on the same resource IDs before agents receive access. Workers never receive direct controller filesystem access.
+
+## Stage 2.3 — lease-scoped worker resource staging
+
+Shared files can now be attached explicitly to a `matrixflow.resource_verify` job. The worker only receives a resource when it claims that job and obtains its current lease token.
+
+- Job creation accepts up to 20 explicit `resource_file_ids`; the controller verifies that every file exists.
+- A claim response includes metadata for exactly those attached files: resource ID, safe filename, byte count and SHA-256.
+- The worker downloads each item from `GET /api/v1/jobs/{job_id}/files/{file_id}` using its worker bearer credential and `X-Job-Lease` token.
+- The controller validates worker identity, current job assignment, RUNNING state, unexpired lease, lease-token hash and membership in the job's attached resource list.
+- The worker writes to a job-scoped temporary directory, checks the controller's metadata headers, exact byte count and SHA-256, then invokes the allowlisted resource-verification task.
+- Temporary worker copies are removed when the job ends. The controller's original file remains in persistent storage.
+- Deletion is rejected while a file is referenced by a PENDING or RUNNING job.
+- No generic worker file browser, arbitrary path request or remote shell was added.
+
+The Compute Laboratory exposes this as **Shared resource integrity check**, with an explicit file selector. The result reports verified file IDs, names, sizes and digests without returning worker-local paths.
