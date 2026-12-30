@@ -29,3 +29,7 @@ Before timing, all 16 possible 2-input Boolean truth tables are compared exhaust
 cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache_expansion/fp4_cache_expansion.c -o fp4-cache-expansion
 ./fp4-cache-expansion > results.jsonl
 ```
+
+## Three-way control
+
+The benchmark includes a **blocked but non-fused** control: it processes one tile at a time, but still writes and rereads the two intermediate arrays inside that tile. This distinguishes gains from cache blocking alone from gains due to eliminating intermediate-array traffic through fusion.
