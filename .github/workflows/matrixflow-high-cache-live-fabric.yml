@@ -148,7 +148,7 @@ jobs:
                   row=next(csv.reader([line]))
                   if len(row)>=6 and row[1]=="3": entries.add(tuple(row[1:6]))
           def nbytes(s):
-              m=re.fullmatch(r"([0-9.]+)\\s*([KMG]?)",s.strip(),re.I)
+              m=re.fullmatch(r"([0-9.]+)\s*([KMG]?)",s.strip(),re.I)
               return int(float(m.group(1))*{"":1,"K":1024,"M":1024**2,"G":1024**3}[m.group(2).upper()]) if m else 0
           total=sum(nbytes(x[2]) for x in entries)
           Path(out).write_text(f"worker_id={node}\ncpu_model={cpu}\nunique_l3_bytes={total}\nl3_256mib_qualified={'yes' if total>=256*1024**2 else 'no'}\n")
