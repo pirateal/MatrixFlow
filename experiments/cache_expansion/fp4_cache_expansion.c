@@ -110,13 +110,13 @@ int main(void) {
             size_t tile=tile_sizes[q]; double bs[3],ts[3];
             for(unsigned r=0;r<3;r++){double s=now_s();blocked_pipeline(a,b,c,t1,t2,blocked,n,tile);bs[r]=now_s()-s;}
             uint64_t bh=checksum(blocked,n);
-            if(bh!=flat_hash || memcmp(flat,blocked,n)!=0){fprintf(stderr,"blocked checksum mismatch size=%zu tile=%zu\\n",n,tile);return 3;}
+            if(bh!=flat_hash || memcmp(flat,blocked,n)!=0){fprintf(stderr,"blocked checksum mismatch size=%zu tile=%zu\n",n,tile);return 3;}
             for(unsigned r=0;r<3;r++){double s=now_s();tiled_pipeline(a,b,c,tiled,n,tile);ts[r]=now_s()-s;}
             uint64_t h=checksum(tiled,n);
-            if(h!=flat_hash || memcmp(flat,tiled,n)!=0){fprintf(stderr,"fused checksum mismatch size=%zu tile=%zu\\n",n,tile);return 3;}
+            if(h!=flat_hash || memcmp(flat,tiled,n)!=0){fprintf(stderr,"fused checksum mismatch size=%zu tile=%zu\n",n,tile);return 3;}
             double blocked_s=median3(bs[0],bs[1],bs[2]);
             double tiled_s=median3(ts[0],ts[1],ts[2]);
-            printf("{\\"type\\":\\"bench\\",\\"working_set_bytes\\":%zu,\\"tile_bytes\\":%zu,\\"flat_ms\\":%.6f,\\"blocked_ms\\":%.6f,\\"tiled_ms\\":%.6f,\\"flat_GB_s\\":%.3f,\\"blocked_GB_s\\":%.3f,\\"tiled_GB_s\\":%.3f,\\"blocked_speedup\\":%.4f,\\"fused_speedup\\":%.4f,\\"checksum\\":\\"%016" PRIx64 "\\"}\\n",
+            printf("{\"type\":\"bench\",\"working_set_bytes\":%zu,\"tile_bytes\":%zu,\"flat_ms\":%.6f,\"blocked_ms\":%.6f,\"tiled_ms\":%.6f,\"flat_GB_s\":%.3f,\"blocked_GB_s\":%.3f,\"tiled_GB_s\":%.3f,\"blocked_speedup\":%.4f,\"fused_speedup\":%.4f,\"checksum\":\"%016" PRIx64 "\"}\n",
                 n,tile,flat_s*1000.0,blocked_s*1000.0,tiled_s*1000.0,
                 (double)(n*3u)/flat_s/1e9,(double)(n*3u)/blocked_s/1e9,(double)(n*3u)/tiled_s/1e9,
                 flat_s/blocked_s,flat_s/tiled_s,h);
