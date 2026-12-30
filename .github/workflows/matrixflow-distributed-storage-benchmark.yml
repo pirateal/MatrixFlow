@@ -113,8 +113,14 @@ jobs:
           READY=0
           for attempt in $(seq 1 300); do
             rm -rf bootstrap
-            if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-bootstrap --destination bootstrap >/dev/null 2>&1 \
-              && [ -s bootstrap/public.pem ] && [ -s bootstrap/rendezvous-url.txt ]; then
+            if [ "$attempt" -eq 1 ]; then
+              python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-bootstrap --destination bootstrap \
+                || echo "Initial bootstrap artifact download failed; retrying."
+            elif ! python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-bootstrap --destination bootstrap >/dev/null 2>&1; then
+              sleep 2
+              continue
+            fi
+            if [ -s bootstrap/public.pem ] && [ -s bootstrap/rendezvous-url.txt ]; then
               READY=1
               break
             fi
