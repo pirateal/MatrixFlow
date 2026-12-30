@@ -5,11 +5,11 @@ on:
       test_mib:
         description: Logical test object size in MiB
         required: true
-        default: "128"
+        default: "32"
       failover_mib:
         description: Separate failover object size in MiB
         required: true
-        default: "16"
+        default: "4"
   push:
     branches:
       - matrixflow-distributed-storage-benchmark-v1
@@ -247,22 +247,36 @@ jobs:
       - name: Controller benchmarks span, stripe, mirror and parity across four runners
         if: matrix.node == 4
         env:
-          TEST_MIB: ${{ github.event.inputs.test_mib || '128' }}
-          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '16' }}
+          TEST_MIB: ${{ github.event.inputs.test_mib || '32' }}
+          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '4' }}
         run: |
           set -euo pipefail
           mkdir -p storage-results
-          READY=0
-          for attempt in $(seq 1 180); do
-            ALL_READY=1
-            for node in 0 1 2 3; do
-              if ! curl -fsS --max-time 2 "http://127.0.0.1:$((52000 + node))/health" \
-                -o "storage-results/health-node-$node.json"; then ALL_READY=0; fi
-            done
-            if [ "$ALL_READY" -eq 1 ]; then READY=1; break; fi
-            sleep 2
+          PIDS=()
+          for node in 0 1 2 3; do
+            (
+              READY=0
+              for attempt in $(seq 1 30); do
+                if curl -fsS --max-time 2 "http://127.0.0.1:$((52000 + node))/health" \
+                  -o "storage-results/health-node-$node.json"; then
+                  echo "MF_STORAGE_NODE_READY node=$node"
+                  READY=1
+                  break
+                fi
+                sleep 1
+              done
+              if [ "$READY" -ne 1 ]; then
+                echo "::error::Storage node $node did not answer health checks within 90 seconds"
+                exit 1
+              fi
+            ) &
+            PIDS+=("$!")
           done
-          test "$READY" -eq 1
+          FAILED=0
+          for pid in "${PIDS[@]}"; do
+            if ! wait "$pid"; then FAILED=1; fi
+          done
+          test "$FAILED" -eq 0
           python3 - <<'PY'
           import json
           nodes = [{"url": f"http://127.0.0.1:{52000 + node}",
@@ -276,7 +290,7 @@ jobs:
             --output storage-results/storage-benchmark-results.json \
             --work-dir "$RUNNER_TEMP/mf-storage-benchmark" \
             --test-mib "$TEST_MIB" --failover-mib "$FAILOVER_MIB" \
-            --chunk-mib 4 --nominal-node-gb 100 --target-tb 1
+            --chunk-mib 1 --nominal-node-gb 100 --target-tb 1
 
       - name: Upload storage benchmark result and diagnostics
         if: always() && matrix.node == 4
