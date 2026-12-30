@@ -246,7 +246,7 @@ jobs:
           for attempt in $(seq 1 120); do
             rm -rf bootstrap
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-moe-toolcall-bootstrap --dir bootstrap >/dev/null 2>&1 && \
+              --name mf-lfm2-fourhost-bootstrap --dir bootstrap >/dev/null 2>&1 && \
                [ -s bootstrap/bootstrap-public.pem ] && \
                [ -s bootstrap/rendezvous-url.txt ]; then
               BOOTSTRAP_READY=1
@@ -277,7 +277,7 @@ jobs:
         if: matrix.node != 0
         uses: actions/upload-artifact@v4
         with:
-          name: mf-moe-toolcall-auth-${{ matrix.node }}
+          name: mf-lfm2-fourhost-auth-${{ matrix.node }}
           path: worker-auth/
           retention-days: 1
 
@@ -292,13 +292,13 @@ jobs:
           mkdir -p auth-in server-pin
           declare -A credential_ready=([1]=0 [2]=0 [3]=0)
           ALL_CREDENTIALS_READY=0
-          for attempt in $(seq 1 720); do
+          for attempt in $(seq 1 120); do
             ALL_CREDENTIALS_READY=1
             for node in 1 2 3; do
               if [ "${credential_ready[$node]}" -eq 0 ]; then
                 rm -rf "auth-in/$node"
                 if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-                  --name "mf-moe-toolcall-auth-$node" --dir "auth-in/$node" >/dev/null 2>&1 && \
+                  --name "mf-lfm2-fourhost-auth-$node" --dir "auth-in/$node" >/dev/null 2>&1 && \
                    [ -s "auth-in/$node/password.enc" ] && \
                    [ -s "auth-in/$node/username.txt" ]; then
                   credential_ready[$node]=1
@@ -313,12 +313,12 @@ jobs:
               break
             fi
             if (( attempt % 12 == 0 )); then
-              echo "Waiting for worker credentials: elapsed_seconds=$((attempt * 5)) ready_nodes=${!credential_ready[*]}"
+              echo "Waiting for worker credentials: elapsed_seconds=$((attempt * 2)) ready_nodes=${!credential_ready[*]}"
             fi
-            sleep 5
+            sleep 2
           done
           if [ "$ALL_CREDENTIALS_READY" -ne 1 ]; then
-            echo "::error::Timed out waiting 60 minutes for all remote worker credentials."
+            echo "::error::Timed out waiting 4 minutes for all remote worker credentials."
             exit 1
           fi
           for node in 1 2 3; do
@@ -353,7 +353,7 @@ jobs:
         if: matrix.node == 0
         uses: actions/upload-artifact@v4
         with:
-          name: mf-moe-toolcall-server-pin
+          name: mf-lfm2-fourhost-server-pin
           path: server-pin/fingerprint.txt
           retention-days: 1
 
@@ -367,21 +367,21 @@ jobs:
         run: |
           set -euo pipefail
           PIN_READY=0
-          for attempt in $(seq 1 720); do
+          for attempt in $(seq 1 120); do
             rm -rf server-pin
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-moe-toolcall-server-pin --dir server-pin >/dev/null 2>&1 && \
+              --name mf-lfm2-fourhost-server-pin --dir server-pin >/dev/null 2>&1 && \
                [ -s server-pin/fingerprint.txt ]; then
               PIN_READY=1
               break
             fi
             if (( attempt % 12 == 0 )); then
-              echo "Waiting for Runner 0 Chisel fingerprint: elapsed_seconds=$((attempt * 5))"
+              echo "Waiting for Runner 0 Chisel fingerprint: elapsed_seconds=$((attempt * 2))"
             fi
-            sleep 5
+            sleep 2
           done
           if [ "$PIN_READY" -ne 1 ]; then
-            echo "::error::Timed out waiting 60 minutes for Chisel server fingerprint."
+            echo "::error::Timed out waiting 4 minutes for Chisel server fingerprint."
             exit 1
           fi
           USERNAME=$(cat worker-auth/username.txt)
@@ -403,7 +403,7 @@ jobs:
       - name: Runner 0 waits for all four RPC devices and runs the model comparison
         if: matrix.node == 0
         id: inference
-        timeout-minutes: 48
+        timeout-minutes: 90
         run: |
           set +e
           python3 - <<'PY'
@@ -491,7 +491,7 @@ jobs:
         if: matrix.node == 0
         uses: actions/upload-artifact@v4
         with:
-          name: mf-moe-toolcall-final-status
+          name: mf-lfm2-fourhost-final-status
           path: completion/status.json
           retention-days: 1
 
@@ -507,13 +507,13 @@ jobs:
           for i in $(seq 1 900); do
             rm -rf completion
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
-              --name mf-moe-toolcall-final-status --dir completion >/dev/null 2>&1; then
+              --name mf-lfm2-fourhost-final-status --dir completion >/dev/null 2>&1; then
               break
             fi
             if (( i % 12 == 0 )); then
               echo "Waiting for coordinator inference result: elapsed_seconds=$((i * 5))"
             fi
-            sleep 5
+            sleep 2
           done
           if [ ! -s completion/status.json ]; then
             echo "::error::Timed out waiting 30 minutes for coordinator inference result."
@@ -542,7 +542,7 @@ jobs:
         if: always() && matrix.node != 0
         uses: actions/upload-artifact@v4
         with:
-          name: mf-moe-toolcall-worker-${{ matrix.node }}
+          name: mf-lfm2-fourhost-worker-${{ matrix.node }}
           path: |
             worker-output/
             replica-results/
@@ -553,7 +553,7 @@ jobs:
         if: always() && matrix.node == 0
         uses: actions/upload-artifact@v4
         with:
-          name: mf-moe-toolcall-coordinator
+          name: mf-lfm2-fourhost-coordinator
           path: |
             coordinator-output/
             baseline-results/
@@ -569,5 +569,5 @@ jobs:
       - name: Enforce successful local and distributed execution
         if: matrix.node == 0 && steps.inference.outputs.exit_code != '0'
         run: |
-          echo "Four-runner RPC inference validation failed; see uploaded coordinator and worker artifacts."
+          echo "Four-host LFM2 distributed inference validation failed; see uploaded coordinator and worker artifacts."
           exit 1
