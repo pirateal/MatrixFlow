@@ -136,7 +136,7 @@ class SQLWorkerAgent:
             row.last_seen_at = stamp
             row.capabilities = self.capabilities
             row.telemetry = self.telemetry
-        return {"worker_id": self.worker_id, "state": "ONLINE"}
+        return {"worker_id": self.worker_id, "state": row.state}
 
     @staticmethod
     def _lock_active_generation(session, now):

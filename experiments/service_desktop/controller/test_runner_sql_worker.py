@@ -71,7 +71,7 @@ class SQLWorkerAgentTests(unittest.TestCase):
             self.add_job("cohort-draining-job")
             with self.sessions.begin() as session:
                 session.get(RunnerCohort, "cohort-gated").state = "DRAINING"
-            self.assertEqual(cohort_agent.heartbeat()["state"], "ONLINE")
+            self.assertEqual(cohort_agent.heartbeat()["state"], "DRAINING")
             self.assertIsNone(cohort_agent.run_once())
             with self.sessions() as session:
                 self.assertEqual(session.get(Job, "cohort-draining-job").status, "PENDING")

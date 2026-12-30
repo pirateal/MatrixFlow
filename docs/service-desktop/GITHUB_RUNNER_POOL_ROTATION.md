@@ -81,10 +81,14 @@ The controller now has a tested cohort-level state machine:
 - reject completion from the old worker/generation;
 - retire the old cohort only after its tasks have moved or completed.
 
-This is currently a deterministic controller model tested in CI, not yet a
-live cross-runner checkpoint transfer. The current GitHub-hosted cohort
-workflow still terminates after acquisition and registry persistence. It does
-not autonomously start a successor run or keep worker processes alive.
+The cohort registry and hosted controller agent now connect this lifecycle to
+real worker registrations: a cohort waits for all four expected workers,
+becomes ACTIVE under the current controller generation, yields its controller
+lease when a successor is READY, and stops old-cohort workers from claiming
+new jobs after handover. The scheduled workflow is still opt-in and requires
+a persistent PostgreSQL secret; no default-branch schedule has been enabled.
+The deterministic checkpoint handover model remains separate from durable
+application-level checkpoint storage, which is a later acceptance gate.
 
 
 ## Durable live cohort registry (migration 0009)

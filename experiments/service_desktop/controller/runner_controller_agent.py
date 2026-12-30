@@ -205,8 +205,8 @@ def main():
 
             if current >= next_worker_heartbeat:
                 try:
-                    worker.heartbeat()
-                    emit("worker_heartbeat", worker_id=worker_id, state="ONLINE")
+                    heartbeat = worker.heartbeat()
+                    emit("worker_heartbeat", worker_id=worker_id, state=heartbeat["state"])
                 except Exception as exc:
                     emit("worker_heartbeat_error", worker_id=worker_id, error=type(exc).__name__)
                 next_worker_heartbeat = current + args.worker_heartbeat_seconds
