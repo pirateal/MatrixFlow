@@ -67,3 +67,22 @@ This project builds on `experiments/cache_fabric/cache_fabric_bench.cpp`, `exper
 ## Scope and safety
 
 This branch is experimental and does not change `main`. No external Cloudflare exposure is part of Phase 1. Internal networking must use authenticated, documented channels before external exposure. No Tailscale dependency is introduced.
+
+## Round-robin high-cache acquisition (restored from the proven Cache Hunter)
+
+The first fixed four-job live test exposed why the project must not assume that four simultaneous `ubuntu-24.04` allocations are four high-cache machines: the initial allocations included AMD guests reporting only 32 MiB L3. We have therefore restored the previously validated Cache Hunter acquisition pattern instead of treating the first four jobs as the compute cohort.
+
+Workflow: `.github/workflows/matrixflow-high-cache-round-robin-acquire.yml`
+
+- It cycles through up to 100 candidate job slots, with no more than 20 active candidates at once.
+- Each candidate reads its actual CPU model and deduplicated guest-visible L3 topology.
+- Only the exact Intel Xeon 6975P-C / 480 MiB L3 target is accepted for this four-node 1.875 GiB goal.
+- A non-match exits promptly, releasing the hosted runner slot for the next candidate.
+- A match publishes a short-lived qualification artifact and remains active while the acquisition controller waits for four matches.
+- When four matches are present, the retained candidates run the bounded 256 MiB cache-resident workload and release.
+- The coordinator verifies distinct GitHub runner IDs, exact CPU/cache qualification, and overlapping job intervals. Artifact history alone is not treated as simultaneous capacity.
+- Acquisition is bounded (15-minute matching window by default) and uses normal GitHub-hosted runner concurrency; it does not bypass quotas or create permanent reservations.
+
+This is a targeted use of the already demonstrated Cache Hunter method. On 2026-12-27, Cache Hunter verified 20 distinct 6975P-C / 480 MiB guest-visible L3 runner VMs active together (9,600 MiB aggregate). That proves the allocation pattern can find this hardware; it does not guarantee a fresh cohort on every run. The new four-worker workflow must still complete its own run before we claim four workers acquired together.
+
+The four-node target is 4 × 480 MiB = 1,920 MiB (1.875 GiB) of separate VM-visible L3 capacity. This is not one shared/coherent cache and does not establish physical-host cache independence. Once acquired, the live networking phase must attach the authenticated MatrixFlow overlay to these selected workers rather than to arbitrary first-come candidates.
