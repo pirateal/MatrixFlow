@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   benchmark:
-    name: "FP4 cache tiles / ${{ matrix.arch }}"
+    name: "FP4 cache tiles / ${{ matrix.arch }} / allocation ${{ matrix.replica }}"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -20,9 +20,27 @@ jobs:
           - arch: x86_64
             runner: ubuntu-latest
             expected: x86_64
+            replica: 1
+          - arch: x86_64
+            runner: ubuntu-latest
+            expected: x86_64
+            replica: 2
+          - arch: x86_64
+            runner: ubuntu-latest
+            expected: x86_64
+            replica: 3
           - arch: arm64
             runner: ubuntu-24.04-arm
             expected: aarch64
+            replica: 1
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            expected: aarch64
+            replica: 2
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            expected: aarch64
+            replica: 3
     steps:
       - uses: actions/checkout@v4
       - name: Record CPU and cache hierarchy
@@ -42,7 +60,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-cache-expansion-fp4-${{ matrix.arch }}
+          name: matrixflow-cache-expansion-fp4-${{ matrix.arch }}-allocation-${{ matrix.replica }}
           path: |
             runner-cache-inventory.txt
             results.jsonl
