@@ -17,7 +17,9 @@ on:
     paths:
       - ".github/workflows/matrixflow-lfm2-four-host-benchmark.yml"
       - "runner-rpc/run_lfm2_distributed_benchmark.py"
-      - "docs/LFM2_FOUR_HOST_BENCHMARK.md"
+      - "runner-rpc/mf_raid4.py"
+      - "runner-rpc/test_mf_raid4.py"
+      - "runner-rpc/sample_rpc_memory.py"
 
 permissions:
   actions: write
@@ -146,6 +148,11 @@ jobs:
           grep -q -- "--rpc" /tmp/llama-server-help.txt
           /tmp/llama.cpp/build/bin/llama-server --version
 
+      - name: Validate four-node RAID storage codec
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s runner-rpc -p 'test_mf_raid4.py' -v
+
       - name: Single-host LFM2 baseline (runner 0)
         if: matrix.node == 0
         continue-on-error: true
@@ -198,6 +205,7 @@ jobs:
           ss -lnt | grep -q "127.0.0.1:$RPC_PORT"
           grep -E "Starting RPC server|endpoint|Devices:|CPU" "$LOG" | tail -12
           echo "MF_RPC_LOCAL_SERVER=READY node=${{ matrix.node }} threads=$CPU_THREADS"
+          cp "$LOG" "rpc-server-start-${{ matrix.node }}.log"
 
       - name: Runner 4 creates encrypted bootstrap identity and Pinggy TCP rendezvous
         if: matrix.node == 4
@@ -465,13 +473,18 @@ jobs:
             exit 0
           fi
           mkdir -p coordinator-output
+          RPC_LIST="127.0.0.1:51000,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
+          GGML_RPC_DEBUG=2 /tmp/llama.cpp/build/bin/llama-server \
+            --list-devices --rpc "$RPC_LIST" -lv 5 \
+            > coordinator-output/rpc-device-inventory.log 2>&1
+          cat coordinator-output/rpc-device-inventory.log
           python3 runner-rpc/run_lfm2_distributed_benchmark.py \
             --mode distributed --node 4 \
             --llama-server /tmp/llama.cpp/build/bin/llama-server \
             --model-dir model-cache --output-dir coordinator-output \
             --threads "$CPU_THREADS" --tokens "$PREDICT_TOKENS" \
             --timeout 3600 --context "$MODEL_CONTEXT" \
-            --rpc "127.0.0.1:51000,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
+            --rpc "$RPC_LIST"
           TEST_RC=$?
           if [ -f /tmp/mf-rpc-tunnel-monitor.pid ]; then
             kill "$(cat /tmp/mf-rpc-tunnel-monitor.pid)" 2>/dev/null || true
@@ -561,6 +574,7 @@ jobs:
           fi
           mkdir -p worker-output
           cp /tmp/mf-rpc-memory-${{ matrix.node }}.csv worker-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-server-${{ matrix.node }}.log worker-output/ 2>/dev/null || true
           cp /tmp/mf-rpc-chisel-client.log worker-output/ 2>/dev/null || true
           cp /tmp/mf-rpc-chisel-server.log worker-output/ 2>/dev/null || true
           cp /tmp/mf-rpc-pinggy.log worker-output/ 2>/dev/null || true
