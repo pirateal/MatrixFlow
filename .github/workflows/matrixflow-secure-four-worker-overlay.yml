@@ -37,7 +37,7 @@ jobs:
           python-version: "3.12"
       - name: Run TLS, multiplexer and packet-routing tests
         run: |
-          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/secure_tls_stream_test.py experiments/network_node/tcp_mux.py experiments/network_node/tcp_mux_test.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/reverse_tcp_bridge_resilience_test.py experiments/network_node/tun_mux_overlay.py experiments/network_node/tun_mux_overlay_test.py experiments/network_node/tun_mux_overlay_integration_test.py
+          python -m py_compile experiments/network_node/lattice_distributed_overlay.py experiments/network_node/test_lattice_distributed_overlay.py\n          python experiments/network_node/test_lattice_distributed_overlay.py\n          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/secure_tls_stream_test.py experiments/network_node/tcp_mux.py experiments/network_node/tcp_mux_test.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/reverse_tcp_bridge_resilience_test.py experiments/network_node/tun_mux_overlay.py experiments/network_node/tun_mux_overlay_test.py experiments/network_node/tun_mux_overlay_integration_test.py
           python experiments/network_node/secure_tls_stream_test.py
           python experiments/network_node/tcp_mux_test.py
           python experiments/network_node/reverse_tcp_bridge_integration_test.py
