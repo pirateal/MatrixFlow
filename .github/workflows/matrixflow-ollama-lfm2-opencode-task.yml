@@ -102,17 +102,22 @@ jobs:
         run: |
           mkdir -p task-workspace
           cat > task-workspace/TASK.md <<'TASK'
-          You are being evaluated as an autonomous coding agent. Work only in this directory.
-          Read the existing starter files. Implement a small Python package for a robust
-          four-operation calculator (add, subtract, multiply, divide). Requirements:
-          1. Create calculator.py with clear functions and type hints.
-          2. Division by zero must raise ZeroDivisionError.
-          3. Create test_calculator.py with at least 8 meaningful pytest tests, including
-             negative numbers, decimals, and division by zero.
-          4. Run pytest -q, inspect failures, and fix your implementation/tests until all pass.
-          5. Create RESULT.md describing files created, test command, final test result, and
-             any limitations. Do not claim tests passed unless you actually ran them.
-          You have permission to create and edit files and run shell commands in this directory.
+          You are a coding agent. Complete this exact task in the current directory only.
+          IMPORTANT TOOL RULES:
+          - Use ONLY the bash tool. Do not call explore, glob, grep, read, edit, write, webfetch,
+            task, or any other tool.
+          - For bash, provide a non-empty shell command. Start with: pwd && ls -la
+          - Use bash commands and cat <<'PY' heredocs to create or replace files.
+          - Do not reinterpret this task or invent a different user request.
+          TASK:
+          Create calculator.py with typed add, subtract, multiply, and divide functions.
+          Division by zero must raise ZeroDivisionError.
+          Create test_calculator.py with at least 8 meaningful pytest tests covering all
+          operations, negative values, decimal values, and division by zero.
+          Run python -m pytest -q in this directory. If tests fail, fix the code and rerun.
+          Create RESULT.md recording the files, exact test command, actual test result, and
+          limitations. Never claim success unless pytest actually passed.
+          You may use multiple bash calls, but every tool call must be bash with a valid command.
           TASK
           cat > task-workspace/starter.py <<'PY'
           # Starter file: replace or remove as needed.
