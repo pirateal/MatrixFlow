@@ -44,3 +44,17 @@ RPC listeners remain bound to loopback. Worker RPC ports are exposed only throug
 - A run is not a pass unless the distributed result succeeds and all four worker graph-execution proofs are present.
 
 No workflow emails or validation-mail notifications are configured. No changes are made to `main`.
+
+
+## Networking update — Pinggy TCP + Chisel
+
+The initial distributed attempt and the diagnostics retry both failed before RPC transport establishment because worker runners could not resolve the ephemeral `trycloudflare.com` hostname (`no such host`). Chisel server startup and its pinned host fingerprint completed; the failure was DNS resolution of the Cloudflare Quick Tunnel name, not an LFM2 or llama.cpp RPC error.
+
+The benchmark workflow now uses the previously cross-runner-qualified Pinggy TCP ingress instead of Cloudflare Quick Tunnel for the Chisel rendezvous:
+
+- Runner 0 requests a temporary Pinggy TCP endpoint forwarding to its loopback-only Chisel server port.
+- Workers connect to that endpoint using Chisel's authenticated, encrypted transport and the published server fingerprint.
+- llama.cpp RPC listeners remain bound to `127.0.0.1`; no RPC port is directly exposed.
+- The benchmark records the Pinggy tunnel log as run evidence.
+
+Pinggy is the selected ingress for this benchmark retry; this change does not claim the distributed Q8_0 inference has passed. That remains unproven until all four RPC devices join, the Q8_0 model loads, remote graph execution is verified, and a completion response is recorded.
