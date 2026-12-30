@@ -175,6 +175,37 @@ static int check_composed_mux4(void) {
         }
     return 1;
 }
+/* Independent 2-bit opcode per FP4 lane, selected through a two-level 4:1 mux tree.
+   Opcode 0=ADD4, 1=XOR4, 2=AND4, 3=OR4. */
+static uint8_t packed_alu_configurable(uint8_t a,uint8_t b,uint8_t opcodes) {
+    uint8_t add=packed_alu_gate(a,b,0u);
+    uint8_t xorr=packed_alu_gate(a,b,1u);
+    uint8_t andd=packed_alu_gate(a,b,2u);
+    uint8_t orr=packed_alu_gate(a,b,3u);
+    uint8_t low_sel=(uint8_t)((opcodes&1u)|((opcodes>>1)&2u));
+    uint8_t high_sel=(uint8_t)(((opcodes>>1)&1u)|((opcodes>>2)&2u));
+    uint8_t lower=packed_mux4(add,xorr,low_sel);
+    uint8_t upper=packed_mux4(andd,orr,low_sel);
+    return packed_mux4(lower,upper,high_sel);
+}
+static int check_configurable_alu(void) {
+    for(unsigned ops=0;ops<16;ops++)
+        for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
+            uint8_t got=packed_alu_configurable((uint8_t)a,(uint8_t)b,(uint8_t)ops);
+            uint8_t want=0;
+            for(unsigned lane=0;lane<2;lane++) {
+                unsigned av=(a>>(lane*4u))&15u, bv=(b>>(lane*4u))&15u;
+                unsigned op=(ops>>(lane*2u))&3u, value=0;
+                if(op==0u) value=(av+bv)&15u;
+                else if(op==1u) value=av^bv;
+                else if(op==2u) value=av&bv;
+                else value=av|bv;
+                want|=(uint8_t)(value<<(lane*4u));
+            }
+            if(got!=want) return 0;
+        }
+    return 1;
+}
 static int check_composed_alu(void) {
     for(unsigned op=0;op<4;op++)
         for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++)
@@ -310,10 +341,11 @@ int main(void) {
     if(!exhaustive()) { fprintf(stderr,"exhaustive LUT test failed\n"); return 1; }
     if(!check_composed_adder()) { fprintf(stderr,"composed FP4 adder failed\n"); return 1; }
     if(!check_composed_alu()) { fprintf(stderr,"composed FP4 ALU failed\n"); return 1; }
+    if(!check_configurable_alu()) { fprintf(stderr,"configurable FP4 ALU failed\n"); return 1; }
     if(!check_composed_mux4()) { fprintf(stderr,"composed FP4 mux failed\n"); return 1; }
     if(!check_composed_compare()) { fprintf(stderr,"composed FP4 comparator failed\n"); return 1; }
     if(!check_composed_control_circuit()) { fprintf(stderr,"composed FP4 control circuit failed\n"); return 1; }
-    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144,\"mux4_cases\":262144,\"compare_pairs\":65536,\"control_circuit_pairs\":65536}");
+    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144,\"mux4_cases\":262144,\"compare_pairs\":65536,\"control_circuit_pairs\":65536,\"configurable_alu_cases\":1048576}");
     if(!run_alu_bench()) { fprintf(stderr,"FP4 ALU benchmark validation failed\n"); return 4; }
     if(!run_add4_candidate_bench()) { fprintf(stderr,"FP4 ADD4 candidate benchmark validation failed\n"); return 5; }
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
