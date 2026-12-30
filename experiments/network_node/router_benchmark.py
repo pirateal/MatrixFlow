@@ -138,8 +138,8 @@ def main():
         identity=quic.create_server_identity("matrixflow-router-bench",tempfile.mkdtemp(prefix="mf-quic-"))
         server_sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); server_sock.bind(("127.0.0.1",0))
         client_sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); client_sock.bind(("127.0.0.1",0))
-        quic.STREAM_COUNT=4; quic.BYTES_PER_STREAM=512*1024
-        print("BENCH_STAGE=quic_loopback streams=4 bytes_per_stream=524288",flush=True)
+        quic.STREAM_COUNT=4; quic.BYTES_PER_STREAM=256*1024
+        print("BENCH_STAGE=quic_loopback streams=4 bytes_per_stream=262144",flush=True)
         server_result={}; server_errors=[]
         def server():
             try:
