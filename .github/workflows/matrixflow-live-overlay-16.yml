@@ -62,30 +62,40 @@ jobs:
             -subj "/CN=matrixflow-overlay16-${{ github.run_id }}" \
             -days 1
           chmod 600 .run/controller-key.pem
-      - name: Install Cloudflare Quick Tunnel ingress
+      - name: Start supervised Pinggy ingress with Cloudflare fallback
+        shell: bash
         run: |
+          set -euo pipefail
           curl -L --fail --silent --show-error \
             https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
             -o .run/cloudflared.deb
           sudo dpkg -i .run/cloudflared.deb
-          nohup cloudflared tunnel --no-autoupdate \
-            --url http://127.0.0.1:8766 \
-            > .run/cloudflared.log 2>&1 &
-          echo $! > .run/cloudflared.pid
-          for i in $(seq 1 90); do
-            HOST=$(grep -Eo '[a-zA-Z0-9-]+\.trycloudflare\.com' .run/cloudflared.log | head -n 1 || true)
-            if [ -n "$HOST" ]; then break; fi
-            sleep 2
-          done
-          test -n "\${HOST:-}" || { cat .run/cloudflared.log; exit 1; }
-          echo "MATRIXFLOW_PUBLIC_URL=wss://$HOST/mfrpc" >> "$GITHUB_ENV"
-          echo "Allocated controller ingress hostname: $HOST"
+          STATE_FILE="$RUNNER_TEMP/matrixflow-ingress-state.json"
+          WATCHDOG_LOG="$RUNNER_TEMP/matrixflow-ingress-watchdog.log"
+          nohup python -u experiments/network_node/ingress_watchdog.py pinggy \
+            --fallback-provider cloudflare \
+            --local-port 8766 \
+            --state-file "$STATE_FILE" \
+            --tls-cert .run/controller-cert.pem \
+            --startup-timeout 90 \
+            --health-timeout 60 \
+            --health-interval 1 \
+            --health-check-interval 15 \
+            --health-check-timeout 12 \
+            --restart-delay 2 \
+            --max-restarts 5 \
+            > "$WATCHDOG_LOG" 2>&1 &
+          echo $! > .run/ingress-watchdog.pid
+          echo "MATRIXFLOW_INGRESS_STATE_FILE=$STATE_FILE" >> "$GITHUB_ENV"
+          echo "MATRIXFLOW_INGRESS_WATCHDOG_LOG=$WATCHDOG_LOG" >> "$GITHUB_ENV"
+          echo "Started Pinggy raw-TCP ingress watchdog; Cloudflare Quick Tunnel is the alternate provider."
       - name: Run MatrixFlow 16-worker authenticated controller
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           python experiments/three_civilizations/live_fabric16.py controller \
-            --public-url "$MATRIXFLOW_PUBLIC_URL" \
+            --ingress-state-file "$MATRIXFLOW_INGRESS_STATE_FILE" \
+            --ingress-timeout 240 \
             --tls-cert .run/controller-cert.pem \
             --tls-key .run/controller-key.pem \
             --output reports/live-overlay-16.json \
@@ -105,7 +115,7 @@ jobs:
         if: always()
         run: |
           mkdir -p reports/debug
-          cp .run/cloudflared.log reports/debug/ 2>/dev/null || true
+          cp "$RUNNER_TEMP/matrixflow-ingress-watchdog.log" "$RUNNER_TEMP/matrixflow-ingress-state.json" reports/debug/ 2>/dev/null || true
           test ! -f reports/live-overlay-16.json || cat reports/live-overlay-16.json >> "$GITHUB_STEP_SUMMARY"
 
   workers:
