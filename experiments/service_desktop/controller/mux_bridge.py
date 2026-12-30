@@ -90,6 +90,11 @@ class MuxBridgeServer:
         self.lock = threading.RLock()
         self.active_peer_routes = 0
         self.peer_routes_opened = 0
+        self.peer_routes_completed = 0
+        self.peer_routes_failed = 0
+        self.peer_route_bytes_source_to_target = 0
+        self.peer_route_bytes_target_to_source = 0
+        self.peer_route_last_duration_seconds = 0.0
         self.peer_routes_by_source = {}
         self.bridge = self
 
@@ -182,11 +187,18 @@ class MuxBridgeServer:
             local_end, relay_end = socket.socketpair()
             with self.lock:
                 self.peer_routes_opened += 1
-            threading.Thread(
+            relay_thread = threading.Thread(
                 target=self._relay_peer_route,
                 args=(relay_end, remote_stream, source_worker_id),
                 daemon=True,
-            ).start()
+            )
+            try:
+                relay_thread.start()
+            except RuntimeError:
+                local_end.close()
+                relay_end.close()
+                remote_stream.close()
+                raise
             return local_end
         except Exception:
             with self.lock:
@@ -199,9 +211,13 @@ class MuxBridgeServer:
             raise
 
     def _relay_peer_route(self, left, right, source_worker_id):
+        source_to_target = 0
+        target_to_source = 0
+        started = time.monotonic()
+        failed = False
         try:
             while True:
-                readable, _, _ = socket_select.select([left, right], [], [], 30)
+                readable, _, _ = select.select([left, right], [], [], 30)
                 if not readable:
                     continue
                 for source, target in ((left, right), (right, left)):
@@ -211,7 +227,12 @@ class MuxBridgeServer:
                     if not data:
                         return
                     target.sendall(data)
+                    if source is left:
+                        source_to_target += len(data)
+                    else:
+                        target_to_source += len(data)
         except (OSError, ValueError) as exc:
+            failed = True
             print("SERVICE_DESKTOP_PEER_RELAY_CLOSED", source_worker_id, type(exc).__name__, str(exc)[:160], flush=True)
         finally:
             for endpoint in (left, right):
@@ -219,6 +240,7 @@ class MuxBridgeServer:
                     endpoint.close()
                 except OSError:
                     pass
+            elapsed = max(0.0, time.monotonic() - started)
             with self.lock:
                 self.active_peer_routes = max(0, self.active_peer_routes - 1)
                 remaining = self.peer_routes_by_source.get(source_worker_id, 1) - 1
@@ -226,53 +248,13 @@ class MuxBridgeServer:
                     self.peer_routes_by_source[source_worker_id] = remaining
                 else:
                     self.peer_routes_by_source.pop(source_worker_id, None)
-
-    def handle_worker(self, raw):
-        tls = None
-        mux = None
-        worker_id = None
-        try:
-            tls = self.context.wrap_socket(raw, server_side=True)
-            tls.settimeout(10)
-            challenge_nonce = secrets.token_hex(32)
-            _send_json(tls, {"type": "challenge", "nonce": challenge_nonce})
-            hello = _recv_json(tls)
-            worker_id = hello.get("worker_id")
-            nonce = hello.get("nonce")
-            proof = hello.get("proof")
-            credential = hello.get("credential")
-            if (hello.get("type") != "hello" or nonce != challenge_nonce
-                    or not isinstance(proof, str)
-                    or not validate_worker_credential(self.session_factory, worker_id, credential, self.enrollment_token)
-                    or not hmac.compare_digest(proof, worker_proof(credential, nonce, worker_id))):
-                raise PermissionError("worker Mux authentication failed")
-            _send_json(tls, {"type": "welcome", "worker_id": worker_id})
-            tls.settimeout(None)
-            mux = MuxTunnel(
-                tls,
-                on_open=lambda metadata, source_id=worker_id: self._open_worker_route(source_id, metadata),
-                stream_id_start=1,
-            )
-            with self.lock:
-                previous = self.sessions.get(worker_id)
-                self.sessions[worker_id] = mux
-            if previous is not None:
-                previous.close()
-            while not mux._closed.wait(0.25):
-                pass
-        except (OSError, ssl.SSLError, ValueError, KeyError, PermissionError, ConnectionError) as exc:
-            print("SERVICE_DESKTOP_MUX_CLOSED", worker_id, type(exc).__name__, str(exc)[:160], flush=True)
-        finally:
-            if mux is not None:
-                mux.close()
-            elif tls is not None:
-                try:
-                    tls.close()
-                except OSError:
-                    pass
-            with self.lock:
-                if self.sessions.get(worker_id) is mux:
-                    self.sessions.pop(worker_id, None)
+                self.peer_route_bytes_source_to_target += source_to_target
+                self.peer_route_bytes_target_to_source += target_to_source
+                self.peer_route_last_duration_seconds = round(elapsed, 6)
+                if failed:
+                    self.peer_routes_failed += 1
+                else:
+                    self.peer_routes_completed += 1
 
     def has_worker(self, worker_id):
         with self.lock:
@@ -320,6 +302,11 @@ class MuxBridgeServer:
             "peer_route_services": sorted(PEER_ROUTE_SERVICES),
             "active_peer_routes": self.active_peer_routes,
             "peer_routes_opened": self.peer_routes_opened,
+            "peer_routes_completed": self.peer_routes_completed,
+            "peer_routes_failed": self.peer_routes_failed,
+            "peer_route_bytes_source_to_target": self.peer_route_bytes_source_to_target,
+            "peer_route_bytes_target_to_source": self.peer_route_bytes_target_to_source,
+            "peer_route_last_duration_seconds": self.peer_route_last_duration_seconds,
             "max_concurrent_peer_routes": MAX_PEER_ROUTES,
             "max_peer_routes_per_source": MAX_PEER_ROUTES_PER_SOURCE,
         }

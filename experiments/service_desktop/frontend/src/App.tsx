@@ -39,6 +39,11 @@ type NetworkStatus = {
   peer_route_services: string[];
   active_peer_routes: number;
   peer_routes_opened: number;
+  peer_routes_completed: number;
+  peer_routes_failed: number;
+  peer_route_bytes_source_to_target: number;
+  peer_route_bytes_target_to_source: number;
+  peer_route_last_duration_seconds: number;
   max_concurrent_peer_routes: number;
   max_peer_routes_per_source: number;
 };
@@ -91,6 +96,8 @@ export default function App() {
     connected_workers: [], connected_count: 0, max_concurrent_open_streams_per_session: 64,
     controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed",
     peer_route_services: ["matrixflow_echo", "ollama_api"], active_peer_routes: 0, peer_routes_opened: 0,
+    peer_routes_completed: 0, peer_routes_failed: 0, peer_route_bytes_source_to_target: 0,
+    peer_route_bytes_target_to_source: 0, peer_route_last_duration_seconds: 0,
     max_concurrent_peer_routes: 128, max_peer_routes_per_source: 16
   });
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
@@ -228,6 +235,8 @@ export default function App() {
       connected_workers: [], connected_count: 0, max_concurrent_open_streams_per_session: 64,
       controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed",
       peer_route_services: ["matrixflow_echo", "ollama_api"], active_peer_routes: 0, peer_routes_opened: 0,
+      peer_routes_completed: 0, peer_routes_failed: 0, peer_route_bytes_source_to_target: 0,
+      peer_route_bytes_target_to_source: 0, peer_route_last_duration_seconds: 0,
       max_concurrent_peer_routes: 128, max_peer_routes_per_source: 16
     });
     setJobs([]);
@@ -459,7 +468,8 @@ export default function App() {
             <Metric label="Connected Mux workers" value={String(networkStatus.connected_count)} detail={summary.registered_workers + " registered worker(s)"} />
             <Metric label="Transport security" value={networkStatus.negotiated_tls_versions.length ? networkStatus.negotiated_tls_versions.join(", ") : networkStatus.tls_minimum_version + " minimum"} detail="Worker certificate validation and individual HMAC identity proof" />
             <Metric label="Routing" value="Controller relay" detail="Outbound persistent worker connections" />
-            <Metric label="Active peer routes" value={String(networkStatus.active_peer_routes)} detail={networkStatus.peer_routes_opened + " route(s) opened since controller start"} />
+            <Metric label="Active peer routes" value={String(networkStatus.active_peer_routes)} detail={networkStatus.peer_routes_opened + " opened · " + networkStatus.peer_routes_completed + " completed · " + networkStatus.peer_routes_failed + " failed"} />
+            <Metric label="Peer-route traffic" value={formatBytes(networkStatus.peer_route_bytes_source_to_target + networkStatus.peer_route_bytes_target_to_source)} detail={formatBytes(networkStatus.peer_route_bytes_source_to_target) + " outbound · " + formatBytes(networkStatus.peer_route_bytes_target_to_source) + " returned"} />
           </div>
           <section className="panel"><div className="panel-heading"><div><h2>Worker link status</h2><p className="muted">Heartbeat and Mux session are reported separately. A heartbeat alone does not mean the Mux data path is connected.</p></div></div>
             {workers.length === 0 ? <p className="muted">No workers registered. Enroll Ubuntu x86-64 or ARM64 machines with the worker daemon.</p> : <div className="status-list">{workers.map((worker) => <div key={worker.worker_id}><span><b>{worker.display_name}</b><small className="muted"> · {worker.worker_id} · {worker.architecture} · heartbeat {worker.heartbeat_age_seconds ?? "—"}s</small></span><b>{worker.mux_connected ? "MUX LINK UP" : worker.state === "ONLINE" ? "HEARTBEAT ONLY" : worker.state}</b></div>)}</div>}
@@ -482,6 +492,7 @@ export default function App() {
             <div><span>Transport mode</span><b>{networkStatus.routing_mode}</b></div>
             <div><span>Peer service allowlist</span><b>{networkStatus.peer_route_services.join(", ")}</b></div>
             <div><span>Route limits</span><b>{networkStatus.max_concurrent_peer_routes} global · {networkStatus.max_peer_routes_per_source} per source</b></div>
+            <div><span>Last completed route duration</span><b>{networkStatus.peer_route_last_duration_seconds.toFixed(3)} seconds</b></div>
           </div><p className="muted">This view reports the persistent Service Desktop Mux relay. It does not claim that the separate GitHub-runner TUN overlay or experimental direct QUIC path is attached to this controller.</p></section>
         </>}
         {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Live inventory with heartbeat and hardware telemetry. Refreshes every 15 seconds.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
