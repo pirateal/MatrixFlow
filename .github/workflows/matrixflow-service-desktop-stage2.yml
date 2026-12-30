@@ -72,7 +72,7 @@ jobs:
           compose = Path("experiments/service_desktop/docker-compose.yml").read_text()
           assert "MATRIXFLOW_MUX_HOST_BIND" in compose
           assert "MATRIXFLOW_MUX_HOST_PORT" in compose
-          assert ":9445:9445" in compose
+          assert "${MATRIXFLOW_MUX_HOST_PORT:-9445}:9445" in compose
           worker = Path("experiments/service_desktop/worker/matrixflow_worker.py").read_text()
           assert 'handle.write(credential + "\\n")' in worker
           print("SERVICE_DESKTOP_MUX_DEPLOYMENT_CONFIG_PASS")
