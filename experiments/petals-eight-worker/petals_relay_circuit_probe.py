@@ -58,7 +58,7 @@ async def probe(timeout_seconds: int) -> dict:
             identity_path=None,
             startup_timeout=180,
             force_reachability="private",
-            dht_mode="client",
+            dht_mode="server",
             auto_nat=True,
             nat_port_map=True,
             idle_timeout=180,
