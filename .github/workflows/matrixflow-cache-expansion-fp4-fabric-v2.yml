@@ -1,0 +1,47 @@
+name: MatrixFlow Cache Expansion and FP4 Fabric v2
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-cache-expansion-fp4-fabric-v2]
+    paths:
+      - "experiments/cache_expansion/**"
+      - ".github/workflows/matrixflow-cache-expansion-fp4-fabric-v2.yml"
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: "FP4 cache tiles / ${{ matrix.arch }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            expected: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            expected: aarch64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and cache hierarchy
+        shell: bash
+        run: |
+          set -euo pipefail
+          { date -u; uname -a; lscpu; echo '--- cache sysfs ---'; for d in /sys/devices/system/cpu/cpu0/cache/index*; do echo "[$d]"; cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true; done; echo '--- virtualization ---'; systemd-detect-virt || true; } > runner-cache-inventory.txt
+          test "$(uname -m)" = "${{ matrix.expected }}"
+      - name: Compile portable C11 FP4 fabric
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache_expansion/fp4_cache_expansion.c -o fp4-cache-expansion
+      - name: Run exhaustive logic and cache tile sweep
+        run: ./fp4-cache-expansion | tee results.jsonl
+      - name: Validate correctness and benchmark profiles
+        run: python3 experiments/cache_expansion/validate_results.py results.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-cache-expansion-fp4-${{ matrix.arch }}
+          path: |
+            runner-cache-inventory.txt
+            results.jsonl
+          retention-days: 30
