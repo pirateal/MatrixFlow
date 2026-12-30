@@ -2,7 +2,7 @@ name: MatrixFlow Unified Workstation - Live Runner Session
 
 on:
   push:
-    branches: [matrixflow-unified-workstation-v1, matrixflow-unified-swarm-demo-v1]
+    branches: [matrixflow-unified-workstation-v1]
     paths:
       - "experiments/unified_workstation/**"
       - ".github/workflows/matrixflow-unified-workstation-live.yml"
