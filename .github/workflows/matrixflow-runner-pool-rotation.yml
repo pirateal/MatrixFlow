@@ -1,0 +1,101 @@
+name: MatrixFlow Runner Pool Acquisition and Rotation
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - "experiments/service_desktop/controller/runner_pool.py"
+      - "experiments/service_desktop/controller/test_runner_pool.py"
+      - "experiments/service_desktop/ci/qualify_runner.py"
+      - "experiments/service_desktop/ci/verify_runner_cohort.py"
+      - ".github/workflows/matrixflow-runner-pool-rotation.yml"
+      - "docs/service-desktop/GITHUB_RUNNER_POOL_ROTATION.md"
+  pull_request:
+    paths:
+      - "experiments/service_desktop/controller/runner_pool.py"
+      - "experiments/service_desktop/controller/test_runner_pool.py"
+      - "experiments/service_desktop/ci/qualify_runner.py"
+      - "experiments/service_desktop/ci/verify_runner_cohort.py"
+      - ".github/workflows/matrixflow-runner-pool-rotation.yml"
+      - "docs/service-desktop/GITHUB_RUNNER_POOL_ROTATION.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-runner-pool-rotation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pool-unit-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: x86_64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test admission, placement, health and safe rotation
+        working-directory: experiments/service_desktop/controller
+        run: |
+          python -m unittest -v test_runner_pool.py
+          echo "MATRIXFLOW_POOL_TESTS_PASS architecture=${{ matrix.architecture }}"
+
+  acquire-runner-cohort:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slot: worker-x86-01
+            runner: ubuntu-24.04
+            architecture: x86_64
+          - slot: worker-x86-02
+            runner: ubuntu-24.04
+            architecture: x86_64
+          - slot: worker-arm-01
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+          - slot: worker-arm-02
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Acquire and qualify this hosted runner
+        env:
+          MATRIXFLOW_SLOT: ${{ matrix.slot }}
+          EXPECTED_ARCH: ${{ matrix.architecture }}
+        run: python experiments/service_desktop/ci/qualify_runner.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-profile-${{ matrix.slot }}
+          path: runner-profile.json
+          if-no-files-found: error
+          retention-days: 1
+
+  verify-acquired-cohort:
+    needs: acquire-runner-cohort
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-profile-*
+          path: profiles
+          merge-multiple: true
+      - name: Verify four independently acquired runners
+        run: python experiments/service_desktop/ci/verify_runner_cohort.py
