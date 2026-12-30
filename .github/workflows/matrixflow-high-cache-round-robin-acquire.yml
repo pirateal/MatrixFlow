@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       target_count:
-        description: Number of exact 6975P-C / 480 MiB runners to acquire together
+        description: Acquire eight exact 6975P-C / 480 MiB runners: four primary plus four warm standby
         required: false
-        default: "4"
+        default: "8"
       max_wait_seconds:
         description: Maximum time a qualified worker remains active while recruiting the cohort
         required: false
@@ -45,7 +45,7 @@ jobs:
           GH_API_URL: ${{ github.api_url }}
           GH_REPOSITORY: ${{ github.repository }}
           GH_RUN_ID: ${{ github.run_id }}
-          TARGET_COUNT: ${{ inputs.target_count || '4' }}
+          TARGET_COUNT: ${{ inputs.target_count || '8' }}
         run: |
           set -euo pipefail
           python3 experiments/high_cache_acquisition/acquire_6975.py gate --target "$TARGET_COUNT"
@@ -199,6 +199,9 @@ jobs:
               errors.append(f"target_not_reached qualified_distinct_workers={len(accepted)} target={target}")
 
           selected = accepted[:target]
+          for index, item in enumerate(selected):
+              item["pool_role"] = "primary" if index < 4 else "warm_standby"
+              item["pool_slot"] = (index % 4) + 1
           if selected:
               latest_start = max(parse(x["started_at"]) for x in selected)
               earliest_finish = min(parse(x["completed_at"]) for x in selected)
@@ -225,6 +228,7 @@ jobs:
           print(f"aggregate_vm_visible_l3_gib={total_l3_mib / 1024:.3f}")
           for item in selected:
               print(
+                  f"pool_role={item['pool_role']} pool_slot={item['pool_slot']} "
                   f"worker={item['worker_id']} runner_id={item['runner_id']} "
                   f"cpu={item['cpu_model']} l3_mib=480 "
                   f"interval={item['started_at']}..{item['completed_at']}"
@@ -246,8 +250,13 @@ jobs:
           pathlib.Path("acquisition-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
           if len(selected) != target or common_overlap <= 0 or peak < target:
-              raise SystemExit("TARGET_4_SIMULTANEOUS_6975P_C_ASSERTION=FAIL")
-          print("TARGET_4_SIMULTANEOUS_6975P_C_ASSERTION=PASS")
+              raise SystemExit("TARGET_SIMULTANEOUS_6975P_C_ASSERTION=FAIL")
+          if target == 8 and (sum(x["pool_role"] == "primary" for x in selected) != 4 or
+                              sum(x["pool_role"] == "warm_standby" for x in selected) != 4):
+              raise SystemExit("PRIMARY_AND_STANDBY_POOL_ASSERTION=FAIL")
+          print(f"TARGET_{target}_SIMULTANEOUS_6975P_C_ASSERTION=PASS")
+          if target == 8:
+              print("FOUR_PRIMARY_PLUS_FOUR_WARM_STANDBY_ASSERTION=PASS")
           PY
 
       - name: Upload acquisition verification summary
