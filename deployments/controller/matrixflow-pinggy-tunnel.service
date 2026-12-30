@@ -1,0 +1,27 @@
+[Unit]
+Description=MatrixFlow persistent Pinggy TCP relay for TLS Mux
+After=network-online.target docker.service matrixflow-service-desktop.service
+Wants=network-online.target
+Requires=matrixflow-service-desktop.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+EnvironmentFile=/etc/matrixflow/pinggy.env
+ExecStartPre=/usr/bin/test -s /etc/matrixflow/pinggy_ssh_config
+ExecStart=/usr/bin/ssh -F /etc/matrixflow/pinggy_ssh_config -N matrixflow-pinggy
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=0
+TimeoutStopSec=20
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=false
+ReadWritePaths=/etc/matrixflow /run/matrixflow
+
+[Install]
+WantedBy=multi-user.target

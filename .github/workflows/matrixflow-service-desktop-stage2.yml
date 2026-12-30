@@ -101,11 +101,13 @@ jobs:
         run: |
           set -euo pipefail
           bash -n deployments/controller/install_controller.sh
+          bash -n deployments/controller/prepare-pinggy-tunnel.sh
           python - <<'PY'
           from pathlib import Path
           env_files = [
               Path("experiments/service_desktop/.env.example"),
               Path("experiments/service_desktop/worker/worker.env.example"),
+              Path("deployments/controller/pinggy.env.example"),
           ]
           for path in env_files:
               content = path.read_text()
@@ -123,6 +125,11 @@ jobs:
           exec_start = next(line for line in service.splitlines() if line.startswith("ExecStart="))
           assert "--enrollment-token=" not in exec_start, "bootstrap token must not be placed in process argv"
           assert "MATRIXFLOW_WORKER_ENROLLMENT_TOKEN" not in exec_start, "bootstrap token must be read from the service environment"
+          pinggy_service = Path("deployments/controller/matrixflow-pinggy-tunnel.service").read_text()
+          assert "RemoteForward" in Path("deployments/controller/prepare-pinggy-tunnel.sh").read_text()
+          assert "StrictHostKeyChecking yes" in Path("deployments/controller/prepare-pinggy-tunnel.sh").read_text()
+          assert "127.0.0.1:9445" in pinggy_service or "127.0.0.1:9445" in Path("deployments/controller/prepare-pinggy-tunnel.sh").read_text()
+          assert "127.0.0.1:8080:80" in compose, "desktop UI must remain loopback-only"
           print("SERVICE_DESKTOP_MUX_DEPLOYMENT_CONFIG_PASS")
           PY
           docker compose --env-file experiments/service_desktop/.env.example -f experiments/service_desktop/docker-compose.yml config --quiet
