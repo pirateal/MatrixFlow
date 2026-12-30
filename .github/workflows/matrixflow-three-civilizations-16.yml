@@ -8,13 +8,6 @@ on:
         required: false
         default: '20261230'
         type: string
-  push:
-    branches:
-      - matrixflow-three-civilizations-demo
-    paths:
-      - "experiments/three_civilizations/civworld.py"
-      - "experiments/three_civilizations/dashboard_template.html"
-      - ".github/workflows/matrixflow-three-civilizations-16.yml"
 
 env:
   # Explicit default keeps both workflow_dispatch and push-triggered runs valid.
