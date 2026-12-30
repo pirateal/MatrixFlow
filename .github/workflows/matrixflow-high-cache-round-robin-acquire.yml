@@ -23,7 +23,7 @@ permissions:
 
 concurrency:
   group: matrixflow-high-cache-round-robin-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   candidates:
