@@ -212,9 +212,13 @@ def main():
         elif obj["kind"]=="ack":
             acked[peer].add(obj["seq"])
             if obj["seq"] in sent[peer]: rtts[peer].append((time.monotonic()-sent[peer][obj["seq"]])*1000)
+    endpoint_ips=[endpoint["ip"]]+[item["ip"] for item in peer_endpoints.values()]
     result={"schema":"matrixflow.direct-udp-mesh.v1","session":session,"worker":a.worker_id,
         "selected_workers":chosen,"peers":{},"invalid_packets":invalid,"duration_seconds":a.duration,
-        "payload_bytes":len(payload),"punch_at":punch_at,"transport":"direct UDP; GitHub issue comments control-plane only"}
+        "payload_bytes":len(payload),"punch_at":punch_at,
+        "unique_public_ipv4_count":len(set(endpoint_ips)),
+        "same_public_ipv4_peer_count":sum(1 for item in peer_endpoints.values() if item["ip"]==endpoint["ip"]),
+        "transport":"direct UDP; GitHub issue comments control-plane only"}
     for peer in sorted(keys):
         count=len(sent[peer]); got=len(received[peer]); ack=len(acked[peer])
         result["peers"][peer]={"sent":count,"received":got,"acks":ack,
