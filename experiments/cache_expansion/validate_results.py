@@ -8,6 +8,7 @@ assert len(checks)==1 and checks[0]["status"]=="PASS"
 assert checks[0]["truth_tables"]==16 and checks[0]["input_pairs"]==65536
 assert checks[0]["composed_adder_pairs"]==65536
 assert checks[0]["alu_ops"]==4 and checks[0]["alu_input_pairs"]==262144
+assert checks[0]["mux4_cases"]==262144
 assert len(benches)==30, len(benches)
 assert len(alu)==12, len(alu)
 assert {r["op"] for r in alu}=={"ADD4","XOR4","AND4","OR4"}
