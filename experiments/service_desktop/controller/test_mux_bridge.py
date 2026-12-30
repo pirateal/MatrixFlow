@@ -201,18 +201,26 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
                 "service": "arbitrary_shell",
             }, timeout=5)
 
-        # Route a real byte stream from worker 0 through the controller to
-        # worker 1's fixed in-process echo service.
-        peer_payload = bytes((index * 29) % 256 for index in range(131071))
-        with clients[0].open_peer_stream("worker-mux-integration-1") as peer:
-            peer.settimeout(20)
-            peer.sendall(peer_payload)
-            peer_response = bytearray()
-            while len(peer_response) < len(peer_payload):
-                chunk = peer.recv(min(65536, len(peer_payload) - len(peer_response)))
-                assert chunk, "peer route closed before echo completed"
-                peer_response.extend(chunk)
-        assert bytes(peer_response) == peer_payload
+        # Open reciprocal source->target routes concurrently to prove that
+        # simultaneous peer requests do not block either Mux reader.
+        def peer_roundtrip(source_client, target_worker_id, payload_bytes):
+            with source_client.open_peer_stream(target_worker_id) as peer:
+                peer.settimeout(20)
+                peer.sendall(payload_bytes)
+                response = bytearray()
+                while len(response) < len(payload_bytes):
+                    chunk = peer.recv(min(65536, len(payload_bytes) - len(response)))
+                    assert chunk, "peer route closed before echo completed"
+                    response.extend(chunk)
+                return bytes(response)
+
+        peer_payload_a = bytes((index * 29) % 256 for index in range(131071))
+        peer_payload_b = bytes((index * 17 + 3) % 256 for index in range(98317))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            forward = pool.submit(peer_roundtrip, clients[0], "worker-mux-integration-1", peer_payload_a)
+            reverse = pool.submit(peer_roundtrip, clients[1], "worker-mux-integration-0", peer_payload_b)
+            assert forward.result(timeout=30) == peer_payload_a
+            assert reverse.result(timeout=30) == peer_payload_b
 
         # A source worker can invoke the target worker's Ollama-compatible API
         # through the same peer route; the target's Ollama port remains loopback-only.
@@ -290,7 +298,7 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         while time.monotonic() < deadline and bridge.status()["active_peer_routes"]:
             time.sleep(0.02)
         assert bridge.status()["active_peer_routes"] == 0
-        assert bridge.status()["peer_routes_opened"] >= 3
+        assert bridge.status()["peer_routes_opened"] >= 5
 
         # The same preflight command used on independently hosted Ubuntu workers
         # must prove the TLS session and a real controller API request over Mux.
