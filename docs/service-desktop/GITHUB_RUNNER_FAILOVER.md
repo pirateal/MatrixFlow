@@ -1,0 +1,44 @@
+# MatrixFlow on GitHub-hosted runners: failover design
+
+## Operating rule
+
+GitHub-hosted runners are the compute fleet. No always-on user-owned Ubuntu host is required. Each hosted runner is disposable; MatrixFlow service identity and recoverable state must outlive an individual runner.
+
+## First implemented primitive: fenced controller lease
+
+`controller/runner_lease.py` implements an active/standby lease state machine with exclusive live ownership, expiry-based takeover, monotonically increasing generations, renewal restricted to the current owner and generation, stale-owner fencing after promotion, and a compare-and-swap storage contract.
+
+The in-memory store exists strictly for deterministic unit tests. It is NOT a persistent cross-runner store and must not be used to claim production failover.
+
+## Required production storage adapter
+
+Before real runner failover, implement a durable, linearizable `LeaseStore` adapter. It must support atomic compare-and-swap across independent GitHub jobs. Candidates include a transactional external database or a carefully designed GitHub API-backed state service with conditional updates. A workflow artifact, Actions cache, runner filesystem, or unguarded Git branch write is not an atomic lease service.
+
+The durable state service must store controller generation and owner lease, endpoint and relay rendezvous, worker registrations and heartbeats, durable job queue and results, and checkpoint manifests with content hashes. Never put secrets or worker credentials in public artifacts or repository commits.
+
+## Runner topology and lifecycle
+
+- Start a primary controller job and standby monitor on separate GitHub-hosted runners.
+- The primary renews its lease and publishes a generation-bound endpoint.
+- The standby remains read-only while the primary lease is valid.
+- After expiry, standby attempts atomic acquisition; only the winner may promote.
+- Every controller write and worker session is generation-fenced.
+- Workers reconnect with bounded exponential backoff and reject stale generations.
+- Start a replacement standby after promotion.
+- Rotate runners before their configured job deadline; checkpoint and drain before exit.
+
+GitHub-hosted jobs are finite. A workflow cannot turn a hosted runner into a permanently running VM. Successor jobs must coordinate through durable lease and state storage.
+
+## Recovery semantics
+
+Runner filesystems are scratch. Persist committed task state and outputs before acknowledging completion. On takeover, replay committed journal entries, expire orphaned leases, and retry idempotent tasks. Use task IDs and attempt IDs to prevent duplicate result acceptance. Non-idempotent tasks require an explicit recovery policy.
+
+## Validation stages
+
+1. Implemented here: lease state machine and deterministic concurrency, expiry and fencing tests on Ubuntu x86-64 and ARM64.
+2. Next: durable CAS storage adapter and integration tests against that adapter.
+3. Then: two concurrently running GitHub jobs, forced primary termination and standby promotion.
+4. Then: worker reconnect, durable queue replay, relay handover and full-mesh requalification.
+5. Finally: browser desktop entrypoint and automatic runner rotation.
+
+Do not describe stage 1 as a deployed always-on server. Until stages 2–4 pass, this is a tested election primitive, not production failover.

@@ -1,0 +1,47 @@
+name: MatrixFlow GitHub Runner Failover Lease
+
+on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - "experiments/service_desktop/controller/runner_lease.py"
+      - "experiments/service_desktop/controller/test_runner_lease.py"
+      - ".github/workflows/matrixflow-runner-failover-lease.yml"
+      - "docs/service-desktop/GITHUB_RUNNER_FAILOVER.md"
+  pull_request:
+    paths:
+      - "experiments/service_desktop/controller/runner_lease.py"
+      - "experiments/service_desktop/controller/test_runner_lease.py"
+      - ".github/workflows/matrixflow-runner-failover-lease.yml"
+      - "docs/service-desktop/GITHUB_RUNNER_FAILOVER.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-runner-failover-lease-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lease-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            architecture: x86_64
+          - runner: ubuntu-24.04-arm
+            architecture: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run fenced lease and failover tests
+        working-directory: experiments/service_desktop/controller
+        run: |
+          python -m pytest -q test_runner_lease.py
+          echo "MATRIXFLOW_RUNNER_LEASE_PASS architecture=${{ matrix.architecture }}"
