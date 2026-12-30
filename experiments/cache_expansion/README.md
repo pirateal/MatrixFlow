@@ -75,3 +75,7 @@ A three-stage example composes the existing modulo-16 ADD4, the comparator, and 
 ## ARM64 ADD4 implementation comparison
 
 A separate packed-arithmetic candidate computes the low and high FP4 lanes with independent masked byte additions. It is compared with the existing LUT-composed carry network at 256 KiB, 4 MiB and 16 MiB. Each size uses seven randomized-order repetitions, checks byte-for-byte equality and checksum equality, and reports candidate speedup. The candidate remains a benchmark-only alternative until cross-allocation x86-64 and ARM64 results justify a backend decision.
+
+## Two-lane configurable FP4 ALU
+
+A two-level 4:1 mux tree now selects among ADD4, XOR4, AND4 and OR4. Each packed FP4 lane receives its own independent 2-bit opcode (0=ADD4, 1=XOR4, 2=AND4, 3=OR4). The exhaustive validator checks all 16 low/high opcode combinations across all 65,536 packed input-byte pairs: **1,048,576 cases per runner allocation**. This is a combinational configurable datapath; it does not add a clocked register bank.
