@@ -36,6 +36,11 @@ type NetworkStatus = {
   controller_routes: string[];
   worker_services: string[];
   routing_mode: string;
+  peer_route_services: string[];
+  active_peer_routes: number;
+  peer_routes_opened: number;
+  max_concurrent_peer_routes: number;
+  max_peer_routes_per_source: number;
 };
 
 type SharedFile = { file_id: string; name: string; size_bytes: number; sha256: string; created_at: string };
@@ -47,6 +52,7 @@ type Job = {
   payload?: Record<string, unknown>;
   status: string;
   assigned_worker_id?: string | null;
+  requested_worker_id?: string | null;
   attempts: number;
   max_attempts: number;
   result?: Record<string, unknown> | null;
@@ -60,7 +66,7 @@ const apps = [
   ["▦", "Machines", "machines", "Available"],
   ["✧", "AI Laboratory", "planned-ai", "Available · Authenticated worker models"],
   ["◎", "Agent Swarm", "planned-agents", "Planned · Stage 3"],
-  ["⌁", "Network Manager", "planned-network", "Available · TLS 1.3 Mux status"],
+  ["⌁", "Network Manager", "planned-network", "Available · TLS 1.3 Mux + peer routes"],
   ["▣", "Remote Desktop", "planned-desktop", "Planned · Stage 6"],
   ["⌘", "Development Studio", "planned-development", "Planned · Stage 4"],
   ["▤", "Compute Laboratory", "planned-compute", "Available · Distributed jobs"],
@@ -83,7 +89,9 @@ export default function App() {
     mux_enabled: false, listener_state: "UNKNOWN", transport: "MatrixFlow Mux over TLS",
     tls_minimum_version: "TLSv1.3", negotiated_tls_versions: [], listener_port: null,
     connected_workers: [], connected_count: 0, max_concurrent_open_streams_per_session: 64,
-    controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed"
+    controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed",
+    peer_route_services: ["matrixflow_echo", "ollama_api"], active_peer_routes: 0, peer_routes_opened: 0,
+    max_concurrent_peer_routes: 128, max_peer_routes_per_source: 16
   });
   const [summary, setSummary] = useState<Summary>({ registered_workers: 0, online_workers: 0, reported_cpu_count: 0, reported_ram_total_mb: 0 });
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -102,6 +110,10 @@ export default function App() {
   const [jobInput, setJobInput] = useState("100000");
   const [fp4Mode, setFp4Mode] = useState("alu4");
   const [fp4ShardCount, setFp4ShardCount] = useState("4");
+  const [networkProbeSource, setNetworkProbeSource] = useState("");
+  const [networkProbeTarget, setNetworkProbeTarget] = useState("");
+  const [networkProbeBytes, setNetworkProbeBytes] = useState("262144");
+  const [networkProbeBusy, setNetworkProbeBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
 
@@ -214,7 +226,9 @@ export default function App() {
       mux_enabled: false, listener_state: "UNKNOWN", transport: "MatrixFlow Mux over TLS",
       tls_minimum_version: "TLSv1.3", negotiated_tls_versions: [], listener_port: null,
       connected_workers: [], connected_count: 0, max_concurrent_open_streams_per_session: 64,
-      controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed"
+      controller_routes: ["service_desktop_api"], worker_services: ["ollama_api"], routing_mode: "controller-relayed",
+      peer_route_services: ["matrixflow_echo", "ollama_api"], active_peer_routes: 0, peer_routes_opened: 0,
+      max_concurrent_peer_routes: 128, max_peer_routes_per_source: 16
     });
     setJobs([]);
     setServices([]);
@@ -251,6 +265,41 @@ export default function App() {
     }
   }
 
+
+  async function submitNetworkProbe() {
+    const capable = workers.filter((worker) =>
+      worker.mux_connected && Array.isArray(worker.capabilities.peer_services)
+      && worker.capabilities.peer_services.includes("matrixflow_echo")
+    );
+    const source = networkProbeSource || capable[0]?.worker_id || "";
+    const target = networkProbeTarget || capable.find((worker) => worker.worker_id !== source)?.worker_id || "";
+    if (!source || !target || source === target) {
+      setNotice("A network probe needs two connected workers with peer-route capability.");
+      return;
+    }
+    setNetworkProbeBusy(true);
+    try {
+      const response = await fetch("/api/v1/jobs/network-probes", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          source_worker_id: source,
+          target_worker_id: target,
+          byte_count: Number(networkProbeBytes),
+          seed: 1
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Network probe submission failed");
+      await loadJobs();
+      setNotice("Worker-to-worker network probe queued on " + source + " → " + target + " (" + networkProbeBytes + " bytes).");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Network probe submission failed.");
+    } finally {
+      setNetworkProbeBusy(false);
+    }
+  }
 
   async function submitChat() {
     if (!selectedModel || !prompt.trim()) return;
@@ -366,6 +415,15 @@ export default function App() {
     groups[batchId] = group;
     return groups;
   }, {});
+  const peerCapableWorkers = workers.filter((worker) =>
+    worker.mux_connected && Array.isArray(worker.capabilities.peer_services)
+    && worker.capabilities.peer_services.includes("matrixflow_echo")
+  );
+  const effectiveProbeSource = networkProbeSource || peerCapableWorkers[0]?.worker_id || "";
+  const peerTargets = peerCapableWorkers.filter((worker) => worker.worker_id !== effectiveProbeSource);
+  const effectiveProbeTarget = networkProbeTarget && networkProbeTarget !== effectiveProbeSource
+    ? networkProbeTarget : peerTargets[0]?.worker_id || "";
+
   return <div className="desktop">
     <header className="topbar">
       <div className="brand"><span className="brand-mark small-mark">MF</span><span>MATRIXFLOW <small>SERVICE DESKTOP</small></span></div>
@@ -401,15 +459,29 @@ export default function App() {
             <Metric label="Connected Mux workers" value={String(networkStatus.connected_count)} detail={summary.registered_workers + " registered worker(s)"} />
             <Metric label="Transport security" value={networkStatus.negotiated_tls_versions.length ? networkStatus.negotiated_tls_versions.join(", ") : networkStatus.tls_minimum_version + " minimum"} detail="Worker certificate validation and individual HMAC identity proof" />
             <Metric label="Routing" value="Controller relay" detail="Outbound persistent worker connections" />
+            <Metric label="Active peer routes" value={String(networkStatus.active_peer_routes)} detail={networkStatus.peer_routes_opened + " route(s) opened since controller start"} />
           </div>
           <section className="panel"><div className="panel-heading"><div><h2>Worker link status</h2><p className="muted">Heartbeat and Mux session are reported separately. A heartbeat alone does not mean the Mux data path is connected.</p></div></div>
             {workers.length === 0 ? <p className="muted">No workers registered. Enroll Ubuntu x86-64 or ARM64 machines with the worker daemon.</p> : <div className="status-list">{workers.map((worker) => <div key={worker.worker_id}><span><b>{worker.display_name}</b><small className="muted"> · {worker.worker_id} · {worker.architecture} · heartbeat {worker.heartbeat_age_seconds ?? "—"}s</small></span><b>{worker.mux_connected ? "MUX LINK UP" : worker.state === "ONLINE" ? "HEARTBEAT ONLY" : worker.state}</b></div>)}</div>}
+          </section>
+          <section className="panel"><h2>Worker-to-worker route test</h2>
+            <p className="muted">Queue a bounded integrity probe on one source worker. It opens a named Mux route through the controller to the target worker and verifies the returned bytes and SHA-256.</p>
+            {peerCapableWorkers.length < 2 ? <p className="muted">Two online workers with a live Mux session and peer-route capability are required. The updated worker daemon advertises this after reconnecting.</p> : <>
+              <div className="status-list">
+                <div><label htmlFor="network-probe-source">Source worker</label><select id="network-probe-source" value={effectiveProbeSource} onChange={(event) => { setNetworkProbeSource(event.target.value); setNetworkProbeTarget(""); }}>{peerCapableWorkers.map((worker) => <option key={worker.worker_id} value={worker.worker_id}>{worker.worker_id} · {worker.architecture}</option>)}</select></div>
+                <div><label htmlFor="network-probe-target">Target worker</label><select id="network-probe-target" value={effectiveProbeTarget} onChange={(event) => setNetworkProbeTarget(event.target.value)}>{peerTargets.map((worker) => <option key={worker.worker_id} value={worker.worker_id}>{worker.worker_id} · {worker.architecture}</option>)}</select></div>
+                <div><label htmlFor="network-probe-bytes">Payload bytes (1–1,048,576)</label><input id="network-probe-bytes" type="number" min="1" max="1048576" value={networkProbeBytes} onChange={(event) => setNetworkProbeBytes(event.target.value)} /></div>
+              </div>
+              <button className="primary" disabled={networkProbeBusy || !effectiveProbeSource || !effectiveProbeTarget || Number(networkProbeBytes) < 1 || Number(networkProbeBytes) > 1048576} onClick={submitNetworkProbe}>{networkProbeBusy ? "Queueing route test…" : "Run worker-to-worker integrity test"}</button>
+            </>}
           </section>
           <section className="panel"><h2>Current routing boundary</h2><div className="status-list">
             <div><span>Worker API route</span><b>{networkStatus.controller_routes.join(", ") || "—"}</b></div>
             <div><span>Named worker service route</span><b>{networkStatus.worker_services.join(", ") || "—"}</b></div>
             <div><span>Stream admission cap</span><b>{networkStatus.max_concurrent_open_streams_per_session} concurrent opens per worker session</b></div>
             <div><span>Transport mode</span><b>{networkStatus.routing_mode}</b></div>
+            <div><span>Peer service allowlist</span><b>{networkStatus.peer_route_services.join(", ")}</b></div>
+            <div><span>Route limits</span><b>{networkStatus.max_concurrent_peer_routes} global · {networkStatus.max_peer_routes_per_source} per source</b></div>
           </div><p className="muted">This view reports the persistent Service Desktop Mux relay. It does not claim that the separate GitHub-runner TUN overlay or experimental direct QUIC path is attached to this controller.</p></section>
         </>}
         {page === "machines" && <><div className="page-heading"><div><p className="eyebrow">INFRASTRUCTURE</p><h1>Machines</h1><p className="muted">Live inventory with heartbeat and hardware telemetry. Refreshes every 15 seconds.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
@@ -419,7 +491,7 @@ export default function App() {
         {page === "planned-compute" && <><div className="page-heading"><div><p className="eyebrow">DISTRIBUTED EXECUTION</p><h1>Compute Laboratory</h1><p className="muted">Submit bounded jobs to the durable worker queue. Enrolled workers claim tasks independently.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div>
           <section className="panel"><h2>Submit a distributed job</h2><div className="status-list"><div><label htmlFor="job-type">Task type</label><select id="job-type" value={jobType} onChange={(e) => setJobType(e.target.value)}><option value="matrixflow.cpu_primes">CPU prime-count benchmark</option><option value="matrixflow.sha256">SHA-256 integrity task</option><option value="matrixflow.fp4_truth_table">FP4 16-function truth table</option><option value="matrixflow.fp4_shard">Native FP4 logic fabric batch</option><option value="matrixflow.resource_verify">Shared resource integrity check</option><option value="system.inventory">Worker hardware inventory</option></select></div>{(jobType === "matrixflow.cpu_primes" || jobType === "matrixflow.sha256" || jobType === "matrixflow.fp4_shard") && <div><label htmlFor="job-input">{jobType === "matrixflow.cpu_primes" ? "Prime search limit (2–2,000,000)" : jobType === "matrixflow.fp4_shard" ? "FP4 shard elements (1–1,048,576)" : "Text to hash (max 1 MiB)"}</label><input id="job-input" value={jobInput} onChange={(e) => setJobInput(e.target.value)} /></div>}{jobType === "matrixflow.fp4_shard" && <div><label htmlFor="fp4-mode">FP4 fabric mode</label><select id="fp4-mode" value={fp4Mode} onChange={(e) => setFp4Mode(e.target.value)}><option value="alu4">Four-bit ALU</option><option value="lut2">All 16 LUT2 functions</option></select><small className="muted">Runs the native C FP4 fabric on worker CPUs and returns deterministic SHA-256 results.</small><label htmlFor="fp4-shards">Parallel shards (1–64)</label><input id="fp4-shards" type="number" min="1" max="64" value={fp4ShardCount} onChange={(e) => setFp4ShardCount(e.target.value)} /></div>}{jobType === "matrixflow.resource_verify" && <div className="resource-pick-list"><label>Shared files to stage on the worker</label>{sharedFiles.length === 0 ? <p className="muted">No shared files available. Upload files in Shared Files first.</p> : sharedFiles.map((file) => <label className="resource-pick" key={file.file_id}><input type="checkbox" checked={selectedResourceIds.includes(file.file_id)} onChange={(event) => setSelectedResourceIds((current) => event.target.checked ? [...current, file.file_id] : current.filter((id) => id !== file.file_id))} /><span>{file.name}<small className="muted"> · {formatBytes(file.size_bytes)} · SHA-256 {file.sha256.slice(0, 12)}…</small></span></label>)}</div>}<div><span>Execution policy</span><b>3 attempts · 120-second lease · allowlisted task only</b></div></div><button className="primary" disabled={jobType === "matrixflow.resource_verify" && selectedResourceIds.length === 0} onClick={submitJob}>Submit job</button></section>
           {Object.entries(fp4Batches).length > 0 && <section className="panel"><div className="panel-heading"><div><h2>FP4 batch progress</h2><p className="muted">Independent shards are claimed by available workers.</p></div></div><div className="status-list">{Object.entries(fp4Batches).map(([batchId, batch]) => <div key={batchId}><span><b>Batch {batchId.slice(0, 8)}</b><small className="muted"> · {batch.total} shards · {batch.running} running</small></span><b>{batch.succeeded}/{batch.total} complete{batch.failed ? " · " + batch.failed + " failed" : ""}</b></div>)}</div></section>}
-          <section className="panel"><div className="panel-heading"><div><h2>Distributed job queue</h2><p className="muted">{jobs.length} recent jobs · refreshes every 15 seconds</p></div></div>{jobs.length === 0 ? <p className="muted">No jobs submitted yet.</p> : <div className="status-list">{jobs.map((job) => <div key={job.job_id}><span><b>{job.job_type}</b><small className="muted"> · {job.job_id.slice(0, 8)}{job.payload?.batch_id ? " · batch " + String(job.payload.batch_id).slice(0, 8) + " shard " + (Number(job.payload.shard_index) + 1) + "/" + String(job.payload.shard_count) : ""} · {job.assigned_worker_id ?? "unassigned"}</small></span><b>{job.status} · {job.attempts}/{job.max_attempts}{job.result ? <small className="muted"> · {JSON.stringify(job.result).slice(0, 100)}</small> : job.error ? <small className="muted"> · {job.error}</small> : null}</b></div>)}</div>}</section>
+          <section className="panel"><div className="panel-heading"><div><h2>Distributed job queue</h2><p className="muted">{jobs.length} recent jobs · refreshes every 15 seconds</p></div></div>{jobs.length === 0 ? <p className="muted">No jobs submitted yet.</p> : <div className="status-list">{jobs.map((job) => <div key={job.job_id}><span><b>{job.job_type}</b><small className="muted"> · {job.job_id.slice(0, 8)}{job.payload?.batch_id ? " · batch " + String(job.payload.batch_id).slice(0, 8) + " shard " + (Number(job.payload.shard_index) + 1) + "/" + String(job.payload.shard_count) : ""} · {job.assigned_worker_id ?? "unassigned"}{job.requested_worker_id ? " · requested " + job.requested_worker_id : ""}</small></span><b>{job.status} · {job.attempts}/{job.max_attempts}{job.result ? <small className="muted"> · {JSON.stringify(job.result).slice(0, 100)}</small> : job.error ? <small className="muted"> · {job.error}</small> : null}</b></div>)}</div>}</section>
         </>}
         {page === "planned-ai" && <><div className="page-heading"><div><p className="eyebrow">HYBRID INFERENCE</p><h1>AI Laboratory</h1><p className="muted">Models stay on worker machines. Requests travel over authenticated MatrixFlow Mux streams; raw Ollama ports are never exposed.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><section className="panel"><div className="panel-heading"><div><h2>Available worker models</h2><p className="muted">{models.filter((model) => model.available).length} model endpoint(s) currently reachable over Mux.</p></div></div>{models.length === 0 ? <p className="muted">No Ollama models have been discovered. Install Ollama and load a model on an enrolled worker.</p> : <div className="status-list">{models.map((model) => <div key={model.worker_id + model.model}><span><b>{model.model}</b><small className="muted"> · {model.worker_id} · {(model.size_bytes / (1024 ** 3)).toFixed(1)} GiB</small></span><b>{model.available ? "READY · Mux connected" : model.worker_state + " · " + model.ollama_state}</b></div>)}</div>}</section><section className="panel"><h2>Chat with a worker model</h2><div className="status-list"><div><label htmlFor="ai-model">Model</label><select id="ai-model" value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>{models.map((model) => <option key={model.worker_id + model.model} value={model.model}>{model.model} · {model.worker_id}{model.available ? "" : " (unavailable)"}</option>)}</select></div><div><label htmlFor="ai-prompt">Prompt</label><textarea id="ai-prompt" rows={5} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ask a model running on one of your workers…" /></div></div><button className="primary" disabled={chatBusy || !selectedModel || !prompt.trim() || !models.some((model) => model.model === selectedModel && model.available)} onClick={submitChat}>{chatBusy ? "Waiting for worker…" : "Send to worker model"}</button>{chatResponse && <div className="chat-response"><p className="eyebrow">MODEL RESPONSE</p><p>{chatResponse}</p></div>}</section></>}
         {page === "planned-services" && <><div className="page-heading"><div><p className="eyebrow">SERVICE OPERATIONS</p><h1>Service Manager</h1><p className="muted">Worker-local service discovery. This view reports health; it does not yet start or stop services.</p></div><button className="primary" onClick={refresh}>↻ Refresh</button></div><section className="panel"><div className="panel-heading"><div><h2>Discovered services</h2><p className="muted">Services are probed locally by each enrolled worker; raw service ports are not exposed.</p></div></div>{services.length === 0 ? <p className="muted">No service telemetry has been reported yet. Enroll a worker daemon to begin local Ollama discovery.</p> : <div className="status-list">{services.map((service) => <div key={service.worker_id + service.service_id}><span><b>{service.service_id === "native_fp4_fabric" ? "MatrixFlow FP4 Fabric" : service.service_id}</b><small className="muted"> · {service.worker_id} · worker {service.worker_state}</small>{service.models.length > 0 && <small className="muted"> · {service.models.map((model) => model.name).join(", ")}</small>}</span><b>{service.state}{service.service_id === "ollama" ? " · " + service.model_count + " model(s)" : ""}</b></div>)}</div>}</section></>}
