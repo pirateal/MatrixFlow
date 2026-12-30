@@ -33,11 +33,23 @@ jobs:
           done
           curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
           ollama pull maternion/ling-3.0-tiny:8b
-          ollama cp maternion/ling-3.0-tiny:8b matrixflow-ling
+          cat > /tmp/Modelfile.ling <<'MODEL'
+          FROM maternion/ling-3.0-tiny:8b
+          PARAMETER num_ctx 16384
+          MODEL
+          ollama create matrixflow-ling -f /tmp/Modelfile.ling
           ollama pull lfm2.5:8b
-          ollama cp lfm2.5:8b matrixflow-lfm
+          cat > /tmp/Modelfile.lfm <<'MODEL'
+          FROM lfm2.5:8b
+          PARAMETER num_ctx 16384
+          MODEL
+          ollama create matrixflow-lfm -f /tmp/Modelfile.lfm
           ollama pull qwen3.5:4b
-          ollama cp qwen3.5:4b matrixflow-qwen
+          cat > /tmp/Modelfile.qwen <<'MODEL'
+          FROM qwen3.5:4b
+          PARAMETER num_ctx 16384
+          MODEL
+          ollama create matrixflow-qwen -f /tmp/Modelfile.qwen
           ollama list | tee agent-lab/ollama-models.txt
       - name: Install current OpenCode V2
         shell: bash
@@ -90,6 +102,8 @@ jobs:
           set -euo pipefail
           ollama run matrixflow-ling "Reply with exactly the word READY." | tee agent-lab/model-smoke-test.txt
           grep -q 'READY' agent-lab/model-smoke-test.txt
+          ollama ps | tee agent-lab/model-smoke-context.txt
+          grep -q '16384' agent-lab/model-smoke-context.txt
           cp /tmp/ollama.log agent-lab/ollama-before-agent.log
       - name: Run real terminal and 3D web build task
         id: agent
