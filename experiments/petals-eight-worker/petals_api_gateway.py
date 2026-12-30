@@ -47,6 +47,10 @@ ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "480"))
 RPC_REQUEST_TIMEOUT = int(os.environ.get("MF_RPC_REQUEST_TIMEOUT", "120"))
 MAX_SESSION_LENGTH = int(os.environ.get("MF_MAX_SESSION_LENGTH", "64"))
 TORCH_THREADS = max(1, int(os.environ.get("MFC_TORCH_THREADS", "1")))
+TORCH_DTYPE_NAME = os.environ.get("MFC_TORCH_DTYPE", "float32").lower()
+TORCH_DTYPE = getattr(torch, TORCH_DTYPE_NAME, None)
+if not isinstance(TORCH_DTYPE, torch.dtype):
+    raise ValueError(f"Unsupported MFC_TORCH_DTYPE={TORCH_DTYPE_NAME!r}")
 API_TOKEN = os.environ.get("MFC_API_TOKEN", "")
 
 runtime: dict = {
