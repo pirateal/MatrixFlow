@@ -131,7 +131,7 @@ def main():
             try: raw,addr=sock.recvfrom(65535)
             except socket.timeout: continue
             try:
-                worker=raw[:64].decode("ascii")
+                worker=raw[:64].decode("ascii").strip()
                 if worker not in peer_keys: raise ValueError("unknown worker")
                 obj=dec(peer_keys[worker],raw[64:],f"{session}:{worker}:to-hub".encode())
                 payload=base64.b64decode(obj["payload"],validate=True)
