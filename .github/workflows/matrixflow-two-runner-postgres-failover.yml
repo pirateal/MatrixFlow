@@ -21,7 +21,8 @@ permissions:
 
 concurrency:
   group: matrixflow-two-runner-postgres-failover-${{ github.ref }}
-  cancel-in-progress: false
+  # This probe owns only an ephemeral database/tunnel; supersede older revisions.
+  cancel-in-progress: true
 
 jobs:
   controllers:
