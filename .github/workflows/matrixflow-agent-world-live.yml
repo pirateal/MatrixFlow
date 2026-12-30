@@ -1,6 +1,11 @@
 name: MatrixFlow Agent World — Live Runner Host
 
 on:
+  push:
+    branches: [matrixflow-agent-world-v1]
+    paths:
+      - ".github/workflows/matrixflow-agent-world-live.yml"
+      - "experiments/agent-world/**"
   workflow_dispatch:
 
 permissions:
