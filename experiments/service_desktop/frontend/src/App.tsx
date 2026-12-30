@@ -142,7 +142,7 @@ export default function App() {
       loadJobs().catch(() => setNotice("Job list refresh failed."));
       loadServices().catch(() => setNotice("Service inventory refresh failed."));
       loadModels().catch(() => setNotice("Model inventory refresh failed."));
-      if (page === "planned-files") loadFiles().catch(() => setNotice("Shared file refresh failed."));
+      if (page === "planned-files" || page === "planned-compute") loadFiles().catch(() => setNotice("Shared file refresh failed."));
     }, 15000);
     return () => window.clearInterval(timer);
   }, [authenticated, loadWorkers, loadJobs, loadServices, loadModels, loadFiles, page]);
