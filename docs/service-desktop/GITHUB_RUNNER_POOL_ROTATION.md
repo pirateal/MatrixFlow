@@ -69,3 +69,19 @@ linearizable transactional store or a proven CAS adapter.
 3. Have a controller schedule overlapping successor cohorts.
 4. Test live worker interruption, task recovery and result integrity.
 5. Retire old runners only after replacements are healthy and work is drained.
+
+## Cohort overlap and checkpoint handover model
+
+The controller now has a tested cohort-level state machine:
+- acquire a successor while the active cohort remains active;
+- qualify the successor with matching x86-64 and ARM64 coverage;
+- promote only a fully qualified successor, then mark the old cohort draining;
+- require a checkpoint digest and increasing checkpoint sequence before task handover;
+- reassign a task to a same-architecture successor worker with a new fencing generation;
+- reject completion from the old worker/generation;
+- retire the old cohort only after its tasks have moved or completed.
+
+This is currently a deterministic controller model tested in CI, not yet a
+live cross-runner checkpoint transfer. The current GitHub-hosted cohort
+workflow still terminates after acquisition and registry persistence. It does
+not autonomously start a successor run or keep worker processes alive.

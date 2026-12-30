@@ -6,6 +6,8 @@ on:
     paths:
       - "experiments/service_desktop/controller/runner_pool.py"
       - "experiments/service_desktop/controller/test_runner_pool.py"
+      - "experiments/service_desktop/controller/cohort_rotation.py"
+      - "experiments/service_desktop/controller/test_cohort_rotation.py"
       - "experiments/service_desktop/ci/qualify_runner.py"
       - "experiments/service_desktop/ci/verify_runner_cohort.py"
       - "experiments/service_desktop/ci/runner_pool_registry.py"
