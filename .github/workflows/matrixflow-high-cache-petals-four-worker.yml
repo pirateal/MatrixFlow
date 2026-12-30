@@ -19,7 +19,6 @@ concurrency:
 
 env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
-  MODEL_BLOCKS: "32"
   DHT_PREFIX: matrixflow-hc-hermes3-${{ github.run_id }}
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
   MF_CLIENT_JOB_NAME: "Generate Hermes 3 8B using four high-cache Xeon workers"
@@ -51,11 +50,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools==79.0.1" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/matrixflow-constraints.txt
-          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \\
-            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          printf 'numpy==1.26.4\n' > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Validate model layout, tokenizer and 32 transformer blocks
+      - name: Validate model layout, tokenizer and four-way layer partition
         run: |
           set -euo pipefail
           python -u - <<'PY'
@@ -68,7 +66,8 @@ jobs:
           config = AutoDistributedConfig.from_pretrained(model)
           tokenizer = AutoTokenizer.from_pretrained(model)
           index_path = hf_hub_download(model, "model.safetensors.index.json")
-          index = json.load(open(index_path, encoding="utf-8"))
+          with open(index_path, encoding="utf-8") as stream:
+              index = json.load(stream)
           weights = index["weight_map"]
           assert config.model_type == "llama"
           assert int(config.num_hidden_layers) == 32
@@ -81,19 +80,13 @@ jobs:
           print("MODEL_BLOCKS=32")
           print("MODEL_HIDDEN_SIZE=4096")
           print("MODEL_WEIGHT_SHARDS=" + str(len(set(weights.values()))))
-          print("MODEL_STORAGE_ESTIMATE_FP32_GB=32")
+          print("MODEL_WEIGHT_SIZE_ESTIMATE_FP32_GB=32")
           for worker, (first,last) in enumerate(((0,8),(8,16),(16,24),(24,32))):
               names = sorted({weights[k] for k in weights if any(k.startswith(f"model.layers.{i}.") for i in range(first,last))})
               print(f"WORKER_SHARDS worker={worker} layers={first}:{last} files={json.dumps(names)}")
           print("HERMES3_8B_FOUR_WAY_SHARD_PLAN=PASS")
           PY
-          python -m py_compile \\
-            experiments/petals-eight-worker/ipfs_hivemind_patch.py \\
-            experiments/petals-eight-worker/run_server_hermes_stream_probe.py \\
-            experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py \\
-            experiments/petals-eight-worker/run_worker_supervised.py \\
-            experiments/high_cache_acquisition/cache_hunter_probe.py \\
-            experiments/high_cache_acquisition/acquire_6975.py
+          python -m py_compile experiments/petals-eight-worker/ipfs_hivemind_patch.py experiments/petals-eight-worker/run_server_hermes_stream_probe.py experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py experiments/petals-eight-worker/run_worker_supervised.py experiments/high_cache_acquisition/cache_hunter_probe.py experiments/high_cache_acquisition/acquire_6975.py
 
   high-cache-candidates:
     name: Candidate ${{ matrix.candidate }} — acquire exact Xeon 6975P-C
@@ -104,7 +97,7 @@ jobs:
       fail-fast: false
       max-parallel: 20
       matrix:
-        candidate: [${ids}]
+        candidate: ["000", "001", "002", "003", "004", "005", "006", "007", "008", "009", "010", "011", "012", "013", "014", "015", "016", "017", "018", "019", "020", "021", "022", "023", "024", "025", "026", "027", "028", "029", "030", "031", "032", "033", "034", "035", "036", "037", "038", "039", "040", "041", "042", "043", "044", "045", "046", "047", "048", "049", "050", "051", "052", "053", "054", "055", "056", "057", "058", "059", "060", "061", "062", "063", "064", "065", "066", "067", "068", "069", "070", "071", "072", "073", "074", "075", "076", "077", "078", "079", "080", "081", "082", "083", "084", "085", "086", "087", "088", "089", "090", "091", "092", "093", "094", "095", "096", "097", "098", "099"]
     steps:
       - uses: actions/checkout@v4
       - name: Stop recruiting once eight exact workers have been retained
@@ -124,11 +117,8 @@ jobs:
           WORKER_ID: ${{ matrix.candidate }}
         run: |
           set -euo pipefail
-          python3 experiments/high_cache_acquisition/cache_hunter_probe.py \\
-            --worker-id "$WORKER_ID" --min-l3-mib 0 --hold-seconds 0 \\
-            --output "candidate-$WORKER_ID.json"
-          python3 experiments/high_cache_acquisition/acquire_6975.py qualify \\
-            --report "candidate-$WORKER_ID.json"
+          python3 experiments/high_cache_acquisition/cache_hunter_probe.py --worker-id "$WORKER_ID" --min-l3-mib 0 --hold-seconds 0 --output "candidate-$WORKER_ID.json"
+          python3 experiments/high_cache_acquisition/acquire_6975.py qualify --report "candidate-$WORKER_ID.json"
       - name: Publish exact 480 MiB Xeon qualification marker
         if: steps.probe.outputs.target_qualified == 'true'
         uses: actions/upload-artifact@v4
@@ -136,7 +126,7 @@ jobs:
           name: cache-hunter-6975-${{ matrix.candidate }}
           path: candidate-${{ matrix.candidate }}.json
           retention-days: 1
-      - name: Retain the eight-node cohort and run cache-resident qualification
+      - name: Retain eight-node cohort and run cache-resident qualification
         if: steps.probe.outputs.target_qualified == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -145,10 +135,7 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          python3 experiments/high_cache_acquisition/acquire_6975.py hold \\
-            --target 8 --max-wait-seconds 1200 --poll-seconds 15 \\
-            --cycle-seconds 4 --final-benchmark-seconds 20 \\
-            --working-set-mib 256 --result "acquisition-${{ matrix.candidate }}.json"
+          python3 experiments/high_cache_acquisition/acquire_6975.py hold --target 8 --max-wait-seconds 1200 --poll-seconds 15 --cycle-seconds 4 --final-benchmark-seconds 20 --working-set-mib 256 --result "acquisition-${{ matrix.candidate }}.json"
       - name: Download selected cohort reports
         if: steps.probe.outputs.target_qualified == 'true'
         uses: actions/download-artifact@v4
@@ -168,20 +155,23 @@ jobs:
           reports = [json.load(open(p, encoding="utf-8")) for p in glob.glob("selected-workers/*.json")]
           reports.sort(key=lambda x: str(x["worker_id"]))
           selected = reports[:8]
-          current = os.environ["WORKER_ID"]
           ids = [str(x["worker_id"]) for x in selected]
-          if len(ids) != 8 or current not in ids:
-              raise SystemExit(f"expected eight selected reports; found {ids}")
-          index = ids.index(current)
-          role = "primary" if index < 4 else "standby"
+          current = os.environ["WORKER_ID"]
+          role = "unselected"
+          index = -1
           ranges = ["0:8", "8:16", "16:24", "24:32"]
+          if current in ids:
+              index = ids.index(current)
+              role = "primary" if index < 4 else "standby"
           block_range = ranges[index] if role == "primary" else "none"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"role={role}\\n")
-              out.write(f"worker_index={index}\\n")
-              out.write(f"block_range={block_range}\\n")
+              out.write(f"role={role}\n")
+              out.write(f"worker_index={index}\n")
+              out.write(f"block_range={block_range}\n")
           print(f"COHORT_ROLE={role} worker_id={current} cohort_index={index} blocks={block_range}")
           print("COHORT_PRIMARY_COUNT=4 COHORT_STANDBY_COUNT=4")
+          if len(ids) != 8:
+              raise SystemExit(f"expected eight selected reports; found {ids}")
           PY
           lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
           free -h
@@ -194,11 +184,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools==79.0.1" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/matrixflow-constraints.txt
-          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \\
-            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          printf 'numpy==1.26.4\n' > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Serve assigned Hermes 3 8B layers on four primary Xeon workers
+      - name: Serve assigned Hermes 3 8B layers on primary Xeon workers
         if: steps.role.outputs.role == 'primary'
         timeout-minutes: 90
         env:
@@ -213,18 +202,7 @@ jobs:
           LOG="petals-hermes3-worker-${WORKER_INDEX}.log"
           echo "WORKER_ROLE=primary WORKER_INDEX=$WORKER_INDEX BLOCK_RANGE=$BLOCK_RANGE"
           echo "MODEL=$MODEL_NAME DHT_PREFIX=$DHT_PREFIX"
-          timeout --foreground --signal=TERM --kill-after=20s 5400s \\
-            python -u experiments/petals-eight-worker/run_worker_supervised.py \\
-              --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- \\
-              python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" \\
-                --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$DHT_PREFIX" \\
-                --public_name "matrixflow-hc-hermes3-$GITHUB_RUN_ID-worker-$WORKER_INDEX" \\
-                --daemon_startup_timeout 300 --throughput 1.0 --device cpu \\
-                --torch_dtype float32 --block_indices "$BLOCK_RANGE" \\
-                --num_handlers 1 --sender_threads 1 --max_batch_size 256 \\
-                --inference_max_length 256 --max_disk_space 10GB \\
-                --update_period 15 --expiration 180 --balance_quality 0 \\
-            2>&1 | tee "$LOG"
+          timeout --foreground --signal=TERM --kill-after=20s 5400s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$DHT_PREFIX" --public_name "matrixflow-hc-hermes3-$GITHUB_RUN_ID-worker-$WORKER_INDEX" --daemon_startup_timeout 300 --throughput 1.0 --device cpu --torch_dtype float32 --block_indices "$BLOCK_RANGE" --num_handlers 1 --sender_threads 1 --max_batch_size 256 --inference_max_length 256 --max_disk_space 10GB --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee "$LOG"
           grep -Eq "MFC_PETALS_TRANSPORT_CIRCUITS=[1-9]" "$LOG"
           echo "PETALS_HIGH_CACHE_PRIMARY_WORKER=PASS"
       - name: Hold warm-standby worker until inference completes
@@ -237,11 +215,9 @@ jobs:
         run: |
           set -euo pipefail
           echo "WORKER_ROLE=warm-standby WORKER_INDEX=${{ steps.role.outputs.worker_index }}"
-          python -u experiments/petals-eight-worker/run_worker_supervised.py \\
-            --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- \\
-            python -u -c 'import time; time.sleep(5400)'
+          python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 5300 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u -c 'import time; time.sleep(5400)'
           echo "PETALS_HIGH_CACHE_STANDBY_HELD=PASS"
-      - name: Upload candidate, model-worker and acquisition diagnostics
+      - name: Upload candidate, worker and acquisition diagnostics
         if: always() && steps.probe.outputs.target_qualified == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -284,11 +260,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "setuptools==79.0.1" wheel grpcio-tools
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
-          printf 'numpy==1.26.4\\n' > /tmp/matrixflow-constraints.txt
-          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt \\
-            "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
+          printf 'numpy==1.26.4\n' > /tmp/matrixflow-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/matrixflow-constraints.txt "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
-      - name: Probe public Petals relay path and report client host
+      - name: Probe public Petals relays and report client host
         run: |
           set -euo pipefail
           python -u experiments/petals-eight-worker/probe_static_relays.py
