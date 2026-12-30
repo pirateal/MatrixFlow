@@ -1,6 +1,12 @@
 name: MatrixFlow Hosted Controller Pool
 
 on:
+  push:
+    branches: [matrixflow-service-desktop-v1]
+    paths:
+      - ".github/workflows/matrixflow-hosted-controller-pool.yml"
+      - "experiments/service_desktop/controller/runner_controller_agent.py"
+      - "experiments/service_desktop/controller/test_runner_controller_agent.py"
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:

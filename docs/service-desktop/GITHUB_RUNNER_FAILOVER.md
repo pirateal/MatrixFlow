@@ -116,7 +116,7 @@ opt-in to avoid consuming hosted-runner minutes before configuration. GitHub
 only executes scheduled workflows from the repository default branch. Since
 MatrixFlow work remains on matrixflow-service-desktop-v1 and main has not been
 changed, this schedule is not active yet. The workflow can be manually
--dispatched from the development branch once the secret is configured; an
+dispatched from the development branch once the secret is configured; an
 -approved default-branch installation is required for automatic scheduling.
 The database must already have Alembic migration 0007_controller_lease applied.
 
