@@ -16,6 +16,16 @@ def ensure_setup() -> None:
     (STATE / "code-server").mkdir(parents=True, exist_ok=True)
     for role in ROLES:
         (STATE / "workspaces" / role).mkdir(parents=True, exist_ok=True)
+    code_config = STATE / "code-server" / ".config" / "code-server" / "config.yaml"
+    code_config.parent.mkdir(parents=True, exist_ok=True)
+    # Local UI ports are loopback-only; hosted access uses the reverse-proxy
+    # session cookie. Avoid a second, separate Code-server password prompt.
+    code_config.write_text(
+        "bind-addr: 0.0.0.0:8443\\n"
+        "auth: none\\n"
+        "cert: false\\n",
+        encoding="utf-8"
+    )
     env_file = ROOT / ".env"
     if env_file.exists():
         print("Existing local .env preserved.")
