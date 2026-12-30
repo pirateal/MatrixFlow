@@ -20,6 +20,7 @@ def client(tmp_path):
         enrollment_token="test-worker-enrollment-token-123456",
         cookie_secure=False,
         create_schema=True,
+        storage_root=str(tmp_path / "storage"),
     )
     with TestClient(app) as test_client:
         yield test_client
@@ -365,3 +366,39 @@ def test_fp4_batch_fans_out_to_multiple_workers_and_aggregates_progress(client):
     assert result["status_counts"] == {"SUCCEEDED": 4}
     assert result["total_elements"] == 1024
     assert result["completed_elements"] == 1024
+
+
+def test_shared_files_require_operator_and_csrf_and_verify_content(client):
+    assert client.get("/api/v1/files").status_code == 401
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    assert client.post("/api/v1/files?name=notes.txt", content=b"hello").status_code == 403
+    uploaded = client.post(
+        "/api/v1/files?name=notes.txt",
+        headers={"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"},
+        content=b"MatrixFlow shared resource",
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    item = uploaded.json()
+    assert item["size_bytes"] == len(b"MatrixFlow shared resource")
+    import hashlib
+    assert item["sha256"] == hashlib.sha256(b"MatrixFlow shared resource").hexdigest()
+    listing = client.get("/api/v1/files")
+    assert listing.status_code == 200
+    assert listing.json()["used_bytes"] == item["size_bytes"]
+    fetched = client.get("/api/v1/files/" + item["file_id"])
+    assert fetched.status_code == 200
+    assert fetched.content == b"MatrixFlow shared resource"
+    assert fetched.headers["x-content-sha256"] == item["sha256"]
+    assert client.delete("/api/v1/files/" + item["file_id"]).status_code == 403
+    removed = client.delete("/api/v1/files/" + item["file_id"], headers={"X-CSRF-Token": csrf})
+    assert removed.status_code == 200
+    assert client.get("/api/v1/files/" + item["file_id"]).status_code == 404
+
+
+def test_shared_files_reject_path_names_and_empty_content(client):
+    login = client.post("/api/v1/auth/login", json={"password": "test-operator-password"})
+    csrf = login.json()["csrf_token"]
+    headers = {"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"}
+    assert client.post("/api/v1/files?name=..%2Fsecret", headers=headers, content=b"x").status_code == 422
+    assert client.post("/api/v1/files?name=empty", headers=headers, content=b"").status_code == 422
