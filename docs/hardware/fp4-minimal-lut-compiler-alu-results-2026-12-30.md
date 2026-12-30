@@ -30,16 +30,16 @@ Median ratios across three fresh allocations:
 
 | Operation | x86-64 median ratio | ARM64 median ratio |
 |---|---:|---:|
-| ADD4 | **0.971×** | **0.573×** |
-| XOR4 | **1.013×** | **0.949×** |
-| AND4 | **0.978×** | **1.030×** |
-| OR4 | **1.000×** | **1.064×** |
+| ADD4 | **0.959×** | **0.576×** |
+| XOR4 | **1.005×** | **0.970×** |
+| AND4 | **1.009×** | **1.035×** |
+| OR4 | **0.989×** | **0.985×** |
 
 Interpretation:
 
 - The compiled XOR/AND/OR operations are effectively at native-operation speed on both architectures in this test.
-- The packed carry-lookahead ADD4 is approximately native speed on x86-64.
-- ARM64 ADD4 remains slower than native nibble addition (about 1.75× slower at the median). This is a real remaining optimization target.
+- The packed carry-lookahead ADD4 is within about 4% of native speed on x86-64.
+- ARM64 ADD4 remains slower than native nibble addition (about 1.74× slower at the median). This is a real remaining optimization target.
 - These are software implementations on CPU runners. They demonstrate descriptor compilation and packed execution, not physical FPGA-like hardware or a physical cache expansion.
 
 ## Composed FP4 control circuit: 2:1 multiplexer
