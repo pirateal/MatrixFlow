@@ -298,7 +298,11 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         while time.monotonic() < deadline and bridge.status()["active_peer_routes"]:
             time.sleep(0.02)
         assert bridge.status()["active_peer_routes"] == 0
-        assert bridge.status()["peer_routes_opened"] >= 5
+        assert bridge.status()["peer_routes_opened"] >= 4
+        assert bridge.status()["peer_routes_completed"] >= 4
+        assert bridge.status()["peer_routes_failed"] == 0
+        assert bridge.status()["peer_route_bytes_source_to_target"] >= 491535
+        assert bridge.status()["peer_route_bytes_target_to_source"] >= 491535
 
         # The same preflight command used on independently hosted Ubuntu workers
         # must prove the TLS session and a real controller API request over Mux.

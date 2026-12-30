@@ -309,6 +309,11 @@ def create_app(
                 "peer_route_services": ["matrixflow_echo", "ollama_api"],
                 "active_peer_routes": 0,
                 "peer_routes_opened": 0,
+                "peer_routes_completed": 0,
+                "peer_routes_failed": 0,
+                "peer_route_bytes_source_to_target": 0,
+                "peer_route_bytes_target_to_source": 0,
+                "peer_route_last_duration_seconds": 0.0,
                 "max_concurrent_peer_routes": 128,
                 "max_peer_routes_per_source": 16,
             }

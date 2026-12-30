@@ -595,3 +595,7 @@ def test_network_status_requires_operator_and_reports_disabled_mux(client):
     assert data["tls_minimum_version"] == "TLSv1.3"
     assert data["connected_workers"] == []
     assert data["connected_count"] == 0
+    assert data["peer_route_bytes_source_to_target"] == 0
+    assert data["peer_route_bytes_target_to_source"] == 0
+    assert data["peer_routes_completed"] == 0
+    assert data["peer_routes_failed"] == 0
