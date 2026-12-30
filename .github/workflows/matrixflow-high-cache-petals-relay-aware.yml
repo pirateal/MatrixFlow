@@ -4,7 +4,7 @@ on:
   push:
     branches: [matrixflow-high-cache-petals-relay-aware-v1]
     paths:
-      - ".github/workflows/matrixflow-high-cache-petals-four-worker.yml"
+      - ".github/workflows/matrixflow-high-cache-petals-relay-aware.yml"
       - "experiments/high_cache_acquisition/**"
       - "experiments/petals-eight-worker/**"
       - "experiments/network_node/wireguard_runtime.py"
@@ -173,9 +173,9 @@ jobs:
         if: steps.probe.outputs.target_qualified == 'true'
         timeout-minutes: 8
         env:
-          WORKER_ID: ${ matrix.candidate }}
-          BOOTSTRAP_PEER: ${ env.BOOTSTRAP_PEER }}
-          MFC_STATIC_RELAY_ADDRESSES: ${ env.MFC_STATIC_RELAY_ADDRESSES }}
+          WORKER_ID: ${{ matrix.candidate }}
+          BOOTSTRAP_PEER: ${{ env.BOOTSTRAP_PEER }}
+          MFC_STATIC_RELAY_ADDRESSES: ${{ env.MFC_STATIC_RELAY_ADDRESSES }}
         run: |
           set -euo pipefail
           python -u experiments/petals-eight-worker/petals_relay_circuit_probe.py --timeout-seconds 45 --output "petals-relay-$WORKER_ID.json" 2>&1 | tee "petals-relay-$WORKER_ID.log"
@@ -184,16 +184,16 @@ jobs:
         if: steps.probe.outputs.target_qualified == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: petals-relay-${ matrix.candidate }}
-          path: petals-relay-${ matrix.candidate }}.json
+          name: petals-relay-${{ matrix.candidate }}
+          path: petals-relay-${{ matrix.candidate }}.json
           retention-days: 1
       - name: Wait for all eight relay qualification reports
         if: steps.probe.outputs.target_qualified == 'true'
         env:
-          GH_TOKEN: ${ github.token }}
-          GH_API_URL: ${ github.api_url }}
-          GH_REPOSITORY: ${ github.repository }}
-          GH_RUN_ID: ${ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          GH_API_URL: ${{ github.api_url }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           python -u experiments/petals-eight-worker/wait_for_petals_relay_reports.py --reports-dir selected-workers --timeout-seconds 360
@@ -208,7 +208,7 @@ jobs:
         id: role
         if: steps.probe.outputs.target_qualified == 'true'
         env:
-          WORKER_ID: ${ matrix.candidate }}
+          WORKER_ID: ${{ matrix.candidate }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -250,11 +250,11 @@ jobs:
         if: steps.role.outputs.role == 'primary'
         timeout-minutes: 8
         env:
-          GITHUB_TOKEN: ${ github.token }}
-          GITHUB_REPOSITORY: ${ github.repository }}
-          GITHUB_RUN_ID: ${ github.run_id }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_SHA: ${ github.sha }}
-          WORKER_ID: ${ matrix.candidate }}
+          WORKER_ID: ${{ matrix.candidate }}
           MF_PRIMARY_WORKERS: ${ steps.role.outputs.primary_workers }}
           MF_WG_ISSUE_NUMBER: "526"
         run: |
