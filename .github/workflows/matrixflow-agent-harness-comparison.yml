@@ -6,6 +6,7 @@ on:
       - matrixflow-agent-harness-comparison-v1
     paths:
       - ".github/workflows/matrixflow-agent-harness-comparison.yml"
+      - "docs/reports/AGENT_HARNESS_COMPARISON.md"
   workflow_dispatch:
 
 permissions:
