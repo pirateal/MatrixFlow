@@ -37,7 +37,7 @@ def main():
                 "error": error,
             }
             with path.open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(record, sort_keys=True) + "\\n")
+                stream.write(json.dumps(record, sort_keys=True) + "\n")
         delay = args.interval - (time.monotonic() - cycle)
         if delay > 0:
             time.sleep(delay)
