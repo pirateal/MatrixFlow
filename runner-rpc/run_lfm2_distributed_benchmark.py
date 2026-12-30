@@ -90,7 +90,8 @@ def run_generation(base: str, tokens: int, timeout: int) -> dict:
     return {
         "wall_seconds":round(elapsed,4), "prompt_tokens":prompt, "completion_tokens":generated,
         "prompt_tokens_per_second":float(prefill) if prefill is not None else round(prompt/elapsed,3),
-        "decode_tokens_per_second":float(decode) if decode is not None else round(generated/elapsed,3),
+        "decode_tokens_per_second":float(decode) if decode is not None else None,
+        "effective_completion_tokens_per_second":round(generated/elapsed,3) if elapsed else None,
         "server_timings":timing, "finish_reason":(response.get("choices") or [{}])[0].get("finish_reason"),
         "text":((response.get("choices") or [{}])[0].get("message") or {}).get("content","")
     }
