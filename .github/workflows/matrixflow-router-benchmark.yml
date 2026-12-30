@@ -6,6 +6,7 @@ on:
     branches: [matrixflow-router-benchmark-v1]
     paths:
       - 'experiments/network_node/router_benchmark.py'
+      - 'experiments/network_node/wireguard_loopback_bench.sh'
       - '.github/workflows/matrixflow-router-benchmark.yml'
 
 permissions:
