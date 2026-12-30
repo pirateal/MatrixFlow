@@ -871,8 +871,8 @@ def self_test() -> None:
                 continue
             shutil.copytree(cohort / wid / "bundle", degraded / wid / "bundle")
         lost_primary_tiles = sum(
-            1 for task in plan["assignments"]
-            if task["primary_worker"] == "worker-01"
+            1 for shard_path in (cohort / "worker-01" / "shards").glob("*.json")
+            if read_json(shard_path).get("assignment") == "primary"
         )
         recovery = verify_bundles(degraded, 20261230, "self-test-run", root / "recovery-report", "worker-02")
         assert recovery["workers"] == 15
