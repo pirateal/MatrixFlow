@@ -1,0 +1,170 @@
+name: MatrixFlow Native Petals Four-Worker CPU Benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [petals-native-engine-benchmark]
+    paths:
+      - .github/workflows/matrixflow-petals-native-four-worker.yml
+      - experiments/petals-native/benchmark_native_petals.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-petals-native-four-worker
+  cancel-in-progress: false
+
+env:
+  MODEL_NAME: bigscience/bloom-560m
+  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  DHT_PREFIX: matrixflow-native-bloom560m-${{ github.run_id }}
+  OPENBLAS_NUM_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+  NUMEXPR_NUM_THREADS: "4"
+  TOKENIZERS_PARALLELISM: "false"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_CACHE_DIR: "1"
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install official Petals runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+          python - <<'PY'
+          import petals, torch, transformers
+          from petals import AutoDistributedModelForCausalLM
+          torch.set_num_threads(4)
+          print("PETALS_VERSION=" + petals.__version__)
+          print("TORCH_VERSION=" + torch.__version__)
+          print("TRANSFORMERS_VERSION=" + transformers.__version__)
+          print("NATIVE_AUTO_CAUSAL_LM=" + str(AutoDistributedModelForCausalLM is not None))
+          print("CPU_FP32_MATMUL=" + str(bool(torch.isfinite(torch.randn(32,32) @ torch.randn(32,32)).all())))
+          PY
+
+  petals-worker:
+    needs: preflight
+    name: Petals native worker ${{ matrix.worker }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 19
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        worker: [worker-0, worker-1, worker-2, worker-3]
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install official Petals server runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Record worker capacity
+        run: |
+          set -euo pipefail
+          echo "WORKER=${{ matrix.worker }}"
+          echo "MODEL=$MODEL_NAME"
+          echo "DHT_PREFIX=$DHT_PREFIX"
+          echo "CPU_THREADS=$(nproc)"
+          lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
+          free -h
+          df -h .
+      - name: Join Petals swarm with automatic block placement
+        timeout-minutes: 16
+        run: |
+          set -euo pipefail
+          set +e
+          timeout --foreground --signal=TERM --kill-after=10s 900s \
+            python -u -m petals.cli.run_server "$MODEL_NAME" \
+              --initial_peers "$BOOTSTRAP_PEER" \
+              --dht_prefix "$DHT_PREFIX" \
+              --public_name "matrixflow-${{ matrix.worker }}" \
+              --num_blocks 6 \
+              --device cpu \
+              --torch_dtype float32 \
+              --num_handlers 1 \
+              --sender_threads 1 \
+              --max_batch_size 1 \
+              --inference_max_length 64 \
+              --attn_cache_tokens 64 \
+              --update_period 10 \
+              --expiration 180 \
+              --balance_quality 0.2 > "petals-${{ matrix.worker }}.log" 2>&1
+          server_status=$?
+          set -e
+          echo "PETALS_SERVER_EXIT=$server_status"
+          grep -Ei "Announced that blocks|Loaded .* block|Running a server|Server will|selected|balance|DHT|peer|relay|error|exception" "petals-${{ matrix.worker }}.log" | tail -100 || true
+          if [ "$server_status" -ne 0 ] && [ "$server_status" -ne 124 ] && [ "$server_status" -ne 137 ]; then
+            exit "$server_status"
+          fi
+      - name: Upload native Petals server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-native-${{ matrix.worker }}-log
+          path: petals-${{ matrix.worker }}.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  native-inference:
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install official Petals client runtime
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install "setuptools<81" wheel grpcio-tools
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.1.2"
+          echo 'numpy==1.26.4' > /tmp/petals-constraints.txt
+          python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
+          python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
+      - name: Run native Petals inference and measure token speed
+        env:
+          PETALS_MODEL: ${{ env.MODEL_NAME }}
+          PETALS_BOOTSTRAP: ${{ env.BOOTSTRAP_PEER }}
+          PETALS_DHT_PREFIX: ${{ env.DHT_PREFIX }}
+          PETALS_EXPECTED_BLOCKS: "24"
+          PETALS_EXPECTED_WORKERS: "4"
+          PETALS_NEW_TOKENS: "16"
+          PETALS_ROUTE_TIMEOUT: "600"
+          PETALS_TORCH_THREADS: "4"
+        run: |
+          set -euo pipefail
+          python -u experiments/petals-native/benchmark_native_petals.py 2>&1 | tee petals-native-benchmark.log
+      - name: Upload native inference results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: petals-native-bloom560m-benchmark
+          path: |
+            petals-native-benchmark.log
+            petals-native-benchmark.json
+          if-no-files-found: ignore
+          retention-days: 30
