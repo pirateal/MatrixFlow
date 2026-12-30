@@ -1348,7 +1348,7 @@ def _worker_main_once(args, tun_fd=None):
                     "generation": rendezvous["generation"],
                 }), flush=True)
                 return service
-        if (args.fp4_test and node_id != "worker-01" and
+            if (args.fp4_test and node_id != "worker-01" and
                     metadata == expected_fp4_service):
                 service = socket.create_connection(
                     ("127.0.0.1", DIRECT_FP4_PORT), timeout=15
