@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   workstation:
-    name: Launch authenticated Linux desktop, IDE and agents
+    name: Launch passwordless MatrixFlow desktop, IDE and agents
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -26,28 +26,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install ingress and authentication tools
+      - name: Install ingress and cookie-session tools
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y nginx apache2-utils jq openssh-client
+          sudo apt-get install -y nginx jq openssh-client
           python3 --version
           docker compose version
           ssh -V
 
-      - name: Create temporary strong session credentials and persistent workspace folders
+      - name: Create private passwordless session grant and persistent workspaces
         shell: bash
         run: |
           set -euo pipefail
           cd experiments/unified_workstation
-          PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$PASSWORD"
-          printf 'SESSION_PASSWORD=%s\n' "$PASSWORD" >> "$GITHUB_ENV"
+          ACCESS_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+          echo "::add-mask::$ACCESS_TOKEN"
+          printf 'SESSION_ACCESS_TOKEN=%s\n' "$ACCESS_TOKEN" >> "$GITHUB_ENV"
           umask 077
           cat > .env <<EOF
-          WEBTOP_USER=operator
-          WEBTOP_PASSWORD=$PASSWORD
-          CODE_SERVER_PASSWORD=$PASSWORD
           TZ=Australia/Sydney
           PUID=1000
           PGID=$(id -g)
@@ -57,7 +54,7 @@ jobs:
           mkdir -p state/webtop state/code-server
           sudo chown -R "$(id -u):$(id -g)" state
           chmod 600 .env
-          echo "Credentials generated and masked. No password is written to the job log."
+          echo "Session grant generated and masked. No username or password is required."
 
       - name: Start Ubuntu desktop, code-server and Ollama
         shell: bash
@@ -113,97 +110,92 @@ jobs:
           curl --fail --silent http://127.0.0.1:8765/api/swarm/status | jq -e '.role_order | length == 6' >/dev/null
           echo "Workstation API, Ollama model discovery and six-role swarm registry passed."
 
-      - name: Configure authenticated reverse proxies for all browser services
+      - name: Configure passwordless cookie-gated reverse proxies
         shell: bash
         run: |
           set -euo pipefail
-          printf '%s\n' "$SESSION_PASSWORD" | sudo htpasswd -B -i -c /etc/nginx/.matrixflow-workstation.htpasswd operator >/dev/null
-          sudo chmod 640 /etc/nginx/.matrixflow-workstation.htpasswd
-          sudo chown root:www-data /etc/nginx/.matrixflow-workstation.htpasswd
-          sudo tee /etc/nginx/conf.d/matrixflow-unified-workstation.conf >/dev/null <<'NGINX'
+          sudo install -d -m 0755 /etc/nginx/snippets
+          cat > /tmp/matrixflow-session-gate.conf <<'NGINX'
+          if ($arg_access = "__ACCESS_TOKEN__") {
+              add_header Set-Cookie "matrixflow_access=__ACCESS_TOKEN__; Path=/; Secure; HttpOnly; SameSite=Lax" always;
+              return 302 /;
+          }
+          if ($matrixflow_access_ok = 0) {
+              return 404;
+          }
+          NGINX
+          sed "s/__ACCESS_TOKEN__/$SESSION_ACCESS_TOKEN/g" /tmp/matrixflow-session-gate.conf | sudo tee /etc/nginx/snippets/matrixflow-session-gate.conf >/dev/null
+          cat > /tmp/matrixflow-nginx.conf <<'NGINX'
+          map $cookie_matrixflow_access $matrixflow_access_ok {
+              default 0;
+              "__ACCESS_TOKEN__" 1;
+          }
           map $http_upgrade $matrixflow_connection_upgrade {
               default upgrade;
               '' close;
           }
-
           server {
               listen 127.0.0.1:8080;
               server_name _;
-              auth_basic "MatrixFlow Workstation";
-              auth_basic_user_file /etc/nginx/.matrixflow-workstation.htpasswd;
+              include /etc/nginx/snippets/matrixflow-session-gate.conf;
               location / {
                   proxy_pass http://127.0.0.1:8765;
                   proxy_http_version 1.1;
                   proxy_set_header Host 127.0.0.1:8765;
                   proxy_set_header Origin http://127.0.0.1:8765;
-                  proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
                   proxy_read_timeout 3600s;
               }
           }
-
           server {
               listen 127.0.0.1:8081;
               server_name _;
-              auth_basic "MatrixFlow Linux Desktop";
-              auth_basic_user_file /etc/nginx/.matrixflow-workstation.htpasswd;
+              include /etc/nginx/snippets/matrixflow-session-gate.conf;
               location / {
                   proxy_pass http://127.0.0.1:3001;
                   proxy_http_version 1.1;
                   proxy_set_header Host $host;
                   proxy_set_header Upgrade $http_upgrade;
                   proxy_set_header Connection $matrixflow_connection_upgrade;
-                  proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
                   proxy_read_timeout 3600s;
                   proxy_buffering off;
               }
           }
-
           server {
               listen 127.0.0.1:8082;
               server_name _;
-              auth_basic "MatrixFlow Code Workspace";
-              auth_basic_user_file /etc/nginx/.matrixflow-workstation.htpasswd;
+              include /etc/nginx/snippets/matrixflow-session-gate.conf;
               location / {
                   proxy_pass http://127.0.0.1:8443;
                   proxy_http_version 1.1;
                   proxy_set_header Host $host;
                   proxy_set_header Upgrade $http_upgrade;
                   proxy_set_header Connection $matrixflow_connection_upgrade;
-                  proxy_set_header Authorization $http_authorization;
                   proxy_set_header X-Forwarded-Proto https;
                   proxy_read_timeout 3600s;
                   proxy_buffering off;
               }
           }
           NGINX
+          sed "s/__ACCESS_TOKEN__/$SESSION_ACCESS_TOKEN/g" /tmp/matrixflow-nginx.conf | sudo tee /etc/nginx/conf.d/matrixflow-unified-workstation.conf >/dev/null
           sudo nginx -t
           sudo systemctl restart nginx
           for port in 8080 8081 8082; do
-            READY=0
-            for attempt in $(seq 1 30); do
-              STATUS="$(curl --silent --show-error --location --max-redirs 5 --max-time 20 \
-                --user "operator:$SESSION_PASSWORD" \
-                --output "/tmp/mf-local-$port.html" --write-out '%{http_code}' \
-                "http://127.0.0.1:$port/" || true)"
-              echo "Authenticated local proxy port=$port attempt=$attempt HTTP=${STATUS:-NO_RESPONSE}"
-              if [ "$STATUS" = "200" ]; then READY=1; break; fi
-              sleep 3
-            done
-            if [ "$READY" -ne 1 ]; then
-              echo "::error::Local reverse proxy on port $port did not become ready."
-              docker compose -f experiments/unified_workstation/docker-compose.yml ps --all || true
-              docker logs --tail 100 matrixflow-unified-webtop || true
-              docker logs --tail 100 matrixflow-unified-code || true
-              sudo tail -n 100 /var/log/nginx/error.log || true
-              exit 1
-            fi
+            curl --silent --output /dev/null --dump-header "/tmp/mf-bootstrap-$port.hdr" --max-redirs 0 "http://127.0.0.1:$port/?access=$SESSION_ACCESS_TOKEN" || true
+            grep -qi "Set-Cookie: matrixflow_access=$SESSION_ACCESS_TOKEN" "/tmp/mf-bootstrap-$port.hdr"
+            BOOTSTRAP="$(awk 'BEGIN{IGNORECASE=1} /^HTTP\// {code=$2} END{print code}' "/tmp/mf-bootstrap-$port.hdr")"
+            test "$BOOTSTRAP" = "302"
+            DENIED="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:$port/" || true)"
+            test "$DENIED" = "404"
+            STATUS="$(curl --silent --show-error --cookie "matrixflow_access=$SESSION_ACCESS_TOKEN" --output "/tmp/mf-local-$port.html" --write-out '%{http_code}' "http://127.0.0.1:$port/" || true)"
+            test "$STATUS" = "200"
+            echo "Passwordless session gate port=$port: bootstrap=$BOOTSTRAP no-cookie=$DENIED valid-cookie=$STATUS"
           done
           grep -q 'MatrixFlow Unified Workstation' /tmp/mf-local-8080.html
-          echo "All three authenticated browser proxies returned HTTP 200."
+          echo "All three browser services are protected by the same one-click session grant."
 
-      - name: Allocate and verify authenticated HTTPS endpoints
+      - name: Allocate and verify HTTPS endpoints protected by the same cookie session grant
         shell: bash
         timeout-minutes: 12
         run: |
@@ -211,8 +203,8 @@ jobs:
           mkdir -p /tmp/matrixflow-session
           python3 experiments/unified_workstation/session_ingress.py \
             --start-only \
-            --password "$SESSION_PASSWORD" \
-            --public-key experiments/unified_workstation/session-public-key.pem \
+            --access-token "$SESSION_ACCESS_TOKEN" \
+            --public-key experiments/unified_workstation/session-access-public-key.pem \
             --state-file /tmp/matrixflow-session/runner-state.json \
             --bundle-file /tmp/matrixflow-session/access-bundle.json
 
@@ -231,7 +223,7 @@ jobs:
           set -euo pipefail
           python3 experiments/unified_workstation/session_ingress.py \
             --keepalive \
-            --password "$SESSION_PASSWORD" \
+            --access-token "$SESSION_ACCESS_TOKEN" \
             --state-file /tmp/matrixflow-session/runner-state.json \
             --duration 2100
 
