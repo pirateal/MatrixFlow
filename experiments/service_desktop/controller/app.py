@@ -63,6 +63,13 @@ class AIChatRequest(BaseModel):
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(default=512, ge=1, le=4096)
 
+class NetworkProbeCreate(BaseModel):
+    source_worker_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+    target_worker_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+    byte_count: int = Field(default=262144, ge=1, le=1_048_576)
+    seed: int = Field(default=1, ge=0, le=0xFFFFFFFF)
+
+
 class JobComplete(BaseModel):
     success: bool
     result: dict = Field(default_factory=dict)
@@ -299,6 +306,11 @@ def create_app(
                 "controller_routes": ["service_desktop_api"],
                 "worker_services": ["ollama_api"],
                 "routing_mode": "controller-relayed",
+                "peer_route_services": ["matrixflow_echo", "ollama_api"],
+                "active_peer_routes": 0,
+                "peer_routes_opened": 0,
+                "max_concurrent_peer_routes": 128,
+                "max_peer_routes_per_source": 16,
             }
         return bridge.status()
 
@@ -573,6 +585,7 @@ def create_app(
             "job_type": job.job_type,
             "payload": job.payload,
             "resource_file_ids": list(job.resource_file_ids or []),
+            "requested_worker_id": job.requested_worker_id,
             "status": job.status,
             "assigned_worker_id": job.assigned_worker_id,
             "result": job.result,
@@ -627,6 +640,53 @@ def create_app(
         db.commit()
         return {"created": True, "job": job_view(job)}
 
+
+    @app.post("/api/v1/jobs/network-probes", status_code=201)
+    def create_network_probe(
+        payload: NetworkProbeCreate,
+        _operator=Depends(operator_session),
+        db: Session = Depends(db_session),
+    ):
+        if payload.source_worker_id == payload.target_worker_id:
+            raise HTTPException(status_code=422, detail="source and target workers must be different")
+        bridge = app.state.mux_bridge
+        if bridge is None:
+            raise HTTPException(status_code=503, detail="MatrixFlow Mux is not enabled")
+        now = datetime.now(timezone.utc)
+        for worker_id in (payload.source_worker_id, payload.target_worker_id):
+            row = db.get(Worker, worker_id)
+            if row is None:
+                raise HTTPException(status_code=404, detail="source or target worker is not registered")
+            seen = row.last_seen_at
+            if seen.tzinfo is None:
+                seen = seen.replace(tzinfo=timezone.utc)
+            if row.state != "ONLINE" or (now - seen).total_seconds() > 90:
+                raise HTTPException(status_code=409, detail="source and target workers must have fresh heartbeats")
+            if not bridge.has_worker(worker_id):
+                raise HTTPException(status_code=409, detail="source and target workers must have live Mux sessions")
+            peer_services = (row.capabilities or {}).get("peer_services", [])
+            if not isinstance(peer_services, list) or "matrixflow_echo" not in peer_services:
+                raise HTTPException(status_code=409, detail="source and target workers must advertise matrixflow_echo capability")
+
+        job = Job(
+            job_id=str(uuid.uuid4()),
+            job_type="matrixflow.network_probe",
+            payload={
+                "source_worker_id": payload.source_worker_id,
+                "target_worker_id": payload.target_worker_id,
+                "byte_count": payload.byte_count,
+                "seed": payload.seed,
+            },
+            resource_file_ids=[],
+            requested_worker_id=payload.source_worker_id,
+            status="PENDING",
+            attempts=0,
+            max_attempts=1,
+            created_at=now,
+        )
+        db.add(job)
+        db.commit()
+        return {"created": True, "job": job_view(job)}
 
     @app.post("/api/v1/jobs/fp4-batches")
     def create_fp4_batch(payload: FP4BatchCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
@@ -714,7 +774,11 @@ def create_app(
             item.error = "worker lease expired"
         job = db.scalars(
             select(Job)
-            .where(Job.status == "PENDING", Job.attempts < Job.max_attempts)
+            .where(
+                Job.status == "PENDING",
+                Job.attempts < Job.max_attempts,
+                or_(Job.requested_worker_id.is_(None), Job.requested_worker_id == worker.worker_id),
+            )
             .order_by(Job.created_at, Job.job_id)
             .with_for_update(skip_locked=True)
             .limit(1)

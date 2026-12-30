@@ -16,7 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def read_cache_inventory():
@@ -176,7 +176,55 @@ def execute_fp4_shard(payload):
     }
 
 
-def execute_job(job):
+def execute_network_probe(payload, mux_client, worker_id):
+    """Verify a bounded worker-to-worker echo transfer over authenticated Mux."""
+    source_worker_id = payload.get("source_worker_id")
+    target_worker_id = payload.get("target_worker_id")
+    byte_count = payload.get("byte_count")
+    seed = payload.get("seed", 1)
+    if source_worker_id != worker_id:
+        raise PermissionError("network probe was not assigned to its designated source worker")
+    if (not isinstance(target_worker_id, str) or not target_worker_id
+            or target_worker_id == worker_id or len(target_worker_id) > 96):
+        raise ValueError("network probe requires a different target worker")
+    if type(byte_count) is not int or not 1 <= byte_count <= 1_048_576:
+        raise ValueError("network probe byte_count must be between 1 and 1048576")
+    if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
+        raise ValueError("network probe seed must be an unsigned 32-bit integer")
+    if mux_client is None:
+        raise RuntimeError("network probe requires the authenticated MatrixFlow Mux client")
+
+    payload_bytes = hashlib.shake_256(
+        ("matrixflow-network-probe-v1:" + str(seed)).encode("ascii")
+    ).digest(byte_count)
+    expected_sha256 = hashlib.sha256(payload_bytes).hexdigest()
+    started = time.monotonic()
+    received = bytearray()
+    with mux_client.open_peer_stream(target_worker_id, service="matrixflow_echo", timeout=20) as stream:
+        stream.settimeout(30)
+        stream.sendall(payload_bytes)
+        while len(received) < byte_count:
+            chunk = stream.recv(min(65536, byte_count - len(received)))
+            if not chunk:
+                raise ConnectionError("target worker closed the peer route before all bytes returned")
+            received.extend(chunk)
+    elapsed = max(0.0, time.monotonic() - started)
+    returned_sha256 = hashlib.sha256(received).hexdigest()
+    if len(received) != byte_count or returned_sha256 != expected_sha256:
+        raise ValueError("worker-to-worker network probe integrity check failed")
+    return {
+        "source_worker_id": worker_id,
+        "target_worker_id": target_worker_id,
+        "service": "matrixflow_echo",
+        "bytes_verified": len(received),
+        "sha256": returned_sha256,
+        "elapsed_seconds": round(elapsed, 6),
+        "mib_per_second": round((len(received) / (1024 * 1024)) / elapsed, 3) if elapsed else 0.0,
+        "transport": "MatrixFlow TLS 1.3 Mux controller relay",
+    }
+
+
+def execute_job(job, mux_client=None, worker_id=None):
     """Execute only explicitly supported, bounded built-in job types."""
     kind = job.get("job_type")
     payload = job.get("payload") or {}
@@ -199,6 +247,8 @@ def execute_job(job):
                 count = ((limit - start) // number) + 1
                 sieve[start:limit + 1:number] = b"\x00" * count
         return {"limit": limit, "prime_count": sum(sieve), "elapsed_ms": round((time.monotonic() - started) * 1000, 3)}
+    if kind == "matrixflow.network_probe":
+        return execute_network_probe(payload, mux_client, worker_id)
     if kind == "matrixflow.fp4_shard":
         return execute_fp4_shard(payload)
     if kind == "matrixflow.resource_verify":
@@ -277,7 +327,7 @@ def stage_job_resource(base, credential, job_id, lease, resource, destination):
         raise
 
 
-def process_one_job(base, credential):
+def process_one_job(base, credential, mux_client=None, worker_id=None):
     claim = request_json(base + "/api/v1/jobs/claim", {}, credential)
     job = claim.get("job")
     if not job:
@@ -291,7 +341,7 @@ def process_one_job(base, credential):
                 target = Path(temporary) / resource["file_id"]
                 staged.append(stage_job_resource(base, credential, job_id, lease, resource, target))
             job["staged_resources"] = staged
-            result = execute_job(job)
+            result = execute_job(job, mux_client=mux_client, worker_id=worker_id)
         completion = {"success": True, "result": result}
     except Exception as exc:
         completion = {"success": False, "result": {}, "error": (type(exc).__name__ + ": " + str(exc))[:900]}
@@ -377,6 +427,9 @@ def main():
         while not stop.is_set():
             try:
                 _, capabilities, telemetry = inventory()
+                capabilities["peer_services"] = (
+                    ["matrixflow_echo", "ollama_api"] if mux_client is not None else []
+                )
                 result = request_json(base + "/api/v1/workers/heartbeat", {
                     "capabilities": capabilities,
                     "telemetry": telemetry,
@@ -401,7 +454,7 @@ def main():
         while not stop.is_set():
             processed = False
             try:
-                processed = process_one_job(base, credential)
+                processed = process_one_job(base, credential, mux_client=mux_client, worker_id=args.worker_id)
             except urllib.error.HTTPError as exc:
                 if exc.code in (401, 403):
                     print("JOB_AUTH_REJECTED; worker credential may have been revoked", file=sys.stderr, flush=True)
