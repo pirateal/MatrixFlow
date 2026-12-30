@@ -92,6 +92,7 @@ jobs:
           python -m py_compile experiments/petals-eight-worker/ipfs_hivemind_patch.py experiments/petals-eight-worker/run_server_hermes_stream_probe.py experiments/petals-eight-worker/run_client_hermes3_four_worker_speed.py experiments/petals-eight-worker/run_worker_supervised.py experiments/high_cache_acquisition/cache_hunter_probe.py experiments/high_cache_acquisition/acquire_6975.py experiments/network_node/wireguard_runtime.py experiments/petals-eight-worker/wireguard_petals_probe.py
 
   high-cache-candidates:
+    if: false
     name: Candidate ${{ matrix.candidate }} — acquire exact Xeon 6975P-C
     needs: preflight
     runs-on: ubuntu-24.04
@@ -264,6 +265,7 @@ jobs:
           retention-days: 30
 
   distributed-generation:
+    if: false
     name: Generate Hermes 3 8B using four high-cache Xeon workers
     needs: preflight
     runs-on: ubuntu-24.04
