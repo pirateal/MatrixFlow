@@ -12,12 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-lfm25-coding-agent-tournament-\${{ github.ref }}
+  group: matrixflow-lfm25-coding-agent-tournament-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   coding-agent:
-    name: \${{ matrix.agent }} / \${{ matrix.model }}
+    name: ${{ matrix.agent }} / ${{ matrix.model }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     strategy:
@@ -34,8 +34,8 @@ jobs:
             model: qwen3.5:4b
 
     env:
-      MODEL: \${{ matrix.model }}
-      AGENT: \${{ matrix.agent }}
+      MODEL: ${{ matrix.model }}
+      AGENT: ${{ matrix.agent }}
       OLLAMA_HOST: http://127.0.0.1:11434
       OLLAMA_CONTEXT_LENGTH: "8192"
       OLLAMA_NUM_PARALLEL: "1"
@@ -231,7 +231,7 @@ jobs:
           MODEL_ID="ollama/$MODEL"
           cat > opencode.json <<JSON
           {
-            "$schema": "https://opencode.ai/config.json",
+            "\$schema": "https://opencode.ai/config.json",
             "model": "$MODEL_ID",
             "default_agent": "matrixflow-agent-test",
             "providers": {
@@ -327,7 +327,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-\${{ matrix.agent }}-\${{ strategy.job-index }}-\${{ matrix.model }}
+          name: matrixflow-${{ matrix.agent }}-${{ strategy.job-index }}-${{ matrix.model }}
           path: results/
           if-no-files-found: warn
           retention-days: 30
