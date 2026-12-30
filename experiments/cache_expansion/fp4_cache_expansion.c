@@ -50,6 +50,35 @@ static uint8_t packed_lut2(uint8_t a, uint8_t b, uint8_t truth) {
                            ((truth & 8u) ? p11 : 0u));
     return (uint8_t)(lo | (uint8_t)(hi << 4));
 }
+static uint8_t bit_lut2(uint8_t a,uint8_t b,uint8_t truth) {
+    return (uint8_t)((truth >> (((a & 1u) << 1) | (b & 1u))) & 1u);
+}
+static uint8_t adder4_gate(uint8_t a,uint8_t b) {
+    uint8_t carry=0,sum=0;
+    for(unsigned bit=0;bit<4;bit++) {
+        uint8_t av=(uint8_t)((a>>bit)&1u),bv=(uint8_t)((b>>bit)&1u);
+        uint8_t propagate=bit_lut2(av,bv,0x6u);
+        uint8_t s=bit_lut2(propagate,carry,0x6u);
+        uint8_t generate=bit_lut2(av,bv,0x8u);
+        uint8_t carried=bit_lut2(propagate,carry,0x8u);
+        carry=bit_lut2(generate,carried,0xEu);
+        sum|=(uint8_t)(s<<bit);
+    }
+    return sum;
+}
+static uint8_t packed_adder_byte(uint8_t a,uint8_t b) {
+    uint8_t lo=adder4_gate((uint8_t)(a&15u),(uint8_t)(b&15u));
+    uint8_t hi=adder4_gate((uint8_t)(a>>4),(uint8_t)(b>>4));
+    return (uint8_t)(lo|(uint8_t)(hi<<4));
+}
+static int check_composed_adder(void) {
+    for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
+        uint8_t want=(uint8_t)((((a&15u)+(b&15u))&15u) |
+                         (((((a>>4)+(b>>4))&15u))<<4));
+        if(packed_adder_byte((uint8_t)a,(uint8_t)b)!=want) return 0;
+    }
+    return 1;
+}
 static uint64_t checksum(const uint8_t *p, size_t n) {
     uint64_t h = UINT64_C(1469598103934665603);
     for (size_t i = 0; i < n; ++i) { h ^= p[i]; h *= UINT64_C(1099511628211); }
@@ -94,7 +123,8 @@ static double median3(double a,double b,double c) {
 }
 int main(void) {
     if(!exhaustive()) { fprintf(stderr,"exhaustive LUT test failed\n"); return 1; }
-    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2}");
+    if(!check_composed_adder()) { fprintf(stderr,"composed FP4 adder failed\n"); return 1; }
+    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536}");
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
         size_t n=working_sets[z];
         uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*t1=malloc(n),*t2=malloc(n),*flat=malloc(n),*blocked=malloc(n),*tiled=malloc(n);
