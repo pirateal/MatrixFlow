@@ -231,7 +231,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
     html_template = Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8")
     html = html_template.replace(
         "__WORLD_DATA__",
-        json.dumps(world, separators=(",", ":")).replace("</", "<\\\\/"),
+        json.dumps(world, separators=(",", ":")).replace("</", "<\\/"),
     )
     (dashboard_dir / "index.html").write_text(html, encoding="utf-8")
     report = {
@@ -290,7 +290,7 @@ def _run_distributed_world(controller: OverlayController, seed: int,
             f"| {worker['worker_id']} | {worker['architecture']} | {worker['logical_cpus']} | "
             f"{worker['visible_l3_mib']} | {worker['scheduler_weight']} | {worker['shards']} | {worker['compute_ms']} |"
         )
-    (dashboard_dir / "summary.md").write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+    (dashboard_dir / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return report
 
 
