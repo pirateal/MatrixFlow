@@ -83,3 +83,36 @@ The local benchmark does not establish external runner throughput. A remote eigh
 3. Obtain approval for a stable public router endpoint or ingress, then run two-, four- and eight-runner remote hub tests.
 4. Measure WAN packet-size sweep, concurrent streams, RTT percentiles, packet loss, router CPU and bidirectional saturation.
 5. Add a second router and test failover before treating the hub as a reliable service.
+
+## Three-node WireGuard central hub qualification
+
+Hosted workflow: [run 52715524096](https://github.com/pirateal/MatrixFlow/actions/runs/52715524096), completed successfully. Artifact: `matrixflow-router-benchmark-52715524096`.
+
+The WireGuard test created three isolated Linux network namespaces on the same Ubuntu runner:
+- `mf-wg-router`: one WireGuard hub with one UDP listen port and two worker peers.
+- `mf-wg-a` and `mf-wg-b`: two independent WireGuard workers.
+- The workers had no direct WireGuard peer relationship. Their overlay traffic was routed through the central router namespace using IPv4 forwarding.
+- The underlay used a Linux bridge and separate veth interfaces.
+
+Connectivity:
+- Worker A pinged Worker B's overlay IP through the hub.
+- 5/5 ICMP replies, 0% packet loss.
+- RTT: 0.179 ms minimum, 0.337 ms average, 0.403 ms maximum.
+
+Throughput:
+- Four parallel iperf3 TCP streams, three-second tests.
+- Worker A → Worker B through hub: **2,084.816 Mbit/s**.
+- Worker B → Worker A through hub: **2,055.672 Mbit/s**.
+- The WireGuard test passed and the router reported peer state.
+
+This is the first successful MatrixFlow-relevant **three-node central WireGuard hub topology** test. It is still a same-host veth benchmark, not a WAN test or an eight-GitHub-runner test. The local WireGuard throughput and MatrixFlow Mux echo benchmark use different workload patterns, so their numbers are indicative rather than a strict apples-to-apples ratio.
+
+An earlier two-peer WireGuard veth test also passed at approximately 2.07 Gbit/s, but the three-node run is the relevant hub result.
+
+## Updated architecture decision
+
+For the next implementation phase, use **WireGuard kernel hub as the preferred IP data plane**, with MatrixFlow owning the controller and orchestration. Keep the existing TLS/Mux reverse-link router as a fallback for networks where outbound UDP is unavailable or the WireGuard endpoint cannot be reached.
+
+The MatrixFlow controller is not yet integrated with the WireGuard configuration in this benchmark. The test configures WireGuard directly with `wg` and Linux network namespaces. The next implementation task is to make peer registration, overlay IP allocation, allowed-IP policy, health monitoring, and reconciliation a MatrixFlow-managed control plane.
+
+Do not claim remote-runner connectivity or external throughput until a stable public UDP router endpoint is available and the same hub topology passes across separate GitHub-hosted VMs.
