@@ -6,6 +6,9 @@ on:
     paths:
       - 'experiments/network_node/wireguard_controller.py'
       - 'experiments/network_node/wireguard_controller_test.py'
+      - 'experiments/network_node/wireguard_runtime.py'
+      - 'experiments/network_node/wireguard_runtime_test.py'
+      - 'experiments/network_node/wireguard_loopback_bench.sh'
       - '.github/workflows/matrixflow-managed-wireguard-fabric.yml'
   workflow_dispatch:
 
@@ -34,10 +37,13 @@ jobs:
         with:
           python-version: '3.12'
       - name: Compile control plane
-        run: python -m py_compile experiments/network_node/wireguard_controller.py experiments/network_node/wireguard_controller_test.py
+        run: python -m py_compile experiments/network_node/wireguard_controller.py experiments/network_node/wireguard_controller_test.py experiments/network_node/wireguard_runtime.py experiments/network_node/wireguard_runtime_test.py
       - name: Run durable registry, route policy and generation-fencing tests
         working-directory: experiments/network_node
         run: python -m unittest -v wireguard_controller_test
+      - name: Run WireGuard runtime reconciliation tests
+        working-directory: experiments/network_node
+        run: python -m unittest -v wireguard_runtime_test
       - name: Exercise eight-node 4+4 registration and route compilation
         working-directory: experiments/network_node
         run: |
@@ -61,3 +67,27 @@ jobs:
               print('GENERATION=', s['generation'])
               print('ROUTER_PEERS=', routes.count('[Peer]'))
           PY
+
+  linux-kernel-hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WireGuard kernel tools and iperf3
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools iperf3
+      - name: Exercise three-node routed WireGuard hub
+        run: |
+          set -euo pipefail
+          sudo bash experiments/network_node/wireguard_loopback_bench.sh .
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-wireguard-hub-${{ github.run_id }}
+          path: |
+            wireguard-ab.json
+            wireguard-ba.json
+            wireguard-router-state.txt
+          if-no-files-found: warn
+          retention-days: 30
