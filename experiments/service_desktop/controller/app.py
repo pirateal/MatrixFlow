@@ -40,8 +40,9 @@ class WorkerHeartbeat(BaseModel):
 
 
 class JobCreate(BaseModel):
-    job_type: Literal["matrixflow.sha256", "matrixflow.cpu_primes", "matrixflow.fp4_truth_table", "matrixflow.fp4_shard", "system.inventory"]
+    job_type: Literal["matrixflow.sha256", "matrixflow.cpu_primes", "matrixflow.fp4_truth_table", "matrixflow.fp4_shard", "matrixflow.resource_verify", "system.inventory"]
     payload: dict = Field(default_factory=dict)
+    resource_file_ids: list[str] = Field(default_factory=list, max_length=20)
     max_attempts: int = Field(default=3, ge=1, le=10)
 
 
@@ -272,6 +273,9 @@ def create_app(
         row = db.get(ResourceFile, file_id)
         if row is None:
             raise HTTPException(status_code=404, detail="file not found")
+        active_jobs = db.scalars(select(Job).where(Job.status.in_(["PENDING", "RUNNING"]))).all()
+        if any(file_id in (job.resource_file_ids or []) for job in active_jobs):
+            raise HTTPException(status_code=409, detail="file is attached to a pending or running job")
         path = app.state.resource_root / row.storage_key
         db.delete(row)
         db.commit()
@@ -547,6 +551,7 @@ def create_app(
             "job_id": job.job_id,
             "job_type": job.job_type,
             "payload": job.payload,
+            "resource_file_ids": list(job.resource_file_ids or []),
             "status": job.status,
             "assigned_worker_id": job.assigned_worker_id,
             "result": job.result,
@@ -562,6 +567,16 @@ def create_app(
     def create_job(payload: JobCreate, _operator=Depends(operator_session), db: Session = Depends(db_session)):
         if len(json.dumps(payload.payload, separators=(",", ":"))) > 65536:
             raise HTTPException(status_code=413, detail="job payload exceeds 64 KiB")
+        if len(set(payload.resource_file_ids)) != len(payload.resource_file_ids):
+            raise HTTPException(status_code=422, detail="resource_file_ids must be unique")
+        if payload.resource_file_ids and payload.job_type != "matrixflow.resource_verify":
+            raise HTTPException(status_code=422, detail="only matrixflow.resource_verify accepts shared files")
+        if payload.job_type == "matrixflow.resource_verify" and not payload.resource_file_ids:
+            raise HTTPException(status_code=422, detail="resource_verify requires at least one shared file")
+        if payload.resource_file_ids:
+            attached = db.scalars(select(ResourceFile).where(ResourceFile.file_id.in_(payload.resource_file_ids))).all()
+            if len(attached) != len(payload.resource_file_ids):
+                raise HTTPException(status_code=404, detail="one or more shared files were not found")
         if payload.job_type == "matrixflow.fp4_shard":
             item = payload.payload
             start = item.get("start", 0)
@@ -581,6 +596,7 @@ def create_app(
             job_id=str(uuid.uuid4()),
             job_type=payload.job_type,
             payload=payload.payload,
+            resource_file_ids=list(payload.resource_file_ids),
             status="PENDING",
             attempts=0,
             max_attempts=payload.max_attempts,
@@ -693,8 +709,48 @@ def create_app(
         job.lease_expires_at = now + timedelta(seconds=120)
         job.lease_token_hash = _credential_hash(lease_token)
         job.error = None
+        resources = []
+        for file_id in (job.resource_file_ids or []):
+            resource = db.get(ResourceFile, file_id)
+            if resource is None or not (app.state.resource_root / resource.storage_key).is_file():
+                raise HTTPException(status_code=410, detail="a job resource is unavailable on controller storage")
+            resources.append({
+                "file_id": resource.file_id, "name": resource.name,
+                "size_bytes": resource.size_bytes, "sha256": resource.sha256,
+            })
         db.commit()
-        return {"job": {**job_view(job), "lease_token": lease_token, "lease_seconds": 120}}
+        return {"job": {**job_view(job), "lease_token": lease_token, "lease_seconds": 120, "resources": resources}}
+
+    @app.get("/api/v1/jobs/{job_id}/files/{file_id}")
+    def download_leased_job_file(
+        job_id: str,
+        file_id: str,
+        authorization: str | None = Header(default=None),
+        x_job_lease: str | None = Header(default=None, alias="X-Job-Lease"),
+        db: Session = Depends(db_session),
+    ):
+        worker = resolve_worker(authorization, db)
+        job = db.get(Job, job_id)
+        if job is None or job.assigned_worker_id != worker.worker_id or job.status != "RUNNING":
+            raise HTTPException(status_code=403, detail="file is not assigned to this worker")
+        now = datetime.now(timezone.utc)
+        expires = job.lease_expires_at
+        if expires is None or (expires.replace(tzinfo=timezone.utc) if expires.tzinfo is None else expires) <= now:
+            raise HTTPException(status_code=409, detail="job lease has expired")
+        if not x_job_lease or not job.lease_token_hash or not hmac.compare_digest(job.lease_token_hash, _credential_hash(x_job_lease)):
+            raise HTTPException(status_code=409, detail="valid job lease required")
+        if file_id not in (job.resource_file_ids or []):
+            raise HTTPException(status_code=403, detail="file was not attached to this job")
+        resource = db.get(ResourceFile, file_id)
+        if resource is None:
+            raise HTTPException(status_code=410, detail="shared file metadata is unavailable")
+        path = app.state.resource_root / resource.storage_key
+        if not path.is_file():
+            raise HTTPException(status_code=410, detail="shared file content is unavailable")
+        return FileResponse(
+            path, media_type="application/octet-stream", filename=resource.name,
+            headers={"X-Content-SHA256": resource.sha256, "X-Resource-Size": str(resource.size_bytes)},
+        )
 
     @app.post("/api/v1/jobs/{job_id}/complete")
     def complete_job(
