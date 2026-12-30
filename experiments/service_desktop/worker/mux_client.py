@@ -68,12 +68,33 @@ class WorkerMuxClient:
         self.thread.start()
         return self
 
+    @staticmethod
+    def _echo_peer_stream(endpoint):
+        try:
+            while True:
+                data = endpoint.recv(65536)
+                if not data:
+                    return
+                endpoint.sendall(data)
+        except OSError:
+            pass
+        finally:
+            endpoint.close()
+
     def _open_worker_service(self, metadata):
-        if metadata != {"kind": "ollama_api", "version": 1}:
-            raise PermissionError("worker Mux service is not allowlisted")
-        upstream = socket.create_connection((self.ollama_host, self.ollama_port), timeout=5)
-        upstream.settimeout(None)
-        return upstream
+        if metadata == {"kind": "ollama_api", "version": 1}:
+            upstream = socket.create_connection((self.ollama_host, self.ollama_port), timeout=5)
+            upstream.settimeout(None)
+            return upstream
+        if metadata == {
+            "kind": "matrixflow_peer_service",
+            "service": "matrixflow_echo",
+            "version": 1,
+        }:
+            local_end, echo_end = socket.socketpair()
+            threading.Thread(target=self._echo_peer_stream, args=(echo_end,), daemon=True).start()
+            return local_end
+        raise PermissionError("worker Mux service is not allowlisted")
 
     def _run(self):
         while not self.stop.is_set():
@@ -119,6 +140,32 @@ class WorkerMuxClient:
         mux = self.mux
         if mux is not None:
             mux.close()
+
+    def open_peer_stream(self, target_worker_id, service="matrixflow_echo", timeout=10):
+        """Open a named service on another authenticated worker via the controller."""
+        if (not isinstance(target_worker_id, str) or not target_worker_id
+                or len(target_worker_id) > 96
+                or not all(ch.isalnum() or ch in "._-" for ch in target_worker_id)):
+            raise ValueError("invalid target worker identity")
+        if service not in ("matrixflow_echo", "ollama_api"):
+            raise PermissionError("peer service is not allowlisted")
+        if target_worker_id == self.worker_id:
+            raise ValueError("a worker cannot route a peer stream to itself")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline and not self.stop.is_set():
+            mux = self.mux
+            if mux is not None and not mux._closed.is_set():
+                try:
+                    return mux.open_stream({
+                        "kind": "peer_route",
+                        "version": 1,
+                        "target_worker_id": target_worker_id,
+                        "service": service,
+                    }, timeout=max(0.1, deadline - time.monotonic()))
+                except (OSError, ConnectionError, TimeoutError):
+                    pass
+            time.sleep(0.1)
+        raise ConnectionError("MatrixFlow peer route is unavailable")
 
     def open_api_stream(self, timeout=10):
         deadline = time.monotonic() + timeout

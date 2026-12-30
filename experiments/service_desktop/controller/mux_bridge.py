@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import select
 import secrets
 import socket
 import socketserver
@@ -22,6 +23,9 @@ except ModuleNotFoundError:
     from tcp_mux import MuxTunnel
 
 MAX_HANDSHAKE = 8192
+MAX_PEER_ROUTES = 128
+MAX_PEER_ROUTES_PER_SOURCE = 16
+PEER_ROUTE_SERVICES = frozenset(("matrixflow_echo", "ollama_api"))
 
 
 def _recv_exact(sock, size):
@@ -83,6 +87,9 @@ class MuxBridgeServer:
         self.context.load_cert_chain(certfile, keyfile)
         self.sessions = {}
         self.lock = threading.RLock()
+        self.active_peer_routes = 0
+        self.peer_routes_opened = 0
+        self.peer_routes_by_source = {}
         self.bridge = self
 
         class Server(socketserver.ThreadingTCPServer):
@@ -114,6 +121,94 @@ class MuxBridgeServer:
         upstream.settimeout(None)
         return upstream
 
+    def _open_worker_route(self, source_worker_id, metadata):
+        """Resolve only authenticated worker IDs and fixed named services."""
+        if metadata == {"kind": "service_desktop_api", "version": 1}:
+            return self._open_api(metadata)
+        if (not isinstance(metadata, dict)
+                or set(metadata) != {"kind", "version", "target_worker_id", "service"}
+                or metadata.get("kind") != "peer_route"
+                or metadata.get("version") != 1):
+            raise PermissionError("invalid MatrixFlow peer route request")
+        target_worker_id = metadata.get("target_worker_id")
+        service = metadata.get("service")
+        if (not isinstance(target_worker_id, str) or not target_worker_id
+                or len(target_worker_id) > 96 or target_worker_id == source_worker_id):
+            raise PermissionError("invalid or self-directed peer route")
+        if service not in PEER_ROUTE_SERVICES:
+            raise PermissionError("peer service is not allowlisted")
+        with self.lock:
+            source_mux = self.sessions.get(source_worker_id)
+            target_mux = self.sessions.get(target_worker_id)
+            source_count = self.peer_routes_by_source.get(source_worker_id, 0)
+            if source_mux is None or source_mux._closed.is_set():
+                raise ConnectionError("source worker Mux session is unavailable")
+            if target_mux is None or target_mux._closed.is_set():
+                raise ConnectionError("target worker Mux session is unavailable")
+            if self.active_peer_routes >= MAX_PEER_ROUTES:
+                raise ConnectionError("MatrixFlow peer route capacity is full")
+            if source_count >= MAX_PEER_ROUTES_PER_SOURCE:
+                raise ConnectionError("source worker peer route quota is full")
+            self.active_peer_routes += 1
+            self.peer_routes_by_source[source_worker_id] = source_count + 1
+        try:
+            if service == "ollama_api":
+                target_metadata = {"kind": "ollama_api", "version": 1}
+            else:
+                target_metadata = {
+                    "kind": "matrixflow_peer_service",
+                    "service": "matrixflow_echo",
+                    "version": 1,
+                }
+            remote_stream = target_mux.open_stream(target_metadata, timeout=10)
+            local_end, relay_end = socket.socketpair()
+            with self.lock:
+                self.peer_routes_opened += 1
+            threading.Thread(
+                target=self._relay_peer_route,
+                args=(relay_end, remote_stream, source_worker_id),
+                daemon=True,
+            ).start()
+            return local_end
+        except Exception:
+            with self.lock:
+                self.active_peer_routes = max(0, self.active_peer_routes - 1)
+                remaining = self.peer_routes_by_source.get(source_worker_id, 1) - 1
+                if remaining > 0:
+                    self.peer_routes_by_source[source_worker_id] = remaining
+                else:
+                    self.peer_routes_by_source.pop(source_worker_id, None)
+            raise
+
+    def _relay_peer_route(self, left, right, source_worker_id):
+        try:
+            while True:
+                readable, _, _ = select.select([left, right], [], [], 30)
+                if not readable:
+                    continue
+                for source, target in ((left, right), (right, left)):
+                    if source not in readable:
+                        continue
+                    data = source.recv(65536)
+                    if not data:
+                        return
+                    target.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for endpoint in (left, right):
+                try:
+                    endpoint.close()
+                except OSError:
+                    pass
+            with self.lock:
+                self.active_peer_routes = max(0, self.active_peer_routes - 1)
+                remaining = self.peer_routes_by_source.get(source_worker_id, 1) - 1
+                if remaining > 0:
+                    self.peer_routes_by_source[source_worker_id] = remaining
+                else:
+                    self.peer_routes_by_source.pop(source_worker_id, None)
+
     def handle_worker(self, raw):
         tls = None
         mux = None
@@ -135,7 +230,11 @@ class MuxBridgeServer:
                 raise PermissionError("worker Mux authentication failed")
             _send_json(tls, {"type": "welcome", "worker_id": worker_id})
             tls.settimeout(None)
-            mux = MuxTunnel(tls, on_open=self._open_api, stream_id_start=1)
+            mux = MuxTunnel(
+                tls,
+                on_open=lambda metadata, source_id=worker_id: self._open_worker_route(source_id, metadata),
+                stream_id_start=1,
+            )
             with self.lock:
                 previous = self.sessions.get(worker_id)
                 self.sessions[worker_id] = mux
@@ -200,6 +299,11 @@ class MuxBridgeServer:
             "controller_routes": ["service_desktop_api"],
             "worker_services": ["ollama_api"],
             "routing_mode": "controller-relayed",
+            "peer_route_services": sorted(PEER_ROUTE_SERVICES),
+            "active_peer_routes": self.active_peer_routes,
+            "peer_routes_opened": self.peer_routes_opened,
+            "max_concurrent_peer_routes": MAX_PEER_ROUTES,
+            "max_peer_routes_per_source": MAX_PEER_ROUTES_PER_SOURCE,
         }
 
     def close(self):
