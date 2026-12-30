@@ -54,7 +54,7 @@ jobs:
       - run: pytest -q
       - name: Apply schema migration to PostgreSQL
         run: alembic upgrade head
-      - name: Verify migrated worker table
+      - name: Verify migrated controller schema
         run: |
           python - <<'PY'
           import os
@@ -63,7 +63,9 @@ jobs:
           tables = inspect(engine).get_table_names()
           assert "workers" in tables, tables
           assert "alembic_version" in tables, tables
-          print("POSTGRES_MIGRATION_PASS", sorted(tables))
+          job_columns = {c["name"] for c in inspect(engine).get_columns("desktop_jobs")}
+          assert {"job_id", "resource_file_ids", "requested_worker_id", "assigned_worker_id"} <= job_columns, job_columns
+          print("POSTGRES_MIGRATION_PASS", sorted(tables), sorted(job_columns))
           PY
 
   frontend:
