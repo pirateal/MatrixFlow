@@ -16,7 +16,9 @@ import math
 import os
 import platform
 import re
+import shutil
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -816,6 +818,34 @@ def self_test() -> None:
     else:
         raise AssertionError("tampered message was accepted")
     assert len(FACTIONS) == 3 and len(ROLES) == 5
+
+    # Full local integration: 16 worker bundles, 240 directed messages,
+    # 64 replicated tiles, 15 agents and reproducible world reconstruction.
+    with tempfile.TemporaryDirectory(prefix="mf-civworld-selftest-") as temp:
+        root = Path(temp)
+        cohort = root / "cohort"
+        for wid in WORKERS:
+            run_worker(wid, 20261230, "self-test-run", cohort / wid)
+        full = verify_bundles(cohort, 20261230, "self-test-run", root / "full-report", "worker-01")
+        assert full["workers"] == 16
+        assert full["directed_edges"] == 240
+        assert full["tiles"] == TILE_COUNT
+        assert full["replica_fallbacks"] == 0
+
+        # Failure injection: remove one producer bundle. Its primary tiles
+        # must be reconstructed from the other worker's independent replicas.
+        degraded = root / "degraded"
+        degraded.mkdir()
+        for wid in WORKERS:
+            if wid == "worker-01":
+                continue
+            shutil.copytree(cohort / wid / "bundle", degraded / wid / "bundle")
+        recovery = verify_bundles(degraded, 20261230, "self-test-run", root / "recovery-report", "worker-02")
+        assert recovery["workers"] == 15
+        assert recovery["directed_edges"] == 210
+        assert recovery["tiles"] == TILE_COUNT
+        assert recovery["replica_fallbacks"] == 4
+
     print("THREE_CIVILIZATIONS_SELF_TEST_PASS")
     print(json.dumps({
         "workers": len(WORKERS),
@@ -823,6 +853,8 @@ def self_test() -> None:
         "tiles": len(plan["assignments"]),
         "replication_factor": REPLICATION_FACTOR,
         "agents": len(FACTIONS) * len(ROLES),
+        "full_cohort_world_reconstruction": "PASS",
+        "one_worker_loss_replica_recovery": "PASS",
     }, indent=2))
 
 
