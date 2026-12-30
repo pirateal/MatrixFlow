@@ -44,10 +44,20 @@ jobs:
           python project/experiments/network_node/router_benchmark.py \
             --network-source network-source/experiments/network_node \
             --output router-benchmark.json
+      - name: Benchmark Linux WireGuard kernel hub over isolated veth links
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools iperf3
+          sudo bash project/experiments/network_node/wireguard_loopback_bench.sh .
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: matrixflow-router-benchmark-${{ github.run_id }}
-          path: router-benchmark.json
+          path: |
+            router-benchmark.json
+            wireguard-ab.json
+            wireguard-ba.json
           if-no-files-found: warn
           retention-days: 30
