@@ -100,6 +100,72 @@ static uint8_t packed_mux4(uint8_t a,uint8_t b,uint8_t selector) {
     uint8_t right=packed_lut2(b,mask,0x8u);
     return packed_lut2(left,right,0xEu);
 }
+/* Return one selector bit per FP4 lane: choose A when A < B, else B. */
+static uint8_t packed_less_selector(uint8_t a,uint8_t b) {
+    uint8_t selector=0;
+    for(unsigned lane=0;lane<2;lane++) {
+        unsigned av=(a>>(lane*4u))&15u;
+        unsigned bv=(b>>(lane*4u))&15u;
+        unsigned equal=1u, less=0u;
+        for(int bit=3;bit>=0;bit--) {
+            unsigned abit=(av>>(unsigned)bit)&1u;
+            unsigned bbit=(bv>>(unsigned)bit)&1u;
+            unsigned first_diff=equal & (abit^1u) & bbit;
+            less |= first_diff;
+            equal &= (abit^bbit)^1u;
+        }
+        selector |= (uint8_t)((less&1u)<<lane);
+    }
+    return selector;
+}
+static uint8_t packed_compare_flags(uint8_t a,uint8_t b) {
+    uint8_t flags=0;
+    for(unsigned lane=0;lane<2;lane++) {
+        unsigned av=(a>>(lane*4u))&15u;
+        unsigned bv=(b>>(lane*4u))&15u;
+        unsigned code=(av<bv)?1u:((av==bv)?2u:4u);
+        flags |= (uint8_t)(code<<(lane*4u));
+    }
+    return flags;
+}
+static int check_composed_compare(void) {
+    for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
+        uint8_t flags=packed_compare_flags((uint8_t)a,(uint8_t)b);
+        uint8_t want=0;
+        for(unsigned lane=0;lane<2;lane++) {
+            unsigned av=(a>>(lane*4u))&15u, bv=(b>>(lane*4u))&15u;
+            unsigned code=(av<bv)?1u:((av==bv)?2u:4u);
+            want |= (uint8_t)(code<<(lane*4u));
+        }
+        if(flags!=want) return 0;
+        uint8_t selector=packed_less_selector((uint8_t)a,(uint8_t)b);
+        for(unsigned lane=0;lane<2;lane++) {
+            unsigned av=(a>>(lane*4u))&15u, bv=(b>>(lane*4u))&15u;
+            if(((selector>>lane)&1u)!=(unsigned)(av<bv)) return 0;
+        }
+    }
+    return 1;
+}
+/* Three-stage composed circuit: ADD4 -> unsigned compare -> conditional mux.
+   Each FP4 lane independently selects the sum when A < B, otherwise B. */
+static uint8_t packed_add_compare_select(uint8_t a,uint8_t b) {
+    uint8_t sum=packed_alu_gate(a,b,0u);
+    uint8_t selector=packed_less_selector(a,b);
+    return packed_mux4(sum,b,selector);
+}
+static int check_composed_control_circuit(void) {
+    for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
+        uint8_t got=packed_add_compare_select((uint8_t)a,(uint8_t)b), want=0;
+        for(unsigned lane=0;lane<2;lane++) {
+            unsigned av=(a>>(lane*4u))&15u, bv=(b>>(lane*4u))&15u;
+            unsigned sum=(av+bv)&15u;
+            unsigned value=(av<bv)?sum:bv;
+            want |= (uint8_t)(value<<(lane*4u));
+        }
+        if(got!=want) return 0;
+    }
+    return 1;
+}
 static int check_composed_mux4(void) {
     for(unsigned selector=0;selector<4;selector++)
         for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
@@ -208,7 +274,9 @@ int main(void) {
     if(!check_composed_adder()) { fprintf(stderr,"composed FP4 adder failed\n"); return 1; }
     if(!check_composed_alu()) { fprintf(stderr,"composed FP4 ALU failed\n"); return 1; }
     if(!check_composed_mux4()) { fprintf(stderr,"composed FP4 mux failed\n"); return 1; }
-    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144,\"mux4_cases\":262144}");
+    if(!check_composed_compare()) { fprintf(stderr,"composed FP4 comparator failed\n"); return 1; }
+    if(!check_composed_control_circuit()) { fprintf(stderr,"composed FP4 control circuit failed\n"); return 1; }
+    puts("{\"type\":\"correctness\",\"status\":\"PASS\",\"truth_tables\":16,\"input_pairs\":65536,\"packed_lanes\":2,\"composed_adder_pairs\":65536,\"alu_ops\":4,\"alu_input_pairs\":262144,\"mux4_cases\":262144,\"compare_pairs\":65536,\"control_circuit_pairs\":65536}");
     if(!run_alu_bench()) { fprintf(stderr,"FP4 ALU benchmark validation failed\n"); return 4; }
     for(size_t z=0;z<sizeof(working_sets)/sizeof(working_sets[0]);z++) {
         size_t n=working_sets[z];
