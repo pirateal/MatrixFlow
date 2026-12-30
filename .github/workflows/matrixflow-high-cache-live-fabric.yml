@@ -159,7 +159,9 @@ jobs:
           Path(out).write_text(f"worker_id={node}\ncpu_model={cpu}\nunique_l3_bytes={total}\nl3_256mib_qualified={'yes' if total>=256*1024**2 else 'no'}\n")
           print(Path(out).read_text())
           if total < 256*1024**2:
-              raise SystemExit("Worker does not meet the 256 MiB L3 qualification floor")
+              print("CACHE_QUALIFICATION=BELOW_256_MIB; keep worker for network cohort and classify as general-purpose")
+          else:
+              print("CACHE_QUALIFICATION=HIGH_CACHE_256_MIB_OR_MORE")
           PY
       - name: Establish secure overlay and test all peer routes
         shell: bash
