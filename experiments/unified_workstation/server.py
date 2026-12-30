@@ -19,7 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path\nfrom swarm import SwarmOrchestrator
+from pathlib import Path
+from swarm import SwarmOrchestrator
 
 ROOT = Path(__file__).resolve().parent
 REPO_ROOT = ROOT.parents[1]
