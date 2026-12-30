@@ -142,7 +142,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 240 --hold-after-report 25
+            --issue-number 526 --timeout 240 --hold-after-report 25 \\\n            --lattice-timeout 180
 
   workers:
     needs: preflight
@@ -200,4 +200,4 @@ jobs:
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --issue-number 526 --timeout 240 --test-timeout 50 \
-            --probe-delay "${{ matrix.probe_delay }}"
+            --probe-delay "${{ matrix.probe_delay }}" --lattice-test

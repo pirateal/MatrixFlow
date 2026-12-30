@@ -25,6 +25,7 @@ from dual_ic import Server as DualICServer, Client as DualICClient, transform as
 from ingress_watchdog import read_ready_state
 from mandelbrot_overlay import MandelbrotTileServer, run_distributed_mandelbrot
 from fp4_distributed_overlay import FP4ShardServer, run_distributed_fp4
+from lattice_distributed_overlay import LatticeShardServer, run_distributed_lattice
 from reverse_tcp_bridge import (
     accept_websocket,
     connect_websocket_retry,
@@ -41,6 +42,7 @@ SERVICE_PORT = 24000
 ISSUE_NUMBER = 526
 DIRECT_TILE_PORT = 24002
 DIRECT_FP4_PORT = 24003
+DIRECT_LATTICE_PORT = 24004
 NODE_IPS = {
     "worker-01": "10.239.0.11",
     "worker-02": "10.239.0.12",
@@ -161,6 +163,8 @@ class OverlayRouter:
         self.mandelbrot_completion = None
         self.fp4_done = threading.Event()
         self.fp4_completion = None
+        self.lattice_done = threading.Event()
+        self.lattice_completion = None
         self.closed = False
 
     def register_link(self, node_id, stream_socket, start_reader=True):
@@ -287,6 +291,70 @@ class OverlayRouter:
                               "peer_tests": len(results)}), flush=True)
             mux_end, closed_end = socket.socketpair()
             closed_end.close()
+            return mux_end
+
+        if kind == "lattice_start":
+            if source_node != "worker-01" or metadata != {
+                    "kind": "lattice_start", "node_id": "worker-01"}:
+                raise PermissionError("lattice start is restricted to worker-01")
+            mux_end, closed_end = socket.socketpair()
+            closed_end.close()
+            print("LATTICE_START_BARRIER_ACCEPTED worker-01", flush=True)
+            return mux_end
+
+        if kind == "lattice_complete":
+            if source_node != "worker-01" or metadata.get("node_id") != source_node:
+                raise PermissionError("only worker-01 may report lattice completion")
+            status = metadata.get("status")
+            detail = metadata.get("detail", "")
+            report = metadata.get("report")
+            if status not in ("done", "failed"):
+                raise ValueError("invalid lattice completion status")
+            if not isinstance(detail, str) or len(detail) > 1200:
+                raise ValueError("invalid lattice completion detail")
+            if status == "done":
+                if (not isinstance(report, dict) or
+                        report.get("schema") != "matrixflow-distributed-lattice-v1" or
+                        report.get("request_count") != 256 or
+                        report.get("remote_pair_rpc_count") != 768 or
+                        report.get("mux_streams_opened") != 3 or
+                        report.get("unique_outputs") != 256 or
+                        report.get("all_exact") is not True):
+                    raise ValueError("lattice report is incomplete or not exact")
+                for field in ("request_bytes", "response_bytes", "wire_bytes_total"):
+                    if type(report.get(field)) is not int or report[field] < 0:
+                        raise ValueError("lattice byte accounting is invalid")
+                if report["wire_bytes_total"] != report["request_bytes"] + report["response_bytes"]:
+                    raise ValueError("lattice wire-byte totals do not reconcile")
+            if report is not None and (
+                not isinstance(report, dict) or
+                len(json.dumps(report, sort_keys=True)) > 8192
+            ):
+                raise ValueError("lattice report summary is invalid or too large")
+            completion = {"worker": source_node, "status": status,
+                          "detail": detail, "report": report}
+            with self.lock:
+                if self.lattice_completion is not None:
+                    raise PermissionError("lattice completion was already reported")
+                self.lattice_completion = completion
+            print("LATTICE_COMPLETION_RECEIVED " +
+                  json.dumps(completion, sort_keys=True), flush=True)
+            mux_end, ack_end = socket.socketpair()
+
+            def confirm_lattice_completion():
+                try:
+                    ack_end.settimeout(10)
+                    if ack_end.recv(16) != b"ACK":
+                        raise PermissionError("lattice completion acknowledgement is invalid")
+                    self.lattice_done.set()
+                    print("LATTICE_COMPLETION_ACKED " + source_node, flush=True)
+                except (OSError, ConnectionError, PermissionError) as exc:
+                    print("LATTICE_COMPLETION_ACK_ERROR " +
+                          type(exc).__name__ + " " + str(exc)[:160], flush=True)
+                finally:
+                    ack_end.close()
+
+            threading.Thread(target=confirm_lattice_completion, daemon=True).start()
             return mux_end
 
         if kind == "mandelbrot_start":
@@ -749,6 +817,34 @@ class OverlayController:
             self.generation_fence, generation, epoch, timeout=5.0
         )
 
+        if isinstance(metadata, dict) and metadata.get("kind") == "lattice_shard_proxy":
+            if worker != "worker-01" or metadata != {
+                "kind": "lattice_shard_proxy",
+                "node_id": "worker-01",
+                "target": metadata.get("target"),
+                "generation": generation,
+                "epoch": epoch,
+            }:
+                raise PermissionError("invalid lattice shard proxy request")
+            target = metadata.get("target")
+            if target not in ("worker-02", "worker-03", "worker-04"):
+                raise PermissionError("lattice shard target is not an authorized peer")
+            with self.lock:
+                target_mux = self.muxes.get(target)
+            if target_mux is None:
+                raise ConnectionError("target worker Mux session is unavailable")
+            target_stream = target_mux.open_stream({
+                "kind": "lattice_shard_service",
+                "node_id": target,
+                "requester": "worker-01",
+                "generation": generation,
+                "epoch": epoch,
+            }, timeout=25)
+            print(json.dumps({
+                "event": "LATTICE_AUTHENTICATED_MUX_PROXY_OPEN",
+                "source": worker, "target": target, "generation": generation,
+            }), flush=True)
+            return target_stream
         if isinstance(metadata, dict) and metadata.get("kind") == "fp4_shard_proxy":
             if worker != "worker-01" or metadata != {
                 "kind": "fp4_shard_proxy",
@@ -1110,6 +1206,21 @@ def _worker_main_once(args, tun_fd=None):
         FP4ShardServer(("127.0.0.1", DIRECT_FP4_PORT), node_id, args.fp4_library)
         if args.fp4_test else None
     )
+    lattice_server = (
+        LatticeShardServer(("127.0.0.1", DIRECT_LATTICE_PORT), node_id)
+        if args.lattice_test else None
+    )
+    lattice_server_thread = None
+    if lattice_server is not None:
+        lattice_server_thread = threading.Thread(
+            target=lattice_server.serve_forever,
+            kwargs={"poll_interval": 0.1},
+            daemon=True,
+            name=f"lattice-pair-service-{node_id}",
+        )
+        lattice_server_thread.start()
+        print("LATTICE_PAIR_SERVER_READY " + node_id + " 127.0.0.1:" +
+              str(DIRECT_LATTICE_PORT), flush=True)
     fp4_server_thread = None
     if fp4_server is not None:
         fp4_server_thread = threading.Thread(
@@ -1171,6 +1282,7 @@ def _worker_main_once(args, tun_fd=None):
         fabric_ready_event = threading.Event()
         mandelbrot_start_event = threading.Event()
         fp4_start_event = threading.Event()
+        lattice_start_event = threading.Event()
 
         def worker_stream_open(metadata):
             expected_ready = {
@@ -1197,6 +1309,14 @@ def _worker_main_once(args, tun_fd=None):
                 print("MANDELBROT_START_BARRIER_RECEIVED worker-01", flush=True)
                 return mux_end
 
+            if (args.lattice_test and node_id == "worker-01" and
+                    metadata == {"kind": "lattice_start", "node_id": "worker-01"}):
+                lattice_start_event.set()
+                mux_end, closed_end = socket.socketpair()
+                closed_end.close()
+                print("LATTICE_START_BARRIER_RECEIVED worker-01", flush=True)
+                return mux_end
+
             if (args.fp4_test and node_id == "worker-01" and
                     metadata == {"kind": "fp4_start", "node_id": "worker-01"}):
                 fp4_start_event.set()
@@ -1211,7 +1331,24 @@ def _worker_main_once(args, tun_fd=None):
                 "generation": rendezvous["generation"],
                 "epoch": rendezvous["epoch"],
             }
-            if (args.fp4_test and node_id != "worker-01" and
+            if (args.lattice_test and node_id != "worker-01" and
+                metadata == {
+                    "kind": "lattice_shard_service",
+                    "node_id": node_id,
+                    "requester": "worker-01",
+                    "generation": rendezvous["generation"],
+                    "epoch": rendezvous["epoch"],
+                }):
+                service = socket.create_connection(
+                    ("127.0.0.1", DIRECT_LATTICE_PORT), timeout=15
+                )
+                print(json.dumps({
+                    "event": "LATTICE_MUX_SHARD_SERVICE_OPEN",
+                    "worker": node_id,
+                    "generation": rendezvous["generation"],
+                }), flush=True)
+                return service
+        if (args.fp4_test and node_id != "worker-01" and
                     metadata == expected_fp4_service):
                 service = socket.create_connection(
                     ("127.0.0.1", DIRECT_FP4_PORT), timeout=15
@@ -1491,6 +1628,83 @@ def _worker_main_once(args, tun_fd=None):
             if benchmark_errors:
                 raise benchmark_errors[0]
 
+
+        if args.lattice_test and node_id == "worker-01":
+            lattice_compute_done = threading.Event()
+            lattice_compute_errors = []
+
+            def run_lattice_benchmark():
+                report = None
+                status = "done"
+                detail = ""
+                try:
+                    if not lattice_start_event.wait(args.timeout + args.test_timeout + 120):
+                        raise TimeoutError("controller did not release lattice start barrier")
+                    print("LATTICE_START_BARRIER_RELEASED worker-01", flush=True)
+                    remote_stream_openers = {}
+                    for target_worker in ("worker-02", "worker-03", "worker-04"):
+                        def open_remote_lattice_stream(stream_timeout, target=target_worker):
+                            return mux.open_stream({
+                                "kind": "lattice_shard_proxy",
+                                "node_id": node_id,
+                                "target": target,
+                                "generation": rendezvous["generation"],
+                                "epoch": rendezvous["epoch"],
+                            }, timeout=min(35, stream_timeout))
+                        remote_stream_openers[target_worker] = open_remote_lattice_stream
+                    report = run_distributed_lattice(
+                        node_id, remote_stream_openers,
+                        report_path="reports/distributed-lattice-overlay.json",
+                        timeout=60,
+                    )
+                    print("MATRIXFLOW_DISTRIBUTED_LATTICE_REPORT " + json.dumps({
+                        key: value for key, value in report.items() if key != "results"
+                    }, sort_keys=True), flush=True)
+                except Exception as exc:
+                    status = "failed"
+                    detail = str(exc)[:1200]
+                    lattice_compute_errors.append(exc)
+                finally:
+                    try:
+                        summary = None
+                        if report is not None:
+                            summary = {key: value for key, value in report.items()
+                                       if key not in ("results", "worker_wire_bytes")}
+                            summary["worker_wire_bytes"] = report["worker_wire_bytes"]
+                        completion = mux.open_stream({
+                            "kind": "lattice_complete", "node_id": node_id,
+                            "status": status, "detail": detail, "report": summary,
+                        }, timeout=25)
+                        completion.sendall(b"ACK")
+                        completion.close()
+                        print("LATTICE_COMPLETION_SENT worker-01 " + status, flush=True)
+                    except Exception as exc:
+                        lattice_compute_errors.append(exc)
+                    lattice_compute_done.set()
+
+            lattice_thread = threading.Thread(
+                target=run_lattice_benchmark, daemon=True,
+                name="matrixflow-distributed-lattice-coordinator",
+            )
+            lattice_thread.start()
+            while not lattice_compute_done.is_set() and not mux._closed.is_set():
+                readable, _, _ = select.select([stream], [], [], 0.1)
+                if readable:
+                    packet, link_closed = recv_ip_packet_or_shutdown(stream, mux)
+                    if link_closed:
+                        break
+                    if packet is not None:
+                        _, destination_ip = validate_ipv4(packet)
+                        if destination_ip != virtual_ip:
+                            raise PermissionError(
+                                f"packet for {destination_ip} arrived at {virtual_ip}"
+                            )
+                        send_ip_packet(stream, packet)
+            lattice_thread.join(timeout=5)
+            if lattice_thread.is_alive():
+                raise TimeoutError("distributed lattice coordinator did not finish")
+            if lattice_compute_errors:
+                raise lattice_compute_errors[0]
 
         if args.fp4_test and node_id == "worker-01":
             fp4_compute_done = threading.Event()
@@ -1955,6 +2169,26 @@ def controller_main(args):
                 raise RuntimeError(f"generation {generation} degraded during qualification")
 
 
+            if args.lattice_timeout:
+                worker_mux = controller.muxes.get("worker-01")
+                if worker_mux is None:
+                    raise RuntimeError("worker-01 MuxTunnel is unavailable for lattice start")
+                start_stream = worker_mux.open_stream({
+                    "kind": "lattice_start", "node_id": "worker-01",
+                }, timeout=20)
+                start_stream.close()
+                print("LATTICE_START_BARRIER_SENT worker-01", flush=True)
+                print("LATTICE_OVERLAY_WAITING_FOR_COMPLETION", flush=True)
+                if not controller.router.lattice_done.wait(args.lattice_timeout):
+                    raise TimeoutError("worker-01 did not report lattice completion")
+                completion = controller.router.lattice_completion
+                if completion is None:
+                    raise AssertionError("lattice completion event was set without a report")
+                print("LATTICE_OVERLAY_COMPLETION " +
+                      json.dumps(completion, sort_keys=True), flush=True)
+                if completion["status"] != "done":
+                    raise RuntimeError("distributed lattice computation failed: " + completion["detail"])
+
             if args.fp4_timeout:
                 worker_mux = controller.muxes.get("worker-01")
                 if worker_mux is None:
@@ -2099,6 +2333,7 @@ def main():
     c.add_argument("--slurm-timeout", type=int, default=0)
     c.add_argument("--mandelbrot-timeout", type=int, default=0)
     c.add_argument("--fp4-timeout", type=int, default=0)
+    c.add_argument("--lattice-timeout", type=int, default=0)
     c.add_argument("--max-generations", type=int, default=1)
     c.add_argument("--recovery-timeout", type=int, default=120)
 
@@ -2124,6 +2359,7 @@ def main():
     w.add_argument("--slurm-test", action="store_true")
     w.add_argument("--mandelbrot-test", action="store_true")
     w.add_argument("--fp4-test", action="store_true")
+    w.add_argument("--lattice-test", action="store_true")
     w.add_argument("--fp4-library", default=os.getenv("MATRIXFLOW_FP4_LIBRARY", "experiments/cache_circuits/libmatrixflow_fp4.so"))
     w.add_argument("--dual-ic-test", action="store_true")
 
