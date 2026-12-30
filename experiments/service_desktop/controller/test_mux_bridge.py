@@ -315,11 +315,15 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
         preflight = verify_mux_connection(
             "127.0.0.1", bridge.address[1], "worker-mux-preflight",
             preflight_enrollment.json()["worker_credential"], str(cert), "localhost", timeout=15,
+            peer_target_worker_id="worker-mux-integration-1", peer_bytes=65537, peer_seed=91,
         )
         assert preflight["tls_version"] == "TLSv1.3"
         assert preflight["api_status"].startswith("HTTP/1.1 200")
         assert preflight["mux_authenticated"] is True
         assert preflight["controller_api_routed"] is True
+        assert preflight["peer_route"]["target_worker_id"] == "worker-mux-integration-1"
+        assert preflight["peer_route"]["bytes_verified"] == 65537
+        assert len(preflight["peer_route"]["sha256"]) == 64
 
         model_inventory = client.get("/api/v1/models")
         assert model_inventory.status_code == 200

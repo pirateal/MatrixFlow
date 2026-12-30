@@ -144,10 +144,12 @@ sudo python3 /opt/matrixflow/check_mux_connection.py \
   --worker-id worker-01 \
   --credential-file /var/lib/matrixflow-worker/worker.token \
   --ca /etc/matrixflow/mux-ca.crt \
-  --server-name controller.internal
+  --server-name controller.internal \
+  --peer-target-worker-id worker-02 \
+  --peer-bytes 262144
 ```
 
-A successful check prints `MATRIXFLOW_MUX_PREFLIGHT_PASS` with the worker ID, negotiated TLS version and controller HTTP status. It does not print credentials, change enrollment state, claim jobs or transfer shared files. If the worker daemon is already running under the same worker ID, the preflight briefly replaces that worker's Mux session; the daemon's reconnect loop restores it after the preflight exits.
+A successful check prints `MATRIXFLOW_MUX_PREFLIGHT_PASS` with the worker ID, negotiated TLS version and controller HTTP status. With `--peer-target-worker-id`, it also sends a deterministic bounded payload over the named `matrixflow_echo` route and verifies the returned SHA-256. Add `--test-peer-ollama` to request `/api/tags` from the target's worker-local Ollama service; this requires Ollama to be running on that target. It does not print credentials, change enrollment state, claim jobs or transfer shared files. If the worker daemon is already running under the same worker ID, the preflight briefly replaces that worker's Mux session; use a separate diagnostic worker ID where practical, or allow the daemon's reconnect loop to restore it after the check.
 
 Run this on every independent host before qualifying heartbeats, job claims, resource staging and reconnect behaviour across the host cohort.
 
