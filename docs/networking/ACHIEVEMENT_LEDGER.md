@@ -1,3 +1,24 @@
+## 2026-12-30 low-latency TCP socket baseline hardening
+
+Commits on `matrixflow-internal-network-secure-v1`:
+- `f55cccd4c10e3e2c87a19fa60667c0e9bef24664`: add a shared TCP socket tuner to the experimental TLS reverse-link `tcp_mux_fabric.py` controller and worker sockets, before TLS wrapping.
+- `62596e0da06e4081ed0135ba26b77d63f365862d`: add a real TCP-socket regression check for `TCP_NODELAY` and `SO_KEEPALIVE`.
+- `394d4bfbe5654b796635bef1379a2c85c44fe859`: add `.github/workflows/matrixflow-network-latency-preflight.yml` for x86-64 and ARM64.
+
+Socket policy:
+- `TCP_NODELAY=1` avoids Nagle delays for small OPEN/ACK/control writes.
+- `SO_KEEPALIVE=1`, with Linux keepalive idle/interval/count set to 30/10/3 when supported, is a secondary dead-peer detector. MatrixFlow Mux heartbeats remain the primary liveness signal.
+- Platform-specific keepalive options are guarded; unsupported options are skipped.
+- The TLS reverse-link fabric remains allowlist-routed; no arbitrary proxy or public ingress was added.
+
+Hosted validation:
+- [Network latency preflight run 52735624545](https://github.com/pirateal/MatrixFlow/actions/runs/52735624545): x86-64 and ARM64 jobs both passed. Both compiled the transport, passed relay/direct path-fencing tests, passed the low-latency socket-option and reciprocal TLS/Mux fabric integration test, and passed the existing Mux regression suite.
+- [Secure network preflight run 52735585556](https://github.com/pirateal/MatrixFlow/actions/runs/52735585556): existing TLS, Mux, routing, overlay, ingress, direct UDP/QUIC, adaptive-path and Slurm policy preflight passed.
+
+Qualification boundary:
+- This is a correctness-checked socket configuration improvement in the experimental `tcp_mux_fabric` transport. The new workflow's two-worker fabric test is a local-process integration test on each architecture, not a remote-runner WAN benchmark.
+- No end-to-end latency reduction or throughput increase is claimed yet. The existing primary WebSocket/TLS overlay already enables TCP_NODELAY in `secure_tls_stream.py`; the next performance work must benchmark the actual hosted relay/TUN path and the direct QUIC path under identical payload sizes, stream counts and host pairs before changing the primary data plane.
+
 ## 2026-12-30 read-only NAT path comparison — x86-64 and ARM64
 
 [Run 52572571257](https://github.com/pirateal/MatrixFlow/actions/runs/52572571257) passed both `nat-path-diagnostic` jobs.
