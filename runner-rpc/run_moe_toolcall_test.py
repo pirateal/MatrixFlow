@@ -128,12 +128,22 @@ def usage_metrics(response: dict, elapsed: float) -> dict:
     usage = response.get("usage") or {}
     prompt = int(usage.get("prompt_tokens") or 0)
     generated = int(usage.get("completion_tokens") or 0)
+    timings = response.get("timings") or {}
     return {
         "wall_seconds": round(elapsed, 4),
         "prompt_tokens": prompt,
         "completion_tokens": generated,
-        "prompt_tokens_per_second": round(prompt / elapsed, 3) if elapsed else None,
-        "decode_tokens_per_second": round(generated / elapsed, 3) if elapsed else None,
+        "prompt_tokens_per_second": (
+            float(timings["prompt_per_second"])
+            if timings.get("prompt_per_second") is not None
+            else round(prompt / elapsed, 3) if elapsed and prompt else None
+        ),
+        "decode_tokens_per_second": (
+            float(timings["predicted_per_second"])
+            if timings.get("predicted_per_second") is not None
+            else round(generated / elapsed, 3) if elapsed and generated else None
+        ),
+        "server_timings": timings,
     }
 
 
@@ -220,7 +230,6 @@ def main() -> None:
             "--host", "127.0.0.1",
             "--port", "8080",
             "--jinja",
-            "--metrics",
         ]
         status["server_command"] = command
         server_log = output / "llama-server.log"
@@ -260,8 +269,11 @@ def main() -> None:
         first_choice = (first.get("choices") or [{}])[0]
         first_message = first_choice.get("message") or {}
         calls = first_message.get("tool_calls") or []
+        first_metrics = usage_metrics(first, first_elapsed)
+        if first_metrics["completion_tokens"] <= 0:
+            raise RuntimeError("The server did not return completion-token usage for the tool-call turn.")
         status["tool_call_generation"] = {
-            "metrics": usage_metrics(first, first_elapsed),
+            "metrics": first_metrics,
             "finish_reason": first_choice.get("finish_reason"),
             "assistant_message": first_message,
             "tool_calls": calls,
@@ -301,8 +313,11 @@ def main() -> None:
         second_choice = (second.get("choices") or [{}])[0]
         final_message = second_choice.get("message") or {}
         final_text = final_message.get("content") or ""
+        second_metrics = usage_metrics(second, second_elapsed)
+        if second_metrics["completion_tokens"] <= 0:
+            raise RuntimeError("The server did not return completion-token usage for the tool-result turn.")
         status["tool_result_followup"] = {
-            "metrics": usage_metrics(second, second_elapsed),
+            "metrics": second_metrics,
             "finish_reason": second_choice.get("finish_reason"),
             "assistant_text": final_text,
         }
@@ -313,25 +328,18 @@ def main() -> None:
 
         total_seconds = first_elapsed + second_elapsed
         total_generated = (
-            usage_metrics(first, first_elapsed)["completion_tokens"]
-            + usage_metrics(second, second_elapsed)["completion_tokens"]
+            first_metrics["completion_tokens"] + second_metrics["completion_tokens"]
         )
         status["token_speed"] = {
             "total_model_generation_seconds": round(total_seconds, 4),
             "total_completion_tokens": total_generated,
-            "combined_decode_tokens_per_second": (
+            "combined_effective_completion_tokens_per_second": (
                 round(total_generated / total_seconds, 3) if total_seconds else None
             ),
             "first_tool_call_decode_tokens_per_second":
                 usage_metrics(first, first_elapsed)["decode_tokens_per_second"],
             "followup_decode_tokens_per_second":
                 usage_metrics(second, second_elapsed)["decode_tokens_per_second"],
-        }
-        status["rpc_endpoints_seen_in_server_log"] = {
-            endpoint: endpoint.rsplit(":", 1)[-1] in server_log.read_text(
-                errors="replace"
-            )
-            for endpoint in args.rpc.split(",")
         }
         status["status"] = "PASS"
         status["interpretation"] = (
