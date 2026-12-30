@@ -48,7 +48,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y openssh-client openssl curl python3
           CHISEL_VERSION=1.13.1
-          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/chisel_$CHISEL_VERSION_linux_amd64.gz" -o /tmp/chisel.gz
+          CHISEL_ARCHIVE=$(printf "chisel_%s_linux_amd64.gz" "$CHISEL_VERSION")
+          curl -fsSL "https://github.com/jpillora/chisel/releases/download/v$CHISEL_VERSION/$CHISEL_ARCHIVE" -o /tmp/chisel.gz
           echo "7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61  /tmp/chisel.gz" | sha256sum -c -
           gzip -dc /tmp/chisel.gz > /tmp/chisel
           chmod 0755 /tmp/chisel
@@ -246,8 +247,8 @@ jobs:
       - name: Controller benchmarks span, stripe, mirror and parity across four runners
         if: matrix.node == 4
         env:
-          TEST_MIB: ${{ inputs.test_mib || '128' }}
-          FAILOVER_MIB: ${{ inputs.failover_mib || '16' }}
+          TEST_MIB: ${{ github.event.inputs.test_mib || '128' }}
+          FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '16' }}
         run: |
           set -euo pipefail
           mkdir -p storage-results
