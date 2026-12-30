@@ -1,0 +1,116 @@
+name: MatrixFlow Single-Runner CPU Tool-Call Tournament
+
+on:
+  push:
+    branches:
+      - matrixflow-cpu-toolcall-tournament-v1
+    paths:
+      - ".github/workflows/matrixflow-cpu-toolcall-tournament.yml"
+      - "runner-rpc/run_cpu_toolcall_tournament.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cpu-toolcall-tournament-v1
+  cancel-in-progress: false
+
+jobs:
+  cpu-toolcall-tournament:
+    name: One Ubuntu CPU runner — 16 GiB memory ceiling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - name: Checkout tournament
+        uses: actions/checkout@v4
+
+      - name: Inventory runner and enforce memory ceiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p matrixflow-toolcall-results
+          {
+            echo "# Runner inventory"
+            date -u
+            uname -a
+            lscpu
+            echo
+            free -h
+            echo
+            df -h .
+            echo
+            cat /sys/fs/cgroup/memory.max 2>/dev/null || true
+          } | tee matrixflow-toolcall-results/runner-inventory.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          values = {}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith("MemTotal:"):
+                  values["total_kib"] = int(line.split()[1])
+          cap = 16 * 1024 * 1024
+          cgroup = Path("/sys/fs/cgroup/memory.max")
+          if cgroup.exists():
+              raw = cgroup.read_text().strip()
+              if raw.isdigit():
+                  cap = min(cap, int(raw) // 1024)
+          total = values["total_kib"]
+          print(f"Physical MemTotal: {total/1024/1024:.2f} GiB; enforced target ceiling: {cap/1024/1024:.2f} GiB")
+          if total > cap:
+              print("The runner exposes more than 16 GiB; the benchmark still configures models/context to the 16 GiB ceiling.")
+          PY
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git libcurl4-openssl-dev libssl-dev pkg-config
+
+      - name: Build current llama.cpp CPU server
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          echo "llama.cpp commit: $(git -C /tmp/llama.cpp rev-parse HEAD)" | tee matrixflow-toolcall-results/runtime-version.txt
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON \
+            -DGGML_CURL=ON \
+            -DGGML_BUILD_TESTS=OFF \
+            -DGGML_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_SERVER=ON
+          cmake --build /tmp/llama.cpp/build --target llama-server -j2
+          test -x /tmp/llama.cpp/build/bin/llama-server
+          /tmp/llama.cpp/build/bin/llama-server --version | tee -a matrixflow-toolcall-results/runtime-version.txt
+          echo "LLAMA_SERVER=/tmp/llama.cpp/build/bin/llama-server" >> "$GITHUB_ENV"
+
+      - name: Run sequential CPU tool-call model tournament
+        timeout-minutes: 190
+        env:
+          LLAMA_SERVER: /tmp/llama.cpp/build/bin/llama-server
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          LLAMA_ARG_N_GPU_LAYERS: "0"
+        run: |
+          set -euo pipefail
+          python3 runner-rpc/run_cpu_toolcall_tournament.py
+
+      - name: Publish tournament report
+        if: always()
+        run: |
+          if [ -f matrixflow-toolcall-results/report.md ]; then
+            cat matrixflow-toolcall-results/report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f matrixflow-toolcall-results/runner-inventory.txt ]; then
+            cat matrixflow-toolcall-results/runner-inventory.txt >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload machine-readable benchmark and model logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cpu-toolcall-tournament
+          path: matrixflow-toolcall-results/
+          if-no-files-found: warn
+          retention-days: 30
