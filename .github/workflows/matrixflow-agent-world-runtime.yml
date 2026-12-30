@@ -1,0 +1,20 @@
+name: MatrixFlow Agent World — Runtime Tests
+on:
+  push:
+    branches: [matrixflow-agent-world-voxel-cluster-v2]
+    paths:
+      - "experiments/agent-world/**"
+      - ".github/workflows/matrixflow-agent-world-runtime.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python syntax
+        run: python3 -m py_compile experiments/agent-world/server.py experiments/agent-world/tests/test_runtime.py
+      - name: Runtime and voxel consensus tests
+        run: python3 experiments/agent-world/tests/test_runtime.py
