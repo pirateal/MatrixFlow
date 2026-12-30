@@ -189,7 +189,7 @@ def create_plan(inventories: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "width": TILE_SIZE,
             "height": TILE_SIZE,
             "primary_worker": primary,
-            "replica_worker": replica,
+            "replica_worker": WORKERS[(primary_index + 1) % len(WORKERS)],
         })
     return {
         "schema": SCHEMA,
@@ -199,8 +199,8 @@ def create_plan(inventories: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "replication_factor": REPLICATION_FACTOR,
         "workers": list(WORKERS),
         "assignments": tasks,
-        "scheduler": "smooth weighted round-robin using measured guest-visible CPU/cache inventory",
-        "note": "Each tile has a primary and a distinct-worker replica; cache capacity is a scheduling hint, not pooled memory.",
+        "scheduler": "equal-weight cyclic round-robin across 16 live worker IDs",
+        "note": "Each tile has a primary and a distinct-worker replica. Each compute runner records its own CPU/cache inventory; adaptive cache weighting is deferred until a simultaneous live-worker census is available.",
     }
 
 
@@ -281,9 +281,11 @@ def make_message(run_id: str, sender: str, recipient: str, task_count: int, fact
     return {**body, "sha256": digest(body)}
 
 
-def run_worker(worker_id: str, inventories_dir: Path, seed: int, run_id: str, output_dir: Path) -> dict[str, Any]:
-    inventories = load_inventories(inventories_dir)
-    plan = create_plan(inventories)
+def run_worker(worker_id: str, seed: int, run_id: str, output_dir: Path) -> dict[str, Any]:
+    # All peers independently derive the same equal-weight schedule. The
+    # current runner inventory is captured on this same VM in the worker bundle.
+    planning_profiles = {wid: {"worker_id": wid, "scheduler_weight": 1} for wid in WORKERS}
+    plan = create_plan(planning_profiles)
     tasks_for_worker = []
     for task in plan["assignments"]:
         if task["primary_worker"] == worker_id:
@@ -315,7 +317,7 @@ def run_worker(worker_id: str, inventories_dir: Path, seed: int, run_id: str, ou
         "schema": SCHEMA,
         "run_id": str(run_id),
         "worker_id": worker_id,
-        "inventory": inventories[worker_id],
+        "inventory": inventory(worker_id),
         "task_receipts": shard_receipts,
         "messages": messages,
         "compute_ms": elapsed_ms,
@@ -819,7 +821,6 @@ def main() -> None:
     inv.add_argument("--output", required=True)
     run = sub.add_parser("run")
     run.add_argument("--worker-id", required=True, choices=WORKERS)
-    run.add_argument("--inventories-dir", required=True)
     run.add_argument("--seed", type=int, required=True)
     run.add_argument("--run-id", required=True)
     run.add_argument("--output-dir", required=True)
@@ -843,7 +844,7 @@ def main() -> None:
     elif args.command == "inventory":
         write_json(Path(args.output), inventory(args.worker_id))
     elif args.command == "run":
-        result = run_worker(args.worker_id, Path(args.inventories_dir), args.seed, args.run_id, Path(args.output_dir))
+        result = run_worker(args.worker_id, args.seed, args.run_id, Path(args.output_dir))
         print(json.dumps(result, indent=2))
     elif args.command == "wait-artifacts":
         wait_artifacts(args.repo, args.run_id, args.token, args.prefix, args.count, args.timeout)
