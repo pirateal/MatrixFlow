@@ -217,7 +217,7 @@ class MuxBridgeServer:
         failed = False
         try:
             while True:
-                readable, _, _ = select.select([left, right], [], [], 30)
+                readable, _, _ = socket_select.select([left, right], [], [], 30)
                 if not readable:
                     continue
                 for source, target in ((left, right), (right, left)):
