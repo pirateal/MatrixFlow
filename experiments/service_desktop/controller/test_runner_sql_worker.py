@@ -177,6 +177,32 @@ class SQLWorkerAgentTests(unittest.TestCase):
             flush=True,
         )
 
+
+    def test_system_inventory_is_executed_without_persisting_runner_hostname(self):
+        runtime = load_worker_runtime()
+        with patch.object(
+            runtime,
+            "inventory",
+            return_value=(
+                "x86_64",
+                {"cpu_count": 4, "cache": {"L3_data": "32M"}},
+                {"hostname": "ephemeral-host-secret", "ram_total_mb": 16000},
+            ),
+        ):
+            inventory_agent = self.make_agent("gha-inventory-worker", runtime.execute_job)
+            try:
+                self.add_job("inventory-job", job_type="system.inventory", payload={})
+                outcome = inventory_agent.run_once()
+            finally:
+                inventory_agent.close()
+        self.assertTrue(outcome["accepted"])
+        self.assertEqual(outcome["status"], "SUCCEEDED")
+        with self.sessions() as session:
+            result = session.get(Job, "inventory-job").result
+        self.assertEqual(result["architecture"], "x86_64")
+        self.assertEqual(result["telemetry"]["ram_total_mb"], 16000)
+        self.assertNotIn("hostname", result["telemetry"])
+
     def test_shutdown_marks_worker_offline_and_revokes_credential(self):
         self.assertTrue(self.agent.close())
         with self.sessions() as session:

@@ -244,7 +244,7 @@ has not expired.
 
 The worker uses the existing bounded task executor from
 `experiments/service_desktop/worker/matrixflow_worker.py` and supports only
-SHA-256, CPU prime sieve, FP4 truth tables and FP4 shards. Arbitrary commands,
+SHA-256, CPU prime sieve, system inventory, FP4 truth tables and FP4 shards. Arbitrary commands,
 user-supplied code, shared-file staging and network probes are deliberately
 excluded from this direct SQL execution path. The hosted workflow compiles
 the native CPU FP4 library on each x86-64 and ARM64 runner before joining the

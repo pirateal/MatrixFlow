@@ -16,6 +16,7 @@ SUPPORTED_JOB_TYPES = (
     "matrixflow.cpu_primes",
     "matrixflow.fp4_truth_table",
     "matrixflow.fp4_shard",
+    "system.inventory",
 )
 
 
@@ -275,6 +276,12 @@ class SQLWorkerAgent:
                 "job_type": claimed["job_type"],
                 "payload": claimed["payload"],
             })
+            # Inventory results may include the local hostname. The durable
+            # worker registry and job result deliberately store no hostnames.
+            if claimed["job_type"] == "system.inventory" and isinstance(result, dict):
+                telemetry = result.get("telemetry")
+                if isinstance(telemetry, dict):
+                    telemetry.pop("hostname", None)
         except Exception as exc:
             result = None
             error = f"{type(exc).__name__}: {exc}"
