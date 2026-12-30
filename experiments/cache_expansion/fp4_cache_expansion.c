@@ -30,25 +30,28 @@ static uint8_t scalar_lut2(uint8_t a, uint8_t b, uint8_t truth) {
     return out;
 }
 /* Four independent minterms implement the same 2-input truth table in both FP4 nibbles. */
-static uint8_t packed_lut2(uint8_t a, uint8_t b, uint8_t truth) {
-    uint8_t p00 = (uint8_t)(~(a | b) & 0x0fu);
-    uint8_t p01 = (uint8_t)(~a & b & 0x0fu);
-    uint8_t p10 = (uint8_t)(a & ~b & 0x0fu);
-    uint8_t p11 = (uint8_t)(a & b & 0x0fu);
-    uint8_t lo = (uint8_t)(((truth & 1u) ? p00 : 0u) |
-                           ((truth & 2u) ? p01 : 0u) |
-                           ((truth & 4u) ? p10 : 0u) |
-                           ((truth & 8u) ? p11 : 0u));
-    /* Apply the same Boolean function independently to the upper FP4 nibble. */
-    p00 = (uint8_t)(~((a >> 4) | (b >> 4)) & 0x0fu);
-    p01 = (uint8_t)(~(a >> 4) & (b >> 4) & 0x0fu);
-    p10 = (uint8_t)((a >> 4) & ~(b >> 4) & 0x0fu);
-    p11 = (uint8_t)((a >> 4) & (b >> 4) & 0x0fu);
-    uint8_t hi = (uint8_t)(((truth & 1u) ? p00 : 0u) |
-                           ((truth & 2u) ? p01 : 0u) |
-                           ((truth & 4u) ? p10 : 0u) |
-                           ((truth & 8u) ? p11 : 0u));
-    return (uint8_t)(lo | (uint8_t)(hi << 4));
+/* Compile each 4-bit truth-table descriptor to a minimal Boolean expression.
+   Every byte contains two independent FP4 bit lanes; bitwise byte operations
+   therefore apply the same gate to both nibbles without lane translation. */
+static uint8_t packed_lut2(uint8_t a,uint8_t b,uint8_t truth) {
+    switch(truth&15u) {
+        case 0x0u: return 0x00u;
+        case 0x1u: return (uint8_t)~(a|b);
+        case 0x2u: return (uint8_t)(~a&b);
+        case 0x3u: return (uint8_t)~a;
+        case 0x4u: return (uint8_t)(a&~b);
+        case 0x5u: return (uint8_t)~b;
+        case 0x6u: return (uint8_t)(a^b);
+        case 0x7u: return (uint8_t)~(a&b);
+        case 0x8u: return (uint8_t)(a&b);
+        case 0x9u: return (uint8_t)~(a^b);
+        case 0xAu: return b;
+        case 0xBu: return (uint8_t)(~a|b);
+        case 0xCu: return a;
+        case 0xDu: return (uint8_t)(a|~b);
+        case 0xEu: return (uint8_t)(a|b);
+        default: return 0xFFu;
+    }
 }
 /* Four-bit carry-lookahead assembled from packed XOR/AND LUT2 gates.
    Each byte contains two independent FP4 lanes; 0xEE prevents cross-lane carry. */
