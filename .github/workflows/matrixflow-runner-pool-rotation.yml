@@ -53,7 +53,7 @@ jobs:
       - name: Test admission, placement, health and safe rotation
         working-directory: experiments/service_desktop/controller
         run: |
-          python -m unittest -v test_runner_pool.py
+          python -m unittest -v test_runner_pool.py test_cohort_rotation.py
           echo "MATRIXFLOW_POOL_TESTS_PASS architecture=${{ matrix.architecture }}"
       - name: Test durable cohort registry schema
         working-directory: experiments/service_desktop/ci
