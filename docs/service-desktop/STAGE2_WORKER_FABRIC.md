@@ -82,6 +82,7 @@ The worker daemon now includes an optional authenticated MatrixFlow Mux transpor
 - The worker's API bearer credential and job lease remain independently validated by the FastAPI API.
 - The controller API is not exposed as a public worker endpoint. The Mux listener is a separate TLS port and must be bound to a private controller interface and firewall-restricted to worker networks.
 - TLS server certificate validation is performed by the worker using the configured CA file and server name.
+- The worker Mux listener and client require TLS 1.3; older TLS versions are not negotiated.
 
 ### Enable the controller Mux listener
 
