@@ -1,0 +1,39 @@
+name: MatrixFlow Agent World — CI
+
+on:
+  push:
+    branches: [matrixflow-agent-world-v1]
+    paths:
+      - "experiments/agent-world/**"
+      - ".github/workflows/matrixflow-agent-world.yml"
+  pull_request:
+    paths:
+      - "experiments/agent-world/**"
+      - ".github/workflows/matrixflow-agent-world.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-world-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  viewer-api-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Python syntax
+        run: python -m py_compile experiments/agent-world/server.py
+      - name: Run local HTTP and world-state tests
+        run: python -m unittest discover -s experiments/agent-world/tests -v
+      - name: Validate viewer and Director policy files
+        run: |
+          test -s experiments/agent-world/web/index.html
+          grep -q "DEMO MODE" experiments/agent-world/web/index.html
+          grep -q "human operator is the final authority" experiments/agent-world/DIRECTOR_RULES.md
