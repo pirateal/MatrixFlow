@@ -96,7 +96,7 @@ jobs:
           cat /tmp/mf-storage-pinggy.log
 
       - name: Publish encrypted bootstrap
-        if: matrix.node == 4
+        if: matrix.node == 7
         uses: actions/upload-artifact@v4
         with:
           name: mf-storage-bootstrap
@@ -131,7 +131,7 @@ jobs:
           cp bootstrap/rendezvous-url.txt node-credential/
 
       - name: Start local authenticated shard store
-        if: matrix.node != 4
+        if: matrix.node != 7
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mf-storage-node"
@@ -146,7 +146,7 @@ jobs:
           curl -fsS http://127.0.0.1:52052/health
 
       - name: Publish encrypted node credential
-        if: matrix.node != 4
+        if: matrix.node != 7
         uses: actions/upload-artifact@v4
         with:
           name: mf-storage-credential-${{ matrix.node }}
@@ -154,7 +154,7 @@ jobs:
           retention-days: 1
 
       - name: Controller waits for workers and starts authenticated Chisel server
-        if: matrix.node == 4
+        if: matrix.node == 7
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -222,7 +222,7 @@ jobs:
           printf '%s\n' "$FINGERPRINT" >server-pin/fingerprint.txt
 
       - name: Publish Chisel fingerprint
-        if: matrix.node == 4
+        if: matrix.node == 7
         uses: actions/upload-artifact@v4
         with:
           name: mf-storage-server-pin
@@ -230,7 +230,7 @@ jobs:
           retention-days: 1
 
       - name: Workers connect authenticated reverse tunnels
-        if: matrix.node != 4
+        if: matrix.node != 7
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -267,7 +267,7 @@ jobs:
           echo "MF_STORAGE_TUNNEL_CONNECTED node=$NODE port=$REMOTE_PORT"
 
       - name: Controller benchmarks cache staging and RAID layouts across eight nodes
-        if: matrix.node == 4
+        if: matrix.node == 7
         env:
           TEST_MIB: ${{ github.event.inputs.test_mib || '8' }}
           FAILOVER_MIB: ${{ github.event.inputs.failover_mib || '1' }}
@@ -275,7 +275,7 @@ jobs:
           set -euo pipefail
           mkdir -p storage-results
           PIDS=()
-          for node in 0 1 2 3; do
+          for node in 0 1 2 3 4 5 6; do
             (
               READY=0
               for attempt in $(seq 1 30); do
@@ -304,6 +304,8 @@ jobs:
           nodes = [{"url": f"http://127.0.0.1:{52000 + node}",
                     "token": open(f"/tmp/mf-storage-token-{node}").read().strip()}
                    for node in range(7)]
+          nodes.append({"url":"http://127.0.0.1:52052",
+                        "token":open("/tmp/mf-storage-node-token-7").read().strip()})
           with open("/tmp/mf-storage-nodes.json", "w") as stream: json.dump(nodes, stream)
           PY
           python3 -m unittest discover -s runner-rpc -p 'test_mf_storage_benchmark.py' -v
@@ -329,7 +331,7 @@ jobs:
           retention-days: 30
 
       - name: Workers wait for coordinator result before closing tunnels
-        if: matrix.node != 4
+        if: matrix.node != 7
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -348,13 +350,13 @@ jobs:
           test "$READY" -eq 1
 
       - name: Stop local storage and tunnel services
-        if: always() && matrix.node != 4
+        if: always() && matrix.node != 7
         run: |
           kill "$(cat /tmp/mf-storage-chisel-client.pid 2>/dev/null)" 2>/dev/null || true
           kill "$(cat /tmp/mf-storage-node.pid 2>/dev/null)" 2>/dev/null || true
 
       - name: Upload worker hardware and tunnel evidence
-        if: always() && matrix.node != 4
+        if: always() && matrix.node != 7
         uses: actions/upload-artifact@v4
         with:
           name: mf-distributed-storage-worker-${{ matrix.node }}
