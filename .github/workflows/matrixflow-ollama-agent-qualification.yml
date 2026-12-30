@@ -1,0 +1,128 @@
+name: MatrixFlow — Ollama model and coding-agent qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to benchmark
+        required: true
+        default: qwen3.5:4b
+        type: choice
+        options:
+          - qwen3.5:2b
+          - qwen3.5:4b
+          - qwen3.5:9b
+      run_agent_tests:
+        description: Also run OpenCode and Claude Code CLI smoke tests
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ollama-qualification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  model-benchmark:
+    name: Ollama model benchmark (${{ inputs.model }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/version >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/version
+      - name: Pull selected local model
+        env:
+          MODEL: ${{ inputs.model }}
+        run: ollama pull "$MODEL"
+      - name: Measure generation throughput and native tool calling
+        env:
+          OLLAMA_MODEL: ${{ inputs.model }}
+          REPORT_PATH: reports/ollama-benchmark.json
+        run: |
+          mkdir -p reports
+          python experiments/agent_network/ollama_runner_benchmark.py
+      - name: Publish model qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-model-${{ inputs.model }}
+          path: |
+            reports/
+            ${{ runner.temp }}/ollama.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  agent-cli:
+    if: ${{ inputs.run_agent_tests }}
+    name: ${{ matrix.agent }} with local Ollama
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        agent:
+          - opencode
+          - claude-code
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &)
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/version >/dev/null && break
+            sleep 2
+          done
+          ollama pull qwen3.5:4b
+      - name: Install OpenCode
+        if: matrix.agent == 'opencode'
+        run: npm install --global opencode-ai
+      - name: Install Claude Code
+        if: matrix.agent == 'claude-code'
+        run: curl -fsSL https://claude.ai/install.sh | bash
+      - name: Run isolated read-only agent task
+        env:
+          AGENT: ${{ matrix.agent }}
+          ANTHROPIC_AUTH_TOKEN: ollama
+          ANTHROPIC_API_KEY: ''
+          ANTHROPIC_BASE_URL: http://127.0.0.1:11434
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p agent-report
+          TASK="Read README.md and experiments/three_civilizations/README.md. Do not edit files. Report the purpose of the Three Civilizations demo, identify the main networking and FP4 components by their actual paths, and state one concrete test that should run before a new 16-worker cohort. Keep the report under 500 words."
+          if [[ "$AGENT" == "opencode" ]]; then
+            opencode run --model "ollama/qwen3.5:4b" "$TASK" | tee agent-report/opencode.txt
+          else
+            claude -p --model "qwen3.5:4b" --allowedTools "Read" "$TASK" | tee agent-report/claude-code.txt
+          fi
+      - name: Upload agent report and runtime log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-agent-${{ matrix.agent }}
+          path: |
+            agent-report/
+            ${{ runner.temp }}/ollama.log
+          if-no-files-found: ignore
+          retention-days: 14
