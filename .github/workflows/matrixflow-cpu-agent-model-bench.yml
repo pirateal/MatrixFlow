@@ -42,7 +42,7 @@ jobs:
               print("Runner RAM exceeds expected standard-host range; continue but record it.")
           PY
           sudo apt-get update
-          sudo apt-get install -y jq curl git build-essential cmake ninja-build libopenblas-dev nodejs npm
+          sudo apt-get install -y jq curl git build-essential cmake ninja-build libopenblas-dev nodejs npm python3-psutil
           npm install -g opencode-ai
           opencode --version | tee model-results/opencode-version.txt
 
