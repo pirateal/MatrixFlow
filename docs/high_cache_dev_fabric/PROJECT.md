@@ -1,0 +1,67 @@
+# MatrixFlow High-Cache Development Fabric
+
+**Project branch:** `matrixflow-high-cache-dev-fabric-v1`  
+**Foundation:** `mf-avx2-communication-unit`  
+**Status:** Phase 1 candidate-acquisition and reproducible compute validation
+
+## Objective
+
+Build a repeatable, CPU-first development environment from GitHub-hosted Linux runners, prioritising hosts that expose a large shared last-level cache (L3). The initial preferred node class is the Intel Xeon 6975P-C runner previously observed with **491,520 KiB (480 MiB) shared L3**.
+
+The four-node target is four independently qualified workers, preferably 480 MiB L3 each (1,920 MiB aggregate local L3); the initial qualification floor is 256 MiB per worker. Ubuntu x86-64 comes first, with ARM64 compatibility retained as a separate validation lane.
+
+The aggregate is a sum of four physically separate local caches. It is not a single coherent or remotely addressable cache. Each worker owns its local hot working set; MatrixFlow transfers explicit tiles, descriptors and results between workers.
+
+## Why this is a development environment
+
+The fabric is intended to shorten MatrixFlow's engineering loop by running independent compile, correctness, performance and architecture experiments in parallel. The coordinator compares outputs, selects the strongest hardware candidates, and records topology and benchmark data to make experiments reproducible.
+
+The first workload is CPU-only: interrogate topology and ISA; measure cache-sized streaming and dependent-load behaviour; compile and run MF-DRP self-tests; compile and run the programmable graph runtime and FP4 example; aggregate candidate metadata and compare output checksums.
+
+## Phase plan
+
+### Phase 1 — candidate acquisition and correctness
+
+The `matrixflow-high-cache-dev-fabric.yml` workflow samples 12 Ubuntu 24.04 runner allocations. Each candidate runs the same CPU probe and FP4 graph validation, then uploads a compact report. The coordinator ranks candidates by unique reported L3 capacity and verifies identical graph checksums.
+
+The 256 MiB threshold is a qualification floor, not a promise that GitHub will supply four matching hosts. A 480 MiB observation is recorded separately as the preferred node class. The workflow reports honestly when fewer than four qualifying candidates are available.
+
+### Phase 2 — four-worker live cohort
+
+Acquire four workers that overlap in time and keep their jobs alive together. Validate authenticated bidirectional tile transfer, bounded queues, reconnect, health/heartbeat, coordinator failover and exact end-to-end checksums. GitHub-hosted runners are ephemeral; this phase is a temporary live cohort, not a permanent server pool.
+
+The Phase 1 artifact aggregation is store-and-forward. It is useful for parallel compute and reproducible results, but it is **not** proof of direct peer-to-peer networking.
+
+### Phase 3 — cache-aware MatrixFlow execution
+
+Partition FP4 graph/netlist work into deterministic tiles. Keep each tile's hot state local to its worker; send only required inputs, descriptors and results. Sweep working-set sizes and compare one-, two- and four-worker execution against a serial reference. Measure cache counters when available, throughput, communication cost, tail latency and scaling efficiency.
+
+### Phase 4 — accelerated engineering service
+
+Add a task queue and development coordinator that dispatches independent build/test/benchmark tasks to qualified workers, collects logs and artifacts, retries failed tasks and publishes consolidated results. Every report records worker identity, cache topology, compiler flags, source commit and checksums.
+
+## Hardware and measurement rules
+
+- Count each unique L3 instance once using cache ID and `shared_cpu_list`; do not multiply a shared cache by visible vCPU count.
+- Record actual CPU model and sysfs cache topology for every allocation. A runner label does not guarantee a particular CPU SKU.
+- A reported 480 MiB L3 is not necessarily exclusively available to the job. Host contention and VM scheduling affect observed performance.
+- Working-set sizes are probes, not reserved cache. Do not describe cache as RAM, shared memory or persistent storage.
+- Do not infer a stable four-node cohort from four candidate artifacts. Only a simultaneous live transport test proves that.
+- Keep model/checkpoint and shared-file storage separate from volatile CPU cache. Durable state belongs in explicit storage with replication and integrity checks.
+
+## Success criteria
+
+1. Four concurrent workers each report at least 256 MiB unique shared L3; preferred result is four at 480 MiB.
+2. Every worker passes MF-DRP and graph runtime self-tests.
+3. Every worker produces the same deterministic FP4 graph checksum.
+4. Live cohort test proves authenticated bidirectional transfers and exact payload checksums.
+5. Four-worker FP4 execution is compared with a serial reference, including communication overhead; no speedup claim without measured end-to-end results.
+6. Worker loss/replacement and task retry are demonstrated and documented.
+
+## Existing foundation
+
+This project builds on `experiments/cache_fabric/cache_fabric_bench.cpp`, `experiments/cache_fabric/cache_probe_bench.cpp`, and `.github/workflows/matrixflow-cache-fabric.yml` on `mf-avx2-communication-unit`. The existing topology record documents three 32 MiB L3 workers and one Xeon 6975P-C worker exposing 480 MiB L3 in a four-runner observation. It also explains why cache capacity and synthetic bandwidth must be measured separately.
+
+## Scope and safety
+
+This branch is experimental and does not change `main`. No external Cloudflare exposure is part of Phase 1. Internal networking must use authenticated, documented channels before external exposure. No Tailscale dependency is introduced.
