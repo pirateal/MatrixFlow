@@ -84,14 +84,18 @@ jobs:
                   f"eval_duration_ns={data.get('eval_duration')}\\n"
               )
               print(response)
+              if not response.strip():
+                  raise SystemExit("Ollama returned an empty response")
           except Exception as exc:
               pathlib.Path("reports/ollama-generate-summary.txt").write_text(
                   f"JSON parse/response error: {exc}\\n"
               )
               raise
           PY
+          pyrc=$?
           journalctl -u ollama --no-pager -n 250 > reports/ollama-service.log 2>&1 || true
-          exit "$rc"
+          if [ "$rc" -ne 0 ]; then exit "$rc"; fi
+          exit "$pyrc"
 
       - name: Prepare isolated coding task
         run: |
