@@ -131,7 +131,11 @@ def main():
         cmd=[a.llama_server,"--model",str(model),"--ctx-size",str(a.context),
              "--threads",str(a.threads),"--host","127.0.0.1","--port","8080","--jinja"]
         if a.mode=="distributed":
-            cmd += ["--n-gpu-layers","99","--rpc",a.rpc,"--tensor-split","1,1,1,1"]
+            # Row splitting forces every remote CPU RPC device to participate in
+            # each split tensor, rather than relying on layer placement heuristics.
+            # This is a capacity-first diagnostic; expect extra network traffic.
+            cmd += ["--n-gpu-layers","99","--rpc",a.rpc,
+                    "--split-mode","row","--tensor-split","1,1,1,1","-lv","5"]
             cmd[cmd.index("--threads")+1]="1"
         status["server_command"]=cmd
         env=os.environ.copy()
@@ -146,7 +150,8 @@ def main():
         status["generation"]=run_generation("http://127.0.0.1:8080",a.tokens,a.timeout)
         status["status"]="PASS"
         if a.mode=="distributed":
-            status["interpretation"]="One Q8_0 LFM2-24B-A2B model was loaded through four remote CPU RPC devices."
+            status["rpc_split_mode"]="row"
+            status["interpretation"]="One Q8_0 LFM2-24B-A2B model was loaded through four remote CPU RPC devices using row-split tensor placement."
         elif a.mode=="baseline":
             status["interpretation"]="One complete Q4_K_M LFM2-24B-A2B model ran on one CPU host."
         else:
