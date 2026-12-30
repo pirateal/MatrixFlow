@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from models import Worker
+from github_oidc import GitHubOIDCError, validate_github_actions_token
 try:
     from tcp_mux import MuxTunnel
 except ModuleNotFoundError:
@@ -63,7 +64,7 @@ def worker_proof(credential, nonce, worker_id):
 def validate_worker_credential(session_factory, worker_id, credential, enrollment_token=None):
     if not isinstance(worker_id, str) or not worker_id or len(worker_id) > 96:
         return False
-    if not isinstance(credential, str) or len(credential) > 256:
+    if not isinstance(credential, str) or len(credential) > MAX_HANDSHAKE:
         return False
     if enrollment_token and len(credential) >= 24 and hmac.compare_digest(credential, enrollment_token):
         return True
@@ -71,9 +72,16 @@ def validate_worker_credential(session_factory, worker_id, credential, enrollmen
         return False
     with session_factory() as db:
         row = db.get(Worker, worker_id)
-        if row is None or not row.worker_token_hash:
-            return False
-        return hmac.compare_digest(row.worker_token_hash, hashlib.sha256(credential.encode()).hexdigest())
+        if row is not None and row.worker_token_hash:
+            if hmac.compare_digest(row.worker_token_hash, hashlib.sha256(credential.encode()).hexdigest()):
+                return True
+    if os.getenv("MATRIXFLOW_GITHUB_OIDC_ENABLED", "false").lower() != "true":
+        return False
+    try:
+        validate_github_actions_token(credential, worker_id)
+        return True
+    except GitHubOIDCError:
+        return False
 
 
 class MuxBridgeServer:

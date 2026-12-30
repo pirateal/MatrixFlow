@@ -20,6 +20,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from database import Base, make_engine
 from models import Job, ResourceFile, Worker
+from github_oidc import GitHubOIDCError, validate_github_actions_token
 
 
 class LoginPayload(BaseModel):
@@ -361,7 +362,14 @@ def create_app(
         db: Session = Depends(db_session),
     ):
         supplied = authorization.removeprefix("Bearer ").strip() if authorization else ""
-        if not supplied or not hmac.compare_digest(supplied, enroll_secret):
+        authorized = bool(supplied) and hmac.compare_digest(supplied, enroll_secret)
+        if not authorized and os.getenv("MATRIXFLOW_GITHUB_OIDC_ENABLED", "false").lower() == "true":
+            try:
+                validate_github_actions_token(supplied, payload.worker_id)
+                authorized = True
+            except GitHubOIDCError:
+                authorized = False
+        if not authorized:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid enrollment credential")
         if len(payload.capabilities) > 64:
             raise HTTPException(status_code=422, detail="too many capability fields")

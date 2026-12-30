@@ -6,3 +6,4 @@ alembic==1.14.0
 itsdangerous==2.2.0
 pytest==8.3.4
 httpx==0.28.1
+PyJWT[crypto]==2.10.1
