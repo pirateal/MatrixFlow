@@ -23,7 +23,7 @@ main{max-width:1750px;margin:auto;padding:16px;display:grid;gap:13px}
 .footer{text-align:center;color:var(--muted);font-size:10px;padding:5px 0 16px}
 @media(max-width:1100px){.stats{grid-template-columns:repeat(3,1fr)}.layout{grid-template-columns:1fr}.lower{grid-template-columns:1fr 1fr}}
 @media(max-width:680px){main{padding:9px}.stats{grid-template-columns:repeat(2,1fr)}#world{height:390px}.lower{grid-template-columns:1fr}.timeline{grid-template-columns:1fr 1fr}.timeline input{grid-column:1/-1;grid-row:2}.fabric{grid-template-columns:repeat(2,1fr)}.worker-grid{grid-template-columns:repeat(2,1fr)}header{padding:12px}}
-</style>
+.iris-panel{background:linear-gradient(145deg,#102637,#081522);border:1px solid #36718a;border-radius:13px;padding:14px;overflow:hidden}.iris-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.iris-head h2{font-size:14px;letter-spacing:.12em;margin:0}.iris-grid{display:grid;grid-template-columns:minmax(230px,.9fr) minmax(300px,1.5fr);gap:14px;align-items:center;margin-top:12px}.iris-visual{min-height:250px;display:grid;place-items:center;position:relative;background:radial-gradient(circle,#153b50 0,#0a1c2b 48%,transparent 72%);border-radius:12px}.iris-visual svg{width:min(100%,330px);height:auto;overflow:visible}.iris-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.iris-metric{background:#091925;border:1px solid #28475b;border-radius:9px;padding:10px}.iris-metric b{display:block;font-size:19px}.iris-metric small{display:block;color:var(--muted);font-size:9px;margin-top:3px}.iris-status{font-size:10px;color:#a7e8d9;border:1px solid #36756c;border-radius:20px;padding:5px 9px}.iris-note{font-size:10px;color:var(--muted);margin-top:9px;line-height:1.5}.iris-readonly{font-size:9px;color:#8bcbd5;letter-spacing:.09em;text-transform:uppercase}@media(max-width:720px){.iris-grid{grid-template-columns:1fr}.iris-visual{min-height:210px}}</style>
 </head>
 <body>
 <header>
@@ -41,6 +41,22 @@ main{max-width:1750px;margin:auto;padding:16px;display:grid;gap:13px}
    <button id="next" class="controls">▶</button>
   </div>
   <div class="sub" style="margin-top:7px" id="year-summary">A reproducible society-evolution replay. Use play, pause or the slider to inspect each simulated year.</div>
+ </section>
+ <section class="iris-panel" id="fabric-iris" aria-label="Protected MatrixFlow backend observatory">
+  <div class="iris-head"><div><h2>◉ MATRIXFLOW FABRIC IRIS</h2><div class="sub">Protected backend observatory · read-only instrumentation</div></div><span class="iris-status" id="iris-status">VERIFYING FABRIC</span></div>
+  <div class="iris-grid">
+   <div class="iris-visual">
+    <svg viewBox="0 0 320 260" role="img" aria-label="Protected nucleus linked to worker nodes and replica storage rings">
+     <defs><radialGradient id="nucleusGlow"><stop stop-color="#b5fff5" stop-opacity=".95"/><stop offset=".3" stop-color="#41b8c7" stop-opacity=".6"/><stop offset="1" stop-color="#14728a" stop-opacity="0"/></radialGradient><filter id="irisBlur"><feGaussianBlur stdDeviation="5"/></filter></defs>
+     <g stroke="#4d91a8" stroke-width="1.4" fill="none" opacity=".75"><path d="M160 130 L160 28 M160 130 L265 75 M160 130 L265 185 M160 130 L160 232 M160 130 L55 185 M160 130 L55 75"/><circle cx="160" cy="130" r="94" stroke-dasharray="3 7"/><circle cx="160" cy="130" r="66" stroke-dasharray="2 5"/></g>
+     <circle cx="160" cy="130" r="58" fill="url(#nucleusGlow)" filter="url(#irisBlur)"/><circle cx="160" cy="130" r="34" fill="#0b3445" stroke="#8ef3e6" stroke-width="2"/><circle cx="160" cy="130" r="25" fill="none" stroke="#4bb8c2" stroke-width="1.4"/><path d="M143 130h34M160 113v34" stroke="#c2fff7" stroke-width="1.5"/><text x="160" y="177" text-anchor="middle" fill="#b8f5ec" font-size="8" letter-spacing="1.3">IMMUTABLE CORE</text>
+     <g fill="#153b50" stroke="#76c9d2" stroke-width="1.5"><circle cx="160" cy="24" r="9"/><circle cx="265" cy="72" r="9"/><circle cx="265" cy="188" r="9"/><circle cx="160" cy="236" r="9"/><circle cx="55" cy="188" r="9"/><circle cx="55" cy="72" r="9"/></g>
+     <g fill="#9de8e0" font-size="8" text-anchor="middle"><text x="160" y="10">CTRL</text><text x="287" y="69">NODES</text><text x="287" y="192">ROUTES</text><text x="160" y="255">REPLICAS</text><text x="33" y="192">HASH</text><text x="33" y="69">CACHE</text></g>
+    </svg>
+   </div>
+   <div><div class="iris-metrics" id="iris-metrics"></div><div class="iris-note" id="iris-note"></div></div>
+  </div>
+  <div class="iris-readonly">World agents: read access only · controller mutation: denied · physical RAID: not asserted</div>
  </section>
  <section class="layout">
   <div class="panel">
@@ -76,6 +92,21 @@ const fp4=W.compute?.fp4_logic||{};
 const cohort=document.getElementById("cohort");
 cohort.textContent=(W.mesh.worker_count||0)+"/16 workers · "+((W.mesh.verified_directed_edges||0)+"/240 routes");
 cohort.style.color=W.mesh.worker_count===16&&W.mesh.verified_directed_edges===240?"#9cf0dc":"#ffd18a";
+const I=W.fabric_iris||{};
+const ir=I.replication||{},im=I.communications||{},iw=I.workers||{},ic=I.controller||{},ist=I.storage||{},ih=I.handover||{};
+const irisRows=[
+ ["Worker quorum",fmt(iw.registered)+"/"+fmt(iw.expected),"registered runner identities"],
+ ["Authenticated routes",fmt(im.verified_directed_routes)+"/"+fmt(im.expected_directed_routes),"verified directed TCP checks"],
+ ["Replica pairs",fmt(ir.exact_primary_replica_pairs),"exact primary / replica comparisons"],
+ ["Integrity receipts",fmt(ir.verified_task_results)+"/"+fmt(ir.expected_task_results),"SHA-256 verified tile results"],
+ ["Replica recovery",fmt(ir.replica_fallbacks),"replica selections after primary failure"],
+ ["Controller epoch",fmt(ic.generation),ic.degraded?"degraded generation":"reported generation"]
+];
+document.getElementById("iris-metrics").innerHTML=irisRows.map(x=>'<div class="iris-metric"><b>'+esc(x[1])+'</b><small>'+esc(x[0])+' · '+esc(x[2])+'</small></div>').join("");
+const irisOk=iw.all_registered&&im.all_routes_verified&&ir.integrity==="PASS"&&!ic.degraded;
+document.getElementById("iris-status").textContent=irisOk?"FABRIC CHECKS PASS":"FABRIC CHECKS INCOMPLETE";
+document.getElementById("iris-status").style.color=irisOk?"#a7e8d9":"#ffd18a";
+document.getElementById("iris-note").textContent=(ir.storage_semantics||"Task replication status unavailable")+". "+(ist.raid_status||"Physical RAID status not reported")+". "+(ih.note||"Failover qualification not reported");
 document.getElementById("stats").innerHTML=[
  ["Worker nodes",(W.mesh.worker_count||0)+"/16","independent runner jobs"],
  ["Directed routes",fmt(W.mesh.verified_directed_edges)+"/240","authenticated logical peer checks"],
