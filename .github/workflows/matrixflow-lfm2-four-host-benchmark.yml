@@ -339,8 +339,8 @@ jobs:
           PY
           chmod 0600 /tmp/mf-rpc-chisel-auth.json
           nohup /tmp/chisel server --host 127.0.0.1 --port 9000 \
-            --reverse --authfile /tmp/mf-rpc-chisel-auth.json \
-            >/tmp/mf-rpc-chisel-server.log 2>&1 &
+            --reverse --authfile /tmp/mf-rpc-chisel-auth.json --verbose \
+            --keepalive 10s >/tmp/mf-rpc-chisel-server.log 2>&1 &
           for i in $(seq 1 45); do
             FINGERPRINT=$(sed -n 's/.*Fingerprint //p' /tmp/mf-rpc-chisel-server.log | head -n1)
             if [ -n "$FINGERPRINT" ]; then break; fi
@@ -388,16 +388,27 @@ jobs:
           PASSWORD=$(cat /tmp/mf-rpc-worker-password)
           URL=$(cat worker-auth/rendezvous-url.txt)
           REMOTE_PORT=$((51000 + NODE))
-          nohup /tmp/chisel client \
-            --fingerprint "$(cat server-pin/fingerprint.txt)" \
+          nohup /tmp/chisel client --verbose \
+            --keepalive 10s --fingerprint "$(cat server-pin/fingerprint.txt)" \
             --auth "${USERNAME}:${PASSWORD}" "$URL" \
             "R:127.0.0.1:${REMOTE_PORT}:127.0.0.1:50052" \
             >/tmp/mf-rpc-chisel-client.log 2>&1 &
+          CLIENT_PID=$!
+          CONNECTED=0
           for i in $(seq 1 90); do
-            if grep -q "Connected" /tmp/mf-rpc-chisel-client.log; then break; fi
+            if grep -q "Connected" /tmp/mf-rpc-chisel-client.log; then CONNECTED=1; break; fi
+            if ! kill -0 "$CLIENT_PID" 2>/dev/null; then break; fi
             sleep 2
           done
-          grep -q "Connected" /tmp/mf-rpc-chisel-client.log
+          if [ "$CONNECTED" -ne 1 ]; then
+            echo "::error::Chisel client did not connect; diagnostic output follows."
+            echo "--- client log ---"
+            cat /tmp/mf-rpc-chisel-client.log || true
+            echo "--- rendezvous probe ---"
+            curl -sS -D - --max-time 15 "$URL/" -o /tmp/mf-rpc-rendezvous-body.txt || true
+            head -c 1000 /tmp/mf-rpc-rendezvous-body.txt 2>/dev/null || true
+            exit 1
+          fi
           echo "MF_RPC_TUNNEL=CONNECTED worker=$NODE remote_port=$REMOTE_PORT"
 
       - name: Runner 0 waits for all four RPC devices and runs the model comparison
@@ -537,6 +548,10 @@ jobs:
           fi
           mkdir -p worker-output
           cp /tmp/mf-rpc-memory-${{ matrix.node }}.csv worker-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-chisel-client.log worker-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-chisel-server.log worker-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-cloudflared.log worker-output/ 2>/dev/null || true
+          cp /tmp/mf-rpc-rendezvous-body.txt worker-output/ 2>/dev/null || true
 
       - name: Upload remote worker evidence
         if: always() && matrix.node != 0
