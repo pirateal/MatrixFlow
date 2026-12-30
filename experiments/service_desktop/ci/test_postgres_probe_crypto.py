@@ -52,6 +52,20 @@ class PostgresProbeCryptoTests(unittest.TestCase):
         self.assertIn("mf-pgprobe-key-${{ matrix.slot }}", source)
         self.assertIn("mf-pgprobe-result-${{ matrix.slot }}", source)
 
+
+    def test_temporary_postgres_host_exports_url_before_alembic(self):
+        workflow = (
+            Path(__file__).resolve().parents[3]
+            / ".github"
+            / "workflows"
+            / "matrixflow-two-runner-postgres-failover.yml"
+        )
+        source = workflow.read_text(encoding="utf-8")
+        assignment = source.index("DATABASE_URL='postgresql+psycopg://")
+        exported = source.index("export DATABASE_URL", assignment)
+        migration = source.index("alembic upgrade head", assignment)
+        self.assertLess(exported, migration)
+
     def test_ciphertext_tampering_is_rejected(self):
         create_keypair(self.private, self.public, self.run_id, self.slot)
         self.payload.write_text('{"password":"temporary"}')
