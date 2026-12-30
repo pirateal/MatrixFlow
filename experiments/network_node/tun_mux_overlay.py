@@ -598,14 +598,14 @@ class OverlayRouter:
 
 class OverlayController:
     def __init__(self, repo, run_id, branch, head_sha, certfile, keyfile,
-                 auth_validator=None, bind="127.0.0.1", port=8766):
+                 auth_validator=None, bind="127.0.0.1", port=8766, node_ips=None):
         self.repo, self.run_id = repo, str(run_id)
         self.branch, self.head_sha = branch, head_sha
         if not certfile or not keyfile:
             raise ValueError("controller TLS certificate and private key are required")
         self.certfile, self.keyfile = certfile, keyfile
         self.auth_validator = auth_validator or verify_worker_github_token
-        self.router = OverlayRouter()
+        self.router = OverlayRouter(node_ips)
         self.generation_fence = OverlayGenerationFence(self.router.node_ips)
         self.pending = {}
         self.pending_keepalive_stop = {}
@@ -621,7 +621,7 @@ class OverlayController:
         # worker must not make socketserver close every healthy peer session.
         self.generation_drained = threading.Event()
         self.closed = False
-        self.connection_slots = threading.BoundedSemaphore(8)
+        self.connection_slots = threading.BoundedSemaphore(max(8, len(self.router.node_ips) + 2))
         owner = self
 
         class Handler(socketserver.BaseRequestHandler):
@@ -751,7 +751,7 @@ class OverlayController:
                     name=f"overlay-wait-{node_id}", daemon=True
                 ).start()
             if not self.ready.wait(240):
-                raise TimeoutError("all four workers did not authenticate")
+                raise TimeoutError(f"all {len(self.router.node_ips)} workers did not authenticate")
             # Do not return merely because another worker failed. Returning
             # would make socketserver close this handler's socket, creating
             # artificial MuxTunnel failures for every healthy worker and
