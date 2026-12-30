@@ -589,7 +589,7 @@ jobs:
             /tmp/mf-rpc-server-0.log
             /tmp/mf-rpc-memory-0.csv
             /tmp/mf-rpc-chisel-server.log
-            /tmp/mf-rpc-cloudflared.log
+            /tmp/mf-rpc-pinggy.log
           if-no-files-found: warn
           retention-days: 30
 
