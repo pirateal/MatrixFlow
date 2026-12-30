@@ -104,29 +104,23 @@ jobs:
           path: controller-bootstrap/
           retention-days: 1
 
-      - name: Workers fetch bootstrap and encrypt unique node credentials
+      - name: Allow controller bootstrap artifact to publish
         if: matrix.node != 7
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: sleep 45
+
+      - name: Download controller bootstrap artifact
+        if: matrix.node != 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-bootstrap
+          path: bootstrap
+
+      - name: Workers encrypt unique node credentials
+        if: matrix.node != 7
         run: |
           set -euo pipefail
-          READY=0
-          for attempt in $(seq 1 300); do
-            rm -rf bootstrap
-            if [ "$attempt" -eq 1 ]; then
-              python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-bootstrap --destination bootstrap \
-                || echo "Initial bootstrap artifact download failed; retrying."
-            elif ! python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-bootstrap --destination bootstrap >/dev/null 2>&1; then
-              sleep 2
-              continue
-            fi
-            if [ -s bootstrap/public.pem ] && [ -s bootstrap/rendezvous-url.txt ]; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-          test "$READY" -eq 1
+          test -s bootstrap/public.pem
+          test -s bootstrap/rendezvous-url.txt
           TOKEN=$(openssl rand -hex 32)
           printf '%s' "$TOKEN" >/tmp/mf-storage-node-token
           chmod 0600 /tmp/mf-storage-node-token
@@ -160,33 +154,66 @@ jobs:
           path: node-credential/
           retention-days: 1
 
-      - name: Controller waits for workers and starts authenticated Chisel server
+      - name: Allow all worker credential artifacts to publish
         if: matrix.node == 7
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: sleep 120
+
+      - name: Download worker credential node 0
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-0
+          path: credentials/0
+
+      - name: Download worker credential node 1
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-1
+          path: credentials/1
+
+      - name: Download worker credential node 2
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-2
+          path: credentials/2
+
+      - name: Download worker credential node 3
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-3
+          path: credentials/3
+
+      - name: Download worker credential node 4
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-4
+          path: credentials/4
+
+      - name: Download worker credential node 5
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-5
+          path: credentials/5
+
+      - name: Download worker credential node 6
+        if: matrix.node == 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-credential-6
+          path: credentials/6
+
+      - name: Controller decrypts worker credentials and starts authenticated Chisel server
+        if: matrix.node == 7
         run: |
           set -euo pipefail
-          mkdir -p credentials
-          ALL_READY=0
-          for attempt in $(seq 1 900); do
-            ALL_READY=1
-            for node in 0 1 2 3 4 5 6; do
-              if [ ! -s "credentials/$node/token.enc" ]; then
-                mkdir -p "credentials/$node"
-                if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name "mf-storage-credential-$node" --destination "credentials/$node" >/dev/null 2>&1 \
-                  && [ -s "credentials/$node/token.enc" ] && [ -s "credentials/$node/username.txt" ]; then
-                  echo "credential ready for node $node"
-                else
-                  ALL_READY=0
-                fi
-              fi
-            done
-            [ "$ALL_READY" -eq 1 ] && break
-            if (( attempt % 30 == 0 )); then echo "Waiting for worker credentials: $((attempt * 2)) seconds"; fi
-            sleep 2
-          done
-          test "$ALL_READY" -eq 1
           for node in 0 1 2 3 4 5 6; do
+            test -s "credentials/$node/token.enc"
+            test -s "credentials/$node/username.txt"
             openssl pkeyutl -decrypt -inkey /tmp/mf-storage-controller-private.pem \
               -in "credentials/$node/token.enc" -out "/tmp/mf-storage-token-$node" \
               -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
@@ -235,23 +262,22 @@ jobs:
           path: server-pin/fingerprint.txt
           retention-days: 1
 
+      - name: Allow authenticated Chisel server fingerprint to publish
+        if: matrix.node != 7
+        run: sleep 15
+
+      - name: Download authenticated Chisel server fingerprint
+        if: matrix.node != 7
+        uses: actions/download-artifact@v4
+        with:
+          name: mf-storage-server-pin
+          path: server-pin
+
       - name: Workers connect authenticated reverse tunnels
         if: matrix.node != 7
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          READY=0
-          for attempt in $(seq 1 300); do
-            rm -rf server-pin
-            if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-storage-server-pin --destination server-pin >/dev/null 2>&1 \
-              && [ -s server-pin/fingerprint.txt ]; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-          test "$READY" -eq 1
+          test -s server-pin/fingerprint.txt
           USERNAME=$(cat node-credential/username.txt)
           PASSWORD=$(cat /tmp/mf-storage-node-token)
           URL=$(cat node-credential/rendezvous-url.txt)
@@ -279,6 +305,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p storage-results
+          sleep 30
           PIDS=()
           for node in 0 1 2 3 4 5 6; do
             (
@@ -335,23 +362,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Workers wait for coordinator result before closing tunnels
+      - name: Keep worker storage services alive for coordinator benchmark
         if: matrix.node != 7
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          READY=0
-          for attempt in $(seq 1 1500); do
-            rm -rf coordinator-result
-            if python3 runner-rpc/download_run_artifact.py --repository "$GH_REPOSITORY" --run-id "$GH_RUN_ID" --name mf-distributed-storage-coordinator --destination coordinator-result >/dev/null 2>&1; then
-              READY=1
-              break
-            fi
-            if (( attempt % 30 == 0 )); then echo "Waiting for coordinator completion: $((attempt * 2)) seconds"; fi
-            sleep 2
-          done
-          test "$READY" -eq 1
+        run: sleep 300
 
       - name: Stop local storage and tunnel services
         if: always() && matrix.node != 7
