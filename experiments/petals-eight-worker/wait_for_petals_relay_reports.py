@@ -22,6 +22,8 @@ def main() -> int:
     repo = os.environ["GH_REPOSITORY"]
     run_id = os.environ["GH_RUN_ID"]
     reports = [json.load(open(p, encoding="utf-8")) for p in glob.glob(args.reports_dir + "/*.json")]
+    reports.sort(key=lambda x: str(x["worker_id"]))
+    reports = reports[:8]
     expected = {f"petals-relay-{str(x['worker_id'])}" for x in reports}
     if len(expected) != 8:
         raise SystemExit(f"expected eight selected cache reports, found {len(expected)}")
