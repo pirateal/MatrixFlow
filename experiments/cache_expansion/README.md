@@ -61,3 +61,7 @@ The ALU benchmark emits 12 additional records (four operations across three work
 The generic four-minterm LUT2 implementation has been replaced by a 16-entry truth-table compiler. Each descriptor maps to a minimal two-input Boolean expression (including constants, wires, inversion, XOR/XNOR, AND/NAND and OR/NOR forms). The byte-wide operation naturally applies to both FP4 nibbles in parallel. The exhaustive 16-function test remains the correctness guard.
 
 The composed FP4 adder now uses packed XOR and AND LUT outputs to form propagate and generate vectors, then combines carries with a short packed carry-lookahead network. A nibble-boundary mask prevents carry leakage between the two FP4 lanes. This replaces the earlier serial per-bit ripple implementation.
+
+## FP4 2:1 multiplexer
+
+A two-source, four-bit multiplexer is now composed from the same LUT2 AND and OR descriptors. The low and high FP4 lanes have independent selector bits. Exhaustive validation covers all 256 × 256 packed data-byte pairs and all four selector combinations (262,144 cases) per runner allocation.
