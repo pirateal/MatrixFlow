@@ -151,7 +151,7 @@ static int check_composed_compare(void) {
 static uint8_t packed_add_compare_select(uint8_t a,uint8_t b) {
     uint8_t sum=packed_alu_gate(a,b,0u);
     uint8_t selector=packed_less_selector(a,b);
-    return packed_mux4(sum,b,selector);
+    return packed_mux4(b,sum,selector);
 }
 static int check_composed_control_circuit(void) {
     for(unsigned a=0;a<256;a++) for(unsigned b=0;b<256;b++) {
