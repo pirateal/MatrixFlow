@@ -76,13 +76,16 @@ def decode_frame(record: bytes, key: bytes) -> Frame:
 
 def issue_worker_ticket(secret: bytes, run_id: str, worker_id: str,
                         ttl_seconds: int = 300, now: int | None = None) -> str:
-    if len(secret) < 32:
+    if not isinstance(secret, bytes) or len(secret) < 32:
         raise ProtocolError("ticket secret must contain at least 32 bytes")
-    if not run_id or not worker_id or len(run_id) > 128 or len(worker_id) > 128:
+    if (not isinstance(run_id, str) or not isinstance(worker_id, str)
+            or not run_id or not worker_id or len(run_id) > 128 or len(worker_id) > 128):
         raise ProtocolError("invalid run or worker identity")
-    if not 1 <= ttl_seconds <= 900:
+    if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 900:
         raise ProtocolError("ticket lifetime must be 1..900 seconds")
-    issued = int(time.time()) if now is None else int(now)
+    if now is not None and type(now) is not int:
+        raise ProtocolError("ticket time must be an integer")
+    issued = int(time.time()) if now is None else now
     claims = {"v": 1, "run": run_id, "worker": worker_id,
               "iat": issued, "exp": issued + ttl_seconds}
     payload = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
@@ -94,8 +97,12 @@ def verify_worker_ticket(ticket: str, secret: bytes, expected_run: str,
                          allowed_workers: set[str], now: int | None = None) -> str:
     if not isinstance(ticket, str) or len(ticket) > MAX_TICKET_BYTES:
         raise ProtocolError("invalid ticket")
-    if len(secret) < 32:
+    if not isinstance(secret, bytes) or len(secret) < 32:
         raise ProtocolError("ticket secret must contain at least 32 bytes")
+    if not isinstance(expected_run, str) or not isinstance(allowed_workers, set):
+        raise ProtocolError("invalid expected run or worker allowlist")
+    if now is not None and type(now) is not int:
+        raise ProtocolError("verification time must be an integer")
     try:
         encoded = ticket.encode("ascii")
         raw = base64.b64decode(
