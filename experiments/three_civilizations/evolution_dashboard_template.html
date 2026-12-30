@@ -160,6 +160,32 @@ function setupWorld(){
  const geo=new THREE.BufferGeometry();geo.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));geo.setAttribute("color",new THREE.Float32BufferAttribute(vertexColors,3));geo.setIndex(indices);geo.computeVertexNormals();
  terrain=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94,metalness:.03,side:THREE.DoubleSide}));scene.add(terrain);
  const floor=new THREE.GridHelper(150,30,0x31536b,0x183044);floor.position.y=-.2;scene.add(floor);
+
+ // Protected Fabric Iris: a static, read-only observatory embedded in the 3D world.
+ // Agents may move in the world but no agent API can modify this scene object.
+ const irisGroup=new THREE.Group();
+ const coreY=Number(heights[Math.floor(height/2)*width+Math.floor(width/2)]||0)*.007+13;
+ irisGroup.position.set(0,coreY,0);
+ const core=new THREE.Mesh(new THREE.IcosahedronGeometry(5.4,2),new THREE.MeshStandardMaterial({color:0x5bd8d0,emissive:0x167e8b,emissiveIntensity:1.1,metalness:.45,roughness:.22}));
+ irisGroup.add(core);
+ const innerRing=new THREE.Mesh(new THREE.TorusGeometry(9,.22,10,96),new THREE.MeshStandardMaterial({color:0x8ff8e9,emissive:0x287e91,emissiveIntensity:.8,metalness:.55,roughness:.25}));
+ innerRing.rotation.x=Math.PI/2.7;irisGroup.add(innerRing);
+ const outerRing=new THREE.Mesh(new THREE.TorusGeometry(14,.13,8,120),new THREE.MeshStandardMaterial({color:0x5b9dbb,emissive:0x174d70,emissiveIntensity:.7,metalness:.65,roughness:.3}));
+ outerRing.rotation.x=Math.PI/2.15;outerRing.rotation.z=.35;irisGroup.add(outerRing);
+ const nucleusGlow=new THREE.PointLight(0x55d9df,45,48);irisGroup.add(nucleusGlow);
+ const workerNodes=W.workers||[];
+ workerNodes.forEach((worker,i)=>{
+   const angle=(Math.PI*2*i)/Math.max(1,workerNodes.length),radius=22;
+   const x=Math.cos(angle)*radius,z=Math.sin(angle)*radius;
+   const node=new THREE.Mesh(new THREE.OctahedronGeometry(1.35,0),new THREE.MeshStandardMaterial({color:0x6ebfd4,emissive:0x164f72,emissiveIntensity:.9,metalness:.35,roughness:.3}));
+   node.position.set(x,Math.sin(angle*2)*2,z);irisGroup.add(node);
+   const points=[new THREE.Vector3(0,0,0),new THREE.Vector3(x,Math.sin(angle*2)*2,z)];
+   const link=new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color:0x347e9a,transparent:true,opacity:.65}));
+   irisGroup.add(link);
+ });
+ // Concentric rings denote replicated task/result layers, not physical RAID disks.
+ [17,19].forEach((radius,i)=>{const ring=new THREE.Mesh(new THREE.TorusGeometry(radius,.09,6,100),new THREE.MeshBasicMaterial({color:i?0x8a9dd2:0x5bbda9,transparent:true,opacity:.65}));ring.rotation.x=Math.PI/2;irisGroup.add(ring);});
+ scene.add(irisGroup);
  W.factions.forEach(f=>{
    const x=f.capital[0],z=f.capital[1],idx=z*width+x,g=new THREE.Group();
    g.position.set(x-width/2,heights[idx]*.007+1,z-height/2);
