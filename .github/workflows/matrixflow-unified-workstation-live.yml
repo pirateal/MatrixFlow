@@ -115,6 +115,8 @@ jobs:
         run: |
           set -euo pipefail
           cat > /tmp/matrixflow-nginx.conf <<'NGINX'
+          map_hash_bucket_size 128;
+          map_hash_max_size 4096;
           map $arg_access $matrixflow_bootstrap {
               default 0;
               "__ACCESS_TOKEN__" 1;
