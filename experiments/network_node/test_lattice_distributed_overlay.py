@@ -4,7 +4,7 @@ import threading
 import unittest
 
 from lattice_distributed_overlay import (
-    BASIS, LatticeShardServer, pair_value, reference_value, _request_on_stream,
+    BASIS, LatticeShardServer, pair_value, reference_value, run_distributed_lattice, _request_on_stream,
 )
 
 
@@ -35,6 +35,39 @@ class LatticePairServiceTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+    def test_four_worker_orchestrator_uses_three_persistent_streams(self):
+        servers = {
+            worker: LatticeShardServer(("127.0.0.1", 0), worker)
+            for worker in ("worker-02", "worker-03", "worker-04")
+        }
+        threads = [
+            threading.Thread(target=server.serve_forever, daemon=True)
+            for server in servers.values()
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            openers = {
+                worker: (lambda timeout, selected=server:
+                         socket.create_connection(selected.server_address, timeout=timeout))
+                for worker, server in servers.items()
+            }
+            report = run_distributed_lattice("worker-01", openers, timeout=5)
+            self.assertTrue(report["all_exact"])
+            self.assertEqual(report["request_count"], 256)
+            self.assertEqual(report["remote_pair_rpc_count"], 768)
+            self.assertEqual(report["mux_streams_opened"], 3)
+            self.assertEqual(report["unique_outputs"], 256)
+            self.assertEqual(
+                sum(item["rpc_calls"] for item in report["worker_wire_bytes"].values()),
+                768,
+            )
+        finally:
+            for server in servers.values():
+                server.shutdown()
+                server.server_close()
 
     def test_wrong_pair_is_rejected(self):
         server = LatticeShardServer(("127.0.0.1", 0), "worker-02")

@@ -71,7 +71,8 @@ class _PairHandler(socketserver.BaseRequestHandler):
                     "op", "task_id", "selector", "pair_index"
                 }:
                     raise ValueError("invalid lattice request schema")
-                if request["op"] != "lattice_pair" or request["pair_index"] != expected_pair:
+                if (request["op"] != "lattice_pair" or type(request["pair_index"]) is not int or
+                        request["pair_index"] != expected_pair):
                     raise PermissionError("pair-cube request is not authorized for this worker")
                 task_id = request["task_id"]
                 if not isinstance(task_id, str) or not task_id or len(task_id) > 96:
