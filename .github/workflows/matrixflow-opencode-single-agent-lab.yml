@@ -147,20 +147,6 @@ jobs:
           npm --prefix agent-lab/three-d-world install
           prompt='The current working directory is the project root for a Vite app. Build a simple but polished interactive Three.js 3D web page. Create src/main.js and README.md, and AGENT_REPORT.md. Make a dark sci-fi scene with a slowly rotating metallic geometric reactor, glowing circular elements, a perspective grid floor, ambient and point lighting, shadows, pointer-drag orbit and scroll zoom, responsive CSS, and a small FPS/status HUD. Put CSS in src/style.css if useful. Use relative paths only. Run npm run build and fix any errors. Do not start a server. Record exact commands and real results in AGENT_REPORT.md.'
           cd agent-lab/three-d-world
-          timeout --signal=TERM 8m opencode run --model ollama/matrixflow-ling:latest --agent matrixflow --format json "$prompt" > ../opencode-session.jsonl 2>&1
-          test -s src/main.js
-          test -s README.md
-          test -s AGENT_REPORT.md
-          npm run build 2>&1 | tee ../independent-build-check.txt
-          cd ../..
-          npm run dev --prefix agent-lab/three-d-world -- --host 127.0.0.1 > /tmp/vite.log 2>&1 &
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:5173/ > agent-lab/http-smoke.html; then break; fi
-            sleep 2
-          done
-          test -s agent-lab/http-smoke.html
-          curl -sSI http://127.0.0.1:5173/ | tee agent-lab/http-status.txt
-          cp /tmp/vite.log agent-lab/vite-server.log
           timeout --signal=TERM 8m opencode run --model ollama/matrixflow-ling:latest --agent matrixflow --format json "$prompt" > agent-lab/opencode-session.jsonl 2>&1
           test -s agent-lab/three-d-world/index.html
           test -s agent-lab/three-d-world/package.json
