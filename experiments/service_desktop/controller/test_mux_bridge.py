@@ -15,6 +15,7 @@ from sqlalchemy.orm import sessionmaker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
 from mux_bridge import MuxBridgeServer
 from mux_client import WorkerMuxClient, WorkerMuxHTTPProxy
+from matrixflow_worker import execute_network_probe
 from check_mux_connection import verify_mux_connection
 
 
@@ -123,6 +124,7 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
     client.app.state.mux_bridge = bridge
     clients = []
     proxies = []
+    credentials = []
     try:
         for index in range(4):
             worker_id = f"worker-mux-integration-{index}"
@@ -133,10 +135,11 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
             )
             assert enrolled.status_code == 200
             credential = enrolled.json()["worker_credential"]
+            credentials.append(credential)
             heartbeat = client.post(
                 "/api/v1/workers/heartbeat",
                 headers={"Authorization": "Bearer " + credential},
-                json={"capabilities": {"cpu_count": 4}, "telemetry": {
+                json={"capabilities": {"cpu_count": 4, "peer_services": ["matrixflow_echo", "ollama_api"]}, "telemetry": {
                     "cpu_count": 4,
                     "services": {"ollama": {"state": "RUNNING", "model_count": 1, "models": [{"name": "lfm2.5:8b", "size_bytes": 1024}]}}
                 }},
@@ -170,6 +173,83 @@ def test_four_workers_share_authenticated_mux_and_recover_after_disconnect(clien
             "worker-mux-integration-2", "worker-mux-integration-3",
         }
         assert network_data["negotiated_tls_versions"] == ["TLSv1.3"]
+        assert network_data["peer_route_services"] == ["matrixflow_echo", "ollama_api"]
+        assert network_data["max_concurrent_peer_routes"] == 128
+        assert network_data["active_peer_routes"] == 0
+
+        # A worker can only request a named, allowlisted peer service.
+        with pytest.raises(ConnectionError):
+            clients[0].mux.open_stream({
+                "kind": "peer_route",
+                "version": 1,
+                "target_worker_id": "worker-mux-integration-1",
+                "service": "arbitrary_shell",
+            }, timeout=5)
+
+        # Route a real byte stream from worker 0 through the controller to
+        # worker 1's fixed in-process echo service.
+        peer_payload = bytes((index * 29) % 256 for index in range(131071))
+        with clients[0].open_peer_stream("worker-mux-integration-1") as peer:
+            peer.settimeout(20)
+            peer.sendall(peer_payload)
+            peer_response = bytearray()
+            while len(peer_response) < len(peer_payload):
+                chunk = peer.recv(min(65536, len(peer_payload) - len(peer_response)))
+                assert chunk, "peer route closed before echo completed"
+                peer_response.extend(chunk)
+        assert bytes(peer_response) == peer_payload
+
+        # The durable queue pins this test to its declared source worker.
+        created_probe = client.post(
+            "/api/v1/jobs/network-probes",
+            headers={"X-CSRF-Token": csrf},
+            json={
+                "source_worker_id": "worker-mux-integration-0",
+                "target_worker_id": "worker-mux-integration-1",
+                "byte_count": 262147,
+                "seed": 77,
+            },
+        )
+        assert created_probe.status_code == 201, created_probe.text
+        probe_job = created_probe.json()["job"]
+        assert probe_job["requested_worker_id"] == "worker-mux-integration-0"
+        wrong_worker_claim = client.post(
+            "/api/v1/jobs/claim",
+            headers={"Authorization": "Bearer " + credentials[1]},
+            json={},
+        )
+        assert wrong_worker_claim.status_code == 200
+        assert wrong_worker_claim.json()["job"] is None
+        source_claim = client.post(
+            "/api/v1/jobs/claim",
+            headers={"Authorization": "Bearer " + credentials[0]},
+            json={},
+        )
+        assert source_claim.status_code == 200
+        leased_probe = source_claim.json()["job"]
+        assert leased_probe["job_id"] == probe_job["job_id"]
+        probe_result = execute_network_probe(
+            leased_probe["payload"], clients[0], "worker-mux-integration-0"
+        )
+        assert probe_result["bytes_verified"] == 262147
+        assert probe_result["source_worker_id"] == "worker-mux-integration-0"
+        assert probe_result["target_worker_id"] == "worker-mux-integration-1"
+        completed_probe = client.post(
+            "/api/v1/jobs/" + probe_job["job_id"] + "/complete",
+            headers={
+                "Authorization": "Bearer " + credentials[0],
+                "X-Job-Lease": leased_probe["lease_token"],
+            },
+            json={"success": True, "result": probe_result},
+        )
+        assert completed_probe.status_code == 200, completed_probe.text
+        assert completed_probe.json()["status"] == "SUCCEEDED"
+
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and bridge.status()["active_peer_routes"]:
+            time.sleep(0.02)
+        assert bridge.status()["active_peer_routes"] == 0
+        assert bridge.status()["peer_routes_opened"] >= 2
 
         # The same preflight command used on independently hosted Ubuntu workers
         # must prove the TLS session and a real controller API request over Mux.
