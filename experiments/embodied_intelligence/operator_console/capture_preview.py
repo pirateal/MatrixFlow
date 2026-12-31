@@ -8,7 +8,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -16,6 +16,7 @@ import mss
 from PIL import Image
 
 from display_capture import FrameHealth, capture_display, list_displays
+from frame_recorder import FrameRecorder
 
 
 class CapturePreview(QMainWindow):
@@ -29,6 +30,8 @@ class CapturePreview(QMainWindow):
         self.health = FrameHealth()
         self.frame_count = 0
         self.last_image: Image.Image | None = None
+        self.recorder: FrameRecorder | None = None
+        self.recording_dir: Path | None = None
 
         root = QWidget()
         layout = QVBoxLayout(root)
@@ -50,6 +53,9 @@ class CapturePreview(QMainWindow):
         self.save_button.setEnabled(False)
         self.save_button.clicked.connect(self.save_snapshot)
         controls.addWidget(self.save_button)
+        self.record_checkbox = QCheckBox("Record frames locally")
+        self.record_checkbox.setToolTip("Save JPEG frames and a SHA-256 manifest locally. This may use substantial disk space.")
+        controls.addWidget(self.record_checkbox)
         layout.addLayout(controls)
 
         self.preview = QLabel("Choose a display and start local capture.")
@@ -75,6 +81,12 @@ class CapturePreview(QMainWindow):
             return
         self.health = FrameHealth()
         self.frame_count = 0
+        self.recorder = None
+        self.recording_dir = None
+        if self.record_checkbox.isChecked():
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            self.recording_dir = Path.home() / "Documents" / "MatrixFlowSessions" / f"capture_{stamp}"
+            self.recorder = FrameRecorder(self.recording_dir)
         self.timer.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
@@ -93,6 +105,14 @@ class CapturePreview(QMainWindow):
             image, meta = capture_display(self.capture, index, 1600)
             health = self.health.inspect(image)
             self.last_image = image
+            if self.recorder is not None:
+                from io import BytesIO
+                encoded = BytesIO()
+                image.save(encoded, format="JPEG", quality=88, optimize=True)
+                self.recorder.record(
+                    self.frame_count + 1, encoded.getvalue(), "display",
+                    f"Display {index}", health=health,
+                )
             self.frame_count += 1
             rgb = image.convert("RGB")
             qimage = QImage(rgb.tobytes("raw", "RGB"), rgb.width, rgb.height, rgb.width * 3, QImage.Format.Format_RGB888).copy()
@@ -107,6 +127,7 @@ class CapturePreview(QMainWindow):
                 f"mean luminance {health['mean_luminance']}/255 · "
                 f"frame difference {health['mean_frame_difference']} · "
                 f"{datetime.now().astimezone().strftime('%H:%M:%S')}"
+                + (f" · recording {self.recorder.bytes_written / (1024 * 1024):.1f} MiB to {self.recording_dir}" if self.recorder else "")
             )
         except Exception as exc:
             self.timer.stop()
