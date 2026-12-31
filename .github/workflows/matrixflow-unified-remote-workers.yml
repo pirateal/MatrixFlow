@@ -37,7 +37,7 @@ jobs:
             task_title: Remote-ARM-research-report
             task_description: Give a short checklist for comparing ARM64 and x86 CPU worker performance fairly. Do not claim to run a benchmark.
             review_after: false
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     env:
       GH_TOKEN: ${{ github.token }}
@@ -81,23 +81,23 @@ jobs:
             curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break
             sleep 2
           done
-          ollama pull \${{ matrix.model }}
-          BODY="$(jq -n --arg model '\${{ matrix.model }}' '{model:$model,messages:[{role:"user",content:"Reply with READY"}],stream:false,options:{num_predict:12}}')"
+          ollama pull ${{ matrix.model }}
+          BODY="$(jq -n --arg model '${{ matrix.model }}' '{model:$model,messages:[{role:"user",content:"Reply with READY"}],stream:false,options:{num_predict:12}}')"
           curl -fsS http://127.0.0.1:11434/api/chat -d "$BODY" | jq -e '.message.content | length > 0' >/dev/null
       - name: Register this remote agent and complete a real task
         shell: bash
         run: |
           set -euo pipefail
-          ARGS=(--hub "$MF_HUB_URL" --model "\${{ matrix.model }}" --agent-id "\${{ matrix.agent_id }}" --name "\${{ matrix.agent_name }}" --role "\${{ matrix.role }}" --program "\${{ matrix.program }}" --capabilities "\${{ matrix.capability }}")
-          if [ "\${{ matrix.review_after }}" = "true" ]; then ARGS+=(--review-after); fi
+          ARGS=(--hub "$MF_HUB_URL" --model "${{ matrix.model }}" --agent-id "${{ matrix.agent_id }}" --name "${{ matrix.agent_name }}" --role "${{ matrix.role }}" --program "${{ matrix.program }}" --capabilities "${{ matrix.capability }}")
+          if [ "${{ matrix.review_after }}" = "true" ]; then ARGS+=(--review-after); fi
           nohup python3 experiments/unified_hub/agent_worker.py "\${ARGS[@]}" > "$RUNNER_TEMP/remote-agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/remote-agent.pid"
           for attempt in $(seq 1 60); do
-            curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "\${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id and .status=="online")' >/dev/null 2>&1 && break
+            curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id and .status=="online")' >/dev/null 2>&1 && break
             sleep 2
           done
-          curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "\${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id)' >/dev/null
-          TASK="$(jq -n --arg title '\${{ matrix.task_title }}' --arg description '\${{ matrix.task_description }}' --arg capability '\${{ matrix.capability }}' '{title:$title,description:$description,required_capability:$capability}')"
+          curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id)' >/dev/null
+          TASK="$(jq -n --arg title '${{ matrix.task_title }}' --arg description '${{ matrix.task_description }}' --arg capability '${{ matrix.capability }}' '{title:$title,description:$description,required_capability:$capability}')"
           TASK_RESPONSE="$(curl -fsS "$MF_HUB_URL/api/tasks" -H 'Content-Type: application/json' -d "$TASK")"
           TASK_ID="$(echo "$TASK_RESPONSE" | jq -r '.task_id')"
           COMPLETE=0
