@@ -315,7 +315,7 @@ static int s60_run_profile(size_t n, const TilePlan *plan) {
     S60NativePlanes native;
     double flat_samples[5], blocked_samples[5], plane_samples[5], lattice_samples[5], native_samples[5];
     const unsigned reps = 5u;
-    if (!native_planes_alloc(&native,n)) return 0;
+    if (!native_planes_alloc(&native,n)) { native_planes_free(&native); return 0; }
     native_planes_init(&native);
     if (!s60_alloc(&flat, n, 0)) { native_planes_free(&native); return 0; }
     s60_init(&flat);
