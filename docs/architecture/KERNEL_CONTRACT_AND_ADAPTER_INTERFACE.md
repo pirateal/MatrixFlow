@@ -233,3 +233,34 @@ proof engine: callers remain responsible for establishing that a mapping's
 declared properties hold over its stated source and destination domains.
 No GF(16)-to-S60 conversion is introduced or implied. The new tests are part
 of the x86-64 and ARM64 semantic qualification workflow.
+
+
+## 14. Canonical unsigned integer ↔ Babylonian S60 mapping
+
+The first non-identity cross-representation mapping is now implemented in
+`experiments/computational_architecture/s60_integer_mapping.py`.
+
+It maps between two explicitly canonical encodings of the same mathematical
+set, the non-negative integers:
+
+- Source: minimal unsigned big-endian bytes. Zero is exactly one zero byte;
+  positive values may not have a leading zero byte.
+- Destination: most-significant-first base-60 digits, one digit per byte,
+  with every digit in 0..59. Zero is exactly one zero digit.
+- Forward and inverse operations use arbitrary-precision integer arithmetic.
+  Neither side has a fixed-width overflow or signed/fixed-point interpretation.
+
+The descriptor declares a bijection, injective and surjective, non-lossy,
+with an executable inverse. The mapping is registered explicitly and is not
+inserted into kernel dispatch as an implicit conversion.
+
+The test suite checks known radix boundaries (including 59/60, 3599/3600),
+exhaustively round-trips the first 100,000 non-negative integers, and checks
+deterministic large values up to 4096 bits. It rejects empty and leading-zero
+integer encodings, empty/noncanonical S60 digit sequences, and reserved digit
+values above 59.
+
+This establishes an exact representation mapping for unsigned integer
+values. It does not map GF(16) field elements or weighted 4D lattice states
+to S60 arithmetic, and it does not imply that the two kernels share an
+algebra. The test is included in the x86-64 and ARM64 qualification workflow.
