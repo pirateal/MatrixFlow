@@ -127,6 +127,14 @@ jobs:
           ollama pull maternion/ling-3.0-tiny:8b
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           ollama show matrixflow-agent >/dev/null
+          echo "OLLAMA MODEL INSTALLED ON RUNNER ${{ matrix.agent }}"
+          curl -fsS http://127.0.0.1:11434/api/generate -d '{"model":"matrixflow-agent","prompt":"Reply with exactly MODEL_READY","stream":false}' > /tmp/model-smoke.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open('/tmp/model-smoke.json'))
+          assert 'response' in d and 'MODEL_READY' in d['response'], d
+          print('Local Ollama inference verified:', d['response'].strip())
+          PY
       - name: Install OpenCode without sudo
         shell: bash
         run: |
@@ -159,10 +167,18 @@ jobs:
             "tools": {"bash": true, "read": true, "write": false, "edit": false,
               "glob": true, "grep": true, "task": false, "todowrite": false,
               "webfetch": false, "skill": false},
-            "permission": {"*": "allow"}
+            "permission": {"*": "deny", "bash": "allow", "read": "allow", "glob": "allow", "grep": "allow"}
           }
           JSON
           python3 -m json.tool .opencode/opencode.json >/dev/null
+          opencode --version
+      - name: Verify OpenCode can invoke a real shell tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          opencode run --model ollama/matrixflow-agent --auto --format json "Use the bash tool to execute printf MF_OPENCODE_TOOL_OK. Do not just repeat the marker; actually execute the command." > /tmp/opencode-tool-smoke.jsonl 2>&1
+          grep -q 'MF_OPENCODE_TOOL_OK' /tmp/opencode-tool-smoke.jsonl
+          echo "OpenCode-to-Ollama tool execution verified on runner ${{ matrix.agent }}."
       - name: Verify coordinator authentication
         shell: bash
         run: |
@@ -188,7 +204,7 @@ jobs:
           PROMPT="You are MatrixFlow agent $AGENT_ID. Role: $FOCUS. This is an independent GitHub Actions runner with its own local Ollama Ling 8B model and OpenCode. Use bash and curl to collaborate with peers through $MF_ENDPOINT. Authenticate with Authorization: Bearer $MF_TOKEN. First GET /files/PROJECT_BRIEF.md and GET /messages. Send progress/design updates using POST /messages with JSON {agent,text}. Save deliverables through POST /files with JSON {path,content}; read peers' files through GET /files/PATH. Your directory is agent-$AGENT_ID/. Agent 01 publishes architecture.md and schema.json. Agent 02 reads architecture then publishes ledger.py and cli.py. Agent 03 reads the architecture and implementation then publishes test_ledger.py and edge-cases.md. Agent 04 reviews all available work and publishes review.md plus concrete integration fixes or recommendations. Each agent must read peer messages/files, send at least two meaningful messages, and publish its own deliverable(s). Use Python locally to validate syntax and run tests if applicable; report exact commands and outcomes, never claim unrun tests. Finish by posting a summary message and POST /complete with JSON {agent: $AGENT_ID}. Keep outputs concise and useful."
           opencode run --model ollama/matrixflow-agent --auto --format json "$PROMPT" > agent-output/opencode.jsonl 2>&1
           grep -Eiq 'tool|bash|curl' agent-output/opencode.jsonl
-          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nharness=OpenCode\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
+          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nollama=installed-and-inference-verified\nharness=OpenCode\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
