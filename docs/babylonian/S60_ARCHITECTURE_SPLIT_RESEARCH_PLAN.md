@@ -79,4 +79,14 @@ The repeat MCCE results show native planes remain slower than flat scalar at 256
 - The native path includes byte-to-plane and plane-to-byte conversion.
 - Three timed repetitions, exact output/carry verification, and runner/cache metadata are retained as artifacts.
 - No global kernel default is changed. The result determines whether x86 has a useful long-chain, above-L3 niche and where its end-to-end break-even lies.
+ 
+## Phase 10 — conservative architecture-aware policy
+
+Added `experiments/babylonian_s60/s60_dispatch.h` and `test_dispatch.c`. The planner consumes architecture, per-array working-set size, chain length and L1/L2/L3 capacities. It currently recognizes only the benchmark-supported workload regions:
+
+- ARM64 persistent six-plane candidate: chain length >=128 and per-array data fits a sufficiently large L2.
+- x86-64 cache-tiled binary candidate: chain length <=8 and working set is between L2 and L3, with at least 256 KiB L2.
+- Portable flat-binary fallback for all other and unknown cases.
+
+This is a policy/planning API, not yet a complete runtime kernel dispatcher. It avoids selecting unqualified implementations and does not change any existing benchmark's execution path. Ten boundary cases are compiled and run on both x86-64 and ARM64 CI jobs. The next engineering step is to expose the proven kernels behind stable function interfaces, then let this plan invoke them while preserving exact output/carry checks.
 
