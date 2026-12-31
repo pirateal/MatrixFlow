@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
   actions: read
+  id-token: write
 # Keep only the newest collaboration experiment active; old waiting swarms
 # otherwise occupy hosted runners and starve the coordinator.
 concurrency:
@@ -15,19 +16,24 @@ concurrency:
 jobs:
   coordinator:
     runs-on: ubuntu-24.04
-    timeout-minutes: 42
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           ref: matrixflow-agent-collaboration-v1
-      - name: Prepare project and authenticated coordinator
+      - name: Prepare run-scoped OIDC coordinator
         id: bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p shared-workspace bootstrap
+          mkdir -p shared-workspace bootstrap coordinator-results
+          python3 -m pip install --disable-pip-version-check --quiet 'PyJWT[crypto]'
           TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$TOKEN"
+          printf '%s\n' "$TOKEN" > /tmp/mf-admin-token
+          chmod 600 /tmp/mf-admin-token
           cat > shared-workspace/PROJECT_BRIEF.md <<'EOF'
           # Collaborative project: MatrixFlow shared task ledger
           Build a small, auditable Python prototype for a distributed task ledger.
@@ -35,16 +41,29 @@ jobs:
           Agent 01: architecture and data model. Agent 02: implementation. Agent 03: tests and edge cases. Agent 04: independent review and integration.
           Each runner has its own local Ollama model and OpenCode. Coordinate through the authenticated MatrixFlow HTTP API. Read peers' messages and files before finalizing. Work only in shared files; do not change the repository source.
           EOF
-          MATRIXFLOW_SWARM_TOKEN="$TOKEN" python3 runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
+          MATRIXFLOW_ADMIN_TOKEN="$TOKEN" \
+          MATRIXFLOW_REPOSITORY="$GITHUB_REPOSITORY" \
+          MATRIXFLOW_RUN_ID="$GITHUB_RUN_ID" \
+          MATRIXFLOW_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
+          MATRIXFLOW_REF="$GITHUB_REF" \
+          MATRIXFLOW_SHA="$GITHUB_SHA" \
+          MATRIXFLOW_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" \
+          MATRIXFLOW_GITHUB_TOKEN="$GH_TOKEN" \
+          MATRIXFLOW_SHARED_DIR="$PWD/shared-workspace" \
+          MATRIXFLOW_EXPECTED_AGENTS="01,02,03,04" \
+          MATRIXFLOW_HEARTBEAT_TTL=45 \
+          MATRIXFLOW_STARTUP_TIMEOUT=480 \
+          MATRIXFLOW_WAIT_TIMEOUT=300 \
+          MATRIXFLOW_STATE_TIMEOUT=900 \
+          MATRIXFLOW_RUN_TIMEOUT=1800 \
+          python3 runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
           echo $! > /tmp/mf-coordinator.pid
           for i in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8765/health -H "Authorization: Bearer $TOKEN" >/dev/null && break
+            curl -fsS http://127.0.0.1:8765/health >/dev/null && break
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8765/health -H "Authorization: Bearer $TOKEN"
-          URL_TOKEN="$TOKEN"
-          printf '%s\n' "$URL_TOKEN" > bootstrap/token
-          echo "http://127.0.0.1:8765" > bootstrap/local-endpoint
+          curl -fsS http://127.0.0.1:8765/health
+          echo "Coordinator generation created; no shared agent bearer token is published."
       - name: Start Cloudflare Quick Tunnel and publish bootstrap artifact
         shell: bash
         run: |
@@ -63,36 +82,45 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: matrixflow-collaboration-bootstrap
-          path: bootstrap/
+          path: bootstrap/endpoint
           retention-days: 1
-      - name: Wait for four independent agents
+      - name: Supervise agents and stop immediately on failure
         shell: bash
         run: |
           set -euo pipefail
-          TOKEN="$(cat bootstrap/token)"
-          for i in $(seq 1 210); do
-            STATUS="$(curl -fsS http://127.0.0.1:8765/status -H "Authorization: Bearer $TOKEN")"
-            echo "$STATUS" | tee coordinator-results-status.json
-            python3 -c 'import json,sys; d=json.load(sys.stdin); print("Agents accounted for:",d["accounted"],"of 4; completed:",d["completed"],"failed:",len(d["failed"]))' <<<"$STATUS"
-            ACCOUNTED="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["accounted"])' <<<"$STATUS")"
-            [ "$ACCOUNTED" -ge 4 ] && break
-            sleep 10
-          done
+          TOKEN="$(cat /tmp/mf-admin-token)"
           mkdir -p coordinator-results
+          mission="RUNNING"
+          for i in $(seq 1 900); do
+            STATUS="$(curl -fsS --max-time 5 http://127.0.0.1:8765/status -H "Authorization: Bearer $TOKEN")" || {
+              echo "Coordinator service became unreachable; ending this generation."
+              exit 1
+            }
+            printf '%s\n' "$STATUS" | tee coordinator-results-status.json
+            mission="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["mission"])' <<<"$STATUS")"
+            python3 -c 'import json,sys; d=json.load(sys.stdin); print("Mission:",d["mission"],"| registered:",len(d["registered"]),"/",len(d["expected"]),"| completed:",d["completed"],"| missing:",d["missing"],"| failed:",d["failed"]); [print("  ",a,v["state"],"heartbeat_age=",v["heartbeat_age_seconds"],"s detail=",v["detail"]) for a,v in sorted(d["agents"].items())]' <<<"$STATUS"
+            [ "$mission" = "COMPLETED" ] && break
+            [ "$mission" = "ABORTED" ] && break
+            sleep 2
+          done
           cp -a shared-workspace/. coordinator-results/ 2>/dev/null || true
           cp coordinator-results-status.json coordinator-results/status.json
           curl -fsS http://127.0.0.1:8765/messages -H "Authorization: Bearer $TOKEN" > coordinator-results/message-log.json
+          if [ "$mission" != "COMPLETED" ]; then
+            echo "COLLABORATION_GENERATION_ABORTED: $mission"
+            exit 1
+          fi
           python3 - <<'PY'
           import collections, json, pathlib, shutil, subprocess, sys
           root = pathlib.Path("coordinator-results")
           status = json.loads((root / "status.json").read_text())
           print("Final agent status:", json.dumps(status, indent=2))
-          assert status["completed"] == 4 and not status["failed"], "Not all four agents completed successfully"
-          assert set(status["agents"]) == {"01", "02", "03", "04"}, status["agents"]
+          assert status["mission"] == "COMPLETED"
+          assert status["completed"] == 4 and not status["failed"]
+          assert set(status["completed_agents"]) == {"01", "02", "03", "04"}
           messages = json.loads((root / "message-log.json").read_text()).get("messages", [])
           counts = collections.Counter(str(m.get("agent")) for m in messages)
-          print("Agent message counts:", dict(counts))
-          assert all(counts[a] >= 2 for a in ("01", "02", "03", "04")), "Each agent must send at least two messages"
+          assert all(counts[a] >= 2 for a in ("01", "02", "03", "04")), dict(counts)
           expected = [
               "agent-01/architecture.md", "agent-01/schema.json",
               "agent-02/ledger.py", "agent-02/cli.py",
@@ -103,7 +131,7 @@ jobs:
               path = root / name
               assert path.is_file() and path.stat().st_size > 0, f"missing deliverable: {name}"
           schema = json.loads((root / "agent-01/schema.json").read_text())
-          assert isinstance(schema, dict), "schema.json must be a JSON object"
+          assert isinstance(schema, dict)
           integration = root / "integration"
           integration.mkdir(exist_ok=True)
           for source, target in (
@@ -122,13 +150,14 @@ jobs:
               for label, command in checks:
                   proc = subprocess.run(command, cwd=integration, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                   log.write(f"$ {' '.join(command)}\n{proc.stdout}\nexit_code={proc.returncode}\n\n")
-                  results[label] = {"exit_code": proc.returncode, "output": proc.stdout[-4000:]}
-                  assert proc.returncode == 0, f"{label} failed; see integration-test.log"
+                  results[label] = proc.returncode
+                  assert proc.returncode == 0, f"{label} failed; inspect integration-test.log"
           qualification = {
-              "completed_agents": status["agents"],
+              "generation": status["epoch"],
+              "completed_agents": status["completed_agents"],
               "message_counts": dict(counts),
               "deliverables": expected,
-              "integration_checks": {k: v["exit_code"] for k, v in results.items()},
+              "integration_checks": results,
               "all_checks_passed": True,
           }
           (root / "qualification.json").write_text(json.dumps(qualification, indent=2) + "\n")
@@ -146,10 +175,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 36
     strategy:
-      fail-fast: false
-      # Keep one hosted-runner slot free for the coordinator/tunnel job.
-      # Agent 04 queues safely and joins the same live workspace as a slot frees.
-      max-parallel: 3
+      fail-fast: true
+      # All four agents start together; a failed matrix worker cancels its peers.
+      max-parallel: 4
       matrix:
         include:
           - {agent: "01", focus: "architecture and data model"}
@@ -176,7 +204,7 @@ jobs:
                  unzip -tq /tmp/bootstrap.zip >/dev/null 2>&1; then
                 rm -rf bootstrap/*
                 if unzip -oq /tmp/bootstrap.zip -d bootstrap &&
-                   test -s bootstrap/token && test -s bootstrap/endpoint; then
+                   test -s bootstrap/endpoint; then
                   downloaded=true
                   break
                 fi
