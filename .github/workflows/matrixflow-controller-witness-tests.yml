@@ -6,6 +6,9 @@ on:
     paths:
       - "experiments/matrix_bbs/controller_witness.py"
       - "experiments/matrix_bbs/test_controller_witness.py"
+      - "experiments/matrix_bbs/witness_service.py"
+      - "experiments/matrix_bbs/witness_client.py"
+      - "experiments/matrix_bbs/test_witness_service.py"
       - ".github/workflows/matrixflow-controller-witness-tests.yml"
   workflow_dispatch:
 
@@ -29,4 +32,6 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Run witness fencing tests
         working-directory: experiments/matrix_bbs
-        run: python -m unittest -v test_controller_witness.py
+        run: python -m unittest -v test_controller_witness.py test_witness_service.py
+      - name: Compile witness service and client
+        run: python -m py_compile experiments/matrix_bbs/controller_witness.py experiments/matrix_bbs/witness_service.py experiments/matrix_bbs/witness_client.py
