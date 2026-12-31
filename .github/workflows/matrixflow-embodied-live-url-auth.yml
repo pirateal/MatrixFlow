@@ -143,6 +143,7 @@ jobs:
     name: Runner 1 — vision worker
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       id-token: write
     timeout-minutes: 25
@@ -180,6 +181,7 @@ jobs:
     name: Runner 2 — spatial worker
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: read
       id-token: write
     timeout-minutes: 25
