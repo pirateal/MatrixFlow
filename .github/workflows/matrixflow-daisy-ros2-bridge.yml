@@ -46,10 +46,12 @@ jobs:
           source install/setup.bash
           ros2 pkg executables matrixflow_daisy_ros2
           python3 -c "from matrixflow_daisy_ros2.image_bridge_node import DaisyImageBridge; print('ROS 2 node import passed')"
-      - name: Test transport envelope and camera metadata helpers
+      - name: Test transport envelope, camera metadata and Detection2D mapping
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
+          source /opt/ros/jazzy/setup.bash
+          set -u
           PYTHONPATH=experiments/embodied_intelligence/ros2_bridge \
             python3 -m unittest discover \
             -s experiments/embodied_intelligence/ros2_bridge/test -v
