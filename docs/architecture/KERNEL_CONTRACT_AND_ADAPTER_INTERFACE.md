@@ -264,3 +264,33 @@ This establishes an exact representation mapping for unsigned integer
 values. It does not map GF(16) field elements or weighted 4D lattice states
 to S60 arithmetic, and it does not imply that the two kernels share an
 algebra. The test is included in the x86-64 and ARM64 qualification workflow.
+
+
+## 15. Typed kernel graph and explicit mapping composition
+
+A small DAG executor is now implemented in
+`experiments/computational_architecture/typed_kernel_graph.py`. Its graph
+nodes declare their input and output domains, and its edges connect named
+ports. Graph validation rejects mismatched domains, unknown nodes or ports,
+duplicate incoming connections, unconnected required inputs, invalid mapping
+directions and cycles. Kernel nodes resolve only through the explicit local
+kernel registry; mapping nodes resolve only through the explicit mapping
+registry.
+
+The end-to-end fixture composes the existing unsigned S60 addition kernel
+with the canonical integer/S60 mapping:
+
+1. Two externally supplied S60 digit buffers enter typed source nodes.
+2. The S60 kernel adds them in its native base-60 domain.
+3. An explicit inverse mapping converts the result to canonical unsigned
+   big-endian integer bytes.
+4. An explicit forward mapping reconstructs canonical S60 digits.
+5. A typed output node returns the reconstructed result.
+
+The graph test checks the carry fixture `[59,59] + [0,1] = [1,0,0]`,
+zero operands, larger multi-digit operands, exact result reconstruction,
+domain mismatch rejection, mapping direction validation, missing external
+inputs and invalid byte-buffer inputs. The graph is a local composition
+prototype; it does not yet schedule distributed nodes, stream intermediate
+buffers, or add network transport. The qualification workflow runs this test
+on both x86-64 and ARM64.
