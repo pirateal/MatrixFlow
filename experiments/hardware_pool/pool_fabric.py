@@ -332,7 +332,11 @@ def run_worker_session(args, record):
         role=rpc(control,"register",inventory=runtime.inventory,capabilities=runtime.capabilities)["role"]
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
-            "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
+            "logical_cpus":runtime.inventory["cpu"]["logical_cpus"],
+            "capabilities":runtime.capabilities,
+            "ai_model":runtime.inventory.get("ai_inference",{}).get("model"),
+            "ai_model_digest":runtime.inventory.get("ai_inference",{}).get("model_digest"),
+            "ai_available":runtime.inventory.get("ai_inference",{}).get("available",False)},sort_keys=True),flush=True)
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         while time.monotonic()<deadline:
