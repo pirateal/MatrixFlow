@@ -56,7 +56,6 @@ def sbox_anf_shared(x):
     y3 = x01 ^ x02 ^ x023 ^ z3
     return y0 | (y1 << 1) | (y2 << 2) | (y3 << 3)
 
-
 def coefficient_formula(a, b, c, d, direction):
     return 1 + ((3*a + 5*b + 7*c + 11*d + 2*direction) % 15)
 
@@ -71,8 +70,9 @@ class GF16SemanticsTests(unittest.TestCase):
         for a in range(16):
             for b in range(16):
                 self.assertEqual(gf16_mul(a, b), gf16_mul(b, a))
-                self.assertEqual(gf16_mul(a, b), 0 if a == 0 or b == 0 else gf16_mul(a, b))
                 self.assertLessEqual(gf16_mul(a, b), 15)
+                for c in range(16):
+                    self.assertEqual(gf16_mul(a, b ^ c), gf16_mul(a, b) ^ gf16_mul(a, c))
         for a in range(16):
             self.assertEqual(gf16_mul(a, 0), 0)
             self.assertEqual(gf16_mul(a, 1), a)
