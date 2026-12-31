@@ -24,7 +24,7 @@ class SixAxisTests(unittest.TestCase):
         self.assertGreater(model.fit_error, 0.45)
 
     def test_feedback_finite_and_reset(self):
-        w, _ = make_cp_tensor()
+        w, _ = make_cp_tensor(shape=(6, 5, 4, 3, 3, 3), rank=3)
         model = SixAxisCPWeights.fit(w, rank=3, iterations=60, seed=7)
         cell = SixAxisBraidCell(model)
         x = np.ones((2, 5, 3, 2), np.float32)
