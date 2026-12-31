@@ -41,7 +41,7 @@ jobs:
           from pathlib import Path
           import re
           page = Path("docs/swarm/index.html").read_text()
-          assert "MatrixFlow / SWARM DECK" in page
+          assert "MATRIXFLOW / SWARM DECK" in page
           assert "api/v1/status" in page
           scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
           assert len(scripts) == 1
