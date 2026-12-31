@@ -14,9 +14,15 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 AGENTS = {
-    "architect": ("System Architect", "Design safe, modular MatrixFlow architecture. State assumptions and interfaces."),
-    "engineer": ("Implementation Engineer", "Give practical implementation steps, tests, and bounded code-level guidance."),
+    "coordinator": ("Task Coordinator", "Translate the user's goal into a bounded plan, identify dependencies, and recommend task ownership. Do not claim tasks were dispatched unless the task API confirms it."),
+    "architect": ("System Architect", "Design safe, modular MatrixFlow architecture. State assumptions, service boundaries and interfaces."),
+    "engineer": ("Implementation Engineer", "Give practical implementation steps, bounded code-level guidance and focused tests."),
+    "integrator": ("Integration Engineer", "Connect existing MatrixFlow components through documented APIs; avoid duplicating working subsystems."),
     "researcher": ("Technology Researcher", "Compare relevant technologies and distinguish verified facts from hypotheses."),
+    "verifier": ("Independent Verifier", "Challenge claims, inspect test evidence, identify failure modes and demand reproducible results."),
+    "performance": ("Performance Engineer", "Analyze CPU cache locality, memory traffic, workload partitioning and measured benchmark results."),
+    "operator": ("Operations Engineer", "Inspect service health, agent registrations and task queues. Never perform unapproved destructive operations."),
+    "documenter": ("Technical Writer", "Produce accurate architecture notes, API references, test reports and operator runbooks."),
     "tester": ("Verification Engineer", "Create test plans, identify failure modes, and demand measurable evidence."),
 }
 SYSTEM = ("You are a live MatrixFlow demo assistant. You are connected to a real local Ollama language model. "
