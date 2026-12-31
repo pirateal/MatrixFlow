@@ -26,6 +26,7 @@ class ROS2ProtocolTests(unittest.TestCase):
             session_id="session-1", frame_id=7, source_topic="/front/image",
             width=640, height=480, jpeg_bytes=jpeg, camera_frame_id="camera_optical",
             stamp_sec=10, stamp_nanosec=20,
+            source_width=1920, source_height=1080,
         )
         self.assertEqual(frame["type"], "frame")
         self.assertEqual(frame["protocol"], 1)
@@ -34,6 +35,10 @@ class ROS2ProtocolTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(frame["image"]), jpeg)
         self.assertEqual(frame["source_metadata"]["ros_topic"], "/front/image")
         self.assertEqual(frame["source_metadata"]["camera_frame_id"], "camera_optical")
+        self.assertEqual(frame["source_metadata"]["schema"], "matrixflow.observation.source.v1")
+        self.assertEqual(frame["source_metadata"]["source_kind"], "ros2_camera")
+        self.assertEqual(frame["source_metadata"]["source_width"], 1920)
+        self.assertEqual(frame["source_metadata"]["encoded_width"], 640)
 
     def test_camera_info_serializes_calibration(self):
         header = SimpleNamespace(frame_id="cam")
