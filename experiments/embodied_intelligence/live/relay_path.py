@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import hmac
 import json
 import os
 import time
@@ -18,7 +20,18 @@ MAX_PENDING = 4
 FRAME_TIMEOUT = 60.0
 STARTED_AT = time.time()
 METRICS = {"frames_received": 0, "frames_completed": 0, "frames_failed": 0}
-EXPECTED_PATH = "/" + os.environ["MF_EI_PATH"].strip("/")
+SESSION_PATH = "/" + os.environ["MF_EI_PATH"].strip("/")
+AGENT_TOKEN = os.environ["MF_EI_AGENT_TOKEN"]
+RUN_ID = str(os.environ["GITHUB_RUN_ID"])
+WORKFLOW_REF = os.environ.get(
+    "GITHUB_WORKFLOW_REF",
+    "pirateal/MatrixFlow/.github/workflows/matrixflow-embodied-live-url-auth.yml@refs/heads/embodied-live-url-auth",
+)
+OIDC_AUDIENCE_PREFIX = "matrixflow-dayz-"
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+OIDC_JWKS_URL = OIDC_ISSUER + "/.well-known/jwks"
+OIDC_JWKS = None
+VALID_TOKENS = {}
 
 
 def status_message():
@@ -32,6 +45,48 @@ def status_message():
             "last_seen": LAST_SEEN.get(role),
         }
     return {"type": "module_status", "protocol": 1, "modules": modules}
+
+
+def verify_worker_identity(token, role):
+    global OIDC_JWKS
+    if not isinstance(token, str) or not token or role not in REQUIRED:
+        return False
+    fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    cached_expiry = VALID_TOKENS.get(fingerprint)
+    if cached_expiry is not None and cached_expiry > time.time():
+        return True
+    try:
+        import jwt
+        if OIDC_JWKS is None:
+            OIDC_JWKS = jwt.PyJWKClient(OIDC_JWKS_URL)
+        signing_key = OIDC_JWKS.get_signing_key_from_jwt(token)
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=OIDC_AUDIENCE_PREFIX + role + "-v1",
+            issuer=OIDC_ISSUER,
+            options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+        )
+        valid = (
+            claims.get("repository") == "pirateal/MatrixFlow"
+            and claims.get("workflow_ref") == WORKFLOW_REF
+            and str(claims.get("run_id")) == RUN_ID
+        )
+        if not valid or float(claims["exp"]) <= time.time():
+            return False
+        VALID_TOKENS[fingerprint] = float(claims["exp"])
+        return True
+    except Exception as exc:
+        print(f"OIDC_REJECT role={role} error={type(exc).__name__}: {str(exc)[:160]}", flush=True)
+        return False
+
+
+def authenticate_hello(hello, role):
+    if role == "agent":
+        supplied = hello.get("auth_token", "")
+        return isinstance(supplied, str) and hmac.compare_digest(supplied, AGENT_TOKEN)
+    return verify_worker_identity(hello.get("identity_token"), role)
 
 
 async def send_to(role, message):
@@ -70,11 +125,11 @@ async def health_handler(reader, writer):
             if line in (b"\r\n", b"\n", b""):
                 break
         ready = sorted(role for role in REQUIRED if READY.get(role) and CLIENTS.get(role) and not CLIENTS[role].closed)
-        modules = status_message()["modules"]
         obj = {
             "status": "ready" if set(ready) == REQUIRED else "booting",
             "required": sorted(REQUIRED), "ready": ready,
-            "missing": sorted(REQUIRED - set(ready)), "modules": modules,
+            "missing": sorted(REQUIRED - set(ready)),
+            "modules": status_message()["modules"],
             "pending_frames": len(PENDING), "metrics": METRICS,
             "uptime_seconds": round(time.time() - STARTED_AT, 1),
         }
@@ -108,20 +163,23 @@ async def watchdog():
             await fail_frame(key, value.get("stage", "pipeline"), "stage_timeout")
 
 
-
 async def handler(ws):
     role = None
     registered = False
     try:
         path = getattr(ws, "path", "").split("?", 1)[0].rstrip("/")
-        if path != EXPECTED_PATH:
-            await ws.close(code=1008, reason="invalid session URL")
+        if path != SESSION_PATH:
+            await ws.close(code=1008, reason="invalid session path")
             return
 
         hello = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
         role = hello.get("role")
         if hello.get("protocol") != 1 or role not in ROLES:
             await ws.close(code=1008, reason="unsupported protocol or role")
+            return
+        if not authenticate_hello(hello, role):
+            await ws.close(code=1008, reason="authentication failed")
+            print(f"RELAY_AUTH_REJECT role={role}", flush=True)
             return
 
         async with LOCK:
@@ -138,7 +196,7 @@ async def handler(ws):
 
         await send_to(role, {
             "type": "registered", "role": role, "protocol": 1,
-            "server_time": time.time(), "capabilities": ["status", "frame_lifecycle"],
+            "server_time": time.time(), "capabilities": ["status", "frame_lifecycle", "role_auth"],
         })
         print(f"RELAY_CONNECTED role={role}", flush=True)
         await send_agent_status()
@@ -260,6 +318,8 @@ async def handler(ws):
 
 
 async def main():
+    if len(AGENT_TOKEN) < 32:
+        raise RuntimeError("MF_EI_AGENT_TOKEN must be at least 32 characters; add it as a repository Actions secret.")
     health = await asyncio.start_server(health_handler, "127.0.0.1", 8766)
     watchdog_task = asyncio.create_task(watchdog())
     try:
@@ -268,7 +328,7 @@ async def main():
             max_queue=8, ping_interval=20, ping_timeout=20, close_timeout=5,
             compression=None,
         ):
-            print("MF_EI_RELAY_READY port=8765 health=8766 protocol=1", flush=True)
+            print("MF_EI_RELAY_READY port=8765 health=8766 protocol=1 auth=agent-secret+worker-oidc", flush=True)
             async with health:
                 await asyncio.Future()
     finally:
