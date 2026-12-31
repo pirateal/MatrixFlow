@@ -7,6 +7,7 @@ on:
     paths:
       - "experiments/three_architecture/state_models.py"
       - "experiments/three_architecture/test_state_models.py"
+      - "experiments/computational_architecture/test_weighted_4d_semantics.py"
       - "docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json"
       - ".github/workflows/matrixflow-architecture-semantic-qualification.yml"
   workflow_dispatch:
@@ -36,5 +37,7 @@ jobs:
         run: python -m json.tool docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json > /dev/null
       - name: Exhaustively qualify three representation encodings
         run: python -m unittest discover -s experiments/three_architecture -p "test_state_models.py" -v
+      - name: Exhaustively qualify weighted 4D GF(16) primitives
+        run: python -m unittest discover -s experiments/computational_architecture -p "test_weighted_4d_semantics.py" -v
       - name: Record platform metadata
         run: python -c "import json,platform,sys; print(json.dumps({'schema':'matrixflow-semantic-qualification-v1','architecture':platform.machine(),'platform':platform.platform(),'python':sys.version,'status':'passed'},sort_keys=True))"
