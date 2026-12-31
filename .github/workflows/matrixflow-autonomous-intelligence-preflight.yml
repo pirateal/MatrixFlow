@@ -1,0 +1,30 @@
+name: MatrixFlow Autonomous Intelligence Fabric — Preflight
+on:
+  push:
+    branches: [matrixflow-autonomous-intelligence-realtime-v1]
+    paths:
+      - "experiments/ai_swarm/**"
+      - "docs/swarm/AUTONOMOUS_INTELLIGENCE_FABRIC_V1.md"
+      - ".github/workflows/matrixflow-autonomous-intelligence-preflight.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-autonomous-intelligence-preflight
+  cancel-in-progress: true
+jobs:
+  python-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-autonomous-intelligence-realtime-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile modules and run focused tests
+        run: |
+          python -m py_compile experiments/ai_swarm/intelligence_fabric.py experiments/ai_swarm/realtime_protocol.py experiments/ai_swarm/demo_gateway.py experiments/ai_swarm/test_demo_gateway.py
+          cd experiments/ai_swarm
+          python -m unittest -v test_intelligence_fabric test_realtime_protocol test_service_qualifier test_demo_gateway

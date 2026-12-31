@@ -75,7 +75,7 @@ def qualify(profile):
         data,proc=ollama_qualify(profile["model"],vision=profile["kind"]=="image-understanding")
         return data,proc
     if profile["runtime"]=="faster-whisper":
-        run([sys.executable,"-m","pip","install","--user","faster-whisper"],timeout=600)
+        run([sys.executable,"-m","pip","install","faster-whisper"],timeout=600)
         from faster_whisper import WhisperModel
         model=WhisperModel("tiny.en",device="cpu",compute_type="int8")
         # Run an actual decode against a generated 0.25s silence clip.
@@ -86,7 +86,7 @@ def qualify(profile):
             list(model.transcribe(f.name,beam_size=1)[0])
         return {"runtime_version":"faster-whisper","model":"tiny.en","smoke_test":"passed"},None
     if profile["runtime"]=="piper":
-        run([sys.executable,"-m","pip","install","--user","piper-tts"],timeout=600)
+        run([sys.executable,"-m","pip","install","piper-tts"],timeout=600)
         cli=shutil.which("piper") or str(Path.home()/".local/bin/piper")
         if not Path(cli).exists(): raise RuntimeError("Piper CLI not found after installation")
         voice=Path(os.environ.get("RUNNER_TEMP","/tmp"))/"en_US-lessac-medium.onnx"
@@ -102,7 +102,7 @@ def qualify(profile):
         return {"runtime_version":"piper-tts","model":profile["model"],
                 "smoke_test":"passed","wav_bytes":wav.stat().st_size},None
     if profile["runtime"]=="diffusers":
-        run([sys.executable,"-m","pip","install","--user","diffusers","transformers","accelerate","safetensors"],timeout=900)
+        run([sys.executable,"-m","pip","install","torch","diffusers","transformers","accelerate","safetensors"],timeout=900)
         import torch
         from diffusers import DiffusionPipeline
         pipe=DiffusionPipeline.from_pretrained(profile["model"],torch_dtype=torch.float32)

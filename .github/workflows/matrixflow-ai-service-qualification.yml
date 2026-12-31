@@ -1,7 +1,7 @@
 name: MatrixFlow AI Swarm — Eight Service Qualification
 on:
   push:
-    branches: [matrixflow-ai-swarm-workstation-v2]
+    branches: [matrixflow-ai-swarm-workstation-v2, matrixflow-autonomous-intelligence-realtime-v1]
     paths:
       - "experiments/ai_swarm/**"
       - "docs/swarm/**"
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-ai-swarm-workstation-v2
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-ai-swarm-workstation-v2
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

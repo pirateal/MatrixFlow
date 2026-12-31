@@ -1,0 +1,127 @@
+name: MatrixFlow Live AI + Realtime Preview
+on:
+  push:
+    branches: [matrixflow-autonomous-intelligence-realtime-v1]
+    paths:
+      - "docs/swarm/**"
+      - "experiments/ai_swarm/demo_gateway.py"
+      - "experiments/ai_swarm/intelligence_fabric.py"
+      - "experiments/ai_swarm/test_demo_gateway.py"
+      - ".github/workflows/matrixflow-realtime-page-preview.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-live-ai-preview-${{ github.run_id }}
+  cancel-in-progress: false
+jobs:
+  publish-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Validate gateway, pages and JavaScript
+        run: |
+          python3 -m py_compile experiments/ai_swarm/demo_gateway.py
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          page = Path("docs/swarm/realtime-avatar.html").read_text()
+          assert "getUserMedia" in page and "RTCPeerConnection" in page
+          assert "/api/agent/run" in page and "speechSynthesis" in page and "voiceEnable" in page and "/api/tools/run" in page
+          scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+          assert len(scripts) == 1
+          Path("/tmp/realtime.js").write_text(scripts[0])
+          deck = Path("docs/swarm/index.html").read_text()
+          assert "realtime-avatar.html" in deck and "/api/health" in deck
+          PY
+          node --check /tmp/realtime.js
+          python3 -m unittest experiments.ai_swarm.test_demo_gateway -v
+      - name: Install and start local model runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/version >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/version >/dev/null
+          ollama pull qwen2.5:1.5b
+          ollama pull tinyllama:1.1b
+          RESPONSE="$(curl -fsS http://127.0.0.1:11434/api/chat -d '{"model":"qwen2.5:1.5b","messages":[{"role":"user","content":"Reply with exactly MATRIXFLOW_MODEL_READY"}],"stream":false,"options":{"num_predict":24}}')"
+          SECOND_RESPONSE="$(curl -fsS http://127.0.0.1:11434/api/chat -d '{"model":"tinyllama:1.1b","messages":[{"role":"user","content":"Reply with exactly MATRIXFLOW_SECOND_MODEL_READY"}],"stream":false,"options":{"num_predict":24}}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("message",{}).get("content","").strip(); print("MODEL_A_SMOKE_TEST=passed")' "$RESPONSE"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("message",{}).get("content","").strip(); print("MODEL_B_SMOKE_TEST=passed")' "$SECOND_RESPONSE"
+      - name: Start same-origin AI gateway and HTTPS tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/ai_swarm/demo_gateway.py --static-dir docs/swarm --port 8080 --model qwen2.5:1.5b --second-model tinyllama:1.1b --db "$RUNNER_TEMP/matrixflow-demo.db" > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gateway.pid"
+          HEALTH=""
+          for attempt in $(seq 1 60); do
+            HEALTH="$(curl -sS http://127.0.0.1:8080/api/health || true)"
+            if echo "$HEALTH" | grep -q '"status":"ready"'; then break; fi
+            sleep 2
+          done
+          echo "$HEALTH"
+          echo "$HEALTH" | grep -q '"status":"ready"'
+          curl -fsS http://127.0.0.1:8080/api/agents
+          DUO_REPLY="$(curl --max-time 150 -fsS http://127.0.0.1:8080/api/duo/run -H 'Content-Type: application/json' -d '{"message":"Say hello to the other agent and confirm you received its message."}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("agent_a",{}).get("response","").strip(); assert d.get("agent_b",{}).get("response","").strip(); print("TWO_MODEL_BIDIRECTIONAL_TEXT_HANDOFF=passed")' "$DUO_REPLY"
+          GATEWAY_REPLY="$(curl -fsS http://127.0.0.1:8080/api/chat -H 'Content-Type: application/json' -d '{"agent":"architect","message":"Reply with exactly MATRIXFLOW_GATEWAY_READY"}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); t=d.get("response",""); assert t.strip(), "empty gateway response"; assert d.get("task_status")=="completed" and d.get("worker_id")=="demo-preview-worker"; print("GATEWAY_CHAT_TEST=passed"); print("MATRIXFLOW_TASK_BROKER_TEST=passed"); print("GATEWAY_CHAT_SAMPLE="+t[:120])' "$GATEWAY_REPLY"
+          curl -fsS http://127.0.0.1:8080/api/fabric/status
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$RUNNER_TEMP/tunnel.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/tunnel.pid"
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/tunnel.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/tunnel.log"; exit 1; fi
+          printf "SWARM_DECK=%s/\nAV_LAB=%s/realtime-avatar.html\nAI_HEALTH=%s/api/health\n" "$URL" "$URL" "$URL" > "$RUNNER_TEMP/live-preview.txt"
+          echo "MatrixFlow Swarm Deck: $URL/"
+          echo "Realtime AI + A/V Lab: $URL/realtime-avatar.html"
+          curl --retry 40 --retry-delay 3 --retry-all-errors --max-time 15 -fsS "$URL/api/health" > "$RUNNER_TEMP/remote-health.json"
+          curl --retry 40 --retry-delay 3 --retry-all-errors --max-time 15 -fsS "$URL/api/tools" > "$RUNNER_TEMP/remote-tools.json"
+          curl --retry 40 --retry-delay 3 --retry-all-errors --max-time 15 -fsS "$URL/two-agent-voice.html" > "$RUNNER_TEMP/remote-voice-page.html"
+          REMOTE_DUO="$(curl --max-time 150 -fsS "$URL/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Confirm the two agents can exchange text. Agent A, greet Agent B. Agent B, acknowledge."}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("agent_a",{}).get("response","").strip() and d.get("agent_b",{}).get("response","").strip(); print("PUBLIC_HTTPS_TWO_AGENT_TEST=passed")' "$REMOTE_DUO"
+          REMOTE_REPLY="$(curl --max-time 80 -fsS "$URL/api/agent/run" -H 'Content-Type: application/json' -d '{"agent":"architect","message":"Reply with exactly MATRIXFLOW_REMOTE_GATEWAY_OK. Do not use tools."}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("response","").strip(), "empty remote reply"; print("PUBLIC_HTTPS_AGENT_CHAT_TEST=passed"); print("PUBLIC_REPLY="+d["response"][:100])' "$REMOTE_REPLY"
+          {
+            echo "## MatrixFlow Live AI Preview"
+            echo ""
+            echo "- [Swarm Deck]($URL/)"
+            echo "- [Realtime AI + A/V Lab]($URL/realtime-avatar.html)"
+            echo "- [Two-agent phone voice test]($URL/two-agent-voice.html)"
+            echo "- [Model health]($URL/api/health)"
+            echo ""
+            echo "Two independent Ollama models (Qwen 2.5 1.5B and TinyLlama 1.1B) were pulled and smoke-tested before publication."
+            echo "Agent A response is handed to Agent B for review; local and public HTTPS two-agent roundtrips are smoke-tested."
+            echo "Phone speech recognition and speech synthesis use browser APIs; support varies by browser. Camera-to-AI video inference is not implemented."
+            echo "Temporary HTTPS preview on an ephemeral GitHub runner; expected lifetime about 30 minutes."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish preview URL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-live-preview-url
+          path: ${{ runner.temp }}/live-preview.txt
+          retention-days: 1
+      - name: Keep temporary model and preview online
+        run: sleep 3600
+      - name: Stop preview processes
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP/gateway.pid" "$RUNNER_TEMP/tunnel.pid" "$RUNNER_TEMP/ollama.pid"; do
+            if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
+          done
