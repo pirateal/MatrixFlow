@@ -8,6 +8,8 @@ on:
       - "experiments/network_node/reverse_tcp_bridge.py"
       - "experiments/network_node/reverse_tcp_bridge_test.py"
       - "experiments/network_node/test_reverse_tcp_bridge_auth.py"
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/tcp_mux_test.py"
       - ".github/workflows/matrixflow-bridge-admission-regression.yml"
   workflow_dispatch:
 
@@ -41,6 +43,9 @@ jobs:
           PYTHONPATH: experiments/network_node
         run: |
           python -m unittest test_reverse_tcp_bridge_auth -v
+      - name: Verify graceful multiplexer shutdown and concurrent streams
+        run: |
+          python experiments/network_node/tcp_mux_test.py
       - name: Verify the generic all-peer bridge remains unchanged
         run: |
           python experiments/network_node/reverse_tcp_bridge_test.py
