@@ -50,5 +50,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MatrixFlow-Agent-Operator-Console-v3-Capture
-          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3-OBS.zip
+          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3-Capture.zip
           retention-days: 7
