@@ -240,7 +240,7 @@ jobs:
           set -euo pipefail
           export MF_ENDPOINT="$(cat "$MF_ENDPOINT_FILE")"
           mkdir -p agent-output
-          curl -fsSL https://ollama.com/install.sh | sh
+          python3 runner-agent/matrixflow_api.py guard --timeout 240 -- bash -c 'curl -fsSL https://ollama.com/install.sh | sh'
           # The installer creates a root-owned systemd service. Stop it so this
           # runner owns the daemon, model store, environment and restart lifecycle.
           sudo systemctl stop ollama || true
@@ -288,6 +288,11 @@ jobs:
             for i in $(seq 1 60); do
               curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 && return 0
               kill -0 "$OLLAMA_PID" 2>/dev/null || { cat agent-output/ollama-server.log; return 1; }
+              # Model daemon startup can take time; renew the run-scoped lease
+              # and check the generation before the next probe.
+              if [ "$((i % 5))" -eq 0 ]; then
+                python3 runner-agent/matrixflow_api.py heartbeat >/dev/null
+              fi
               sleep 2
             done
             return 1
