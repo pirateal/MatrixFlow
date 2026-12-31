@@ -7,13 +7,11 @@ on:
     paths:
       - "experiments/embodied_intelligence/ros2_bridge/**"
       - ".github/workflows/matrixflow-daisy-ros2-bridge.yml"
-  pull_request:
-    branches:
-      - matrixflow-daisy-obs-capture-v1
-    paths:
-      - "experiments/embodied_intelligence/ros2_bridge/**"
-      - ".github/workflows/matrixflow-daisy-ros2-bridge.yml"
   workflow_dispatch:
+
+concurrency:
+  group: daisy-ros2-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
