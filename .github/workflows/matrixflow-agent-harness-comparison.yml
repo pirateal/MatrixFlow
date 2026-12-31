@@ -262,7 +262,7 @@ jobs:
           echo "$RC" > ../results/verification-exit-code.txt
           if [ "$RC" -eq 0 ]; then echo "HARNESS_TASK_PASS=true" >> ../results/summary.env
           else echo "HARNESS_TASK_PASS=false" >> ../results/summary.env; fi
-          if python3 -c 'import json; d=json.load(open("../results/direct-benchmark.json")); raise SystemExit(0 if d.get("native_tool_call",{}).get("passed") else 1)'; then
+          if python3 -c 'import json; d=json.load(open("results/direct-benchmark.json")); raise SystemExit(0 if d.get("native_tool_call",{}).get("passed") else 1)'; then
             echo "NATIVE_TOOL_CALL_PASS=true" >> ../results/summary.env
           else
             echo "NATIVE_TOOL_CALL_PASS=false" >> ../results/summary.env
