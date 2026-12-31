@@ -39,6 +39,9 @@ def main():
             for thread in threads: thread.start()
             assert controller.ready.wait(15),"both local worker sessions did not authenticate"
             assert controller.result.wait(30),"both remote task reports did not arrive"
+            # BridgeController signals the report before MuxTunnel sends its OPEN acknowledgement.
+            # Let both acknowledgements flush before graceful session teardown.
+            import time; time.sleep(1.5)
             controller.close()
             for thread in threads: thread.join(8)
             assert not any(t.is_alive() for t in threads),"worker session did not stop"
