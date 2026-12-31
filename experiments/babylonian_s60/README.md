@@ -128,3 +128,13 @@ Long-chain extension (64 and 128 dependent stages): `docs/babylonian/S60_PHASE7_
 ## Architecture-specific research tracks
 
 The next phase separates optimization priorities without splitting the arithmetic semantics: x86-64 investigates cache-capacity-relative blocking and fused tiles; ARM64 investigates persistent six-plane chains and their break-even point; heterogeneous execution is deferred until both local paths are qualified. See `docs/babylonian/S60_ARCHITECTURE_SPLIT_RESEARCH_PLAN.md` for hypotheses, success criteria and benchmark discipline.
+
+
+## Independent x86-64 and ARM64 research tracks
+
+The hosted workflow now includes separate architecture-focused jobs in addition to the shared correctness and baseline matrix:
+
+- `bench_x86_cache_tiles.c`: compares conventional binary digit arithmetic using full-array stage passes against cache-tiled stage execution. It sweeps four working-set sizes, three tile sizes and three chain lengths, validating both paths against the same independent reference.
+- `bench_pipeline.c` compiled with `S60_ARM_LONG_CHAIN`: runs end-to-end six-plane S60 chains at 128, 256 and 512 stages on smaller cache-resident working sets. Input and output conversion costs are included.
+
+Both jobs record CPU/cache topology and upload raw NDJSON plus runner metadata. Their results are architecture-specific; neither track changes the shared arithmetic contract or declares a default representation. Workflow: `.github/workflows/matrixflow-babylonian-s60.yml`.
