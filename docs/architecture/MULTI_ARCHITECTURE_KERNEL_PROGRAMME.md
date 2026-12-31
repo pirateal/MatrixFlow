@@ -40,7 +40,7 @@ A kernel may be correct and useful even when it is slower. Performance is record
 | Virtual volume-holographic channel | `experiments/volume_holographic_storage/` | Qualify coherent page multiplexing, address selection, ECC, calibration, spatial channel and exact recovery |
 | CCA / crystalline computation | CCA research is referenced in project history; its precise current source entry point has not yet been located in the inspected branch trees | Recover the authoritative state model, algebra and transformation rules before implementing a new kernel |
 | Hexadecimal matrix | No authoritative implementation/test entry point identified in the inspected branch trees | Recover digit semantics, matrix operations, overflow and conversion rules before coding |
-| Matrix Cylinder | No authoritative implementation/test entry point identified in the inspected branch trees | Recover topology, boundary/wrap semantics and native operations before coding |
+| Matrix Cylinder | `experiments/matrix_cylinder_kernel/` | K1 topology prototype: bounded row axis, periodic circumference, 4-bit Z16 local stencil and explicit neighbour/boundary rules; provisional until compared with the original Matrix Cylinder specification |
 
 The list deliberately distinguishes computational architectures from execution services, storage/channel experiments and data layouts. MCCE is shared infrastructure. A representation or layout becomes an independent kernel only when it has native operations and semantics beyond storage order.
 
@@ -73,7 +73,13 @@ These jobs reuse the source branches that already contain the experiments. Their
 
 ## Discovery gaps requiring original architecture specifications
 
-Repository branch trees and tracked filenames were inspected for CCA/crystalline computation, hexadecimal matrix and Matrix Cylinder. The current search did not locate authoritative source/test entry points for those three named architectures. They remain explicit K0 discovery items; no substitute implementation has been invented from their names. The next step is to recover their original mathematical definitions and the branch/document that contains them, then add native tests before coding kernels.
+Repository branch trees and tracked filenames were inspected for CCA/crystalline computation, hexadecimal matrix and Matrix Cylinder. The CCA source algebra remains unresolved, so it is held at K0 rather than inventing a substitute algorithm. Hexadecimal matrix and Matrix Cylinder now have small, tested K1 candidate kernels based on explicit provisional semantics. Those candidates must be reconciled with the original designs before being promoted to K2.
+
+## Parallel runner qualification: wave 3
+
+Workflow: `.github/workflows/matrixflow-multi-architecture-kernel-wave3.yml`.
+
+Four independent x86-64/ARM64 runner jobs qualify the hexadecimal matrix and Matrix Cylinder candidate kernels. A separate documentation-integrity job ensures CCA remains marked K0 until its original algebra and reconstruction rules are recovered. These are candidate kernels, not a claim that the historical designs have been fully reproduced.
 
 ## Development sequence
 
