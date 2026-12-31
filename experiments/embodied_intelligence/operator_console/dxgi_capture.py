@@ -136,10 +136,10 @@ class DxcamCapture:
                 self.camera = None
             raise
 
-    def capture(self, max_width: int = 1600) -> Image.Image | None:
+    def capture(self, max_width: int = 1600, new_frame_only: bool = False) -> Image.Image | None:
         if self.camera is None:
             raise RuntimeError("DXcam capture is not open.")
-        frame = self.camera.grab(new_frame_only=False)
+        frame = self.camera.grab(new_frame_only=bool(new_frame_only))
         if frame is None:
             return None
         try:
