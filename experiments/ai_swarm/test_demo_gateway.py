@@ -2,6 +2,7 @@
 import json
 import sys
 import threading
+import tempfile
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,6 +38,13 @@ class GatewayTests(unittest.TestCase):
         cls.gateway.static_dir=Path(__file__).resolve().parents[2]/"docs"/"swarm"
         cls.gateway.ollama_url="http://127.0.0.1:%d"%cls.ollama.server_port
         cls.gateway.model="qwen2.5:1.5b"; cls.gateway.started=0
+        cls.tempdir=tempfile.TemporaryDirectory()
+        cls.gateway.fabric=demo_gateway.IntelligenceFabric(Path(cls.tempdir.name)/"fabric.db")
+        cls.gateway.worker_id="demo-preview-worker"
+        cls.gateway.fabric.register_worker(cls.gateway.worker_id,
+            {"architecture":"x86_64","logical_cpus":4,"memory_mb":8192},
+            [{"service_id":"fake-qwen","service_type":"llm",
+              "capabilities":["llm.chat","agent.run"],"cpu_cores":0.5,"memory_mb":1024,"status":"ready"}])
         from collections import defaultdict,deque
         cls.gateway.requests=defaultdict(deque)
         cls.gt=threading.Thread(target=cls.gateway.serve_forever,daemon=True); cls.gt.start()
@@ -45,6 +53,7 @@ class GatewayTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.gateway.shutdown(); cls.gateway.server_close()
         cls.ollama.shutdown(); cls.ollama.server_close()
+        cls.tempdir.cleanup()
     def get_json(self,path):
         with urlopen(self.base+path,timeout=3) as r: return json.load(r)
     def post_json(self,path,payload):
@@ -63,10 +72,17 @@ class GatewayTests(unittest.TestCase):
         data=self.post_json("/api/chat",{"agent":"architect","message":"Say hello"})
         self.assertTrue(data["ok"]); self.assertIn("Say hello",data["response"])
         self.assertEqual(data["model"],"qwen2.5:1.5b")
+        self.assertEqual(data["task_status"],"completed")
+        self.assertEqual(data["worker_id"],"demo-preview-worker")
+        self.assertEqual(self.get_json("/api/fabric/status")["task_counts"]["completed"],1)
     def test_engineer_role_routes_through_agent_endpoint(self):
         data=self.post_json("/api/agent/run",{"agent":"engineer","message":"Design a test"})
         self.assertEqual(data["agent"],"engineer")
         self.assertIn("Design a test",data["response"])
+    def test_fabric_status_reports_registered_demo_worker(self):
+        data=self.get_json("/api/fabric/status")
+        self.assertEqual(data["workers"][0]["worker_id"],"demo-preview-worker")
+        self.assertIn("agent.run",data["services"][0]["capabilities"])
     def test_unknown_agent_is_rejected(self):
         with self.assertRaises(HTTPError) as ctx:
             self.post_json("/api/agent/run",{"agent":"shell","message":"run command"})
