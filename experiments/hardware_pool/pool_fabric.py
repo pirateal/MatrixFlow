@@ -194,6 +194,10 @@ def run_controller(args):
             if len(model_digests)!=1 or "" in model_digests:
                 raise RuntimeError("AI workers do not have one identical, verified Ollama model digest")
             common_model_digest=next(iter(model_digests))
+            bad_fp4=[wid for wid in workers
+                     if by_id[wid]["inventory"].get("fp4_logic",{}).get("engine")!="c-lut2-bitsliced64"]
+            if bad_fp4:
+                raise RuntimeError("compiled MatrixFlow FP4 kernel unavailable on workers: "+", ".join(bad_fp4))
             drop_worker=active[0]
             marker="MATRIXFLOW_AI_READY"
             ai_payload={
@@ -235,6 +239,9 @@ def run_controller(args):
             fp4_task=manager.task("pool-fp4-after-ai-recovery")
             if fp4_task["status"]!="completed" or fp4_task["result"]["output"]["sha256"]!=fp4_payload["expected_sha256"]:
                 raise AssertionError("FP4 logic task failed after AI inference task")
+            fp4_output=fp4_task["result"]["output"]
+            if fp4_output.get("engine")!="c-lut2-bitsliced64":
+                raise AssertionError("FP4 task did not execute through MatrixFlow's compiled 64-lane LUT2 kernel")
 
             final=manager.snapshot()
             print("MATRIXFLOW_AI_COMPUTE_POOL_PASS",json.dumps({
@@ -247,8 +254,8 @@ def run_controller(args):
                     "response_sha256":ai_output.get("response_sha256"),
                     "verifier_token":marker},
                 "fp4_task":{"task_id":fp4_task["task_id"],"executed_by":fp4_task["worker_id"],
-                    "cells":fp4_task["result"]["output"]["cells"],
-                    "sha256":fp4_task["result"]["output"]["sha256"]},
+                    "cells":fp4_output["cells"],"engine":fp4_output["engine"],
+                    "sha256":fp4_output["sha256"]},
                 "dropped_worker":drop_worker,
                 "promoted_workers":[w["worker_id"] for w in promoted]},
                 sort_keys=True),flush=True)
