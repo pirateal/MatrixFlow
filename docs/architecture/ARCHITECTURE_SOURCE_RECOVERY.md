@@ -93,3 +93,73 @@ This is a bounded repository search, not proof that no document exists anywhere 
 - Aaboe, Babylonian mathematics, *The Cambridge Ancient History*: https://www.cambridge.org/core/books/abs/cambridge-ancient-history/babylonian-mathematics-astrology-and-astronomy/57E3BD48E8A7C2B70E7F574733109462
 - MathWorld, finite fields: https://mathworld.wolfram.com/FiniteField.html
 
+
+
+## 6. Major additional recovery: computational architecture branch
+
+A deeper branch sweep found `mf-computational-architecture` and its extensive
+`experiments/computational_architecture/` research history. This is a much more
+substantial computational architecture track than the provisional prototypes
+alone suggested. Its architecture is an explicit multidimensional local-update
+fabric with distinct state algebra, topology and operator fields.
+
+### 6.1 Four-bit algebra is fully specified
+
+Pass 4 defines and exhaustively distinguishes:
+- Z16, the ring of integers modulo 16;
+- GF(2)^4, four independent Boolean bit planes;
+- GF(16), represented using the irreducible polynomial (x^4+x+1) (0x13);
+- floating-point FP4, which is a separate encoding family and must not be confused with the above.
+
+The historical pass reports five 16x16 operator tables, all 16^3 GF(16)
+associativity triples, eight Z16 units, and inverses for all 15 nonzero GF(16)
+elements. It reports that the operator tables are not interchangeable.
+
+### 6.2 Toroidal meshes are already global, not only local prototypes
+
+The source sequence includes:
+- Pass 10: independent 8x8 toroidal tiles;
+- Pass 11: globally connected 2D torus with cross-tile boundary exchange;
+- Pass 12: globally connected 3D torus with six-neighbour exchange;
+- Pass 13: globally connected 4D torus with eight-neighbour exchange;
+- Pass 14: heterogeneous weighted 4D lattice.
+
+The 4D tile shape is 2x2x4x4 (64 nodes) with four 64-bit planes. Its global coordinates are periodic on all four axes. Pass 14 combines the prior state, external input and eight direction-specific GF(16)-weighted neighbour values, then applies a nonlinear inverse-affine GF(16) S-box.
+
+Pass 14 records a successful 1,327,104-node exact-state comparison: 664.666188 ms scalar byte-per-node oracle versus 8.118064 ms bit-sliced kernel (81.875x in that historical run). The source explicitly limits the claim: the reference is scalar global-coordinate code, not optimized SIMD, and the coefficients are deterministic test weights, not trained neural weights. Treat this as a valid historical result for that comparison, not as a general hardware speedup.
+
+### 6.3 Topology and operator field were deliberately separated
+
+Pass 22 stores eight 16-bit neighbour indices separately from eight 8-bit GF(16) directional coefficients. The topology is immutable while the operator coefficient field can be replaced independently. The recorded timings were effectively tied; the significance is reconfiguration semantics, not speed.
+
+### 6.4 The 4D lattice has a substantial optimization and systems research trail
+
+Passes 42–50 include GF(16) multiplier alternatives, S-box algebraic-normal-form implementation, packed end-to-end execution, LLC residency, persistent-worker parallelism and tile partitioning.
+
+Notable lessons:
+- Pass 42's precomputed matrix-mask GF(16) multiplier was slower than the compact xtime recurrence on both GCC and MSVC; it was correctly rejected.
+- Pass 43's linear squaring identity was mathematically exact but approximately neutral/slightly slower; it was not promoted.
+- Pass 45 measured the full packed ANF route including conversion, with exact output checks. Historical hosted-runner results report about 11.5–12.3x versus the explicit AVX2 byte reference for that particular recurrence. These are workload/runner-specific, not general MatrixFlow speed claims.
+- Pass 48 measured around reported LLC boundaries, but explicitly did not claim that payload accounting proves cache residency or substitute for hardware performance counters.
+- Pass 49 found worker-count and compiler dependence. Pass 50's flat per-tile partition was rejected after MSVC results regressed; the nested-loop partition remained preferable across the tested compilers.
+
+### 6.5 Event-driven delta computation is a separate execution model
+
+Pass 23 computes exact changed-tile frontiers relative to a shared background trajectory. It does not avoid computing that background trajectory. Its reported 1.1399% is the fraction of additional perturbed candidate tile-iterations, not total system work or a standalone speedup.
+
+Pass 30 adds a measured cost-aware sparse/dense decision. Its own report characterizes the measured timings as near parity, not a major performance improvement. This is a valuable exact scheduling mechanism, but it must not be described as fully asynchronous hardware.
+
+### 6.6 What this means for CCA
+
+The recovered 4D fabric has real mathematical structure: a finite field, a periodic multidimensional topology, weighted local interactions, nonlinear state transitions, and exact bit-sliced implementations. It is a strong candidate foundation for further MatrixFlow computational architecture work.
+
+However, the inspected source does not establish that this 4D weighted lattice is identical to the historical term CCA or that it implements every CCA claim such as “lossless logical amplification” or “pre-Neumann computation.” Keep the 4D lattice as its own documented architecture until a primary CCA definition or a derivation connecting the concepts is established.
+
+## 7. Updated engineering direction
+
+1. Promote the recovered weighted 4D GF(16) lattice as a first-class architecture in the semantic registry.
+2. Preserve the original global topology, field polynomial, S-box, coefficient generation and scalar oracle.
+3. Reuse its proven bit-sliced and MCCE work rather than rebuilding a competing 4D fabric.
+4. Add architecture adapters around the actual semantic domains; do not flatten all state into Z16.
+5. Continue CCA source recovery independently.
+6. Treat speed claims as historical measurements with their exact baselines and measurement boundaries attached.
