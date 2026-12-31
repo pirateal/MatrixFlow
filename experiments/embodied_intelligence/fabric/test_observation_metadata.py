@@ -59,6 +59,17 @@ class ObservationMetadataTests(unittest.TestCase):
         self.assertNotIn("source_width", result)
         self.assertEqual(result["encoded_height"], 720)
 
+    def test_nonfinite_numeric_metadata_is_dropped(self):
+        result = sanitize_source_metadata({
+            "display_index": float("nan"),
+            "gpu_device_index": float("inf"),
+            "source_width": float("-inf"),
+            "stamp_sec": float("nan"),
+            "stamp_nanosec": float("inf"),
+        })
+        for key in ("display_index", "gpu_device_index", "source_width", "stamp_sec", "stamp_nanosec"):
+            self.assertNotIn(key, result)
+
     def test_non_dictionary_is_empty(self):
         self.assertEqual(sanitize_source_metadata(None), {})
         self.assertEqual(sanitize_source_metadata("secret"), {})
