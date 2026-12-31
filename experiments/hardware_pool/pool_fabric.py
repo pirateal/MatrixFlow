@@ -416,8 +416,13 @@ def run_worker_session(args, record):
         if control is not None:
             try: control.close()
             except OSError: pass
-        if mux is not None: mux.close()
-        elif raw is not None: raw.close()
+        if mux is not None:
+            # The fault-injection path deliberately abandons a lease. Close
+            # the reverse link with the existing SHUTDOWN/ACK protocol and
+            # join its reader, heartbeat and stream-pump threads before exit.
+            mux.close(graceful=True, shutdown_timeout=2.0)
+        elif raw is not None:
+            raw.close()
 
 
 def main():
