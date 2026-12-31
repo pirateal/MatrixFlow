@@ -36,6 +36,7 @@ jobs:
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py
           python -m py_compile experiments/network_node/tcp_mux.py
           python -m py_compile experiments/network_node/secure_tls_stream.py
+          PYTHONPATH=experiments/network_node python -m unittest test_reverse_tcp_bridge_auth -v
       - name: Build portable MatrixFlow bit-sliced FP4 shared kernel
         run: |
           set -euo pipefail
