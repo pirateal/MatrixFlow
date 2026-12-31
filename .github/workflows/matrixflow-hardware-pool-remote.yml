@@ -59,7 +59,7 @@ jobs:
           python experiments/hardware_pool/worker.py --inventory-only | tee hardware-pool-output/inventory.json
       - name: Run worker runtime tests
         env:
-          PYTHONPATH: experiments/hardware_pool
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
         run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v 2>&1 | tee hardware-pool-output/tests.log
       - uses: actions/upload-artifact@v4
         if: always()
