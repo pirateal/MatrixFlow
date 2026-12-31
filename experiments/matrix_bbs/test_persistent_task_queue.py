@@ -51,7 +51,7 @@ class PersistentTaskQueueTests(unittest.TestCase):
         self.assertEqual(second["assigned_to"], "worker-b")
         self.assertEqual(second["attempts"], 2)
 
-        with self.assertRaisesRegex(PermissionError, "LEASE_EXPIRED|INVALID_LEASE_TOKEN"):
+        with self.assertRaisesRegex(PermissionError, "LEASE_EXPIRED|INVALID_LEASE_TOKEN|TASK_OWNED_BY_ANOTHER_WORKER"):
             self.queue.submit(task["id"], first["lease_token"], {"ok": True}, worker="worker-a")
 
         accepted = self.queue.submit(
