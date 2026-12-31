@@ -121,7 +121,7 @@ class ObserverWorker(QThread):
     log_message = pyqtSignal(str)
 
     def __init__(self, endpoint: str, window_title: str, goal: str, interval: float,
-                 quality: int, max_width: int):
+                 quality: int, max_width: int, session_id: str | None = None):
         super().__init__()
         self.endpoint = endpoint
         self.window_title = window_title
@@ -132,7 +132,7 @@ class ObserverWorker(QThread):
         self._stop_event = threading.Event()
         self._frame_id = 0
         self._attempt = 0
-        self.session_id = str(uuid.uuid4())
+        self.session_id = session_id or str(uuid.uuid4())
         self._loop = None
         self._outgoing = None
 
