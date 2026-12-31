@@ -16,7 +16,7 @@ The workers load YOLOv8n before registering as ready, then provide object detect
 
 ## Launch the test
 
-1. Open the [MatrixFlow single-URL live observer workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-embodied-live-url-auth.yml).
+1. Open the [MatrixFlow authenticated DayZ observer workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-embodied-live-url-auth.yml).
 2. Select the `embodied-live-url-auth` branch and click **Run workflow**.
 3. Wait for the coordinator job to publish the `mf-ei-bootstrap` artifact.
 4. Download the artifact and open `endpoint.txt`. Copy the complete `wss://` address, including the long path.
