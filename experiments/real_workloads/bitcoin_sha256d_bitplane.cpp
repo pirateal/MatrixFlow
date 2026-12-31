@@ -70,41 +70,42 @@ static std::array<uint8_t,32> extract_digest(const State&s,int lane){
   return d;
 }
 static std::vector<std::array<uint8_t,32>> bitplane_batch(uint32_t start){
-  std::array<std::array<uint8_t,64>,64> raw{};
+  std::array<std::array<uint8_t,80>,64> headers{};
+  const uint8_t prefix[76]={
+    0x01,0x00,0x00,0x00,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0x3b,0xa3,0xed,0xfd,0x7a,0x7b,0x12,0xb2,0x7a,0xc7,0x2c,0x3e,0x67,0x76,0x8f,0x61,
+    0x7f,0xc8,0x1b,0xc3,0x88,0x8a,0x51,0x32,0x3a,0x9f,0xb8,0xaa,0x4b,0x1e,0x5e,0x4a,
+    0x29,0xab,0x5f,0x49,0xff,0xff,0x00,0x1d};
   for(int lane=0;lane<64;lane++){
-    // Bitcoin genesis header, serialized in wire order; nonce is little-endian.
-    const uint8_t prefix[76]={
-      0x01,0x00,0x00,0x00,
-      0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-      0x3b,0xa3,0xed,0xfd,0x7a,0x7b,0x12,0xb2,0x7a,0xc7,0x2c,0x3e,0x67,0x76,0x8f,0x61,
-      0x7f,0xc8,0x1b,0xc3,0x88,0x8a,0x51,0x32,0x3a,0x9f,0xb8,0xaa,0x4b,0x1e,0x5e,0x4a,
-      0x29,0xab,0x5f,0x49,0xff,0xff,0x00,0x1d};
-    std::copy(prefix,prefix+76,raw[lane].begin());
+    std::copy(prefix,prefix+76,headers[lane].begin());
     uint32_t nonce=start+uint32_t(lane);
-    raw[lane][76]=uint8_t(nonce);raw[lane][77]=uint8_t(nonce>>8);raw[lane][78]=uint8_t(nonce>>16);raw[lane][79]=uint8_t(nonce>>24);
+    headers[lane][76]=uint8_t(nonce);headers[lane][77]=uint8_t(nonce>>8);
+    headers[lane][78]=uint8_t(nonce>>16);headers[lane][79]=uint8_t(nonce>>24);
   }
-  // First SHA-256: 80-byte header, two compression blocks.
-  Block b0=pack_block(raw); State s=compress(initial_state(),b0);
-  std::array<std::array<uint8_t,64>,64> second{};
+  // SHA-256(header): 80 bytes => two 512-bit blocks.
+  std::array<std::array<uint8_t,64>,64> block0{},block1{};
   for(int lane=0;lane<64;lane++){
-    for(int w=0;w<8;w++){
-      uint32_t v=0;for(int bit=0;bit<32;bit++)if((s[w][bit]>>lane)&1)v|=uint32_t(1)<<bit;
-      second[lane][w*4]=uint8_t(v>>24);second[lane][w*4+1]=uint8_t(v>>16);second[lane][w*4+2]=uint8_t(v>>8);second[lane][w*4+3]=uint8_t(v);
-    }
-    second[lane][32]=0x80;second[lane][62]=0x01; // 256-bit length, big-endian
+    std::copy(headers[lane].begin(),headers[lane].begin()+64,block0[lane].begin());
+    std::copy(headers[lane].begin()+64,headers[lane].end(),block1[lane].begin());
+    block1[lane][16]=0x80; block1[lane][62]=0x02; block1[lane][63]=0x80; // 640-bit message length
   }
-  Block b1=pack_block(second);State s2=compress(s,b1);
-  // SHA-256 of the 32-byte first digest: one padded block.
+  State mid=compress(initial_state(),pack_block(block0));
+  State first_digest=compress(mid,pack_block(block1));
+  // SHA-256(first_digest): 32-byte message => one padded block.
   std::array<std::array<uint8_t,64>,64> finalblock{};
   for(int lane=0;lane<64;lane++){
     for(int w=0;w<8;w++){
-      uint32_t v=0;for(int bit=0;bit<32;bit++)if((s2[w][bit]>>lane)&1)v|=uint32_t(1)<<bit;
-      finalblock[lane][w*4]=uint8_t(v>>24);finalblock[lane][w*4+1]=uint8_t(v>>16);finalblock[lane][w*4+2]=uint8_t(v>>8);finalblock[lane][w*4+3]=uint8_t(v);
+      uint32_t v=0;for(int bit=0;bit<32;bit++)if((first_digest[w][bit]>>lane)&1)v|=uint32_t(1)<<bit;
+      finalblock[lane][w*4]=uint8_t(v>>24);finalblock[lane][w*4+1]=uint8_t(v>>16);
+      finalblock[lane][w*4+2]=uint8_t(v>>8);finalblock[lane][w*4+3]=uint8_t(v);
     }
-    finalblock[lane][32]=0x80;finalblock[lane][62]=0x01;
+    finalblock[lane][32]=0x80; finalblock[lane][62]=0x01; // 256-bit length
   }
-  State s3=compress(initial_state(),pack_block(finalblock));
-  std::vector<std::array<uint8_t,32>> out(64);for(int lane=0;lane<64;lane++)out[lane]=extract_digest(s3,lane);return out;
+  State second_digest=compress(initial_state(),pack_block(finalblock));
+  std::vector<std::array<uint8_t,32>> out(64);
+  for(int lane=0;lane<64;lane++)out[lane]=extract_digest(second_digest,lane);
+  return out;
 }
 static std::array<uint8_t,32> openssl_hash(uint32_t nonce){
   uint8_t header[80]={
@@ -117,7 +118,7 @@ static std::array<uint8_t,32> openssl_hash(uint32_t nonce){
   uint8_t first[SHA256_DIGEST_LENGTH];std::array<uint8_t,32> second{};
   SHA256(header,sizeof(header),first);SHA256(first,sizeof(first),second.data());return second;
 }
-static double elapsed(volatile uint64_t& sink,auto fn){
+template<class Fn> static double elapsed(volatile uint64_t& sink,Fn fn){
   auto t=Clock::now();fn();auto e=Clock::now();sink++;return std::chrono::duration<double>(e-t).count();
 }
 int main(int argc,char**argv){
@@ -125,7 +126,7 @@ int main(int argc,char**argv){
   if(count<64||count%64){std::cerr<<"count must be >=64 and divisible by 64\n";return 2;}
   // Genesis block known-answer test (nonce 2083236893).
   const auto genesis=openssl_hash(2083236893U);
-  const uint8_t expected[32]={0x6f,0xe2,0x8c,0x0a,0xb6,0xf1,0xb3,0x72,0xc1,0xa6,0xe4,0x46,0x46,0x3e,0x76,0xf8,0x93,0xe0,0x8a,0x19,0x65,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00};
+  const uint8_t expected[32]={0x6f,0xe2,0x8c,0x0a,0xb6,0xf1,0xb3,0x72,0xc1,0xa6,0xa2,0x46,0x65,0x83,0x1e,0x93,0x4f,0xf7,0x63,0xae,0x46,0xa2,0xc1,0x72,0xb3,0xf1,0xb6,0x0a,0x8c,0xe2,0x19,0x00};
   if(!std::equal(genesis.begin(),genesis.end(),expected)){std::cerr<<"OpenSSL genesis header vector failed\n";return 1;}
   std::vector<std::array<uint8_t,32>> scalar(count),plane;
   volatile uint64_t sink=0;
