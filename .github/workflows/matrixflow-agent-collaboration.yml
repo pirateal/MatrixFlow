@@ -43,7 +43,7 @@ jobs:
           Every agent works independently from this contract first; do not wait for another agent before producing your assigned deliverable.
           Task record fields: id (non-empty unique string), owner (non-empty string), state (PENDING, RUNNING, COMPLETED, FAILED), description (non-empty string), result (string or null).
           Allowed transitions: PENDING -> RUNNING; RUNNING -> COMPLETED or FAILED; FAILED -> PENDING; COMPLETED is terminal. Reject every other transition.
-          Python API: TaskLedger(path); create_task(task_id, owner, description); get_task(task_id); list_tasks(); transition_task(task_id, new_state, result=None). Raise ValueError for invalid input, duplicate IDs, missing IDs or invalid transitions.
+          Python API: TaskLedger(path); create_task(task_id, owner, description) returns a task dict; get_task(task_id) returns a task dict and raises ValueError when absent; list_tasks() returns task dicts sorted by ID; transition_task(task_id, new_state, result=None) returns the updated task dict. Raise ValueError for invalid input, duplicate IDs, missing IDs or invalid transitions.
           Persistence: one JSON object keyed by task ID, UTF-8, deterministic readable output, write atomically using a temporary file and os.replace; reload existing data on construction.
           CLI: global --db PATH (default tasks.json), then create --id ID --owner OWNER --description TEXT; list; get ID; transition ID STATE [--result TEXT]. Print JSON to stdout and useful errors to stderr with nonzero exit.
           Agent 01: architecture.md and schema.json. Agent 02: ledger.py and cli.py. Agent 03: test_ledger.py and edge-cases.md. Agent 04: review.md with independent design/security/acceptance review.
@@ -106,7 +106,7 @@ jobs:
             }
             printf '%s\n' "$STATUS" | tee coordinator-results-status.json
             mission="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["mission"])' <<<"$STATUS")"
-            python3 -c 'import json,sys; d=json.load(sys.stdin); print("Mission:",d["mission"],"| registered:",len(d["registered"]),"/",len(d["expected"]),"| completed:",d["completed"],"| missing:",d["missing"],"| failed:",d["failed"]); [print("  ",a,v["state"],"heartbeat_age=",v["heartbeat_age_seconds"],"s detail=",v["detail"]) for a,v in sorted(d["agents"].items())]' <<<"$STATUS"
+            python3 -c 'import json,sys; d=json.load(sys.stdin); print("Mission:",d["mission"],"| registered:",len(d["registered"]),"/",len(d["expected"]),"| completed:",d["completed"],"| missing:",d["missing"],"| failed:",d["failed"]); [print("  ",a,v["state"],"state_age=",v["state_age_seconds"],"s heartbeat_age=",v["heartbeat_age_seconds"],"s heartbeats=",v["heartbeat_count"],"detail=",v["detail"]) for a,v in sorted(d["agents"].items())]' <<<"$STATUS"
             [ "$mission" = "COMPLETED" ] && break
             [ "$mission" = "ABORTED" ] && break
             sleep 2
@@ -521,25 +521,25 @@ jobs:
           case "$AGENT_ID" in
             01)
               ROLE_TASK=$(cat <<'MATRIXFLOW_TASK_01'
-          AGENT 01 — ARCHITECTURE. Do not wait for peers. Post a start message using the shell tool: python3 matrixflow_api.py message "Agent 01 started architecture and schema." Read PROJECT_BRIEF.md with the read tool. Use the write tool to create architecture.md specifying the exact record contract, transitions, persistence, Python API and CLI from the brief. Use the write tool to create schema.json as a valid JSON Schema. Upload both with python3 matrixflow_api.py write agent-01/architecture.md architecture.md and python3 matrixflow_api.py write agent-01/schema.json schema.json. Post a milestone message after upload, then complete. Do not implement code or tests.
+          AGENT 01 — ARCHITECTURE. Do not wait for peers. Post a start message using the shell tool: python3 matrixflow_api.py message "Agent 01 started architecture and schema." Read PROJECT_BRIEF.md with the read tool. Use the write tool to create architecture.md specifying the exact record contract, transitions, persistence, Python API and CLI from the brief. Use the write tool to create schema.json as a valid JSON Schema. Upload both with python3 matrixflow_api.py write agent-01/architecture.md architecture.md and python3 matrixflow_api.py write agent-01/schema.json schema.json. Post a milestone message after upload, post a final result message confirming both files were uploaded, then complete. Do not implement code or tests.
           MATRIXFLOW_TASK_01
           )
               ;;
             02)
               ROLE_TASK=$(cat <<'MATRIXFLOW_TASK_02'
-          AGENT 02 — PYTHON IMPLEMENTATION. Do not wait for architecture or other peers; the shared brief is the binding contract. Post a start message. Read PROJECT_BRIEF.md with the read tool. Use the write tool to create ledger.py implementing TaskLedger(path), create_task, get_task, list_tasks and transition_task with all validation, atomic JSON persistence and reload. Use the write tool to create cli.py implementing the exact CLI in the brief. Use the shell tool to run python3 -m py_compile ledger.py cli.py. Upload both files with python3 matrixflow_api.py write agent-02/ledger.py ledger.py and python3 matrixflow_api.py write agent-02/cli.py cli.py. Post a milestone message with the compile result, then complete. Do not write tests.
+          AGENT 02 — PYTHON IMPLEMENTATION. Do not wait for architecture or other peers; the shared brief is the binding contract. Post a start message. Read PROJECT_BRIEF.md with the read tool. Use the write tool to create ledger.py implementing TaskLedger(path), create_task, get_task, list_tasks and transition_task with all validation, atomic JSON persistence and reload. Use the write tool to create cli.py implementing the exact CLI in the brief. Use the shell tool to run python3 -m py_compile ledger.py cli.py. Upload both files with python3 matrixflow_api.py write agent-02/ledger.py ledger.py and python3 matrixflow_api.py write agent-02/cli.py cli.py. Post a milestone message with the compile result, post a final result message confirming both files were uploaded, then complete. Do not write tests.
           MATRIXFLOW_TASK_02
           )
               ;;
             03)
               ROLE_TASK=$(cat <<'MATRIXFLOW_TASK_03'
-          AGENT 03 — TESTS AND EDGE CASES. Do not wait for implementation; write tests against the explicit API and transition contract in PROJECT_BRIEF.md. Post a start message. Read PROJECT_BRIEF.md with the read tool. Use the write tool to create test_ledger.py importing TaskLedger from ledger.py and covering create/get/list, all allowed transitions, every rejected transition, duplicate IDs, missing IDs, invalid fields, result handling, persistence/reload and atomic-write expectations where observable. Use the write tool to create edge-cases.md listing the coverage. Run python3 -m py_compile test_ledger.py (do not run unittest before implementation arrives). Upload both files with python3 matrixflow_api.py write agent-03/test_ledger.py test_ledger.py and python3 matrixflow_api.py write agent-03/edge-cases.md edge-cases.md. Post a milestone message stating tests are authored and await central integration, then complete.
+          AGENT 03 — TESTS AND EDGE CASES. Do not wait for implementation; write tests against the explicit API and transition contract in PROJECT_BRIEF.md. Post a start message. Read PROJECT_BRIEF.md with the read tool. Use the write tool to create test_ledger.py importing TaskLedger from ledger.py and covering create/get/list, all allowed transitions, every rejected transition, duplicate IDs, missing IDs, invalid fields, result handling, persistence/reload and atomic-write expectations where observable. Use the write tool to create edge-cases.md listing the coverage. Run python3 -m py_compile test_ledger.py (do not run unittest before implementation arrives). Upload both files with python3 matrixflow_api.py write agent-03/test_ledger.py test_ledger.py and python3 matrixflow_api.py write agent-03/edge-cases.md edge-cases.md. Post a milestone message stating tests are authored and await central integration, post a final result message confirming both files were uploaded, then complete.
           MATRIXFLOW_TASK_03
           )
               ;;
             04)
               ROLE_TASK=$(cat <<'MATRIXFLOW_TASK_04'
-          AGENT 04 — INDEPENDENT DESIGN AND SECURITY REVIEW. Do not wait for peer files. Post a start message. Read PROJECT_BRIEF.md with the read tool. Use the write tool to create review.md containing an independent acceptance checklist, state-machine review, JSON persistence/data-integrity risks, CLI validation risks, path and file-safety considerations, and precise central integration checks. Explicitly distinguish risks from verified defects; do not claim to have reviewed implementation code. Upload with python3 matrixflow_api.py write agent-04/review.md review.md. Post a milestone message, then complete.
+          AGENT 04 — INDEPENDENT DESIGN AND SECURITY REVIEW. Do not wait for peer files. Post a start message. Read PROJECT_BRIEF.md with the read tool. Use the write tool to create review.md containing an independent acceptance checklist, state-machine review, JSON persistence/data-integrity risks, CLI validation risks, path and file-safety considerations, and precise central integration checks. Explicitly distinguish risks from verified defects; do not claim to have reviewed implementation code. Upload with python3 matrixflow_api.py write agent-04/review.md review.md. Post a milestone message, post a final result message confirming review.md was uploaded, then complete.
           MATRIXFLOW_TASK_04
           )
               ;;
@@ -562,7 +562,7 @@ jobs:
               for part in uses
               if part.get("tool") == "shell" and part.get("state", {}).get("status") == "completed"
           ]
-          assert sum("matrixflow_api.py message" in command for command in commands) >= 3, f"agent {agent} did not post start, milestone and result messages"
+          assert sum(command.count("matrixflow_api.py message") for command in commands) >= 3, f"agent {agent} did not post start, milestone and result messages"
           assert any("matrixflow_api.py write" in command for command in commands), f"agent {agent} did not upload deliverables"
           assert any("matrixflow_api.py complete" in command for command in commands), f"agent {agent} did not register completion"
           print(f"Agent {agent}: verified real OpenCode read/write/shell tools and coordinator API calls.")
