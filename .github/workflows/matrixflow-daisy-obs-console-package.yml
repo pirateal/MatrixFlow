@@ -57,7 +57,8 @@ jobs:
             capture_preview.py frame_recorder.py replay_observations.py \
             dxgi_capture.py dxgi_capture_preview.py test_dxgi_capture.py \
             test_display_capture.py test_frame_recorder.py requirements.txt requirements-dxgi.txt \
-            run_operator_console.bat run_capture_preview.bat run_replay.bat run_dxgi_preview.bat \
+            run_operator_console.bat run_operator_console_dxgi.bat \
+            run_capture_preview.bat run_replay.bat run_dxgi_preview.bat \
             README.md OBS_CAPTURE_SETUP.md CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md
           unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip"
       - uses: actions/upload-artifact@v4
