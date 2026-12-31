@@ -109,6 +109,22 @@ class AIComputeWorkerTests(unittest.TestCase):
         self.assertNotIn("ai.chat",worker.capabilities)
         self.assertFalse(worker.inventory["ai_inference"]["available"])
 
+    def test_compiled_bitsliced_fp4_kernel_matches_python_reference(self):
+        library=os.environ.get("MATRIXFLOW_FP4_LIBRARY")
+        if not library:
+            self.skipTest("compiled FP4 kernel not configured in this test environment")
+        worker=WorkerRuntime("bitsliced-fp4-test")
+        self.assertIsNotNone(worker.fp4_kernel)
+        self.assertEqual(worker.inventory["fp4_logic"]["engine"],"c-lut2-bitsliced64")
+        left=[(i*7+15)&15 for i in range(257)]
+        right=[(i*11+3)&15 for i in range(257)]
+        result=worker.execute({"task_id":"fp4-257","capability":"fp4.vector_add",
+                               "payload":{"a":left,"b":right}})
+        self.assertEqual(result["status"],"success",result)
+        self.assertEqual(result["output"]["engine"],"c-lut2-bitsliced64")
+        self.assertEqual(result["output"]["values"],[(a+b)&15 for a,b in zip(left,right)])
+        self.assertEqual(result["output"]["cells"],257)
+
     def test_fp4_and_inspection_capabilities_remain_available_without_ai(self):
         os.environ.pop("MATRIXFLOW_OLLAMA_MODEL",None)
         worker=WorkerRuntime("fp4-only")
