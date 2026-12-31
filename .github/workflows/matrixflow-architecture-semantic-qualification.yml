@@ -11,6 +11,7 @@ on:
       - "experiments/computational_architecture/weighted_4d_reference.py"
       - "experiments/computational_architecture/test_weighted_4d_reference.py"
       - "experiments/computational_architecture/weighted_4d_portable.cpp"
+      - "experiments/computational_architecture/test_weighted_4d_historical_differential.cpp"
       - "docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json"
       - ".github/workflows/matrixflow-architecture-semantic-qualification.yml"
   workflow_dispatch:
@@ -48,5 +49,15 @@ jobs:
         run: |
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread experiments/computational_architecture/weighted_4d_portable.cpp -o /tmp/weighted_4d_portable
           /tmp/weighted_4d_portable
+      - name: Checkout pinned historical weighted 4D implementation
+        uses: actions/checkout@v4
+        with:
+          repository: pirateal/MatrixFlow
+          ref: 8ec363daa8ed5553c4697586bae9be1462fd3ed2
+          path: historical-source
+      - name: Differentially verify portable kernel against historical scalar and bit-sliced kernels
+        run: |
+          c++ -std=c++17 -O2 -pthread -I. experiments/computational_architecture/test_weighted_4d_historical_differential.cpp -o /tmp/weighted_4d_differential
+          /tmp/weighted_4d_differential
       - name: Record platform metadata
         run: python -c "import json,platform,sys; print(json.dumps({'schema':'matrixflow-semantic-qualification-v1','architecture':platform.machine(),'platform':platform.platform(),'python':sys.version,'status':'passed'},sort_keys=True))"
