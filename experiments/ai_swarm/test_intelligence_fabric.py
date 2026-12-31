@@ -26,6 +26,12 @@ class IntelligenceFabricTests(unittest.TestCase):
   self.fabric.submit("t1","test",{},"research",1.0,128,"user"); task=self.fabric.claim("worker-1")
   with self.assertRaises(PermissionError): self.fabric.complete("worker-2","t1",task["lease_token"],{})
   with self.assertRaises(PermissionError): self.fabric.complete("worker-1","t1","wrong",{})
+ def test_scheduler_respects_aggregate_cpu_and_memory(self):
+  self.fabric.register_worker("worker-1",self.inventory,self.services)
+  self.fabric.submit("heavy-1","heavy",{},"research",5.0,5000,"user",10)
+  self.fabric.submit("heavy-2","heavy",{},"research",5.0,5000,"user",9)
+  self.assertEqual(self.fabric.claim("worker-1")["task_id"],"heavy-1")
+  self.assertIsNone(self.fabric.claim("worker-1"))
  def test_agent_events_are_addressed(self):
   self.fabric.send_event("t1","agent-a","agent-b","finding",{"summary":"ready"})
   self.assertEqual(self.fabric.read_events("agent-b")[0]["payload"]["summary"],"ready")
