@@ -35,7 +35,7 @@ jobs:
       - name: Build ament_python package
         shell: bash
         run: |
-          set -euo pipefail
+          set -eo pipefail
           source /opt/ros/jazzy/setup.bash
           mkdir -p "$GITHUB_WORKSPACE/ros2_ws/src/matrixflow_daisy_ros2"
           cp -a experiments/embodied_intelligence/ros2_bridge/. \
