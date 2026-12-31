@@ -23,6 +23,7 @@ Capture is a source adapter, not part of the reasoning system.
 | Adapter | Intended use | Status |
 |---|---|---|
 | Dedicated display capture (MSS) | DayZ on a separate extended display | Implemented in capture-engine branch; local test package pending CI |
+| DXGI/DXcam explicit GPU/output capture | Select a specific graphics adapter and attached monitor output | Optional adapter and local preview implemented; two-GPU Windows validation pending |
 | OBS WebSocket screenshot | Optional Game Capture source | Implemented in parent OBS branch |
 | Visible-window desktop pixels | Basic visible-window fallback | Existing |
 | Windows Graphics Capture | Window-surface capture where supported | Research / future adapter |
@@ -30,7 +31,7 @@ Capture is a source adapter, not part of the reasoning system.
 | Simulator-native camera/state | Unity, MuJoCo, Gazebo and Isaac environments | Future adapter |
 | ROS 2 camera/sensor topics | Physical and simulated robots | Future adapter |
 
-The recommended Windows arrangement is to keep DayZ in borderless-windowed mode on display 2 while display 1 remains available for development. Display capture continues independently of foreground focus, but it does not guarantee frames from a minimised game. Some games and drivers pause rendering when minimised. The capture engine therefore reports black or unchanged frames rather than treating a stale image as a live observation.
+The recommended Windows arrangement is to keep DayZ in borderless-windowed mode on display 2 while display 1 remains available for development. DXcam can enumerate GPU devices and per-device monitor outputs so the operator can explicitly choose the adapter/output pair. The output mapping and cross-GPU path still require a physical test on the user's RTX 3060/RX 570 setup. Display capture continues independently of foreground focus, but it does not guarantee frames from a minimised game. Some games and drivers pause rendering when minimised. The capture engine therefore reports black or unchanged frames rather than treating a stale image as a live observation.
 
 ## Shared observation envelope
 
