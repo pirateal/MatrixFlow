@@ -129,14 +129,30 @@ def register() -> None:
         method="POST",
         headers={"Accept": "application/json", "Content-Type": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=12) as response:
-            result = json.loads(response.read())
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:500]
-        raise CoordinatorUnavailable(f"coordinator admission rejected (HTTP {exc.code}): {detail}") from None
-    except Exception as exc:
-        raise CoordinatorUnavailable(f"could not register with coordinator: {exc}") from exc
+    # Quick Tunnel DNS and edge routing can take a short time to settle after
+    # the bootstrap artifact is published. Retry only transport/transient
+    # gateway failures; a 4xx identity rejection remains immediate.
+    deadline = time.monotonic() + 60
+    attempt = 0
+    result = None
+    last_error = None
+    while time.monotonic() < deadline:
+        attempt += 1
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                result = json.loads(response.read())
+            break
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            if exc.code not in (408, 425, 429, 500, 502, 503, 504, 530):
+                raise CoordinatorUnavailable(f"coordinator admission rejected (HTTP {exc.code}): {detail}") from None
+            last_error = CoordinatorUnavailable(f"coordinator admission gateway error (HTTP {exc.code}): {detail}")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_error = CoordinatorUnavailable(f"coordinator transport unavailable: {exc}")
+        if time.monotonic() < deadline:
+            time.sleep(min(3, max(0.2, deadline - time.monotonic())))
+    if result is None:
+        raise CoordinatorUnavailable(f"coordinator registration deadline expired after {attempt} attempts: {last_error}")
     if result.get("agent") != agent or not result.get("session_token") or not result.get("epoch"):
         raise CoordinatorUnavailable("coordinator returned an invalid agent session")
     target = session_file()
