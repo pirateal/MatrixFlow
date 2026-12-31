@@ -53,6 +53,6 @@ jobs:
           source /opt/ros/jazzy/setup.bash
           source "$GITHUB_WORKSPACE/ros2_ws/install/setup.bash"
           set -u
-          PYTHONPATH=experiments/embodied_intelligence/ros2_bridge \
+          PYTHONPATH="$GITHUB_WORKSPACE/experiments/embodied_intelligence/ros2_bridge:${PYTHONPATH:-}" \
             python3 -m unittest discover \
             -s experiments/embodied_intelligence/ros2_bridge/test -v
