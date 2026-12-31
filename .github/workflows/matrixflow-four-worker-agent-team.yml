@@ -1,0 +1,272 @@
+name: MatrixFlow Four-Worker Agent Team
+
+on:
+  workflow_dispatch:
+    inputs:
+      mission:
+        description: Engineering mission for the controller to delegate
+        required: true
+        type: string
+        default: Build a first capability demonstrator for the MatrixFlow autonomous engineering team
+  push:
+    branches:
+      - matrixflow-four-worker-agent-team-v1
+    paths:
+      - .github/workflows/matrixflow-four-worker-agent-team.yml
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-four-worker-agent-team-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  controller_plan:
+    name: Controller — plan and delegate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      MATRIXFLOW_AGENT_MODEL: maternion/ling-3.0-tiny:8b
+      AGENT_WRITE_SCOPE: dispatch/**
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record controller runner
+        run: |
+          mkdir -p dispatch agent-run
+          { hostname; uname -a; lscpu; free -h; df -h .; } > agent-run/runner.txt
+      - name: Install controller model and OpenCode
+        shell: bash
+        run: bash .github/scripts/setup-matrixflow-agent-runtime.sh "dispatch/**"
+      - name: Ask controller to create four specialist assignments
+        env:
+          MISSION: ${{ inputs.mission || 'Build a first capability demonstrator for the MatrixFlow autonomous engineering team' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROMPT="You are the lead engineering controller for MatrixFlow. The human mission is: $MISSION
+
+          Inspect the repository's README and relevant agent-runtime and MatrixFlow documentation before delegating. Create exactly five files using the OpenCode write tool:
+          dispatch/plan.md
+          dispatch/worker-01.md
+          dispatch/worker-02.md
+          dispatch/worker-03.md
+          dispatch/worker-04.md
+
+          This first mission is a capability demonstrator made of four independent, testable deliverables. Keep each task self-contained and avoid editing existing project files.
+          Worker 01 is the Linux/systems specialist: create deliverables/worker-01/linux_probe.py, test_linux_probe.py and README.md. Implement a standard-library Linux host inventory CLI covering OS, CPU, memory and discoverable CPU cache geometry, with JSON output and tests that can run on a normal Linux host.
+          Worker 02 is the 3D specialist: create deliverables/worker-02/three-d-world/package.json, package-lock.json, index.html, src/main.js, src/style.css and README.md. Build a polished interactive Three.js visualization of a multidimensional MatrixFlow-inspired compute lattice, with orbit/zoom controls and responsive layout. It must build with Vite.
+          Worker 03 is the AI/software specialist: create deliverables/worker-03/task_router.py, test_task_router.py and README.md. Implement a small deterministic specialist-task router with explicit roles, capability matching, explainable selection, fallback and unit tests.
+          Worker 04 is the MatrixFlow hardware specialist: create deliverables/worker-04/fp4_truth_table.py, test_fp4_truth_table.py and README.md. Implement all 16 two-input Boolean functions as four-bit truth-table descriptors, with exhaustive input-pair evaluation and tests.
+
+          Each worker task file must contain the mission, its exact output paths, detailed acceptance criteria, commands to run, and a clear statement that the worker must not wait for other workers. Require each worker to create REPORT.md with exact commands and actual results. Keep tasks non-overlapping and independently executable. Ask workers to cite repository paths when using existing MatrixFlow facts and distinguish new prototype code from existing MatrixFlow components.
+          In plan.md explain the decomposition, dependencies (none between workers), artifact handoff and central verification gates. Do not claim that any worker has run or passed. Do not modify source, workflows, tests or existing docs. Use only the write tool for dispatch files. Use the read tool to inspect the repository. Do not invent tool calls."
+          timeout --signal=TERM 15m opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > agent-run/controller-opencode.jsonl 2>&1
+          python3 - <<'PY'
+          import pathlib
+          required = [pathlib.Path("dispatch") / name for name in (
+              "plan.md", "worker-01.md", "worker-02.md", "worker-03.md", "worker-04.md"
+          )]
+          for path in required:
+              assert path.is_file() and path.stat().st_size >= 250, f"missing or undersized controller output: {path}"
+          print("CONTROLLER_DELEGATION_PASS")
+          for path in required:
+              print(path, path.stat().st_size, "bytes")
+          PY
+      - name: Upload controller dispatch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-agent-team-dispatch
+          path: |
+            dispatch/
+            agent-run/
+          if-no-files-found: error
+          retention-days: 30
+
+  workers:
+    name: Worker ${{ matrix.agent }} — ${{ matrix.specialty }}
+    needs: controller_plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - {agent: "01", specialty: "Linux and systems engineering"}
+          - {agent: "02", specialty: "3D and visualization engineering"}
+          - {agent: "03", specialty: "AI and software engineering"}
+          - {agent: "04", specialty: "MatrixFlow hardware and FP4 engineering"}
+    env:
+      MATRIXFLOW_AGENT_MODEL: maternion/ling-3.0-tiny:8b
+      AGENT_ID: ${{ matrix.agent }}
+      SPECIALTY: ${{ matrix.specialty }}
+      AGENT_WRITE_SCOPE: deliverables/worker-${{ matrix.agent }}/**
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download controller assignment
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-agent-team-dispatch
+          path: incoming
+      - name: Record worker identity and hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p deliverables/worker-${AGENT_ID} agent-run
+          { hostname; uname -a; lscpu; free -h; df -h .; } > agent-run/runner.txt
+          cp "incoming/dispatch/worker-${AGENT_ID}.md" "agent-run/assigned-task.md"
+          test -s "agent-run/assigned-task.md"
+      - name: Install local model and OpenCode on this runner
+        shell: bash
+        run: bash .github/scripts/setup-matrixflow-agent-runtime.sh "deliverables/worker-${AGENT_ID}/**"
+      - name: Execute specialist engineering assignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROMPT="You are MatrixFlow worker $AGENT_ID, specializing in $SPECIALTY. You are a separate engineer on a separate GitHub runner. Read incoming/dispatch/worker-$AGENT_ID.md with the OpenCode read tool, then execute the assignment completely. Also read incoming/dispatch/plan.md if present. Use actual OpenCode read, write, edit and shell tools. Create every requested source, test and README file under deliverables/worker-$AGENT_ID/ only. Run the acceptance commands from your task. Create deliverables/worker-$AGENT_ID/REPORT.md containing the exact files created, exact commands run, actual exit codes/results, limitations and any incomplete work. Do not claim success without test/build evidence. Do not edit repository source, workflows or existing docs. Do not wait for another worker. Do not expose environment variables or credentials."
+          timeout --signal=TERM 22m opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > agent-run/opencode.jsonl 2>&1
+          python3 - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path("deliverables") / ("worker-" + os.environ["AGENT_ID"])
+          report = root / "REPORT.md"
+          assert report.is_file() and report.stat().st_size >= 250, "worker report missing or too small"
+          events = [json.loads(line) for line in pathlib.Path("agent-run/opencode.jsonl").read_text().splitlines() if line.strip()]
+          completed = [
+              event.get("part", {}) for event in events
+              if event.get("type") == "tool_use"
+              and event.get("part", {}).get("state", {}).get("status") == "completed"
+          ]
+          names = {part.get("tool") for part in completed}
+          assert "read" in names and "write" in names and "shell" in names, {
+              "agent": os.environ["AGENT_ID"], "completed_tools": sorted(names)
+          }
+          print("OPEN_CODE_SPECIALIST_TOOL_PASS", os.environ["AGENT_ID"], sorted(names))
+          PY
+      - name: Remove transient build dependencies and capture runtime evidence
+        if: always()
+        shell: bash
+        run: |
+          if [ "${AGENT_ID}" = "02" ]; then
+            rm -rf deliverables/worker-02/three-d-world/node_modules
+          fi
+          cp "$RUNNER_TEMP/matrixflow-agent-runtime/model-smoke.json" agent-run/model-smoke.json 2>/dev/null || true
+          cp "$RUNNER_TEMP/matrixflow-agent-runtime/opencode-version.txt" agent-run/opencode-version.txt 2>/dev/null || true
+          cp "$RUNNER_TEMP/matrixflow-agent-runtime/ollama.log" agent-run/ollama.log 2>/dev/null || true
+          ollama ps > agent-run/ollama-processes.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-agent-worker-${{ matrix.agent }}
+          path: |
+            deliverables/worker-${{ matrix.agent }}/
+            agent-run/
+          if-no-files-found: warn
+          retention-days: 30
+
+  controller_integrate:
+    name: Controller — integrate and independently verify
+    if: always()
+    needs: [controller_plan, workers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download controller plan
+        if: always()
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: matrixflow-agent-team-dispatch
+          path: collected/dispatch
+      - name: Download all available worker results
+        if: always()
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: matrixflow-agent-worker-*
+          path: collected/workers
+          merge-multiple: false
+      - name: Independently verify worker outputs and run integration checks
+        id: verify
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, shutil, subprocess, sys
+          root = pathlib.Path("collected/workers")
+          integrated = pathlib.Path("integrated")
+          integrated.mkdir(exist_ok=True)
+          expected = {
+              "01": ["linux_probe.py", "test_linux_probe.py", "README.md", "REPORT.md"],
+              "02": ["three-d-world/package.json", "three-d-world/package-lock.json", "three-d-world/index.html", "three-d-world/src/main.js", "three-d-world/src/style.css", "three-d-world/README.md", "REPORT.md"],
+              "03": ["task_router.py", "test_task_router.py", "README.md", "REPORT.md"],
+              "04": ["fp4_truth_table.py", "test_fp4_truth_table.py", "README.md", "REPORT.md"],
+          }
+          records = {}
+          all_ok = True
+          for agent, files in expected.items():
+              artifact = root / f"matrixflow-agent-worker-{agent}" / "deliverables" / f"worker-{agent}"
+              target = integrated / f"worker-{agent}"
+              if artifact.is_dir():
+                  shutil.copytree(artifact, target, dirs_exist_ok=True)
+              missing = [name for name in files if not (target / name).is_file()]
+              records[agent] = {"artifact_present": artifact.is_dir(), "missing_files": missing, "tests": {}}
+              if missing:
+                  all_ok = False
+          def run(label, command, cwd):
+              proc = subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+              return {"exit_code": proc.returncode, "output": proc.stdout[-12000:]}
+          for agent in ("01", "03", "04"):
+              target = integrated / f"worker-{agent}"
+              if records[agent]["missing_files"]:
+                  continue
+              compile_result = run("compile", [sys.executable, "-m", "py_compile", *[p.name for p in target.glob("*.py")]], target)
+              test_result = run("unittest", [sys.executable, "-m", "unittest", "discover", "-v"], target)
+              records[agent]["tests"] = {"compile": compile_result, "unittest": test_result}
+              if compile_result["exit_code"] or test_result["exit_code"]:
+                  all_ok = False
+          target = integrated / "worker-02" / "three-d-world"
+          if not records["02"]["missing_files"]:
+              install_result = run("npm-ci", ["npm", "ci", "--no-audit", "--no-fund"], target)
+              build_result = run("vite-build", ["npm", "run", "build"], target) if install_result["exit_code"] == 0 else {"exit_code": 1, "output": "Skipped because npm ci failed"}
+              records["02"]["tests"] = {"npm_ci": install_result, "vite_build": build_result}
+              if install_result["exit_code"] or build_result["exit_code"] or not (target / "dist" / "index.html").is_file():
+                  all_ok = False
+          summary = {
+              "expected_workers": 4,
+              "workers_with_complete_deliverables": sum(not row["missing_files"] for row in records.values()),
+              "workers": records,
+              "all_required_checks_passed": all_ok,
+              "interpretation": "A worker counts only when its deliverables exist and the controller independently reruns its tests/build. This is not proof of production readiness."
+          }
+          pathlib.Path("AGENT_TEAM_SUMMARY.json").write_text(json.dumps(summary, indent=2) + "\n")
+          lines = [
+              "# MatrixFlow Four-Worker Agent Team — Controller Report", "",
+              f"- Complete worker deliverables: **{summary['workers_with_complete_deliverables']}/4**",
+              f"- Independent checks passed: **{all_ok}**", "",
+              "| Worker | Specialist | Missing files | Independent checks |",
+              "|---|---|---|---|",
+          ]
+          specialties = {"01":"Linux/systems", "02":"3D/visualization", "03":"AI/software", "04":"MatrixFlow hardware/FP4"}
+          for agent, row in records.items():
+              checks = ", ".join(f"{name}={result['exit_code']}" for name, result in row["tests"].items()) or "not run"
+              lines.append(f"| {agent} | {specialties[agent]} | {', '.join(row['missing_files']) or 'none'} | {checks} |")
+          lines += ["", "## Interpretation", "", summary["interpretation"], ""]
+          pathlib.Path("AGENT_TEAM_SUMMARY.md").write_text("\n".join(lines))
+          print(pathlib.Path("AGENT_TEAM_SUMMARY.md").read_text())
+          if not all_ok:
+              sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-agent-team-integration-report
+          path: |
+            AGENT_TEAM_SUMMARY.md
+            AGENT_TEAM_SUMMARY.json
+            integrated/
+          if-no-files-found: warn
+          retention-days: 30
