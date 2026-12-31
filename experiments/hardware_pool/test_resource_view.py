@@ -23,7 +23,7 @@ def worker(worker_id, arch="x86_64", role="active", status="online",
 class ResourceViewTests(unittest.TestCase):
     def test_eight_node_swarm_aggregates_without_claiming_shared_ram(self):
         workers = [
-            worker(f"x86-{i}", "x86_64", "active" if i < 4 else "standby")
+            worker(f"x86-{i}", "x86_64", "active" if i < 2 else "standby")
             for i in range(4)
         ] + [
             worker(f"arm-{i}", "aarch64", "active" if i < 4 else "standby")
