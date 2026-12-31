@@ -21,6 +21,6 @@ jobs:
       - name: Test persistent queue and worker services
         working-directory: experiments/matrix_bbs
         run: |
-          python3 -m unittest -v             test_persistent_task_queue.py             test_bbs_ci_credentials.py             test_ollama_tool_adapter.py             test_ollama_distributed_agent.py
+          python3 -m unittest -v             test_persistent_task_queue.py             test_bbs_controller_witness_guard.py             test_bbs_ci_credentials.py             test_ollama_tool_adapter.py             test_ollama_distributed_agent.py
       - name: Verify backup utility syntax
         run: python3 -m py_compile experiments/matrix_bbs/backup_database.py
