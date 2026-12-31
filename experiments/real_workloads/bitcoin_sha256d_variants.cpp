@@ -183,7 +183,7 @@ static double run_plane(uint32_t count,int mode,bool csa,bool reuse){
   auto t=Clock::now();
   for(uint32_t i=0;i<count;i+=64){
     const auto batch=bitplane_batch(i,reuse);
-    for(const auto& digest:batch)checksum+=digest[0];
+    for(const auto& digest:batch)for(uint8_t byte:digest)checksum+=byte;
   }
   auto e=Clock::now();
   benchmark_sink+=checksum;
