@@ -68,10 +68,10 @@ jobs:
           retention-days: 30
 
   remote-controller:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    if: \${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
     needs: local-preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
     permissions:
       contents: read
       issues: write
@@ -88,44 +88,87 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
           sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
-      - name: Create one-run pinned controller certificate
-        run: |
-          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
-            -keyout "$RUNNER_TEMP/controller.key" -out "$RUNNER_TEMP/controller.crt" \
-            -subj "/CN=matrixflow-eight-worker-pool-controller" \
-            -addext "basicConstraints=critical,CA:FALSE" \
-            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
-            -addext "extendedKeyUsage=serverAuth"
-          chmod 600 "$RUNNER_TEMP/controller.key"
-      - name: Publish authenticated ingress and run eight-worker pool failover test
+      - name: Start generation 1 controller and run the first FP4 workload
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: \${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
           set -euo pipefail
-          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller-g1.key" -out "$RUNNER_TEMP/controller-g1.crt" \
+            -subj "/CN=matrixflow-pool-controller-generation-1" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller-g1.key"
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared-g1.log" 2>&1 &
           TUNNEL_PID=$!
           trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
           URL=""
           for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared-g1.log" | head -n 1 || true)"
             if [ -n "$URL" ]; then break; fi
             sleep 1
           done
-          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-g1.log"; exit 1; fi
           python experiments/hardware_pool/pool_fabric.py controller \
-            --public-url "${URL/https:/wss:}/mfrpc" \
-            --tls-cert "$RUNNER_TEMP/controller.crt" \
-            --tls-key "$RUNNER_TEMP/controller.key" \
+            --generation 1 --phase initial --checkpoint \
+            --public-url "\${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller-g1.crt" \
+            --tls-key "$RUNNER_TEMP/controller-g1.key" \
             --database "$RUNNER_TEMP/matrixflow-pool.sqlite3" \
             --heartbeat-timeout 12 --lease-seconds 30 \
-            --timeout 240 --failover-timeout 100 | tee "$RUNNER_TEMP/pool-controller.log"
+            --timeout 240 --failover-timeout 100 | tee "$RUNNER_TEMP/pool-controller-g1.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-controller-state-g1
+          path: \${{ runner.temp }}/matrixflow-pool.sqlite3
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-state-g1
+          path: \${{ runner.temp }}/pool-state-g1
+      - name: Start generation 2 controller from restored state
+        env:
+          GITHUB_TOKEN: \${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller-g2.key" -out "$RUNNER_TEMP/controller-g2.crt" \
+            -subj "/CN=matrixflow-pool-controller-generation-2" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller-g2.key"
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared-g2.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared-g2.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-g2.log"; exit 1; fi
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --generation 2 --phase takeover \
+            --public-url "\${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller-g2.crt" \
+            --tls-key "$RUNNER_TEMP/controller-g2.key" \
+            --database "$RUNNER_TEMP/pool-state-g1/matrixflow-pool.sqlite3" \
+            --heartbeat-timeout 12 --lease-seconds 30 \
+            --timeout 240 --failover-timeout 100 | tee "$RUNNER_TEMP/pool-controller-g2.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-eight-worker-controller-report
-          path: ${{ runner.temp }}/pool-controller.log
+          name: matrixflow-controller-takeover-report
+          path: |
+            \${{ runner.temp }}/pool-controller-g1.log
+            \${{ runner.temp }}/pool-controller-g2.log
           if-no-files-found: ignore
           retention-days: 30
 
@@ -133,7 +176,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
     needs: local-preflight
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 7
+    timeout-minutes: 12
     permissions:
       contents: read
       issues: read
@@ -186,7 +229,7 @@ jobs:
           python experiments/hardware_pool/pool_fabric.py worker \
             --worker-id "${{ matrix.node_id }}" \
             --enable-fault-injection \
-            --timeout 240 --duration 220 --shutdown-wait 120
+            --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
