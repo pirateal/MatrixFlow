@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   cache-pool:
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -35,17 +36,30 @@ jobs:
             done
           done
           echo "CPU_FLAGS=$(grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo || true)"
-      - name: Build cache-local MatrixFlow and OpenSSL comparison
+      - name: Build cache-resident SHA256d engines
         run: |
-          g++ -O3 -march=native -mtune=native -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d-cache
-      - name: Pin workload to one CPU and benchmark
+          g++ -O3 -march=native -mtune=native -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_cache_resident.cpp -lcrypto -o sha256d-cache-resident
+      - name: Pin to one CPU and sweep working sets
         run: |
-          set -o pipefail
+          set -euo pipefail
           CPU=$(awk '/Cpus_allowed_list/ {split($2,a,"[-,]"); print a[1]}' /proc/self/status)
           echo "pinned_cpu=$CPU"
-          taskset -c "$CPU" ./sha256d-cache 131072 | tee "sha256d-${{ matrix.worker }}.txt"
+          taskset -c "$CPU" ./sha256d-cache-resident 134217728 | tee "sha256d-cache-${{ matrix.worker }}.txt"
+      - name: Probe hardware performance counter access
+        if: always()
+        continue-on-error: true
+        run: |
+          if command -v perf >/dev/null 2>&1; then
+            perf stat -e cycles,instructions,cache-references,cache-misses -- true 2> perf-counter-permission.txt || true
+            cat perf-counter-permission.txt
+          else
+            echo "perf_unavailable" > perf-counter-permission.txt
+          fi
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: cache-sha256d-${{ matrix.worker }}
-          path: sha256d-${{ matrix.worker }}.txt
-          if-no-files-found: error
+          path: |
+            sha256d-cache-${{ matrix.worker }}.txt
+            perf-counter-permission.txt
+          if-no-files-found: warn
