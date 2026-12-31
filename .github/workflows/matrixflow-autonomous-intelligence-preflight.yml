@@ -25,6 +25,6 @@ jobs:
           python-version: "3.12"
       - name: Compile modules and run focused tests
         run: |
-          python -m py_compile experiments/ai_swarm/intelligence_fabric.py experiments/ai_swarm/realtime_protocol.py
+          python -m py_compile experiments/ai_swarm/intelligence_fabric.py experiments/ai_swarm/realtime_protocol.py experiments/ai_swarm/demo_gateway.py experiments/ai_swarm/test_demo_gateway.py
           cd experiments/ai_swarm
-          python -m unittest -v test_intelligence_fabric test_realtime_protocol test_service_qualifier
+          python -m unittest -v test_intelligence_fabric test_realtime_protocol test_service_qualifier test_demo_gateway
