@@ -84,3 +84,56 @@ The shared ARM MCCE suite also reported native-plane speedups of approximately 5
 6. Continue to include conversion, correctness, and output normalization in end-to-end comparisons. Preserve compute-only numbers as a separate category.
 
 No changes were made to `main`.
+
+## Fresh-allocation repeat — run 52920578603
+
+Repeat commit: `8fd29f23f01f095512ce381150b648245cda39f9`.
+
+Both architecture-specific jobs passed again on a fresh allocation. The shared x86-64 and ARM64 suites also passed, including all correctness validators and raw artifact uploads.
+
+### ARM64 long-chain repeat
+
+The second ARM64 allocation reproduced the first run closely. Conversion is included in the native end-to-end path.
+
+| Array size | Stages | Scalar ns/digit | Native end-to-end ns/digit | Speedup |
+|---:|---:|---:|---:|---:|
+| 256 KiB | 128 | 59.9148 | 36.6810 | 1.63x |
+| 256 KiB | 256 | 119.4594 | 66.0681 | 1.81x |
+| 256 KiB | 512 | 238.4960 | 124.6374 | 1.91x |
+| 1 MiB | 128 | 59.6998 | 36.8799 | 1.62x |
+| 1 MiB | 256 | 119.3218 | 66.5432 | 1.79x |
+| 1 MiB | 512 | 238.1516 | 125.4593 | 1.90x |
+
+This is a second successful allocation with a very similar speedup curve. It strengthens the case for an ARM64 long-chain specialization, but is not evidence that every ARM64 CPU will behave identically.
+
+### x86-64 cache-tile repeat
+
+All 36 comparisons passed. Best full-array/tiled ratios for each working set were:
+
+| Array size | Best tile | Stages | Full/tiled ratio |
+|---:|---:|---:|---:|
+| 256 KiB | 16,384 | 32 | 1.010x |
+| 1 MiB | 4,096 | 8 | 1.045x |
+| 4 MiB | 4,096 | 2 | 1.061x |
+| 16 MiB | 4,096 | 2 | 1.081x |
+
+At 256 KiB, two-stage tiling was slower for every tile tested. The earlier allocation reached a larger peak, so the repeat supports only a modest, size- and stage-dependent tiling benefit. Do not fix a universal tile size from these results.
+
+### Shared-suite architecture contrast
+
+The shared ARM64 MCCE run detected 64 KiB L1, 1 MiB L2 and 128 MiB L3. Its resident native-plane kernel measured 5.37–5.50x the flat-scalar throughput across 256 KiB–64 MiB. This is compute-only with the data already in native planes; it is not an end-to-end conversion-inclusive speedup.
+
+The shared x86-64 MCCE run detected 32 KiB L1, 1 MiB L2 and 32 MiB L3. Native planes were slower than flat scalar for 256 KiB–16 MiB, but measured 1.31x faster at 64 MiB. This again argues for architecture- and working-set-specific choices rather than a global default.
+
+The standalone FP4 bridge, which transposes byte arrays into and out of planes for each operation, was much slower than scalar arithmetic on both architectures. This confirms that repeated conversion is expensive. The long-chain ARM result depends on retaining the plane representation across many stages.
+
+Carry lookup and packed-six arithmetic also remained slower than their byte/division baselines in the repeated shared suite. Packed-six still reduced operand storage by 25%, so it remains a storage/transport option rather than a scalar-compute default.
+
+## Updated decision
+
+1. ARM64 persistent six-plane chains are the strongest validated S60 optimization so far: two fresh allocations both measured about 1.62–1.63x at 128 stages and 1.90–1.93x at 512 stages, end-to-end.
+2. x86-64 cache tiling offers modest gains on larger working sets, but tile selection and gain vary by allocation.
+3. x86-64 native planes are not generally faster in the tested MCCE sizes; the 64 MiB case is a promising exception requiring another repeat.
+4. The per-operation FP4 transpose path is not a performance strategy. Preserve and reuse native planes across a chain.
+5. Keep the x86 and ARM kernels independently selected. Do not route work heterogeneously until local kernel profiles and transfer costs are measured.
+
