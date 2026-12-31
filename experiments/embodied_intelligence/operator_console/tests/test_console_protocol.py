@@ -44,9 +44,10 @@ class ConsoleProtocolTests(unittest.TestCase):
 
     def test_feedback_is_local_annotation_and_carries_frame_reference(self):
         record = feedback_record("session-a", {
-            "frame_id": 17, "summary": "one visible object", "objects": [{"track_id": "x"}]
+            "frame_id": 17, "goal": "Observe movement", "summary": "one visible object", "objects": [{"track_id": "x"}]
         }, "matched", "looks right")
         self.assertEqual(record["frame_id"], 17)
+        self.assertEqual(record["goal"], "Observe movement")
         self.assertEqual(record["effect"], "local_annotation_only")
         self.assertEqual(record["source"], "human_operator")
 
