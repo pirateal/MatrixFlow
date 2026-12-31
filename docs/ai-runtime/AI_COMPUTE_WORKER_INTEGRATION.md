@@ -122,6 +122,26 @@ The bridge now sends a welcome and starts the worker's MuxTunnel immediately aft
 
 The existing two-worker bidirectional test is updated to connect worker-01 first, verify that it is welcomed while the roster is incomplete, then connect worker-02 and complete four route streams. This test is included in the worker integration preflight.
 
+## Deterministic architecture admission correction — 31 December 2026
+
+The second full run [52936226874](https://github.com/pirateal/MatrixFlow/actions/runs/52936226874) verified that the multiplexer shutdown fix worked: all eight worker jobs completed successfully, including the deliberately dropped x86 worker. The controller then correctly rejected the pool because ARM workers had registered early enough to take some active slots:
+
+`active=['aarch64', 'x86_64'] standby=['aarch64', 'x86_64']`.
+
+The earlier 60-second ARM delay was not a reliable admission policy. Runner startup and model-pull timing can vary, so an ARM node can still arrive before all x86 nodes.
+
+The pool manager now supports an optional `preferred_active_architecture` policy:
+- Default is `None`, preserving architecture-neutral admission for all existing pool uses.
+- The AI cross-architecture qualification sets `preferred_active_architecture="x86_64"`.
+- During initial formation, nonpreferred architectures fill standby slots and do not get promoted merely because preferred x86 workers have not arrived yet.
+- Once a preferred active worker is actually marked offline, any online standby architecture may be promoted. Thus ARM64 remains eligible for real x86-to-ARM failover.
+
+Added tests cover ARM-first registration followed by x86 active-slot fill, plus the existing AI task's x86 lease recovery on a promoted ARM standby under the preferred-architecture policy.
+
+Preflight run [52936972282](https://github.com/pirateal/MatrixFlow/actions/runs/52936972282): **success**. All 36 hardware-pool tests passed, including the new admission-order and promoted-ARM recovery tests; native C FP4 build, transport tests and bridge regressions also passed.
+
+**Next gate:** repeat the eight-worker end-to-end qualification on the deterministic policy revision. Confirm four x86 active, four ARM standby, ARM promotion after dropped x86 lease, native FP4 checks on both architectures, and all nine workflow jobs successful.
+
 ## First complete cross-architecture failover result — 31 December 2026
 
 Eight-worker run [52935653416](https://github.com/pirateal/MatrixFlow/actions/runs/52935653416) reached the controller's strict qualification result:
