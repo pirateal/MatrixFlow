@@ -44,16 +44,21 @@ class ControllerRestartPersistenceTests(unittest.TestCase):
                             heartbeat_timeout=5, lease_seconds=30)
         for i in range(1, 9):
             pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=100)
-        # Controller downtime: all registrations become stale. Promotion occurs
-        # before workers reconnect, as it would on the replacement controller.
+        # Lose one active worker while the other seven remain healthy. A
+        # standby is promoted, leaving five historical active-role identities.
+        for i in range(2, 9):
+            pool.heartbeat(f"worker-{i}", now=107)
         state = pool.snapshot(now=108)
         self.assertEqual(state["pool"]["active_online"], 4)
+        self.assertTrue(any(w["promoted_at"] is not None for w in state["workers"]))
+        # Controller downtime then makes every heartbeat stale.
+        pool.snapshot(now=114)
         for i in range(1, 9):
-            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=109)
-            state = pool.snapshot(now=109)
+            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=115)
+            state = pool.snapshot(now=115)
             self.assertLessEqual(state["pool"]["active_online"], 4)
             self.assertLessEqual(state["pool"]["standby_online"], 4)
-        final = pool.snapshot(now=109)
+        final = pool.snapshot(now=115)
         self.assertEqual(final["pool"]["active_online"], 4)
         self.assertEqual(final["pool"]["standby_online"], 4)
 
