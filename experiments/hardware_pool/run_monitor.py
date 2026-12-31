@@ -92,6 +92,21 @@ def render(jobs: list[dict[str, Any]], expected: int) -> tuple[str, bool, bool]:
     return "\n".join(header), any_failed, all_done
 
 
+def _cancel_run(url: str, token: str) -> None:
+    request = urllib.request.Request(
+        url, data=b"", method="POST",
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "MatrixFlow-Runner-Monitor/1.0",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=10.0) as response:
+        if response.status not in (202, 409):
+            raise RuntimeError(f"unexpected cancel response: HTTP {response.status}")
+
+
 def monitor(
     repo: str,
     run_id: int,
@@ -106,6 +121,8 @@ def monitor(
     sleep=time.sleep,
     emit=print,
     summary_path: str | None = None,
+    cancel_on_failure: bool = False,
+    cancel=_cancel_run,
 ) -> int:
     url = f"{api_url.rstrip('/')}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
     started = time.monotonic()
@@ -122,6 +139,10 @@ def monitor(
             previous = report
         if summary_path:
             Path(summary_path).write_text(report + "\n", encoding="utf-8")
+        if failed and cancel_on_failure:
+            cancel(api_url.rstrip("/") + "/repos/" + repo + "/actions/runs/" + str(run_id) + "/cancel", token)
+            emit("Requested workflow cancellation after cohort failure.", flush=True)
+            return 1
         if done:
             return 1 if failed else 0
         if not visible_once and time.monotonic() - started > startup_timeout:
@@ -141,6 +162,8 @@ def main() -> int:
     parser.add_argument("--expected-jobs", type=int, default=9)
     parser.add_argument("--startup-timeout", type=float, default=180.0)
     parser.add_argument("--max-runtime", type=float, default=1800.0)
+    parser.add_argument("--cancel-on-failure", action="store_true",
+                        help="cancel the whole workflow run immediately when a cohort job fails")
     parser.add_argument("--summary", default=os.getenv("GITHUB_STEP_SUMMARY"))
     args = parser.parse_args()
     token = os.getenv("GITHUB_TOKEN")
@@ -150,7 +173,7 @@ def main() -> int:
         args.repo, args.run_id, token, api_url=args.api_url,
         interval=args.interval, expected=args.expected_jobs,
         startup_timeout=args.startup_timeout, max_runtime=args.max_runtime,
-        summary_path=args.summary,
+        summary_path=args.summary, cancel_on_failure=args.cancel_on_failure,
     )
 
 
