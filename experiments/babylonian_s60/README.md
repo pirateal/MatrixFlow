@@ -76,3 +76,19 @@ the next benchmark must measure both storage footprint and encode/decode cost.
 
 No representation is declared the winner until the same workload, input values,
 output semantics, correctness checks, and repeated measurements are compared.
+
+
+## Packed-six arithmetic benchmark
+
+`bench_packed6.c` compares full eight-digit S60 addition with carry propagation
+using byte-per-digit storage and packed six-bit storage. It validates decoded
+outputs byte-for-byte before timing. It reports operand storage, median
+nanoseconds per eight-digit item, and the packed-versus-byte speedup.
+
+This is deliberately an end-to-end packed-kernel measurement: the packed
+implementation must extract six-bit digits and write the packed result. The
+benchmark does not hide those costs behind a pre-unpacked array. The workflow
+runs it on x86-64 and ARM64 and preserves JSON Lines output.
+
+The benchmark complements the storage round-trip tests; storage savings alone
+do not establish a throughput improvement.
