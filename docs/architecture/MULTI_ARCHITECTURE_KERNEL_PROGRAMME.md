@@ -31,6 +31,9 @@ A kernel may be correct and useful even when it is slower. Performance is record
 | 4D lattice | MCCE strategy D; 4D holographic address/memory experiments | Formalise coordinate mapping, traversal, neighbourhoods, layout invariants and executable workloads |
 | Six-axis / 6D lattice | `experiments/moe_expert_v1/six_axis_braid.py`, CP decomposition and six-axis contraction | Separate native six-axis tensor semantics from model-specific compression; compose projection and stateful operations |
 | Event-driven nonlinear lattice | `experiments/moe_expert_v1/clockless_hyperlattice.py` and tests | Formalise event scheduling, topology, convergence, state transitions and composition; this is a discrete software scheduler model, not transistor-level asynchronous hardware |
+| Toroidal FP4 lattice | `experiments/computational_architecture/fp4_2d_torus.cpp` | Qualify 8×8 wraparound topology, four bit-plane state, GF(16)-based nonlinear update and exact scalar-vs-bit-sliced equivalence |
+| Four-bit algebra kernel | `experiments/computational_architecture/four_bit_algebras.py` | Exhaustively distinguish Z16, GF(2)^4 bitwise operations and GF(16) field arithmetic; never conflate these with IEEE FP4 |
+| Contractive nonlinear feedback | `experiments/computational_architecture/nonlinear_feedback_lattice.py` | Qualify recurrent fixed-point semantics, contraction bound, convergence, reference output and operation accounting |
 | Holographic associative memory | `experiments/holographic_memory/` | Qualify 4D address generation, associative trace recall, exact-tag verification, lossless payload tier and LUT read head |
 | Computational wave optics | `experiments/computational_wave_optics/` and multi-plane diffractive network | Qualify complex-field propagation, phase operators, interference/reconstruction and composed optical transforms; retain scalar-model limits |
 | Reversible multidimensional storage | `experiments/reversible_storage/` | Qualify exact FP4-symbol lattice transforms, nibble packing, integer 5/3 wavelets and encode/decode composition |
@@ -58,14 +61,15 @@ The source implementations were checked out from their existing experiment branc
 
 Workflow: `.github/workflows/matrixflow-multi-architecture-kernel-wave2.yml`.
 
-Ten independent x86-64/ARM64 runner jobs are launched across five existing workstreams:
+Twelve independent x86-64/ARM64 runner jobs are launched across six existing workstreams:
 - Six-axis CP tensor and event-driven nonlinear hyperlattice.
 - 4D holographic associative memory and FP4-LUT read head.
 - Computational wave optics and multi-plane diffractive network.
 - Reversible FP4 lattice storage and integer wavelet.
 - Virtual volume-holographic channel, ECC and spatial channel.
+- Exhaustive four-bit algebra, 8×8 toroidal FP4 lattice and contractive nonlinear feedback lattice.
 
-These jobs reuse the source branches that already contain the experiments. Their results must be reported separately; successful tests qualify the existing implementation, not every conceptual architecture in the programme.
+These jobs reuse the source branches that already contain the experiments. Their results must be reported separately; successful tests qualify the existing implementation, not every conceptual architecture in the programme. Run 52927250826 passed the ten original wave-2 jobs on both ISAs; a six-axis test-fixture defect was found and corrected in this branch. The corrected twelve-job campaign is being launched with the added algebra/toroidal/nonlinear workstream.
 
 ## Development sequence
 
