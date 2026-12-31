@@ -17,7 +17,7 @@ class FakeOllamaHandler(BaseHTTPRequestHandler):
         if self.path != "/api/tags":
             self.send_error(404)
             return
-        body=json.dumps({"models":[{"name":MODEL,"model":MODEL}]}).encode()
+        body=json.dumps({"models":[{"name":MODEL,"model":MODEL,"digest":"sha256:matrixflow-test-digest"}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type","application/json")
         self.send_header("Content-Length",str(len(body)))
@@ -73,6 +73,7 @@ class AIComputeWorkerTests(unittest.TestCase):
         self.assertIn("ai.chat",worker.capabilities)
         self.assertTrue(worker.inventory["ai_inference"]["available"])
         self.assertEqual(worker.inventory["ai_inference"]["model"],MODEL)
+        self.assertEqual(worker.inventory["ai_inference"]["model_digest"],"sha256:matrixflow-test-digest")
 
     def test_ai_chat_executes_through_local_ollama_api(self):
         worker=WorkerRuntime("ai-worker-test")
