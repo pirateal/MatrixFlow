@@ -25,7 +25,29 @@ The package contains only the client files. It does not require a Git checkout, 
 3. Paste the complete private `wss://` URL into the client.
 4. Select the DayZ window and press **START OBSERVATION**.
 
-The URL is a bearer credential. Keep it private. It expires when the temporary runner stops.
+The endpoint URL is not a credential. The agent key is a separate 256-bit secret. Do not put that key in a GitHub issue, workflow artifact, screenshot, or chat.
+
+## One-time agent-key setup
+
+Generate a random key on your Windows PC in Command Prompt:
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$key = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+Set-Clipboard $key
+Write-Host "A random 256-bit key was generated and copied to the clipboard."
+```
+
+Then:
+
+1. Open the repository's **Settings → Secrets and variables → Actions**.
+2. Create a repository secret named `MF_EI_AGENT_TOKEN`.
+3. Paste the generated key as its value and save it.
+4. Paste the same key into the **Private agent key** field in the Windows console.
+
+Keep your local copy private. The workflow fails closed if this secret is missing or shorter than 32 characters. The coordinator uses it only for the agent role; vision and spatial workers authenticate with GitHub OIDC tokens scoped to this exact workflow run and role. The endpoint artifact contains no agent key.
 
 ## Client v2 features
 
