@@ -127,3 +127,15 @@ The feature work remains on `matrixflow-daisy-capture-engine-v1`, in draft PR #5
 - Compare DayZ visible, unfocused on display 2, and taskbar-minimised. A DXGI monitor capture can still receive the desktop after the game is minimised; it must not be mistaken for DayZ frames. Inspect the local preview while recording the labelled benchmark.
 - Validate the custom NPC checkpoint only after labelled data is collected and a model is explicitly trained.
 - Validate the ROS bridge against a real camera or simulator topic. Hosted Jazzy CI is not a physical-camera test.
+
+
+## New Windows application — Daisy Operator Client v1
+
+- Added a distinct `daisy_operator_client.py` application and `run_daisy_operator_client.bat` launcher; this is a new client entry point, not a renamed old executable.
+- Retains the established MatrixFlow Agent Fabric v1 observer worker and its existing Live View, AI Workers, Agent Decisions, Feedback and Diagnostics panels.
+- Adds a dedicated **Daisy Capture** tab that can preview the selected GPU/display locally before any remote endpoint is entered or any server is running.
+- Provides explicit DXGI GPU/output discovery and selection, with MSS physical-display capture as a fallback.
+- Displays fresh-frame count, image dimensions, black/frozen-frame health warnings and optional local JPEG recording (2 GiB cap, SHA-256 manifest).
+- Uses the existing Agent Fabric protocol for remote observations; no parallel transport, relay or coordinator was introduced.
+- Added a separate Windows package artifact `MatrixFlow-Daisy-Operator-Client-v1`, with its own launcher and install guide. Build run: [#52985572043](https://github.com/pirateal/MatrixFlow/actions/runs/52985572043) (pending at the time this note was written).
+- Hardware validation remains outstanding: test the actual GPU/output driving the DayZ display, then verify visible, unfocused and minimised game behavior. Local preview is deliberately independent of the WSS session.
