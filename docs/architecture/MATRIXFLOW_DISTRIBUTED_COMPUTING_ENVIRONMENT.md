@@ -116,7 +116,7 @@ The second milestone adds a standard-library HTTP service and browser dashboard:
   dashboard at `/`.
 - `experiments/hardware_pool/dashboard.html` refreshes the aggregate worker,
   CPU, RAM, architecture, active/standby and task-queue view every five seconds.
-- The API reads the existing SQLite pool state. It does not create another
+- The API opens the SQLite database in read-only mode and does not call the pool snapshot/recovery state machine. It does not create another
   worker registry or networking transport.
 - GET-only behavior is enforced; POST, PUT and DELETE are rejected.
 - The default bind is loopback. Remote binds require explicit
@@ -143,3 +143,5 @@ that must use the existing authenticated MatrixFlow control plane.
 
 Qualification adds HTTP tests for authentication, resource JSON, dashboard
 delivery and disabled mutation methods.
+
+A regression test ensures dashboard resource reads never call the pool's mutating `snapshot()` method; heartbeat expiry and task-lease recovery remain owned by the pool manager's normal control path.
