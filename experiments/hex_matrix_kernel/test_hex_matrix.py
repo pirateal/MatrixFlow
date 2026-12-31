@@ -17,7 +17,7 @@ class HexMatrixKernelTests(unittest.TestCase):
         a = HexMatrix.from_rows([[1, 2, 15], [4, 5, 6]])
         b = HexMatrix.from_rows([[3, 1], [7, 2], [8, 9]])
         self.assertEqual(a.matmul(b).to_rows(),
-                         (((3 + 14 + 120) & 15, (2 + 4 + 135) & 15),
+                         (((3 + 14 + 120) & 15, (1 + 4 + 135) & 15),
                           ((12 + 35 + 48) & 15, (4 + 10 + 54) & 15)))
         self.assertEqual(a.transpose().to_rows(), ((1, 4), (2, 5), (15, 6)))
 
