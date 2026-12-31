@@ -1,0 +1,23 @@
+[Unit]
+Description=MatrixFlow Matrix BBS persistent controller API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=matrixflow
+Group=matrixflow
+WorkingDirectory=/opt/matrixflow/experiments/matrix_bbs
+EnvironmentFile=/etc/matrixflow/matrix-bbs.env
+ExecStart=/usr/bin/python3 /opt/matrixflow/experiments/matrix_bbs/bbs.py serve --db /var/lib/matrixflow/matrix_bbs.sqlite3 --host 127.0.0.1 --port 8787
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/matrixflow
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
