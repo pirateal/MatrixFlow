@@ -16,8 +16,12 @@ on:
   push:
     branches:
       - embodied-live-url-auth
+      - matrixflow-persistent-dayz-issue582
     paths:
       - '.github/dispatch/START_DAYZ_OBSERVER'
+      - '.matrixflow/persistent/**'
+      - 'experiments/embodied_intelligence/live/**'
+      - '.github/workflows/matrixflow-embodied-live-url-auth.yml'
 
 permissions:
   contents: read
