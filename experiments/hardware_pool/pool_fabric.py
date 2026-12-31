@@ -130,11 +130,47 @@ def run_controller(args):
     controller.start()
     publish_rendezvous(args.public_url,args.github_token,args.repo,args.run_id,args.issue_number,
         list(workers),args.timeout+90,args.branch,args.head_sha,
-        tls_fingerprint=certificate_sha256(args.tls_cert))
+        tls_fingerprint=certificate_sha256(args.tls_cert),generation=args.generation)
     print("MATRIXFLOW_EIGHT_WORKER_CONTROLLER_READY",json.dumps({
         "workers":workers,"active_capacity":4,"standby_capacity":4,
         "heartbeat_timeout":args.heartbeat_timeout,"lease_seconds":args.lease_seconds}),flush=True)
     try:
+        if args.phase=="takeover":
+            if not controller.ready.wait(args.timeout):
+                raise TimeoutError("workers did not reconnect to replacement controller")
+            deadline=time.monotonic()+args.timeout
+            while time.monotonic()<deadline:
+                state=manager.snapshot()
+                if len(state["workers"])==8 and state["pool"]["active_online"]==4 and state["pool"]["standby_online"]==4:
+                    break
+                time.sleep(.25)
+            else:
+                raise TimeoutError("replacement controller did not restore the 4+4 pool")
+            for index in range(1,5):
+                task=manager.task(f"pool-fp4-{index}")
+                expected=task["payload"]["expected_sha256"]
+                actual=(task["result"] or {}).get("output",{}).get("sha256")
+                if task["status"]!="completed" or actual!=expected:
+                    raise AssertionError(f"persisted task pool-fp4-{index} is missing or changed")
+            payload=task_vectors(97)
+            manager.submit("pool-fp4-after-controller-takeover","fp4.vector_add",payload,max_attempts=3)
+            deadline=time.monotonic()+args.failover_timeout
+            while time.monotonic()<deadline:
+                task=manager.task("pool-fp4-after-controller-takeover")
+                if task["status"]=="completed": break
+                time.sleep(.3)
+            else:
+                raise TimeoutError("pool did not execute new FP4 work after controller takeover")
+            actual=manager.task("pool-fp4-after-controller-takeover")
+            if actual["result"]["output"]["sha256"]!=payload["expected_sha256"]:
+                raise AssertionError("post-takeover FP4 result digest mismatch")
+            print("MATRIXFLOW_CONTROLLER_TAKEOVER_PASS",json.dumps({
+                "generation":args.generation,"pool":manager.snapshot()["pool"],
+                "persisted_tasks":[f"pool-fp4-{i}" for i in range(1,5)],
+                "new_task":{"task_id":actual["task_id"],"attempts":actual["attempts"],
+                            "worker_id":actual["worker_id"],"sha256":actual["result"]["output"]["sha256"]}},
+                sort_keys=True),flush=True)
+            return 0
         if not controller.ready.wait(args.timeout):
             raise TimeoutError("eight authenticated workers did not connect")
         deadline=time.monotonic()+args.timeout
@@ -193,13 +229,14 @@ def run_controller(args):
             "dropped_worker":drop_worker,"promoted_workers":[w["worker_id"] for w in promoted]},sort_keys=True),flush=True)
         return 0
     finally:
+        if args.checkpoint:
+            with manager._connect() as db:
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         controller.close()
 
 
-def run_worker(args):
+def run_worker_session(args, record):
     runtime=WorkerRuntime(args.worker_id)
-    record=find_rendezvous(args.github_token,args.repo,args.run_id,args.issue_number,
-        args.timeout,require_tls=True,return_record=True)
     expected=set(x.strip() for x in args.workers.split(",") if x.strip())
     if set(record.get("workers",[]))!=expected or args.worker_id not in expected:
         raise PermissionError("pool rendezvous roster mismatch")
@@ -288,6 +325,9 @@ def main():
     c.add_argument("--lease-seconds",type=float,default=30)
     c.add_argument("--database",default=os.getenv("MATRIXFLOW_POOL_DB","matrixflow-pool.sqlite3"))
     c.add_argument("--workers",default=",".join(DEFAULT_WORKERS))
+    c.add_argument("--generation",type=int,default=1)
+    c.add_argument("--phase",choices=("initial","takeover"),default="initial")
+    c.add_argument("--checkpoint",action="store_true")
     w=sub.add_parser("worker")
     w.add_argument("--worker-id",choices=DEFAULT_WORKERS,required=True)
     w.add_argument("--github-token",default=os.getenv("GITHUB_TOKEN"))
@@ -299,6 +339,8 @@ def main():
     w.add_argument("--heartbeat-interval",type=float,default=2)
     w.add_argument("--poll-interval",type=float,default=.35)
     w.add_argument("--shutdown-wait",type=int,default=120)
+    w.add_argument("--max-generations",type=int,default=1)
+    w.add_argument("--reconnect-poll",type=float,default=4)
     w.add_argument("--enable-fault-injection",action="store_true")
     args=parser.parse_args()
     if not all((args.github_token,args.repo,args.run_id)):
@@ -306,6 +348,23 @@ def main():
     if args.mode=="controller":
         if not all((args.branch,args.head_sha)): parser.error("controller requires branch and head SHA")
         raise SystemExit(run_controller(args))
-    run_worker(args)
+    last_generation=0
+    completed=0
+    deadline=time.monotonic()+args.duration
+    while completed<args.max_generations and time.monotonic()<deadline:
+        try:
+            record=find_rendezvous(args.github_token,args.repo,args.run_id,args.issue_number,
+                min(args.timeout,45),require_tls=True,return_record=True,require_generation=True)
+            generation=record["generation"]
+            if generation<=last_generation:
+                time.sleep(args.reconnect_poll)
+                continue
+            run_worker_session(args,record)
+            last_generation=generation
+            completed+=1
+        except TimeoutError:
+            time.sleep(args.reconnect_poll)
+    if completed<args.max_generations:
+        raise TimeoutError(f"worker completed {completed} of {args.max_generations} controller generations")
 
 if __name__=="__main__": main()
