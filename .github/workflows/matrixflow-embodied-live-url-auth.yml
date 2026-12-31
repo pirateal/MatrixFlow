@@ -64,7 +64,7 @@ jobs:
             echo "Download the `mf-ei-bootstrap` artifact and read `endpoint.txt`."
             echo "The artifact contains only the temporary hostname, not the session token."
             echo
-            echo "Append /MF_EI_PATH locally in the Windows console endpoint field. Never share the token."
+            echo "Enter the hostname and private token separately in the Windows desktop console. Never share the token."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "MF_EI_TUNNEL_READY=true"
       - uses: actions/upload-artifact@v4
