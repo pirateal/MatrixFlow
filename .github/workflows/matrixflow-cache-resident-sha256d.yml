@@ -1,0 +1,51 @@
+name: MatrixFlow Cache-Resident SHA256d Pool Test
+on:
+  push:
+    branches:
+      - matrixflow-cache-resident-sha256d-v1
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cache-pool:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {worker: x86-1, runner: ubuntu-24.04, arch: x86_64}
+          - {worker: x86-2, runner: ubuntu-24.04, arch: x86_64}
+          - {worker: x86-3, runner: ubuntu-24.04, arch: x86_64}
+          - {worker: x86-4, runner: ubuntu-24.04, arch: x86_64}
+          - {worker: arm-1, runner: ubuntu-24.04-arm, arch: aarch64}
+          - {worker: arm-2, runner: ubuntu-24.04-arm, arch: aarch64}
+          - {worker: arm-3, runner: ubuntu-24.04-arm, arch: aarch64}
+          - {worker: arm-4, runner: ubuntu-24.04-arm, arch: aarch64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory acquired CPU cache
+        run: |
+          echo "worker=${{ matrix.worker }} arch=${{ matrix.arch }}"
+          uname -a
+          lscpu
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            echo "CACHE $d"
+            for f in level type size shared_cpu_list coherency_line_size; do
+              printf '%s=' "$f"; cat "$d/$f" 2>/dev/null || true
+            done
+          done
+          echo "CPU_FLAGS=$(grep -m1 -E '^(flags|Features)[[:space:]]*:' /proc/cpuinfo || true)"
+      - name: Build cache-local MatrixFlow and OpenSSL comparison
+        run: |
+          g++ -O3 -march=native -mtune=native -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d-cache
+      - name: Pin workload to one CPU and benchmark
+        run: |
+          set -o pipefail
+          CPU=$(awk '/Cpus_allowed_list/ {split($2,a,"[-,]"); print a[1]}' /proc/self/status)
+          echo "pinned_cpu=$CPU"
+          taskset -c "$CPU" ./sha256d-cache 131072 | tee "sha256d-${{ matrix.worker }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache-sha256d-${{ matrix.worker }}
+          path: sha256d-${{ matrix.worker }}.txt
+          if-no-files-found: error
