@@ -1,5 +1,8 @@
 name: MatrixFlow Four-Runner GitHub-Native All-to-All Fabric
 on:
+  push:
+    branches:
+      - matrixflow-four-runner-launch-20261231
   workflow_dispatch:
     inputs:
       payload_mib:
@@ -16,7 +19,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role a --size-mib "${{ inputs.payload_mib }}" --out out
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role a --size-mib "${{ inputs.payload_mib || '4' }}" --out out
         name: Generate A to B, C and D payloads
       - uses: actions/upload-artifact@v4
         with: { name: mf-4w-a, path: out/, retention-days: 1 }
@@ -25,7 +28,7 @@ jobs:
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role a
       - uses: actions/download-artifact@v4
         with: { pattern: mf-4w-[bcd], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role a --size-mib "${{ inputs.payload_mib }}"
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role a --size-mib "${{ inputs.payload_mib || '4' }}"
         name: Verify A inbound edges
   runner-b:
     name: CPU runner B
@@ -33,7 +36,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role b --size-mib "${{ inputs.payload_mib }}" --out out
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role b --size-mib "${{ inputs.payload_mib || '4' }}" --out out
         name: Generate B to A, C and D payloads
       - uses: actions/upload-artifact@v4
         with: { name: mf-4w-b, path: out/, retention-days: 1 }
@@ -42,7 +45,7 @@ jobs:
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role b
       - uses: actions/download-artifact@v4
         with: { pattern: mf-4w-[acd], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role b --size-mib "${{ inputs.payload_mib }}"
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role b --size-mib "${{ inputs.payload_mib || '4' }}"
         name: Verify B inbound edges
   runner-c:
     name: CPU runner C
@@ -50,7 +53,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role c --size-mib "${{ inputs.payload_mib }}" --out out
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role c --size-mib "${{ inputs.payload_mib || '4' }}" --out out
         name: Generate C to A, B and D payloads
       - uses: actions/upload-artifact@v4
         with: { name: mf-4w-c, path: out/, retention-days: 1 }
@@ -59,7 +62,7 @@ jobs:
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role c
       - uses: actions/download-artifact@v4
         with: { pattern: mf-4w-[abd], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role c --size-mib "${{ inputs.payload_mib }}"
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role c --size-mib "${{ inputs.payload_mib || '4' }}"
         name: Verify C inbound edges
   runner-d:
     name: CPU runner D
@@ -67,7 +70,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role d --size-mib "${{ inputs.payload_mib }}" --out out
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role d --size-mib "${{ inputs.payload_mib || '4' }}" --out out
         name: Generate D to A, B and C payloads
       - uses: actions/upload-artifact@v4
         with: { name: mf-4w-d, path: out/, retention-days: 1 }
@@ -76,5 +79,5 @@ jobs:
         run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role d
       - uses: actions/download-artifact@v4
         with: { pattern: mf-4w-[abc], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role d --size-mib "${{ inputs.payload_mib }}"
+      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role d --size-mib "${{ inputs.payload_mib || '4' }}"
         name: Verify D inbound edges
