@@ -52,7 +52,8 @@ class WitnessServiceTests(unittest.TestCase):
     def test_unavailable_witness_fails_closed(self):
         self.server.shutdown()
         self.server.server_close()
-        self.assertFalse(self.client.validate("primary-x64", 1, "x" * 32))
+        with self.assertRaisesRegex(RuntimeError, "WITNESS_UNAVAILABLE"):
+            self.client.validate("primary-x64", 1, "x" * 32)
         with self.assertRaisesRegex(RuntimeError, "WITNESS_UNAVAILABLE"):
             self.client.status()
 
