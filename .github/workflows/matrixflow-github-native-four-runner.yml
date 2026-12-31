@@ -1,83 +1,124 @@
 name: MatrixFlow Four-Runner GitHub-Native All-to-All Fabric
+
 on:
   push:
     branches:
       - matrixflow-four-runner-launch-20261231
   workflow_dispatch:
-    inputs:
-      payload_mib:
-        description: Payload per directed worker-to-worker edge (MiB)
-        required: true
-        default: "4"
+
 permissions:
   actions: read
   contents: read
+
 jobs:
   runner-a:
     name: CPU runner A
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role a --size-mib "4" --out out
-        name: Generate A to B, C and D payloads
-      - uses: actions/upload-artifact@v4
-        with: { name: mf-4w-a, path: out/, retention-days: 1 }
-      - name: Wait for B, C and D
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
-        run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role a
-      - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-[bcd], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role a --size-mib "4"
-        name: Verify A inbound edges
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Generate A payloads
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py prepare --role a --size-mib 4 --out out
+      - name: Upload A bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-4w-a
+          path: out/
+          retention-days: 1
+      - name: Wait for peer bundles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py wait --role a
+      - name: Download peer bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-4w-[bcd]
+          path: inbound/
+          merge-multiple: false
+      - name: Verify A inbound edges
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py verify --role a --size-mib 4
+
   runner-b:
     name: CPU runner B
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role b --size-mib "4" --out out
-        name: Generate B to A, C and D payloads
-      - uses: actions/upload-artifact@v4
-        with: { name: mf-4w-b, path: out/, retention-days: 1 }
-      - name: Wait for A, C and D
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
-        run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role b
-      - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-[acd], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role b --size-mib "4"
-        name: Verify B inbound edges
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Generate B payloads
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py prepare --role b --size-mib 4 --out out
+      - name: Upload B bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-4w-b
+          path: out/
+          retention-days: 1
+      - name: Wait for peer bundles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py wait --role b
+      - name: Download peer bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-4w-[acd]
+          path: inbound/
+          merge-multiple: false
+      - name: Verify B inbound edges
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py verify --role b --size-mib 4
+
   runner-c:
     name: CPU runner C
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role c --size-mib "4" --out out
-        name: Generate C to A, B and D payloads
-      - uses: actions/upload-artifact@v4
-        with: { name: mf-4w-c, path: out/, retention-days: 1 }
-      - name: Wait for A, B and D
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
-        run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role c
-      - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-[abd], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role c --size-mib "4"
-        name: Verify C inbound edges
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Generate C payloads
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py prepare --role c --size-mib 4 --out out
+      - name: Upload C bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-4w-c
+          path: out/
+          retention-days: 1
+      - name: Wait for peer bundles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py wait --role c
+      - name: Download peer bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-4w-[abd]
+          path: inbound/
+          merge-multiple: false
+      - name: Verify C inbound edges
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py verify --role c --size-mib 4
+
   runner-d:
     name: CPU runner D
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py prepare --role d --size-mib "4" --out out
-        name: Generate D to A, B and C payloads
-      - uses: actions/upload-artifact@v4
-        with: { name: mf-4w-d, path: out/, retention-days: 1 }
-      - name: Wait for A, B and C
-        env: { GITHUB_TOKEN: "${{ github.token }}" }
-        run: python experiments/github_native_fabric/four_runner_all_to_all.py wait --role d
-      - uses: actions/download-artifact@v4
-        with: { pattern: mf-4w-[abc], path: inbound/, merge-multiple: false }
-      - run: python experiments/github_native_fabric/four_runner_all_to_all.py verify --role d --size-mib "4"
-        name: Verify D inbound edges
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Generate D payloads
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py prepare --role d --size-mib 4 --out out
+      - name: Upload D bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-4w-d
+          path: out/
+          retention-days: 1
+      - name: Wait for peer bundles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py wait --role d
+      - name: Download peer bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-4w-[abc]
+          path: inbound/
+          merge-multiple: false
+      - name: Verify D inbound edges
+        run: python3 experiments/github_native_fabric/four_runner_all_to_all.py verify --role d --size-mib 4
