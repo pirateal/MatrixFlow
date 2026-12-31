@@ -171,7 +171,7 @@ The scope is intentionally narrow: unsigned integers represented by
 most-significant-first digits in 0..59. It does not claim to implement signed
 S60 numbers, fixed-point scale alignment, division, or the full S60 C engine.
 Reserved digit values 60..255 are rejected. A carry fixture verifies
-`[59,59] + [0,1] = [1,0,0]`.
+`[59,59] + [1] = [1,0,0]`.
 
 The S60 adapter uses the same canonical invocation/result JSON/Base64 encoding
 as the weighted 4D GF(16) adapter. Its exact carry fixture, reserved-value
