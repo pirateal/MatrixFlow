@@ -46,7 +46,8 @@ def _object(raw: str) -> dict:
 class HardwarePool:
     def __init__(self, database: str|Path, active_capacity: int=4,
                  standby_capacity: int=4, heartbeat_timeout: float=45.0,
-                 lease_seconds: float=60.0):
+                 lease_seconds: float=60.0,
+                 preferred_active_architecture: str|None=None):
         if active_capacity<1 or standby_capacity<0:
             raise ValueError("active capacity must be positive and standby non-negative")
         if heartbeat_timeout<=0 or lease_seconds<=0:
@@ -56,6 +57,14 @@ class HardwarePool:
         self.standby_capacity=standby_capacity
         self.heartbeat_timeout=heartbeat_timeout
         self.lease_seconds=lease_seconds
+        if preferred_active_architecture is not None and (
+            not isinstance(preferred_active_architecture,str) or not preferred_active_architecture
+        ):
+            raise ValueError("preferred active architecture must be a non-empty string or None")
+        # Optional admission policy: keep a chosen architecture in active
+        # slots while other architectures fill standby capacity. Promotion
+        # after an active failure remains architecture-agnostic.
+        self.preferred_active_architecture=preferred_active_architecture
         Path(self.database).parent.mkdir(parents=True,exist_ok=True)
         with self._connect() as db: db.executescript(SCHEMA)
 
@@ -116,9 +125,18 @@ class HardwarePool:
             else:
                 active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
                 standby=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='standby'").fetchone()[0]
-                if active<self.active_capacity: role="active"
-                elif standby<self.standby_capacity: role="standby"
-                else: raise RuntimeError("hardware pool is at active and standby capacity")
+                prefer_active = (
+                    self.preferred_active_architecture is None or
+                    arch == self.preferred_active_architecture
+                )
+                if prefer_active and active<self.active_capacity:
+                    role="active"
+                elif standby<self.standby_capacity:
+                    role="standby"
+                elif active<self.active_capacity and self.preferred_active_architecture is None:
+                    role="active"
+                else:
+                    raise RuntimeError("hardware pool is at active and standby capacity")
                 db.execute("""INSERT INTO workers VALUES(?,?,?,?,?,?,?,?,NULL)""",
                   (worker_id,"online",role,arch,_json(sorted(set(capabilities))),_json(inventory),now,now))
                 event="worker_registered"
