@@ -155,7 +155,7 @@ def run_controller(args):
             payload=task_vectors(index+11)
             if worker_id==drop_worker: payload["test_drop_worker_id"]=drop_worker
             manager.submit(task_id,"fp4.vector_add",payload,
-                requirements={"initial_worker_id":worker_id},max_attempts=3)
+                requirements={"initial_worker_id":worker_id,"recovery_only_promoted":worker_id==drop_worker},max_attempts=3)
             task_ids.append(task_id)
         print("MATRIXFLOW_POOL_TASKS_SUBMITTED",json.dumps({
             "active_workers":active,"standby_workers":sorted(w["worker_id"] for w in snap["workers"] if w["role"]=="standby"),
@@ -178,11 +178,12 @@ def run_controller(args):
             actual=(task["result"] or {}).get("output",{}).get("sha256")
             if actual!=expected:
                 raise AssertionError(f"{task['task_id']} digest mismatch: {actual} != {expected}")
-        failed_task=next(t for t in results if t["task_id"]=="pool-fp4-1" or t["payload"].get("test_drop_worker_id"))
-        if failed_task["attempts"]<2 or failed_task["worker_id"]==drop_worker:
-            raise AssertionError("lost active worker task was not recovered by another worker")
+        failed_task=next(t for t in results if t["payload"].get("test_drop_worker_id"))
         promoted=[w for w in final["workers"] if w["role"]=="active" and w["promoted_at"] is not None]
+        promoted_ids={w["worker_id"] for w in promoted}
         if not promoted: raise AssertionError("no warm standby worker was promoted")
+        if failed_task["attempts"]<2 or failed_task["worker_id"] not in promoted_ids:
+            raise AssertionError("abandoned task was not recovered by a promoted standby worker")
         original=manager.worker(drop_worker)
         if original["status"]!="offline": raise AssertionError("fault-injected worker did not become offline")
         print("MATRIXFLOW_EIGHT_WORKER_FAILOVER_PASS",json.dumps({
@@ -228,31 +229,38 @@ def run_worker(args):
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         while time.monotonic()<deadline:
-            now=time.monotonic()
-            if now-last_heartbeat>=args.heartbeat_interval:
-                state=rpc(control,"heartbeat")
-                role=state["role"]
-                last_heartbeat=now
-            if role=="active":
-                lease=rpc(control,"claim")
-                if lease:
-                    payload=lease["payload"]
-                    if args.enable_fault_injection and payload.get("test_drop_worker_id")==args.worker_id:
-                        print("MATRIXFLOW_TEST_WORKER_DROPPED_AFTER_CLAIM",args.worker_id,flush=True)
-                        return 0
-                    task={"protocol_version":1,"task_id":lease["task_id"],
-                          "capability":lease["capability"],"payload":payload}
-                    result=runtime.execute(task)
-                    if result["status"]=="success":
-                        rpc(control,"complete",task_id=lease["task_id"],
-                            lease_token=lease["lease_token"],result=result)
-                    else:
-                        rpc(control,"fail",task_id=lease["task_id"],
-                            lease_token=lease["lease_token"],error=result.get("error","execution failed"))
-                    print("MATRIXFLOW_POOL_TASK_RESULT",json.dumps({
-                        "worker_id":args.worker_id,"task_id":lease["task_id"],
-                        "status":result["status"],"sha256":result.get("output",{}).get("sha256")}),flush=True)
-            time.sleep(args.poll_interval)
+            try:
+                now=time.monotonic()
+                if now-last_heartbeat>=args.heartbeat_interval:
+                    state=rpc(control,"heartbeat")
+                    role=state["role"]
+                    last_heartbeat=now
+                if role=="active":
+                    lease=rpc(control,"claim")
+                    if lease:
+                        payload=lease["payload"]
+                        if args.enable_fault_injection and payload.get("test_drop_worker_id")==args.worker_id:
+                            print("MATRIXFLOW_TEST_WORKER_DROPPED_AFTER_CLAIM",args.worker_id,flush=True)
+                            return 0
+                        task={"protocol_version":1,"task_id":lease["task_id"],
+                              "capability":lease["capability"],"payload":payload}
+                        result=runtime.execute(task)
+                        if result["status"]=="success":
+                            rpc(control,"complete",task_id=lease["task_id"],
+                                lease_token=lease["lease_token"],result=result)
+                        else:
+                            rpc(control,"fail",task_id=lease["task_id"],
+                                lease_token=lease["lease_token"],error=result.get("error","execution failed"))
+                        print("MATRIXFLOW_POOL_TASK_RESULT",json.dumps({
+                            "worker_id":args.worker_id,"task_id":lease["task_id"],
+                            "status":result["status"],"sha256":result.get("output",{}).get("sha256")}),flush=True)
+                time.sleep(args.poll_interval)
+            except (BrokenPipeError, ConnectionError, OSError):
+                # Controller shutdown closes the control stream before the
+                # outer MuxTunnel reader sets its closed event.
+                if mux._closed.wait(5):
+                    break
+                raise
         if not mux._closed.wait(args.shutdown_wait):
             raise TimeoutError("controller did not close the pool session")
     finally:
