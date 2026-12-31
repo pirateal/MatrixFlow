@@ -13,7 +13,22 @@ concurrency:
   group: matrixflow-ai-service-qualification
   cancel-in-progress: true
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-ai-swarm-workstation-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test service profiles
+        run: |
+          python -m py_compile experiments/ai_swarm/*.py
+          python -m unittest experiments.ai_swarm.test_service_qualifier -v
   qualify:
+    needs: preflight
     strategy:
       fail-fast: false
       matrix:
