@@ -78,7 +78,7 @@ static std::vector<std::array<uint8_t,32>> bitplane_batch(uint32_t start){
   std::array<std::array<uint8_t,80>,64> headers{};
   const auto prefix=genesis_prefix();
   for(int lane=0;lane<64;lane++){
-    std::copy(prefix,prefix+76,headers[lane].begin());
+    std::copy(prefix.begin(),prefix.end(),headers[lane].begin());
     uint32_t nonce=start+uint32_t(lane);
     headers[lane][76]=uint8_t(nonce);headers[lane][77]=uint8_t(nonce>>8);
     headers[lane][78]=uint8_t(nonce>>16);headers[lane][79]=uint8_t(nonce>>24);
