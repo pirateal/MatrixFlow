@@ -10,7 +10,7 @@
 struct S60Engine {
     size_t capacity;
     uint8_t *sum0, *carry0, *sum1, *carry1;
-    size_t plane_words;
+    size_t plane_words, plane_capacity_words;
     uint64_t *pa[S60_PLANES], *pb[S60_PLANES], *pc[S60_PLANES];
     uint64_t *ps0[S60_PLANES], *ps1[S60_PLANES];
     uint64_t *pci, *pco0, *pco1;
@@ -151,10 +151,10 @@ S60Engine *s60_engine_create(size_t max_digits) {
     e->sum0=(uint8_t *)malloc(max_digits);e->carry0=(uint8_t *)malloc(max_digits);
     e->sum1=(uint8_t *)malloc(max_digits);e->carry1=(uint8_t *)malloc(max_digits);
     if(!e->sum0||!e->carry0||!e->sum1||!e->carry1) {s60_engine_destroy(e);return NULL;}
-    e->plane_words=max_digits/64u;
-    if(e->plane_words) {
+    e->plane_capacity_words=max_digits/64u;
+    if(e->plane_capacity_words) {
         for(unsigned bit=0;bit<6;++bit) {
-            e->pa[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
+            e->pa[bit]=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
             e->pb[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
             e->pc[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
             e->ps0[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
@@ -189,11 +189,12 @@ int s60_engine_execute(S60Engine *e,const S60Workload *w,
     S60ExecutionPlan plan=s60_select_execution_plan(w);
     if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && (n%64u)!=0u)
         plan.kernel=S60_KERNEL_BINARY_FLAT;
-    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && e->plane_words<n/64u)
+    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && e->plane_capacity_words<n/64u)
         return -1;
-    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN)
+    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN) {
+        e->plane_words=n/64u;
         planes_kernel(e,a,b,c,ci,out_s,out_c,n,w->chain_stages);
-    else if(plan.kernel==S60_KERNEL_BINARY_CACHE_TILED)
+    } else if(plan.kernel==S60_KERNEL_BINARY_CACHE_TILED)
         tiled_kernel(e,a,b,c,ci,out_s,out_c,n,w->chain_stages,plan.tile_elements);
     else
         flat_kernel(e,a,b,c,ci,out_s,out_c,n,w->chain_stages);
