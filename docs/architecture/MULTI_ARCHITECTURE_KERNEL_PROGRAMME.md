@@ -145,3 +145,26 @@ runner cleanup when this record was written; the test and metadata steps were
 already successful. The tests cover all 256 byte values in every register and
 memory address, all 65,536 ADD4 input pairs, common ISA operations, and
 cross-representation canonical packet round trips.
+
+
+## Deeper computational-architecture source recovery
+
+A wider historical branch sweep found the extensive `mf-computational-architecture`
+research tree. It contains a mature 4D weighted FP4/GF(16) lattice line, rather
+than only the newer candidate kernels. The recovered work includes:
+
+- Passes 10–13: 2D, 3D and 4D toroidal meshes with global cross-tile neighbour exchange.
+- Pass 14: heterogeneous weighted 4D lattice, eight directional GF(16) weights and nonlinear inverse-affine S-box.
+- Pass 22: topology and directional operator coefficients separated into independently replaceable data.
+- Passes 23–30: exact dirty-frontier/delta propagation and measured sparse/dense control.
+- Passes 42–50: GF(16) arithmetic alternatives, ANF S-box, packed end-to-end paths, LLC working-set studies and persistent-worker partitioning.
+
+The 4D global lattice uses 2x2x4x4 tiles, 64 nodes per tile, and four 64-bit bit planes. The 4D topology wraps on all four axes and each node has eight orthogonal neighbours. The weighted recurrence uses GF(16) with polynomial (x^4+x+1), then a nonlinear inverse-affine S-box.
+
+The historical Pass14 report records 1,327,104 nodes and exact state agreement between a scalar oracle and bit-sliced kernel. The recorded 81.875x ratio is specifically against the scalar byte-per-node reference, not an optimized SIMD implementation. Later Pass45 reports a full packed ANF path with conversion included and exactness checks; those ratios are likewise tied to the documented baseline and hosted CPUs. Speed remains evidence, not an acceptance gate.
+
+The event-driven sparse work must be interpreted carefully: the background trajectory is still computed; only the extra perturbed candidate frontier is sparse. The project documents this limitation and does not claim the sparse percentage is total-work reduction.
+
+The semantic registry has been expanded to include the global 2D/3D toroidal meshes, weighted 4D lattice and event-driven 4D delta execution.
+
+Source recovery record: `docs/architecture/ARCHITECTURE_SOURCE_RECOVERY.md`.
