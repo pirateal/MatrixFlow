@@ -109,7 +109,7 @@ class DayZNpcConsole(QMainWindow):
         footer = QLabel(
             "The session token is entered locally and masked in this field. Do not paste it into GitHub issues, logs or artifacts. Safety: start in a safe/offline test area. No memory reading, "
             "game modification, anti-cheat bypass or remote shell is used. "
-            "The session URL is a private temporary credential."
+            "The complete WSS endpoint is a private temporary credential. Keep it secret."
         )
         footer.setWordWrap(True)
         footer.setStyleSheet("color: #9a6b24;")
