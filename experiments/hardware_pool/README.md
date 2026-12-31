@@ -49,3 +49,27 @@ Green unit tests prove local runtime behaviour only. The CI workflow runs the
 same suite on independent Ubuntu x86-64 and ARM64 hosted workers and records
 each machine's inventory. This is not yet proof of remote dispatch, durable
 queues, continuous daemons or controller failover.
+
+
+## Durable autonomous pool manager
+
+`pool_manager.py` adds a SQLite-backed control-plane state machine with four
+active and four warm-standby slots by default. It records worker inventory and
+capabilities, tracks heartbeats, promotes standby workers when active workers
+go stale, schedules capability/architecture/L3-compatible tasks, and issues
+cryptographically random task lease tokens. Expired leases are recovered;
+bounded retries and an append-only event audit are persisted across process
+restarts.
+
+Run the manager status CLI:
+
+    python3 experiments/hardware_pool/pool_manager.py --db /tmp/matrixflow-pool.sqlite3
+
+Run the complete suite, including pool-manager tests:
+
+    PYTHONPATH=experiments/hardware_pool python3 -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+The manager is currently a durable library/CLI, not yet a network daemon.
+Authenticated worker registration, heartbeat, claim and result messages still
+need to be wired into the existing MatrixFlow reverse-link transport. See
+`docs/hardware/MATRIXFLOW_AUTONOMOUS_HARDWARE_POOL.md`.
