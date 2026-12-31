@@ -1,0 +1,114 @@
+name: MatrixFlow AI Worker Cohort Controller Recovery
+
+on:
+  push:
+    branches:
+      - matrixflow-ai-compute-worker-v1
+    paths:
+      - ".github/workflows/matrixflow-ai-worker-cohort-rescue.yml"
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: matrixflow-ai-worker-cohort-rescue-v1
+  cancel-in-progress: false
+
+jobs:
+  replacement-controller:
+    name: Recover the already-running eight-worker AI cohort
+    if: ${{ contains(github.event.head_commit.message, '[ai-recovery]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    env:
+      PYTHONPATH: experiments/hardware_pool:experiments/network_node
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore the in-flight cohort's protocol implementation
+        run: |
+          set -euo pipefail
+          git checkout 63bbfd1546d83e94c7175292e8a521ac5defb796 -- experiments/hardware_pool/
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py
+      - name: Install the Cloudflare tunnel client
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Attach a replacement controller to the existing worker run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/mf-ai-rescue.key" \
+            -out "$RUNNER_TEMP/mf-ai-rescue.crt" \
+            -subj "/CN=matrixflow-ai-cohort-rescue" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/mf-ai-rescue.key"
+
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 \
+            --no-autoupdate --loglevel info \
+            > "$RUNNER_TEMP/matrixflow-ai-rescue-cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+
+          URL=""
+          for attempt in $(seq 1 120); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/matrixflow-ai-rescue-cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then
+              HOST="${URL#https://}"
+              if getent hosts "$HOST" >/dev/null 2>&1; then break; fi
+            fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/matrixflow-ai-rescue-cloudflared.log"
+            exit 1
+          fi
+          HOST="${URL#https://}"
+          getent hosts "$HOST" | tee "$RUNNER_TEMP/matrixflow-ai-rescue-dns.txt"
+
+          # These IDs identify the original cohort, not this recovery job.
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --repo pirateal/MatrixFlow \
+            --run-id 52932200383 \
+            --branch matrixflow-ai-compute-worker-v1 \
+            --head-sha 63bbfd1546d83e94c7175292e8a521ac5defb796 \
+            --generation 1 --phase ai-chat --checkpoint \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/mf-ai-rescue.crt" \
+            --tls-key "$RUNNER_TEMP/mf-ai-rescue.key" \
+            --database "$RUNNER_TEMP/matrixflow-ai-rescue.sqlite3" \
+            --issue-number 526 \
+            --heartbeat-timeout 12 --lease-seconds 90 \
+            --timeout 180 --failover-timeout 240 \
+            2>&1 | tee "$RUNNER_TEMP/matrixflow-ai-rescue-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-ai-worker-cohort-rescue-report
+          path: |
+            ${{ runner.temp }}/matrixflow-ai-rescue-controller.log
+            ${{ runner.temp }}/matrixflow-ai-rescue-cloudflared.log
+            ${{ runner.temp }}/matrixflow-ai-rescue-dns.txt
+            ${{ runner.temp }}/matrixflow-ai-rescue.sqlite3
+          if-no-files-found: warn
+          retention-days: 30
