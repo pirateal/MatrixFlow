@@ -103,9 +103,12 @@ class HardwarePool:
         arch=str(inventory.get("cpu",{}).get("architecture","unknown"))
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE"); self._promote(db,now)
-            existing=db.execute("SELECT role FROM workers WHERE worker_id=?",(worker_id,)).fetchone()
+            existing=db.execute("SELECT role,promoted_at FROM workers WHERE worker_id=?",(worker_id,)).fetchone()
             if existing:
                 role=existing["role"]
+                online_active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
+                if role=="active" and online_active>=self.active_capacity:
+                    role="standby"
                 db.execute("""UPDATE workers SET status='online',architecture=?,capabilities_json=?,
                   inventory_json=?,last_seen=? WHERE worker_id=?""",
                   (arch,_json(sorted(set(capabilities))),_json(inventory),now,worker_id))
