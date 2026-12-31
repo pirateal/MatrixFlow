@@ -16,7 +16,7 @@ def _snapshot(manager: HardwarePool, workspace: Path) -> dict:
     snap=manager.snapshot(); workers=[]
     for worker in snap["workers"]:
         inv=worker.get("inventory") or {}; cpu=inv.get("cpu") or {}; mem=inv.get("memory") or {}
-        workers.append({"worker_id":worker["worker_id"],"status":worker["status"],"role":worker["role"],"architecture":worker["architecture"],"capabilities":worker.get("capabilities",[]),"cpu":{"model":cpu.get("model"),"logical_cpus":cpu.get("logical_cpus"),"cache":cpu.get("cache",[])},"memory":{"total_bytes":mem.get("memtotal_bytes"),"available_bytes":mem.get("memavailable_bytes)}})
+        workers.append({"worker_id":worker["worker_id"],"status":worker["status"],"role":worker["role"],"architecture":worker["architecture"],"capabilities":worker.get("capabilities",[]),"cpu":{"model":cpu.get("model"),"logical_cpus":cpu.get("logical_cpus"),"cache":cpu.get("cache",[])},"memory":{"total_bytes":mem.get("memtotal_bytes"),"available_bytes":mem.get("memavailable_bytes")}})
     files=[]
     for item in sorted(workspace.rglob("*")):
         if item.is_symlink() or not item.is_file(): continue
