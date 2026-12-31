@@ -1,0 +1,88 @@
+name: MatrixFlow Controller Handoff Qualification
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-persistent-controller-v1
+    paths:
+      - experiments/matrix_bbs/**
+      - .github/workflows/matrixflow-controller-handoff.yml
+permissions:
+  contents: read
+jobs:
+  active-controller:
+    name: Active controller — create durable state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create controller database and active job lease
+        working-directory: experiments/matrix_bbs
+        run: |
+          mkdir -p "$RUNNER_TEMP/mf-controller"
+          python3 - <<'PY'
+          import json, os, sqlite3
+          from task_queue import TaskQueue
+          db_path=os.path.join(os.environ["RUNNER_TEMP"],"mf-controller","matrix_bbs.sqlite3")
+          q=TaskQueue(db_path)
+          admin={"name":"HUMAN-ADMIN","kind":"human","role":"admin"}
+          task=q.create(admin,"controller-handoff","handoff-check",{"payload":"persist-me","expected":42})
+          lease=q.claim("active-x64",lease_seconds=90)
+          assert lease and lease["id"]==task["id"]
+          with sqlite3.connect(db_path) as db:
+              db.execute("UPDATE tasks SET lease_expires_at=0 WHERE id=?",(task["id"],))
+              db.commit()
+          with open(os.path.join(os.environ["RUNNER_TEMP"],"mf-controller","handoff.json"),"w") as f:
+              json.dump({"task_id":task["id"],"old_lease_token":lease["lease_token"]},f)
+          print("ACTIVE_CONTROLLER_STATE_CREATED",task["id"])
+          PY
+      - name: Create consistent online backup
+        run: |
+          python3 experiments/matrix_bbs/backup_database.py --source "$RUNNER_TEMP/mf-controller/matrix_bbs.sqlite3" --destination "$RUNNER_TEMP/mf-controller/controller-backup.sqlite3"
+          cp "$RUNNER_TEMP/mf-controller/handoff.json" "$RUNNER_TEMP/mf-controller/controller-handoff.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-controller-handoff-state
+          path: |
+            ${{ runner.temp }}/mf-controller/controller-backup.sqlite3
+            ${{ runner.temp }}/mf-controller/controller-handoff.json
+          if-no-files-found: error
+          retention-days: 1
+  standby-controller:
+    name: Standby controller — restore and reclaim
+    needs: active-controller
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-handoff-state
+          path: ${{ runner.temp }}/mf-standby
+      - name: Restore state and take over job
+        run: |
+          python3 - <<'PY'
+          import json, os, sqlite3
+          from pathlib import Path
+          from experiments.matrix_bbs.task_queue import TaskQueue
+          root=Path(os.environ["RUNNER_TEMP"])/"mf-standby"
+          db_path=str(root/"controller-backup.sqlite3")
+          handoff=json.loads((root/"controller-handoff.json").read_text())
+          with sqlite3.connect(db_path) as db:
+              assert db.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
+          q=TaskQueue(db_path)
+          task=q.claim("standby-arm64",lease_seconds=90)
+          assert task is not None and task["id"]==handoff["task_id"], task
+          assert task["payload"]["payload"]=="persist-me"
+          try:
+              q.submit(task["id"],handoff["old_lease_token"],{"unexpected":True},worker="active-x64")
+          except PermissionError:
+              pass
+          else:
+              raise AssertionError("stale active-controller lease was accepted")
+          submitted=q.submit(task["id"],task["lease_token"],{"verified":True,"value":42},worker="standby-arm64")
+          assert submitted["status"]=="submitted"
+          completed=q.verify({"name":"HUMAN-ADMIN","kind":"human","role":"admin"},task["id"],True)
+          assert completed["status"]=="completed"
+          print(json.dumps({"status":"PASS","standby":"arm64","task_id":task["id"],"result":completed["result"]}))
+          PY
