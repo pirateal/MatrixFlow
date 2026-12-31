@@ -174,10 +174,28 @@ class DayZNpcConsole(QMainWindow):
             self.log.moveCursor(QTextCursor.MoveOperation.End)
             self.log.insertPlainText(raw)
             self.log.moveCursor(QTextCursor.MoveOperation.End)
-            if "Relay:" in raw and "registered" in raw:
-                self.status.setText("Status: relay connected")
-            if '"object_count"' in raw or '"objects"' in raw:
-                self.status.setText("Status: remote perception responding")
+            for line in raw.splitlines():
+                if not line.startswith("MF_STATUS="):
+                    continue
+                event = line[len("MF_STATUS="):].strip()
+                if event.startswith("CONNECTING"):
+                    self.status.setText("Status: connecting to relay…")
+                elif event.startswith("HANDSHAKE"):
+                    self.status.setText("Status: performing handshake…")
+                elif event.startswith("RELAY_CONNECTED"):
+                    self.status.setText("Status: relay connected; checking modules…")
+                elif event.startswith("WAITING_FOR_MODULES"):
+                    self.status.setText("Status: relay connected; waiting for workers…")
+                elif event.startswith("MODULES_READY"):
+                    self.status.setText("Status: all remote modules ready")
+                elif event.startswith("FRAME_SENDING"):
+                    self.status.setText("Status: sending screenshot…")
+                elif event.startswith("FRAME_DELIVERED"):
+                    self.status.setText("Status: vision worker received frame")
+                elif event.startswith("FRAME_RESULT"):
+                    self.status.setText("Status: live perception responding")
+                elif event.startswith("RETRYING"):
+                    self.status.setText("Status: reconnecting — see diagnostic log")
 
     def stop_observer(self):
         if self.process.state() != QProcess.ProcessState.NotRunning:
