@@ -32,6 +32,9 @@ def module_rows(status: dict) -> list[dict]:
             "model": str(info.get("model") or "not reported"),
             "state": state,
             "last_seen": info.get("last_seen"),
+            "capabilities": ", ".join(
+                str(item)[:80] for item in info.get("capabilities", [])[:12]
+            ) or "not reported",
         })
     return rows
 
