@@ -61,7 +61,7 @@ int main(void){
     const size_t sizes[]={256u<<10,1u<<20};
     const size_t stages[]={8u,128u};
     const S60Kernel kernels[]={S60_KERNEL_BINARY_FLAT,S60_KERNEL_BINARY_CACHE_TILED,S60_KERNEL_ARM64_SIX_PLANE_CHAIN};
-    printf("{\"record\":\"s60_engine_benchmark_header\",\"architecture\":\"%s\",\"repetitions\":%u}\\n",arch,REPS);
+    printf("{\"record\":\"s60_engine_benchmark_header\",\"architecture\":\"%s\",\"repetitions\":%u}\n",arch,REPS);
     for(size_t si=0;si<2;++si)for(size_t ti=0;ti<2;++ti){
         size_t n=sizes[si],st=stages[ti];
         uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*ci=malloc(n);
