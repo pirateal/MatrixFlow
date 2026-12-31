@@ -36,3 +36,15 @@ jobs:
       - name: Run protocol tests
         working-directory: experiments/embodied_intelligence/operator_console
         run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Package Windows client
+        working-directory: experiments/embodied_intelligence/operator_console
+        run: |
+          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip" \
+            matrixflow_operator_console.py console_protocol.py requirements.txt \
+            run_operator_console.bat README.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-Agent-Operator-Console-v3
+          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3.zip
+          retention-days: 7
