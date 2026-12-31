@@ -1,0 +1,98 @@
+name: MatrixFlow Remote Web Agent Demo
+on:
+  push:
+    branches:
+      - matrixflow-hardware-pool-remote-v2
+    paths:
+      - ".github/workflows/matrixflow-remote-web-agent-demo.yml"
+      - "experiments/agent_network/remote_web_agent.py"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+  actions: read
+jobs:
+  remote-web-agent:
+    name: Persistent AI web agent and public preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    concurrency:
+      group: matrixflow-remote-web-agent-demo
+      cancel-in-progress: false
+    steps:
+      - name: Checkout isolated development branch
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-pool-remote-v2
+      - name: Install Ollama and Cloudflare Tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start local model and download coding model
+        shell: bash
+        run: |
+          set -euo pipefail
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull qwen2.5-coder:3b
+      - name: Start website preview and temporary public tunnel
+        id: preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p remote-web-project
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory remote-web-project > "$RUNNER_TEMP/web-server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/web-server.pid"
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          URL=""
+          for attempt in $(seq 1 120); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "## MatrixFlow remote web-agent preview"
+            echo
+            echo "[$URL]($URL)"
+            echo
+            echo "Temporary public preview. The agent command channel remains on the GitHub issue, not the public website."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run persistent local-model web agent
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MATRIXFLOW_CONTROL_ISSUE: "575"
+          MATRIXFLOW_PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          MATRIXFLOW_MODEL: qwen2.5-coder:3b
+          MATRIXFLOW_WEB_ROOT: remote-web-project
+          MATRIXFLOW_POLL_SECONDS: "12"
+        run: python3 -u experiments/agent_network/remote_web_agent.py
+      - name: Collect diagnostics
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p remote-web-agent-diagnostics
+          cp "$RUNNER_TEMP/ollama.log" remote-web-agent-diagnostics/ 2>/dev/null || true
+          cp "$RUNNER_TEMP/cloudflared.log" remote-web-agent-diagnostics/ 2>/dev/null || true
+          cp "$RUNNER_TEMP/web-server.log" remote-web-agent-diagnostics/ 2>/dev/null || true
+          cp remote-web-project/index.html remote-web-agent-diagnostics/ 2>/dev/null || true
+      - name: Upload demo diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-remote-web-agent-demo
+          path: remote-web-agent-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
