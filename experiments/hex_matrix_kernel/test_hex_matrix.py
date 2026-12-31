@@ -32,7 +32,7 @@ class HexMatrixKernelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             HexMatrix.from_rows([[1, 2], [3]])
         with self.assertRaises(ValueError):
-            HexMatrix.from_rows([[1]]).matmul(HexMatrix.from_rows([[1, 2]]))
+            HexMatrix.from_rows([[1, 2]]).matmul(HexMatrix.from_rows([[1]]))
         with self.assertRaises(IndexError):
             HexMatrix.from_rows([[1]]).at(1, 0)
 
