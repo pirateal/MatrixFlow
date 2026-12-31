@@ -86,11 +86,9 @@ class PoolBridgeController(BridgeController):
         super().__init__(*args,incremental_welcome=True,**kwargs)
 
     def route_open(self,source,metadata):
-        if metadata=={"kind":CONTROL_KIND}:
+        if metadata in ({"kind":CONTROL_KIND},{"kind":"pool-heartbeat"}):
             if source not in self.workers:
                 raise PermissionError("unauthorized pool control source")
-            if metadata not in ({"kind":CONTROL_KIND},{"kind":"pool-heartbeat"}):
-                raise PermissionError("unsupported pool stream kind")
             local,remote=socket.socketpair()
             threading.Thread(target=rpc_loop,
                 args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock),
