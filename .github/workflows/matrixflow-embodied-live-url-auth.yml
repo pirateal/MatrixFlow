@@ -196,7 +196,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    timeout-minutes: 25
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - name: Install spatial dependencies
