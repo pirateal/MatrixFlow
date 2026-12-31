@@ -1,0 +1,35 @@
+name: MatrixFlow FP4 Clocked Netlist
+on:
+  push:
+    branches: [matrixflow-clocked-multidimensional-fabric-v1]
+    paths:
+      - 'experiments/emulator_overlay/matrixflow_fp4_clocked_netlist.c'
+      - '.github/workflows/matrixflow-fp4-clocked-netlist.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile strict C11
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
+            experiments/emulator_overlay/matrixflow_fp4_clocked_netlist.c \
+            -o fp4_clocked_netlist
+      - name: Run LUT and sequential circuit tests
+        run: |
+          ./fp4_clocked_netlist | tee fp4-clocked-${{ matrix.arch }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fp4-clocked-netlist-${{ matrix.arch }}
+          path: fp4-clocked-${{ matrix.arch }}.json
