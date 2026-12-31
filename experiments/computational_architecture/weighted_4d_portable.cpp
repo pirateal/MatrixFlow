@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace matrixflow {
@@ -59,6 +60,47 @@ static std::vector<std::uint8_t> step(const std::vector<std::uint8_t>& state,
     }
     return next;
 }
+// Each worker owns a disjoint range of output nodes. All workers read the
+// immutable current state; joining all workers is the iteration barrier.
+static std::vector<std::uint8_t> step_parallel(
+    const std::vector<std::uint8_t>& state,
+    const std::vector<std::uint8_t>& input, int side,
+    const FieldTable& mul, unsigned requested_workers) {
+    const std::array<int,4> dims{2*side, 2*side, 4*side, 4*side};
+    const std::size_t count = static_cast<std::size_t>(dims[0])*dims[1]*dims[2]*dims[3];
+    if (state.size() != count || input.size() != count) throw std::invalid_argument("bad lattice size");
+    std::vector<std::uint8_t> next(count);
+    const unsigned workers = std::max(1u, std::min(requested_workers, static_cast<unsigned>(count)));
+    std::vector<std::thread> pool;
+    pool.reserve(workers);
+    for (unsigned worker=0; worker<workers; ++worker) {
+        const std::size_t begin=count*worker/workers, end=count*(worker+1)/workers;
+        pool.emplace_back([&, begin, end]() {
+            for (std::size_t here=begin; here<end; ++here) {
+                std::size_t rem=here;
+                const int d=static_cast<int>(rem%dims[3]); rem/=dims[3];
+                const int c=static_cast<int>(rem%dims[2]); rem/=dims[2];
+                const int b=static_cast<int>(rem%dims[1]); rem/=dims[1];
+                const int a=static_cast<int>(rem);
+                const int tile[4]={a/2,b/2,c/4,d/4};
+                const int neighbours[8][4]={{a-1,b,c,d},{a+1,b,c,d},{a,b-1,c,d},{a,b+1,c,d},
+                                            {a,b,c-1,d},{a,b,c+1,d},{a,b,c,d-1},{a,b,c,d+1}};
+                std::uint8_t value=static_cast<std::uint8_t>(state[here]^input[here]);
+                for (int dir=0; dir<8; ++dir) {
+                    int p[4];
+                    for (int axis=0; axis<4; ++axis) p[axis]=(neighbours[dir][axis]+dims[axis])%dims[axis];
+                    const auto neighbour=state[index4(p[0],p[1],p[2],p[3],dims)];
+                    const int coefficient=1+((3*tile[0]+5*tile[1]+7*tile[2]+11*tile[3]+2*dir)%15);
+                    value ^= mul[coefficient][neighbour];
+                }
+                next[here]=sbox(value,mul);
+            }
+        });
+    }
+    for (auto& thread : pool) thread.join();
+    return next;
+}
+
 static std::uint64_t fnv1a(const std::vector<std::uint8_t>& data) {
     std::uint64_t h=14695981039346656037ull;
     for (auto x:data) { h ^= x; h *= 1099511628211ull; }
@@ -76,10 +118,18 @@ int main() {
         seed=seed*1664525u+1013904223u; input[i]=static_cast<std::uint8_t>((seed>>24u)&15u);
     }
     const auto mul=matrixflow::make_field_table();
-    for (int iteration=0; iteration<2; ++iteration) state=matrixflow::step(state,input,side,mul);
-    const auto digest=matrixflow::fnv1a(state);
-    std::cout << "weighted_4d_portable_v1 fnv1a=" << std::hex << digest << std::dec
-              << " nodes=" << state.size() << " status="
-              << (digest==0xace7a9de38afceacull ? "PASS" : "FAIL") << "\n";
-    return digest==0xace7a9de38afceacull ? 0 : 1;
+    auto serial=state;
+    auto parallel=state;
+    for (int iteration=0; iteration<2; ++iteration) serial=matrixflow::step(serial,input,side,mul);
+    const unsigned workers=std::min(4u, std::max(1u, std::thread::hardware_concurrency()));
+    for (int iteration=0; iteration<2; ++iteration)
+        parallel=matrixflow::step_parallel(parallel,input,side,mul,workers);
+    const bool equal=(serial==parallel);
+    const auto digest=matrixflow::fnv1a(serial);
+    const bool checksum_ok=(digest==0xace7a9de38afceacull);
+    std::cout << "weighted_4d_portable_v2 fnv1a=" << std::hex << digest << std::dec
+              << " nodes=" << serial.size() << " workers=" << workers
+              << " serial_parallel_equal=" << (equal ? "true" : "false")
+              << " status=" << (equal && checksum_ok ? "PASS" : "FAIL") << "\\n";
+    return equal && checksum_ok ? 0 : 1;
 }
