@@ -19,7 +19,7 @@ At 64 MiB per input array:
 | x86-64 | 64 | 12.3126 | 21.4828 | 0.57x |
 | x86-64 | 128 | 24.5072 | 37.0893 | 0.66x |
 
-The ratio is scalar time divided by native end-to-end time. Above 1.0 means the native path is faster.
+The ratio is scalar time divided by native end-to-end time. Above 1.0 means the native path is faster. These are the corrected, fully validated rerun values from workflow 52917532724.
 
 Across all five working-set sizes:
 
