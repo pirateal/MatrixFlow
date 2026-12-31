@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>matrixflow_daisy_ros2</name>
+  <version>0.1.0</version>
+  <description>ROS 2 camera adapter for the MatrixFlow Daisy embodied-intelligence fabric.</description>
+  <maintainer email="maintainers@example.invalid">MatrixFlow contributors</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>cv_bridge</exec_depend>
+  <exec_depend>python3-pil</exec_depend>
+  <exec_depend>python3-websockets</exec_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
