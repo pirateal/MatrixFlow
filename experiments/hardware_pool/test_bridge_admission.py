@@ -29,6 +29,7 @@ class BridgeAdmissionModeTests(unittest.TestCase):
         controller = BridgeController(**self._arguments())
         try:
             self.assertFalse(controller.incremental_welcome)
+            self.assertFalse(controller.ready.is_set())
         finally:
             controller.server.server_close()
 
@@ -41,6 +42,7 @@ class BridgeAdmissionModeTests(unittest.TestCase):
         )
         try:
             self.assertTrue(controller.incremental_welcome)
+            self.assertFalse(controller.ready.is_set())
         finally:
             controller.server.server_close()
 
