@@ -83,7 +83,7 @@ class PoolBridgeController(BridgeController):
         self.pool_manager=manager
         self.registered_event=registered_event
         self.registration_lock=registration_lock
-        super().__init__(*args,**kwargs)
+        super().__init__(*args,incremental_welcome=True,**kwargs)
 
     def route_open(self,source,metadata):
         if metadata=={"kind":CONTROL_KIND}:
