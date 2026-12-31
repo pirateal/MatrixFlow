@@ -1,5 +1,5 @@
 name: MatrixFlow Distributed Environment Resource View
-# Resource-accounting qualification v1.1
+# Resource-accounting qualification v1.2
 on:
   workflow_dispatch:
   push:
