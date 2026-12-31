@@ -25,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install ROS package dependencies
+        shell: bash
         run: |
           set -euo pipefail
           apt-get update
@@ -45,6 +46,7 @@ jobs:
           ros2 pkg executables matrixflow_daisy_ros2
           python3 -c "from matrixflow_daisy_ros2.image_bridge_node import DaisyImageBridge; print('ROS 2 node import passed')"
       - name: Test transport envelope and camera metadata helpers
+        shell: bash
         run: |
           set -euo pipefail
           PYTHONPATH=experiments/embodied_intelligence/ros2_bridge \
