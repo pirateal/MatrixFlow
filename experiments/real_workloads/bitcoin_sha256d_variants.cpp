@@ -36,14 +36,14 @@ static inline BWord add_ripple(const BWord&a,const BWord&b){
   return r;
 }
 static inline BWord add_prefix(const BWord&a,const BWord&b){
-  BWord p{},g{};
-  for(int i=0;i<32;i++){p[i]=a[i]^b[i];g[i]=a[i]&b[i];}
+  BWord p{},g{},bitprop{};
+  for(int i=0;i<32;i++){bitprop[i]=a[i]^b[i];p[i]=bitprop[i];g[i]=a[i]&b[i];}
   for(int d=1;d<32;d<<=1){
     auto oldp=p; auto oldg=g;
     for(int i=d;i<32;i++){g[i]=oldg[i]|(oldp[i]&oldg[i-d]);p[i]=oldp[i]&oldp[i-d];}
   }
   BWord r{};
-  for(int i=0;i<32;i++)r[i]=p[i]^(i?g[i-1]:uint64_t(0));
+  for(int i=0;i<32;i++)r[i]=bitprop[i]^(i?g[i-1]:uint64_t(0));
   return r;
 }
 static inline BWord add(const BWord&a,const BWord&b){return use_prefix?add_prefix(a,b):add_ripple(a,b);}
@@ -169,10 +169,10 @@ static std::vector<std::array<uint8_t,32>> collect_plane(uint32_t count,bool pre
 static double median3(std::array<double,3> v){std::sort(v.begin(),v.end());return v[1];}
 int main(int argc,char**argv){
   const uint32_t count=argc>1?uint32_t(std::stoul(argv[1])):16384;
-  if(count<64||count%64){std::cerr<<"count must be >=64 and divisible by 64\\n";return 2;}
+  if(count<64||count%64){std::cerr<<"count must be >=64 and divisible by 64\n";return 2;}
   const auto genesis=openssl_hash(2083236893U);
   const uint8_t expected[32]={0x6f,0xe2,0x8c,0x0a,0xb6,0xf1,0xb3,0x72,0xc1,0xa6,0xa2,0x46,0xae,0x63,0xf7,0x4f,0x93,0x1e,0x83,0x65,0xe1,0x5a,0x08,0x9c,0x68,0xd6,0x19,0x00,0x00,0x00,0x00,0x00};
-  if(!std::equal(genesis.begin(),genesis.end(),expected)){std::cerr<<"OpenSSL genesis vector failed\\n";return 1;}
+  if(!std::equal(genesis.begin(),genesis.end(),expected)){std::cerr<<"OpenSSL genesis vector failed\n";return 1;}
   std::vector<std::array<uint8_t,32>> scalar(count);
   for(uint32_t i=0;i<count;i++)scalar[i]=openssl_hash(i);
   volatile uint64_t sink=0;
@@ -186,17 +186,17 @@ int main(int argc,char**argv){
     {"ripple_csa_recompute",false,true,false},
     {"prefix_csa_midstate",true,true,true}
   };
-  std::cout<<std::fixed<<std::setprecision(6)<<"workload=Bitcoin_header_SHA256d\\nhashes="<<count
-    <<"\\nopenssl_median_seconds="<<openssl_s<<"\\nopenssl_hashes_per_second="<<count/openssl_s<<"\\n";
+  std::cout<<std::fixed<<std::setprecision(6)<<"workload=Bitcoin_header_SHA256d\nhashes="<<count
+    <<"\nopenssl_median_seconds="<<openssl_s<<"\nopenssl_hashes_per_second="<<count/openssl_s<<"\n";
   for(const auto&v:variants){
     auto check=collect_plane(count,v.prefix,v.csa,v.mid);
-    if(check!=scalar){for(size_t i=0;i<count;i++)if(check[i]!=scalar[i]){std::cerr<<"Mismatch "<<v.name<<" nonce "<<i<<"\\n";break;}return 1;}
+    if(check!=scalar){for(size_t i=0;i<count;i++)if(check[i]!=scalar[i]){std::cerr<<"Mismatch "<<v.name<<" nonce "<<i<<"\n";break;}return 1;}
     std::array<double,3> times{};
     for(int r=0;r<3;r++)times[r]=run_plane(count,v.prefix,v.csa,v.mid);
     const double s=median3(times);
-    std::cout<<v.name<<"_seconds="<<s<<"\\n"<<v.name<<"_hashes_per_second="<<count/s
-      <<"\\n"<<v.name<<"_over_openssl="<<openssl_s/s<<"x\\n"<<v.name<<"_exact=PASS\\n";
+    std::cout<<v.name<<"_seconds="<<s<<"\n"<<v.name<<"_hashes_per_second="<<count/s
+      <<"\n"<<v.name<<"_over_openssl="<<openssl_s/s<<"x\n"<<v.name<<"_exact=PASS\n";
   }
-  std::cout<<"known_genesis_vector=PASS\\nall_variants_exact=PASS\\n";
+  std::cout<<"known_genesis_vector=PASS\nall_variants_exact=PASS\n";
   return 0;
 }
