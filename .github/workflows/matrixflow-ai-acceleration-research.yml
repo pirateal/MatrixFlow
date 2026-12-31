@@ -124,7 +124,7 @@ jobs:
       - name: Measure generation with full-precision KV cache
         run: |
           llama.cpp/build/bin/llama-bench -m qwen3-0.6b-q4_k_m.gguf \
-            -p 2048 -n 256 -r 2 -t 4 -ctk f16 -ctv f16 -o json \
+            -p 2048 -n 256 -r 2 -t 4 -fa 1 -ctk f16 -ctv f16 -o json \
             | tee results/kv-f16.json
       - name: Measure reduced-precision KV cache variants
         shell: bash
