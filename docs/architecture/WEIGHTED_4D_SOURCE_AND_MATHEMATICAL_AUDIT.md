@@ -125,3 +125,12 @@ This oracle is intended as a stable cross-implementation contract for the next p
 During source-to-test review, an initial programme test draft contained an incorrect transcription of Pass46's shared-subexpression ANF equations. The equations were re-read directly from the pinned historical source and corrected to match the exact five shared intermediates and four output expressions. The corrected shared ANF and direct ANF were then evaluated against the scalar inverse-based S-box for all 16 inputs; all outputs match.
 
 This is recorded explicitly because independent test code must not be treated as an oracle merely because it is separately written. The source transcription itself required review.
+
+
+## 11. Portable C++ scalar kernel added
+
+Added `experiments/computational_architecture/weighted_4d_portable.cpp`, a C++17 implementation that uses a flat global-coordinate state array, explicit modulo neighbour resolution, the GF(16) polynomial multiplication table and scalar inverse-based S-box. It has no AVX2 or architecture-specific intrinsics.
+
+A deterministic side-2, two-step fixture is locked to FNV-1a `ace7a9de38afceac` (1,024 nodes). The same fixture's Python reference has SHA-256 `e655d17e4b3afa6fe6fe75ee229301306f254667a3339c5610330f13eae87bb3`. The portable kernel checks its FNV-1a value and exits nonzero on mismatch.
+
+The x86-64/ARM64 semantic workflow now includes a strict C++17 compile (`-Wall -Wextra -Werror`) and executes the portable kernel. The source is committed, but the newest workflow result still needs to be observed before describing cross-runner C++ execution as passed.
