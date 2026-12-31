@@ -1,12 +1,43 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import random
-import shutil
 from pathlib import Path
 from typing import Any
 
-from frame_recorder import load_manifest, read_verified_frame
+
+def _load_frame_manifest(archive: Path) -> list[dict[str, Any]]:
+    path = archive / "manifest.jsonl"
+    if not path.is_file():
+        raise FileNotFoundError(f"No manifest.jsonl found in {archive}")
+    records = []
+    with path.open("r", encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, start=1):
+            if not line.strip():
+                continue
+            if len(records) >= 200_000:
+                raise ValueError("Archive exceeds the 200000 frame safety limit")
+            record = json.loads(line)
+            if not isinstance(record, dict) or record.get("schema") != "matrixflow.observation.frame.v1":
+                raise ValueError(f"Unsupported frame record on line {line_number}")
+            records.append(record)
+    return records
+
+
+def _read_verified_frame(archive: Path, record: dict[str, Any]) -> bytes:
+    image = record.get("image") or {}
+    relative = Path(str(image.get("file") or ""))
+    if relative.is_absolute() or not relative.parts or any(part in {"..", "."} for part in relative.parts):
+        raise ValueError("Unsafe image path in capture manifest")
+    path = (archive / relative).resolve()
+    if archive not in path.parents or not path.is_file():
+        raise FileNotFoundError("Frame is missing or outside the capture archive")
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != str(image.get("sha256") or ""):
+        raise ValueError("Frame checksum mismatch")
+    return payload
+
 
 CLASS_NAMES = (
     "player",
@@ -118,7 +149,7 @@ def export_yolo_dataset(
     output = Path(output_dir).expanduser().resolve()
     if output.exists() and any(output.iterdir()):
         raise FileExistsError(f"Output folder is not empty: {output}")
-    records = load_manifest(archive)
+    records = _load_frame_manifest(archive)
     by_sequence = {int(item["sequence"]): item for item in records}
     annotations = load_annotations(archive)
     selected = [annotations[key] for key in sorted(annotations) if key in by_sequence]
@@ -152,7 +183,7 @@ def export_yolo_dataset(
     for annotation in selected:
         sequence = int(annotation["sequence"])
         manifest_record = by_sequence[sequence]
-        image_bytes = read_verified_frame(archive, manifest_record)
+        image_bytes = _read_verified_frame(archive, manifest_record)
         split = split_by_sequence[sequence]
         image_name = f"frame_{sequence:08d}.jpg"
         (output / "images" / split / image_name).write_bytes(image_bytes)
