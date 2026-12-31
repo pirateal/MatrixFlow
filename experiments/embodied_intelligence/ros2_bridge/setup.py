@@ -11,7 +11,7 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", ["launch/daisy_image_bridge.launch.py"]),
     ],
-    install_requires=["setuptools", "Pillow>=10", "websockets==12.0"],
+    install_requires=["setuptools"],
     zip_safe=True,
     maintainer="MatrixFlow contributors",
     maintainer_email="maintainers@example.invalid",
