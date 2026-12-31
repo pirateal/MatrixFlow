@@ -74,3 +74,11 @@ Artifacts are temporary GitHub Actions attachments. Download them from their res
 First use `run_dxgi_preview.bat` from the capture artifact to discover GPUs and outputs, then select the output driving the DayZ monitor. The tool is local-only and does not need a MatrixFlow endpoint. Keep DayZ visible in borderless mode on that display while the operator works on the primary monitor. Once local pixels are confirmed, use the full console and existing Agent Fabric endpoint.
 
 Do not place a temporary WSS endpoint or credential in this document, source control, logs, screenshots or issues.
+
+
+## Additional implementation — capture qualification
+
+- Added `dxgi_benchmark.py` to measure new-frame delivery per enumerated GPU/output pair, including fresh FPS, no-new-frame poll ratio, capture-call and frame-interval p50/p95, black frames and unchanged-frame warnings.
+- Added JSON and CSV report output plus a Windows launcher and deterministic unit tests.
+- Added a DayZ background-rendering check: select the in-game **Update in Background → Graphics only** mode, verify on-focus-loss first, then test taskbar minimisation separately. The capture code deliberately does not claim that minimised rendering is guaranteed.
+- Current benchmark code is source-complete; automated workflow and the user's actual RTX 3060/RX 570 hardware results are pending.
