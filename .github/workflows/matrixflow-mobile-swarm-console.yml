@@ -70,8 +70,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/cloudflared"
       - name: Start public read-only dashboard and authenticated worker relay
         env:
-          GH_TOKEN: ${ github.token }
-          GITHUB_TOKEN: ${ github.token }
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -137,7 +137,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-swarm-console-controller-report
-          path: ${ runner.temp }/swarm-controller.log
+          path: ${{ runner.temp }}/swarm-controller.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -163,7 +163,7 @@ jobs:
             runner: ubuntu-24.04-arm
           - worker_id: pool-worker-8
             runner: ubuntu-24.04-arm
-    runs-on: ${ matrix.runner }
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 36
     permissions:
       contents: read
@@ -178,11 +178,11 @@ jobs:
           python-version: "3.12"
       - name: Join authenticated MatrixFlow hardware pool
         env:
-          GITHUB_TOKEN: ${ github.token }
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         run: |
           python experiments/hardware_pool/pool_fabric.py worker \
-            --worker-id "${ matrix.worker_id }" \
+            --worker-id "${{ matrix.worker_id }}" \
             --issue-number 526 \
             --timeout 240 \
             --duration 1800 \
