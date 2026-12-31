@@ -2,6 +2,8 @@
 import os
 import sys
 import unittest
+import json
+from unittest import mock
 
 os.environ.setdefault("MATRIXFLOW_SHARED_DIR", "/tmp/matrixflow-agent-protocol-tests")
 os.environ.setdefault("MATRIXFLOW_ADMIN_TOKEN", "unit-test-admin")
@@ -26,6 +28,34 @@ class CoordinationCircuitTests(unittest.TestCase):
             "job_id": 2000 + int(agent),
             "job_name": f"agents ({agent}, test)",
         })
+
+
+    def test_oidc_check_run_id_must_match_the_named_active_job(self):
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "jobs": [{
+                        "id": 1234,
+                        "name": "agents (01, architecture and data model)",
+                        "status": "in_progress",
+                    }]
+                }).encode("utf-8")
+
+        with mock.patch.object(coordinator.urllib.request, "urlopen", return_value=FakeResponse()):
+            accepted = coordinator._verify_active_agent_job("01", {"check_run_id": 1234})
+            self.assertEqual(accepted["job_id"], 1234)
+            with self.assertRaises(PermissionError):
+                coordinator._verify_active_agent_job("02", {"check_run_id": 1234})
+
+    def test_oidc_registration_rejects_missing_check_run_id(self):
+        with self.assertRaises(PermissionError):
+            coordinator._verify_active_agent_job("01", {"run_id": "12345"})
 
     def test_agent_authentication_is_signed_and_nonce_is_one_use(self):
         session = self.register("01").encode()
