@@ -151,11 +151,12 @@ template<class Fn> static double elapsed(volatile uint64_t& sink,Fn fn){
   auto t=Clock::now();fn();auto e=Clock::now();sink++;return std::chrono::duration<double>(e-t).count();
 }
 
+static volatile uint64_t benchmark_sink=0;
 static double run_plane(uint32_t count,bool prefix,bool csa,bool reuse){
   use_prefix=prefix;use_csa=csa;
   std::vector<std::array<uint8_t,32>> result;result.reserve(count);
   auto t=Clock::now();
-  for(uint32_t i=0;i<count;i+=64){auto batch=bitplane_batch(i,reuse);result.insert(result.end(),batch.begin(),batch.end());}
+  for(uint32_t i=0;i<count;i+=64){auto batch=bitplane_batch(i,reuse);benchmark_sink+=batch[0][0];result.insert(result.end(),batch.begin(),batch.end());}
   auto e=Clock::now();
   return std::chrono::duration<double>(e-t).count();
 }
