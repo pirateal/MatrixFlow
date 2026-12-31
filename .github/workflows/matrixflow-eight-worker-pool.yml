@@ -9,6 +9,7 @@ on:
   push:
     paths:
       - "experiments/hardware_pool/**"
+      - "experiments/network_node/**"
       - ".github/workflows/matrixflow-eight-worker-pool.yml"
 permissions:
   contents: read
