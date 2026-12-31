@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-live-ai-preview
-  cancel-in-progress: true
+  group: matrixflow-live-ai-preview-${{ github.run_id }}
+  cancel-in-progress: false
 jobs:
   publish-preview:
     runs-on: ubuntu-24.04
@@ -30,7 +30,7 @@ jobs:
           import re
           page = Path("docs/swarm/realtime-avatar.html").read_text()
           assert "getUserMedia" in page and "RTCPeerConnection" in page
-          assert "/api/agent/run" in page and "speechSynthesis" in page and "voiceEnable" in page
+          assert "/api/agent/run" in page and "speechSynthesis" in page and "voiceEnable" in page and "/api/tools/run" in page
           scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
           assert len(scripts) == 1
           Path("/tmp/realtime.js").write_text(scripts[0])
@@ -86,6 +86,10 @@ jobs:
           printf "SWARM_DECK=%s/\nAV_LAB=%s/realtime-avatar.html\nAI_HEALTH=%s/api/health\n" "$URL" "$URL" "$URL" > "$RUNNER_TEMP/live-preview.txt"
           echo "MatrixFlow Swarm Deck: $URL/"
           echo "Realtime AI + A/V Lab: $URL/realtime-avatar.html"
+          curl --retry 8 --retry-delay 2 --retry-all-errors --max-time 15 -fsS "$URL/api/health" > "$RUNNER_TEMP/remote-health.json"
+          curl --retry 8 --retry-delay 2 --retry-all-errors --max-time 15 -fsS "$URL/api/tools" > "$RUNNER_TEMP/remote-tools.json"
+          REMOTE_REPLY="$(curl --max-time 80 -fsS "$URL/api/agent/run" -H 'Content-Type: application/json' -d '{"agent":"architect","message":"Reply with exactly MATRIXFLOW_REMOTE_GATEWAY_OK. Do not use tools."}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("response","").strip(), "empty remote reply"; print("PUBLIC_HTTPS_AGENT_CHAT_TEST=passed"); print("PUBLIC_REPLY="+d["response"][:100])' "$REMOTE_REPLY"
           {
             echo "## MatrixFlow Live AI Preview"
             echo ""
