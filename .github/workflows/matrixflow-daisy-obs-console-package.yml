@@ -37,13 +37,16 @@ jobs:
             experiments/embodied_intelligence/operator_console/frame_recorder.py \
             experiments/embodied_intelligence/operator_console/replay_observations.py \
             experiments/embodied_intelligence/operator_console/test_frame_recorder.py \
+            experiments/embodied_intelligence/operator_console/dxgi_capture.py \
+            experiments/embodied_intelligence/operator_console/dxgi_capture_preview.py \
+            experiments/embodied_intelligence/operator_console/test_dxgi_capture.py \
             experiments/embodied_intelligence/operator_console/console_protocol.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
           python -m pip install -r requirements.txt
-          python -m unittest -v test_obs_capture.py test_display_capture.py test_frame_recorder.py
+          python -m unittest -v test_obs_capture.py test_display_capture.py test_frame_recorder.py test_dxgi_capture.py
           python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Package Windows operator console
         run: |
@@ -52,9 +55,10 @@ jobs:
           zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip" \
             matrixflow_operator_console.py console_protocol.py obs_capture.py display_capture.py \
             capture_preview.py frame_recorder.py replay_observations.py \
-            test_display_capture.py test_frame_recorder.py requirements.txt run_operator_console.bat \
-            run_capture_preview.bat run_replay.bat README.md OBS_CAPTURE_SETUP.md \
-            CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md
+            dxgi_capture.py dxgi_capture_preview.py test_dxgi_capture.py \
+            test_display_capture.py test_frame_recorder.py requirements.txt requirements-dxgi.txt \
+            run_operator_console.bat run_capture_preview.bat run_replay.bat run_dxgi_preview.bat \
+            README.md OBS_CAPTURE_SETUP.md CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md
           unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip"
       - uses: actions/upload-artifact@v4
         with:
