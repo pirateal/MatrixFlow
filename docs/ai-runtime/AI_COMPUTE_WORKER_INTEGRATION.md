@@ -97,13 +97,38 @@ The separately qualified agent reference remains:
 
 That combination achieved 31.87 generated tokens/s on a four-vCPU x86 runner, passed a native function-call check and an independently verified OpenCode read/write/shell task, and successfully restored the same OpenCode session on a replacement runner. It is the advanced agent candidate; this branch first makes model inference an authenticated, schedulable MatrixFlow worker service.
 
+## Live cohort recovery result — 31 December 2026
+
+A first complete AI task recovery was achieved using the existing eight-runner cohort after its original controller bootstrap failed:
+
+- Replacement controller run: [52933857588](https://github.com/pirateal/MatrixFlow/actions/runs/52933857588) — **success**.
+- All eight original x86-64 and ARM64 workers authenticated over the existing pinned-TLS MatrixFlow reverse-link.
+- All eight worker jobs in the original run completed successfully after the replacement controller attached.
+- The workers had already passed local Ollama smoke inference and reported the same Qwen3 0.6B model digest.
+- An AI task was initially leased to `pool-worker-2`, deliberately abandoned after claim, then completed by promoted `pool-worker-1` on the second attempt.
+- The model returned the exact `MATRIXFLOW_AI_READY` verifier token.
+- Measured on the recovered request: 5 generated tokens, 44.43 tokens/s, model digest `7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435`.
+- A subsequent 257-cell FP4 vector addition completed and matched its expected SHA-256 digest.
+
+**Important scope:** this rescue used the original Python FP4 reference worker and the original admission order. Both the initial and promoted AI workers were x86-64. It proves authenticated eight-worker attachment, real local model execution and abandoned AI-lease recovery, but it does not yet prove cross-architecture failover or native C FP4 execution.
+
+The strict follow-up now requires four x86-64 active workers, four ARM64 standby workers, identical model digests, the compiled C LUT2 kernel on all eight workers, AI lease recovery specifically to ARM64, and separate FP4 jobs on both architectures.
+
+## Controller admission correction
+
+The first strict run revealed a handshake timing deadlock: the bridge waited for the entire eight-worker roster before sending any worker a welcome frame, while ARM jobs intentionally waited 60 seconds before joining so x86 workers could fill the active capacity. The first x86 workers consequently timed out before the ARM standby jobs arrived.
+
+The bridge now sends a welcome and starts the worker's MuxTunnel immediately after that worker authenticates. The separate cohort-ready event remains set only when all eight authenticated workers are present. Direct peer/vport route opens retain an all-peers-ready barrier. This separates transport admission from task-scheduling readiness and lets the hardware pool fill active and standby capacity incrementally.
+
+The existing two-worker bidirectional test is updated to connect worker-01 first, verify that it is welcomed while the roster is incomplete, then connect worker-02 and complete four route streams. This test is included in the worker integration preflight.
+
 ## Initial integration observations — 31 December 2026
 
 - The scheduler/worker/transport unit suite passed on the integration branch after correcting the standby test fixture to use a true 1-active/1-standby pool.
 - A full eight-runner cohort successfully installed Ollama, downloaded the 522 MB `qwen3:0.6b` model and passed its local inference preflight on all four x86-64 and all four ARM64 workers.
 - That cohort did **not** complete pool registration: the controller failed to extract the Quick Tunnel hostname because the shell regex had an over-escaped dot. The hostname regex has been corrected to the existing hardware-pool workflow's pattern. The older workers were still waiting for rendezvous when this note was updated, so the overall integration was not yet a pass.
 - The new native FP4 kernel was independently compiled with `-Wall -Wextra -Werror` and checked against scalar modulo-16 addition for lengths 0, 1, 2, 63, 64, 65, 127, 128, 129, 257, 4,096 and 65,536, plus null-pointer and invalid-value guards. This local test passed. The integration workflow repeats the build on hosted x86-64 and ARM64 runners.
-- The next full-run gate verifies the corrected rendezvous, x86 active/ARM standby composition, a dropped x86 AI lease recovered by a promoted ARM worker, then a compiled FP4 operation.
+- The latest full-run gate verifies the corrected rendezvous, independent authenticated-worker admission, x86 active/ARM standby composition, a dropped x86 AI lease recovered by a promoted ARM worker, then compiled FP4 operations on both x86 and ARM.
 
 ## Current evidence and next gates
 
