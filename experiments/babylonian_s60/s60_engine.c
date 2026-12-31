@@ -181,22 +181,32 @@ void s60_engine_destroy(S60Engine *e) {
     free(e->pci);free(e->pco0);free(e->pco1);free(e);
 }
 
+int s60_engine_execute_kernel(S60Engine *e,S60Kernel kernel,
+                              const uint8_t *a,const uint8_t *b,const uint8_t *c,
+                              const uint8_t *ci,uint8_t *out_s,uint8_t *out_c,
+                              size_t n,size_t stages,size_t tile) {
+    if(!e||!a||!b||!c||!ci||!out_s||!out_c||n==0||n>e->capacity||stages==0)
+        return -1;
+    if(kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN) {
+        if((n%64u)!=0u||e->plane_capacity_words<n/64u)return -1;
+        e->plane_words=n/64u;
+        planes_kernel(e,a,b,c,ci,out_s,out_c,n,stages);
+    } else if(kernel==S60_KERNEL_BINARY_CACHE_TILED) {
+        tiled_kernel(e,a,b,c,ci,out_s,out_c,n,stages,tile);
+    } else if(kernel==S60_KERNEL_BINARY_FLAT) {
+        flat_kernel(e,a,b,c,ci,out_s,out_c,n,stages);
+    } else return -1;
+    return (int)kernel;
+}
+
 int s60_engine_execute(S60Engine *e,const S60Workload *w,
                        const uint8_t *a,const uint8_t *b,const uint8_t *c,
                        const uint8_t *ci,uint8_t *out_s,uint8_t *out_c,size_t n) {
-    if(!e||!w||!a||!b||!c||!ci||!out_s||!out_c||n==0||n>e->capacity||w->working_set_bytes!=n||w->chain_stages==0)
-        return -1;
+    if(!e||!w||w->working_set_bytes!=n||w->chain_stages==0)return -1;
     S60ExecutionPlan plan=s60_select_execution_plan(w);
-    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && (n%64u)!=0u)
-        plan.kernel=S60_KERNEL_BINARY_FLAT;
-    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && e->plane_capacity_words<n/64u)
-        return -1;
-    if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN) {
-        e->plane_words=n/64u;
-        planes_kernel(e,a,b,c,ci,out_s,out_c,n,w->chain_stages);
-    } else if(plan.kernel==S60_KERNEL_BINARY_CACHE_TILED)
-        tiled_kernel(e,a,b,c,ci,out_s,out_c,n,w->chain_stages,plan.tile_elements);
-    else
-        flat_kernel(e,a,b,c,ci,out_s,out_c,n,w->chain_stages);
-    return (int)plan.kernel;
+    S60Kernel kernel=plan.kernel;
+    if(kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && (n%64u)!=0u)
+        kernel=S60_KERNEL_BINARY_FLAT;
+    return s60_engine_execute_kernel(e,kernel,a,b,c,ci,out_s,out_c,n,
+                                     w->chain_stages,plan.tile_elements);
 }
