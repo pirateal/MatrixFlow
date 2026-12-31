@@ -1,0 +1,51 @@
+# MatrixFlow Hardware Pool Worker Runtime — Pilot
+
+This first pilot provides one lightweight runtime for Ubuntu x86-64 and ARM64.
+
+## Included
+
+- Read-only CPU architecture/model/features, logical CPU, guest-visible cache,
+  memory, root storage, network interface and basic NVIDIA-tool inventory.
+- Worker identity, ready state and heartbeat record.
+- Default-deny capability set.
+- Read-only system.inspect task.
+- Bounded fp4.vector_add task (maximum 65,536 FP4 cells), packed output,
+  carry count and SHA-256 digest.
+- In-process worker registry and capability-aware selection by architecture
+  and minimum L3 cache.
+- Standard-library-only tests; no external services, credentials, GPU or model.
+
+## Run
+
+From the repository root:
+
+    python3 experiments/hardware_pool/worker.py --inventory-only
+    PYTHONPATH=experiments/hardware_pool python3 -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+The worker is currently a runtime/library pilot, not yet a persistent daemon.
+It does not install packages, modify host configuration, open inbound ports,
+or execute arbitrary shell/Python code.
+
+## Reuse the existing network
+
+Do not introduce a second networking stack. The next integration step is to
+carry worker registration, heartbeat, task lease, result and audit messages
+over MatrixFlow's existing authenticated outbound reverse-link and
+multiplexed transport. Relevant components include:
+
+- experiments/network_node/ — outbound authenticated TLS reverse-control node.
+- experiments/network_node/tcp_mux.py and tcp_mux_fabric.py — bounded
+  multiplexed transport.
+- experiments/network_node/virtual_port_map.py — registered service routing.
+- experiments/agent_network/protocol.py, policy.py and worker.py — versioned
+  task validation, default-deny policy and worker boundary.
+
+No Tailscale, public ingress, arbitrary proxying or general-purpose remote shell
+is introduced.
+
+## Qualification boundary
+
+Green unit tests prove local runtime behaviour only. The CI workflow runs the
+same suite on independent Ubuntu x86-64 and ARM64 hosted workers and records
+each machine's inventory. This is not yet proof of remote dispatch, durable
+queues, continuous daemons or controller failover.
