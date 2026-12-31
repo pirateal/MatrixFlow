@@ -60,11 +60,24 @@ class PoolManagerTests(unittest.TestCase):
         self.pool.submit("t","fp4.vector_add",{},now=101)
         self.assertIsNone(self.pool.claim("a",now=111))
     def test_concurrent_claims_do_not_duplicate_task(self):
+        from concurrent.futures import ThreadPoolExecutor
         self.add("a"); self.add("b")
         self.pool.submit("one","fp4.vector_add",{},now=101)
-        # BEGIN IMMEDIATE serializes claimers; only one receives the lease.
-        first=self.pool.claim("a",now=102); second=self.pool.claim("b",now=102)
-        self.assertIsNotNone(first); self.assertIsNone(second)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures=[executor.submit(self.pool.claim,w,now=102) for w in ("a","b")]
+            claims=[future.result() for future in futures]
+        self.assertEqual(sum(claim is not None for claim in claims),1)
+
+    def test_database_restart_preserves_workers_and_queued_tasks(self):
+        self.add("persistent")
+        self.pool.submit("survives-restart","fp4.vector_add",{"a":[1]},now=101)
+        reopened=HardwarePool(Path(self.tmp.name)/"pool.db",active_capacity=2,
+          standby_capacity=2,heartbeat_timeout=10,lease_seconds=5)
+        self.assertEqual(reopened.worker("persistent")["role"],"active")
+        lease=reopened.claim("persistent",now=102)
+        self.assertEqual(lease["task_id"],"survives-restart")
+        self.assertEqual(lease["payload"],{"a":[1]})
+
     def test_snapshot_and_event_audit(self):
         self.add("a")
         self.pool.submit("t","fp4.vector_add",{},now=101)
