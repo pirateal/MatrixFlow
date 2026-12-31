@@ -103,9 +103,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 req = urllib.request.Request(self.server.ollama_url + "/api/tags")
                 with urllib.request.urlopen(req, timeout=4) as r: tags = json.load(r).get("models", [])
-                ready = any(x.get("name", "").split(":")[0] == self.server.model.split(":")[0] for x in tags)
+                available = {x.get("name") for x in tags}
+                ready_a = self.server.model in available
+                ready_b = self.server.second_model in available
+                ready = ready_a and ready_b
                 self.send_json(200 if ready else 503, {"status":"ready" if ready else "model_missing",
-                    "provider":"ollama","model":self.server.model,"agents":list(AGENTS),
+                    "provider":"ollama","model":self.server.model,"second_model":self.server.second_model,
+                    "models":{"agent_a":ready_a,"agent_b":ready_b},"agents":list(AGENTS),
                     "uptime_seconds":int(time.time()-self.server.started),
                     "worker_id":self.server.worker_id,"fabric":"ready"})
             except Exception as e:
@@ -142,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff"); self.end_headers(); self.wfile.write(data)
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ("/api/chat", "/api/agent/run", "/api/tools/run"):
+        if path not in ("/api/chat", "/api/agent/run", "/api/tools/run", "/api/duo/run"):
             self.send_json(404, {"error":"unknown API route"}); return
         if not self.rate_ok():
             self.send_json(429, {"error":"Demo rate limit: 18 requests per minute per client"}); return
@@ -154,6 +158,27 @@ class Handler(BaseHTTPRequestHandler):
                 name = body.get("tool")
                 result = run_tool(self.server, name, body.get("arguments", {}))
                 self.send_json(200, {"ok":True,"tool":name,"result":result}); return
+            if path == "/api/duo/run":
+                prompt = body.get("message", "")
+                if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 3000:
+                    raise ValueError("message must contain 1–3000 characters")
+                def ask(model, system, user):
+                    payload = json.dumps({"model":model,"stream":False,"messages":[
+                        {"role":"system","content":system},{"role":"user","content":user}],
+                        "options":{"temperature":0.2,"num_predict":120,"num_ctx":2048},
+                        "keep_alive":"15m"}).encode()
+                    req = urllib.request.Request(self.server.ollama_url + "/api/chat",data=payload,
+                        headers={"Content-Type":"application/json"})
+                    with urllib.request.urlopen(req,timeout=75) as response:
+                        return json.load(response).get("message",{}).get("content","").strip()
+                a=ask(self.server.model,"You are Agent A, a concise systems engineer. Answer the user accurately.",prompt.strip())
+                if not a: raise RuntimeError("Agent A returned an empty response")
+                b=ask(self.server.second_model,"You are Agent B, an independent reviewer. Review Agent A, identify errors or gaps, and add a useful improvement. Be concise.",
+                    "User request: "+prompt.strip()+"\\n\\nAgent A said:\\n"+a)
+                if not b: raise RuntimeError("Agent B returned an empty response")
+                self.send_json(200,{"ok":True,"mode":"two-model-roundtrip","agent_a":{"model":self.server.model,"response":a},
+                    "agent_b":{"model":self.server.second_model,"response":b},"worker_id":self.server.worker_id,
+                    "transport":"HTTP JSON request/response","done":True}); return
             prompt = body.get("message", "")
             if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 6000:
                 raise ValueError("message must contain 1–6000 characters")
@@ -230,11 +255,12 @@ def main():
     p.add_argument("--static-dir",required=True); p.add_argument("--port",type=int,default=8080)
     p.add_argument("--ollama-url",default="http://127.0.0.1:11434")
     p.add_argument("--model",default="qwen2.5:1.5b")
+    p.add_argument("--second-model",default="tinyllama:1.1b")
     p.add_argument("--db",default="/tmp/matrixflow-demo.db")
     a=p.parse_args()
     s=ThreadingHTTPServer(("127.0.0.1",a.port),Handler)
     s.static_dir=Path(a.static_dir).resolve(); s.ollama_url=a.ollama_url.rstrip("/")
-    s.model=a.model; s.started=time.time(); s.requests=defaultdict(deque)
+    s.model=a.model; s.second_model=a.second_model; s.started=time.time(); s.requests=defaultdict(deque)
     s.inference_lock=threading.BoundedSemaphore(1); s.generation_profile="fast"
     s.fabric=IntelligenceFabric(a.db)
     s.worker_id="demo-preview-worker"
