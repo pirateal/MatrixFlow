@@ -15,7 +15,7 @@ from sensor_msgs.msg import CameraInfo, Image as ImageMessage
 from std_msgs.msg import String
 from vision_msgs.msg import Detection2DArray
 
-from .protocol import build_agent_frame, camera_info_to_dict
+from .protocol import build_agent_frame, camera_info_to_dict, scale_camera_info
 from .relay_client import MatrixFlowRelayClient
 from .detection_mapper import scene_to_detection_array
 
@@ -104,7 +104,7 @@ class DaisyImageBridge(Node):
                 camera_frame_id=message.header.frame_id,
                 stamp_sec=int(stamp.sec),
                 stamp_nanosec=int(stamp.nanosec),
-                camera_info=self.camera_info,
+                camera_info=scale_camera_info(self.camera_info, image.width, image.height),
             )
             self.relay.submit_frame(frame)
             self.last_frame_time = now
