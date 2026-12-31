@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200,{"checks":checks,"summary":{"passed":sum(x["ok"] for x in checks),"total":len(checks)}})
         return self.send_json(404,{"error":"not found"})
     def do_POST(self):
-        p=self.path()
+        p=self.route_path()
         if p is None: return self.send_json(404,{"error":"not found"})
         try: data=self.body()
         except Exception as exc: return self.send_json(400,{"error":str(exc)})
