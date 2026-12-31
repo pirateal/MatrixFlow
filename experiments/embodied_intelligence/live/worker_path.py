@@ -78,6 +78,7 @@ async def process_message(ws, msg, model, tracker):
                 "payload": {
                     "frame_id": frame_id, "width": image.width,
                     "height": image.height, "detections": detections,
+                    "goal": str(msg.get("goal", ""))[:500],
                 },
             }))
             print(f"VISION_FRAME_DONE frame={frame_id} detections={len(detections)}", flush=True)
@@ -97,6 +98,7 @@ async def process_message(ws, msg, model, tracker):
                 "frame_id": p.get("frame_id"), "screen_size": [w, h],
                 "object_count": len(objects), "objects": objects,
                 "summary": f"Tracked {len(objects)} visible objects in screen space.",
+                "goal": str(p.get("goal", ""))[:500],
             }
             await ws.send(json.dumps({"type": "scene_result", "payload": scene}))
             print(f"SPATIAL_FRAME_DONE frame={p.get('frame_id')} objects={len(objects)}", flush=True)
