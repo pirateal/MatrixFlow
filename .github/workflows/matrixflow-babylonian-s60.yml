@@ -253,3 +253,63 @@ jobs:
           path: arm-long-results/
           if-no-files-found: warn
           retention-days: 30
+
+  x86-long-chain-track:
+    name: S60 / x86-64 long-chain large-set track
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/babylonian_s60
+      - name: Record x86 long-chain CPU and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p x86-long-results
+          python - <<'PY' > x86-long-results/runner.json
+          import json, os, platform, subprocess
+          root="/sys/devices/system/cpu/cpu0/cache"
+          caches=[]
+          if os.path.isdir(root):
+              for name in sorted(os.listdir(root)):
+                  p=os.path.join(root,name)
+                  try:
+                      caches.append({k:open(os.path.join(p,k)).read().strip()
+                                     for k in ("level","type","size","coherency_line_size",
+                                               "ways_of_associativity","number_of_sets")})
+                  except OSError: pass
+          print(json.dumps({"architecture":platform.machine(),"processor":platform.processor(),
+                            "cache":caches,
+                            "lscpu":subprocess.run(["lscpu"],capture_output=True,text=True).stdout},
+                           indent=2,sort_keys=True))
+          PY
+          test "$(uname -m)" = x86_64
+      - name: Compile x86 large-set long-chain pipeline
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror -DS60_X86_LONG_CHAIN experiments/babylonian_s60/bench_pipeline.c -o x86-s60-long-chain
+      - name: Run 128, 256 and 512-stage chains above L3
+        run: ./x86-s60-long-chain | tee x86-long-results/long-chain.ndjson
+      - name: Validate x86 long-chain report
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("x86-long-results/long-chain.ndjson")]
+          assert rows[0]["record"] == "pipeline_header"
+          assert rows[0]["profile"] == "x86-large-working-set"
+          data=[x for x in rows if x.get("record") == "pipeline"]
+          assert len(data) == 6, len(data)
+          assert {x["bytes_per_array"] for x in data} == {64*1024*1024,128*1024*1024}
+          assert {x["stages"] for x in data} == {128,256,512}
+          assert all(x.get("correctness") == "passed" for x in data)
+          assert rows[-1]["record"] == "pipeline_completion"
+          print("Validated six x86-64 large-set long-chain cases")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-s60-x86-long-chain-track
+          path: x86-long-results/
+          if-no-files-found: warn
+          retention-days: 30
