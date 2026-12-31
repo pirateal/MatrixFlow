@@ -6,7 +6,11 @@
 #include <time.h>
 
 #define LANES 64u
+#if defined(S60_ARM_LONG_CHAIN)
+#define REPS 3u
+#else
 #define REPS 5u
+#endif
 
 typedef struct { uint64_t *p[6]; } Planes6;
 typedef struct {
@@ -174,9 +178,19 @@ static double median(double *v){
     return v[REPS/2];
 }
 int main(void){
+#if defined(S60_ARM_LONG_CHAIN)
+    /* Keep the extended 256/512-stage ARM run bounded and cache-resident. */
+    const size_t sizes[]={256u<<10,1u<<20};
+    const unsigned stages[]={128,256,512};
+#else
     const size_t sizes[]={256u<<10,1u<<20,4u<<20,16u<<20,64u<<20};
     const unsigned stages[]={2,4,8,16,32,64,128};
-    puts("{\"record\":\"pipeline_header\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
+#endif
+#if defined(S60_ARM_LONG_CHAIN)
+    puts("{\"record\":\"pipeline_header\",\"profile\":\"arm-long-chain\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
+#else
+    puts("{\"record\":\"pipeline_header\",\"profile\":\"standard\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
+#endif
     for(unsigned k=0;k<sizeof(sizes)/sizeof(sizes[0]);++k){
         Pipeline p;size_t n=sizes[k];
         if(!alloc_all(&p,n)){free_all(&p);fprintf(stderr,"allocation failure\\n");return 2;}
