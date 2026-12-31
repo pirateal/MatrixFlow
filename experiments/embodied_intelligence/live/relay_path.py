@@ -112,18 +112,18 @@ async def handler(ws):
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
-                await ws.send(json.dumps({"type": "protocol_error", "reason": "invalid_json"}))
+                await send_to(role, {"type": "protocol_error", "reason": "invalid_json"})
                 continue
 
             if msg.get("type") == "ping":
-                await ws.send(json.dumps({
+                await send_to(role, {
                     "type": "pong", "time": time.time(),
                     "role": role,
-                }))
+                })
                 continue
 
             if msg.get("type") == "status_request" and role == "agent":
-                await ws.send(json.dumps(status_message()))
+                await send_to(role, status_message())
                 continue
 
             if msg.get("type") == "ready" and role in REQUIRED:
