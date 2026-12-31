@@ -50,3 +50,20 @@ The best next optimisation target is not a more elaborate adder. It is to improv
 
 
 The generic-versus-native compiler comparison was added after the first tournament. The next run increases the sample to 131,072 nonce candidates per build to reduce timer noise in the short native runs.
+
+## Longer generic-versus-native compiler run
+
+The compiler comparison was repeated with 131,072 nonce candidates per build in [workflow run #52955129084](https://github.com/pirateal/MatrixFlow/actions/runs/52955129084). This longer run is more reliable than the earlier 16,384-candidate timing, whose short native timings were too sensitive to timer and runner variation.
+
+| Architecture / build | Best measured MatrixFlow variant | Throughput | OpenSSL throughput |
+|---|---|---:|---:|
+| x86-64 generic | ripple + serial + cached midstate | 378,062 hashes/s | 1,216,152 hashes/s |
+| x86-64 `-march=native` | 4-bit block carry-lookahead + carry-save + cached midstate | 886,640 hashes/s | 1,155,254 hashes/s |
+| ARM64 generic | ripple + carry-save + cached midstate | 445,360 hashes/s | 1,124,975 hashes/s |
+| ARM64 `-march=native` | ripple + serial + cached midstate | 444,627 hashes/s | 1,126,866 hashes/s |
+
+On x86-64, the native build's best variant was 2.66x faster than the same variant in the generic build, reaching about 76.7% of OpenSSL throughput. The ripple + carry-save + midstate variant improved from 377,696 to 861,135 hashes/s (2.28x).
+
+On ARM64, `-march=native` did not help this implementation: the best generic and native results were effectively tied, and the native build was slightly slower for the best corresponding ripple variant.
+
+This is the most promising result in the experiment so far. It suggests the bit-plane kernel is highly sensitive to compiler target features and vectorisation on x86. It does **not** establish a universal MatrixFlow speedup: the gain is architecture-specific, the x86 implementation still trails OpenSSL by about 1.30x, and the best arithmetic variant differs between builds. The earlier 16,384-candidate native result should be treated as preliminary and not used as the headline performance figure.
