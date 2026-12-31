@@ -69,12 +69,28 @@ jobs:
           test "$(uname -m)" = "${{ matrix.expected_arch }}"
       - name: Exhaustive and exact arithmetic tests
         run: python -m unittest discover -s experiments/babylonian_s60 -v
-      - name: Compile native benchmark
-        run: cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_s60.c -o s60-bench
+      - name: Compile native benchmarks
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_s60.c -o s60-bench
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_carry_tables.c -o s60-carry-bench
       - name: Run cache working-set sweep
         run: ./s60-bench | tee s60-results/benchmark.json
+      - name: Run carry lookup versus arithmetic benchmark
+        run: ./s60-carry-bench | tee s60-results/carry-tables.ndjson
       - name: Validate benchmark report
-        run: python -c "import json; r=json.load(open('s60-results/benchmark.json')); assert len(r['results']) == 5; assert all(x['correctness']=='passed' for x in r['results']); print('S60 benchmark report validated')"
+        run: |
+          python - <<'PY'
+          import json
+          r=json.load(open("s60-results/benchmark.json"))
+          assert len(r["results"]) == 5
+          assert all(x["correctness"] == "passed" for x in r["results"])
+          records=[json.loads(line) for line in open("s60-results/carry-tables.ndjson")]
+          assert records[0]["record"] == "benchmark"
+          assert sum(x.get("record") == "validation" for x in records) == 5
+          assert sum(x.get("record") == "comparison" for x in records) == 5
+          assert records[-1]["record"] == "completion"
+          print("S60 arithmetic and carry-table reports validated")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
