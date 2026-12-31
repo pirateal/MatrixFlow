@@ -73,6 +73,10 @@ jobs:
         run: |
           cc -O2 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/test_dispatch.c -o s60-dispatch-test
           ./s60-dispatch-test
+      - name: Build and validate reusable S60 execution engine
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/babylonian_s60 experiments/babylonian_s60/s60_engine.c experiments/babylonian_s60/test_engine.c -o s60-engine-test
+          ./s60-engine-test
       - name: Exhaustive and exact arithmetic tests
         run: python -m unittest discover -s experiments/babylonian_s60 -v
       - name: Compile native benchmarks
