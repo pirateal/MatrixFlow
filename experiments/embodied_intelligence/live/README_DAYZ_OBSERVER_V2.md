@@ -10,9 +10,9 @@ The v2 client deliberately contains no keyboard or mouse injection, game-memory 
 
 Download the `MatrixFlow-DayZ-Observer-v2.zip` artifact from the GitHub Actions workflow:
 
-1. Open **Actions → MatrixFlow DayZ Observer Client Package**.
+1. Open **Actions → MatrixFlow Embodied Intelligence Live Browser Trial**.
 2. Select the `embodied-live-url-auth` branch and run the workflow.
-3. Open the completed run and download the `MatrixFlow-DayZ-Observer-v2` artifact.
+3. Open the run and download the `MatrixFlow-DayZ-Observer-v2` artifact.
 4. Extract the ZIP to a normal folder on the Windows desktop.
 5. Double-click `run_dayz_npc_console_v2.bat`.
 
@@ -20,11 +20,10 @@ The package contains only the client files. It does not require a Git checkout, 
 
 ## Starting a session
 
-1. Start the **MatrixFlow Embodied Intelligence Live Browser Trial** workflow on the same branch.
-2. Wait until the coordinator reports that both the vision and spatial modules are ready.
-3. Download its `mf-ei-bootstrap` artifact and open `endpoint.txt`.
-4. Paste the complete private `wss://` URL into the client.
-5. Select the DayZ window and press **START OBSERVATION**.
+1. From the same workflow run, wait until the coordinator reports that both the vision and spatial modules are ready.
+2. Download its `mf-ei-bootstrap` artifact and open `endpoint.txt`.
+3. Paste the complete private `wss://` URL into the client.
+4. Select the DayZ window and press **START OBSERVATION**.
 
 The URL is a bearer credential. Keep it private. It expires when the temporary runner stops.
 
