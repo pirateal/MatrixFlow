@@ -184,7 +184,7 @@ void s60_engine_destroy(S60Engine *e) {
 int s60_engine_execute(S60Engine *e,const S60Workload *w,
                        const uint8_t *a,const uint8_t *b,const uint8_t *c,
                        const uint8_t *ci,uint8_t *out_s,uint8_t *out_c,size_t n) {
-    if(!e||!w||!a||!b||!c||!ci||!out_s||!out_c||n==0||n>e->capacity||w->chain_stages==0)
+    if(!e||!w||!a||!b||!c||!ci||!out_s||!out_c||n==0||n>e->capacity||w->working_set_bytes!=n||w->chain_stages==0)
         return -1;
     S60ExecutionPlan plan=s60_select_execution_plan(w);
     if(plan.kernel==S60_KERNEL_ARM64_SIX_PLANE_CHAIN && (n%64u)!=0u)
