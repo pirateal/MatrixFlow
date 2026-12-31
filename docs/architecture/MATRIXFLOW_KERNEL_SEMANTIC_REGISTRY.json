@@ -1,0 +1,235 @@
+{
+  "schema_version": "1.0",
+  "programme_branch": "matrixflow-multi-architecture-kernel-v1",
+  "policy": {
+    "cpu_first": true,
+    "speed_is_correctness_gate": false,
+    "main_branch_modified": false,
+    "evidence_labels": [
+      "PUBLISHED",
+      "REPOSITORY",
+      "DERIVED",
+      "HYPOTHESIS",
+      "UNKNOWN"
+    ],
+    "rule": "Every kernel owns its state domain, algebra, topology and operation semantics. Adapters must declare conversion and loss."
+  },
+  "architectures": [
+    {
+      "id": "fp4-logic-fabric",
+      "name": "FP4 logic fabric",
+      "kind": "computational_architecture",
+      "stage": "K2",
+      "state_domain": "4-bit symbols / explicitly defined Boolean truth-table lanes",
+      "algebra": [
+        "Boolean function composition",
+        "explicitly specified Z16 operations where used"
+      ],
+      "topology": "logic netlist / LUT fabric",
+      "repository_evidence": [
+        "experiments/fp4_fabric4_netlist.json",
+        "compile_fp4_lut.py",
+        "fp4_fabric4_cache.c"
+      ],
+      "research_questions": [
+        "Separate FP4 symbol semantics from IEEE FP4 floating point.",
+        "Record truth-table bit order and composition semantics."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "babylonian-s60",
+      "name": "Babylonian S60",
+      "kind": "computational_architecture",
+      "stage": "K2",
+      "state_domain": "sexagesimal digits 0..59 with explicit sign and scale metadata",
+      "algebra": [
+        "base-60 positional integer arithmetic",
+        "fixed-point arithmetic with explicit precision"
+      ],
+      "topology": "digit planes / word layouts / matrices",
+      "repository_evidence": [
+        "docs/babylonian/BABYLONIAN_COMPUTING_RESEARCH.md",
+        "docs/babylonian/S60_PHASE2_ARCHITECTURE_PLAN.md",
+        "experiments/babylonian_s60/"
+      ],
+      "research_questions": [
+        "Distinguish historical notation from modern implementation metadata.",
+        "Formalize negative values, fixed-point scale and division rounding."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "three-architecture-hex-matrix",
+      "name": "Hex matrix representation",
+      "kind": "representation_architecture",
+      "stage": "K1-candidate",
+      "state_domain": "4-bit nibbles arranged as register and memory matrices",
+      "algebra": [
+        "base-16 digit arithmetic with explicit carry between nibbles"
+      ],
+      "topology": "historical lab README: 4x4 register digit matrix and 16x16 address matrix",
+      "repository_evidence": [
+        "experiments/three_architecture/README.md",
+        "experiments/three_architecture/native_benchmark.c",
+        "experiments/hex_matrix_kernel/hex_matrix.py"
+      ],
+      "research_questions": [
+        "Recover original nibble carry and matrix-addressing semantics from native benchmark.",
+        "Do not equate this machine representation with generic Z16 matrix multiplication."
+      ],
+      "confidence": "partial-source-recovered"
+    },
+    {
+      "id": "multidimensional-representation",
+      "name": "Multidimensional representation",
+      "kind": "representation_architecture",
+      "stage": "K1/K2-candidate",
+      "state_domain": "same architectural state encoded as multidimensional register and RAM tensors",
+      "algebra": [
+        "same byte/FP4 instruction semantics as reference machine"
+      ],
+      "topology": "2x2x4 register tensor and 2x16x16 RAM tensor in original three-architecture lab",
+      "repository_evidence": [
+        "experiments/three_architecture/README.md",
+        "experiments/three_architecture/native_benchmark.c"
+      ],
+      "research_questions": [
+        "Preserve tensor axis meaning and nibble carry path.",
+        "Distinguish layout transformation from a new arithmetic algebra."
+      ],
+      "confidence": "partial-source-recovered"
+    },
+    {
+      "id": "six-axis-tensor",
+      "name": "Six-axis tensor / hyperlattice",
+      "kind": "computational_architecture",
+      "stage": "K2-candidate",
+      "state_domain": "typed multidimensional tensor",
+      "algebra": [
+        "tensor projection / contraction / nonlinear feedback as individually specified"
+      ],
+      "topology": "six explicit axes; exact semantic meaning per axis still needs registry metadata",
+      "repository_evidence": [
+        "experiments/moe_expert_v1/test_six_axis_braid.py"
+      ],
+      "research_questions": [
+        "Define axis roles, shape semantics and projection/contraction oracle."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "matrix-cylinder",
+      "name": "Matrix Cylinder",
+      "kind": "topology_architecture",
+      "stage": "K1-candidate",
+      "state_domain": "4-bit symbols",
+      "algebra": [
+        "current candidate stencil over Z/16Z"
+      ],
+      "topology": "bounded axial rows and periodic circumferential columns",
+      "repository_evidence": [
+        "experiments/matrix_cylinder_kernel/cylinder.py",
+        "experiments/matrix_cylinder_kernel/test_cylinder.py"
+      ],
+      "research_questions": [
+        "Recover canonical original topology and update rule; current model is explicitly provisional."
+      ],
+      "confidence": "provisional"
+    },
+    {
+      "id": "holographic-associative-memory",
+      "name": "Holographic associative memory",
+      "kind": "computational_architecture",
+      "stage": "K2-candidate",
+      "state_domain": "distributed vectors plus exact payload/tag tier",
+      "algebra": [
+        "circular convolution binding",
+        "correlation/unbinding",
+        "similarity and cleanup memory"
+      ],
+      "topology": "vector space / associative memory",
+      "repository_evidence": [
+        "experiments/holographic_memory/"
+      ],
+      "research_questions": [
+        "Measure crosstalk and capacity; separate approximate recall from exact payload recovery."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "computational-wave-optics",
+      "name": "Computational wave optics",
+      "kind": "computational_architecture",
+      "stage": "K2-candidate",
+      "state_domain": "sampled complex-valued wave field",
+      "algebra": [
+        "complex linear propagation and phase modulation"
+      ],
+      "topology": "sampled planes with declared propagation model and boundary conditions",
+      "repository_evidence": [
+        "matrixflow-computational-wave-optics-v1",
+        "experiments/computational_wave_optics/"
+      ],
+      "research_questions": [
+        "Specify Fresnel/angular-spectrum propagation and sampling assumptions."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "reversible-lattice-storage",
+      "name": "Reversible lattice storage",
+      "kind": "storage_architecture",
+      "stage": "K2-candidate",
+      "state_domain": "integer or FP4 symbol arrays with explicit auxiliary metadata",
+      "algebra": [
+        "bijective lifting steps / reversible transforms"
+      ],
+      "topology": "linear arrays and lattice layouts",
+      "repository_evidence": [
+        "experiments/reversible_lattice_storage/"
+      ],
+      "research_questions": [
+        "Prove exact inverse and include padding/side information."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "cca",
+      "name": "Crystalline Computation Architecture",
+      "kind": "computational_architecture",
+      "stage": "K0",
+      "state_domain": "unknown",
+      "algebra": [
+        "unknown; do not infer"
+      ],
+      "topology": "unknown; crystalline organisation is a project term requiring formal definition",
+      "repository_evidence": [
+        "docs/architecture/CCA_KERNEL_FORMALIZATION.md"
+      ],
+      "research_questions": [
+        "Identify primitive object, relationship structure, transformation, lossless amplification and reconstruction map.",
+        "Recover primary paper, original examples or dated design records."
+      ],
+      "confidence": "unresolved"
+    },
+    {
+      "id": "mcce",
+      "name": "MatrixFlow Cache Compute Engine",
+      "kind": "execution_service",
+      "stage": "K2",
+      "state_domain": "typed kernel buffers and execution plans",
+      "algebra": [
+        "does not own kernel algebra"
+      ],
+      "topology": "cache-aware tiling, blocking, fusion and dispatch",
+      "repository_evidence": [
+        "experiments/cache_compute/"
+      ],
+      "research_questions": [
+        "Standardize kernel ABI, cache topology input and reproducible plan records."
+      ],
+      "confidence": "repository-backed"
+    }
+  ]
+}
