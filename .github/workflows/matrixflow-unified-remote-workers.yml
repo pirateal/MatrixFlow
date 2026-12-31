@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           ARGS=(--hub "$MF_HUB_URL" --model "${{ matrix.model }}" --agent-id "${{ matrix.agent_id }}" --name "${{ matrix.agent_name }}" --role "${{ matrix.role }}" --program "${{ matrix.program }}" --capabilities "${{ matrix.capability }}")
           if [ "${{ matrix.review_after }}" = "true" ]; then ARGS+=(--review-after); fi
-          nohup python3 experiments/unified_hub/agent_worker.py "\${ARGS[@]}" > "$RUNNER_TEMP/remote-agent.log" 2>&1 &
+          nohup python3 experiments/unified_hub/agent_worker.py "${ARGS[@]}" > "$RUNNER_TEMP/remote-agent.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/remote-agent.pid"
           for attempt in $(seq 1 60); do
             curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id and .status=="online")' >/dev/null 2>&1 && break
