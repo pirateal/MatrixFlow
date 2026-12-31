@@ -26,4 +26,12 @@ int s60_engine_execute(S60Engine *engine, const S60Workload *workload,
                        uint8_t *sum_out, uint8_t *carry_out,
                        size_t n);
 
+/* Explicit kernel selection for qualification and benchmarking. */
+int s60_engine_execute_kernel(S60Engine *engine, S60Kernel kernel,
+                              const uint8_t *a, const uint8_t *b,
+                              const uint8_t *c, const uint8_t *carry_in,
+                              uint8_t *sum_out, uint8_t *carry_out,
+                              size_t n, size_t chain_stages,
+                              size_t tile_elements);
+
 #endif
