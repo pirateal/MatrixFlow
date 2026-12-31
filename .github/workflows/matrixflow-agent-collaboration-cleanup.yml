@@ -1,0 +1,86 @@
+name: MatrixFlow Agent Run Cleanup
+
+on:
+  push:
+    branches:
+      - matrixflow-agent-collaboration-v1
+    paths:
+      - ".github/workflows/matrixflow-agent-collaboration-cleanup.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-cleanup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  purge-stale-agent-runs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Cancel older collaboration runs and remove their artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: matrixflow-agent-collaboration-v1
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/matrixflow-agent-collaboration.yml/runs?branch=$BRANCH&per_page=100" > /tmp/collaboration-runs.json
+          python3 - <<'PY'
+          import json, os, subprocess, time
+          repo = os.environ["GITHUB_REPOSITORY"]
+          branch = os.environ["BRANCH"]
+          current_id = int(os.environ["GITHUB_RUN_ID"])
+          current_sha = os.environ["GITHUB_SHA"]
+          data = json.load(open("/tmp/collaboration-runs.json"))
+          stale = [
+              run for run in data.get("workflow_runs", [])
+              if run.get("id") != current_id
+              and run.get("head_branch") == branch
+              and run.get("path") == ".github/workflows/matrixflow-agent-collaboration.yml"
+              and run.get("head_sha") != current_sha
+          ]
+          print(f"Found {len(stale)} older collaboration runs to retire.")
+          def gh(args):
+              return subprocess.run(
+                  ["gh", "api", *args],
+                  text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                  env=os.environ.copy(), check=False,
+              )
+          for run in stale:
+              run_id = run["id"]
+              print(f"Retiring run #{run.get('run_number')} ({run_id}).")
+              if run.get("status") not in ("completed", "cancelled"):
+                  result = gh(["--method", "POST", f"repos/{repo}/actions/runs/{run_id}/cancel"])
+                  if result.returncode:
+                      print(f"Cancel request returned: {result.stderr.strip()[:300]}")
+                  for _ in range(12):
+                      state = gh([f"repos/{repo}/actions/runs/{run_id}"])
+                      try:
+                          status = json.loads(state.stdout).get("status") if state.returncode == 0 else "unknown"
+                      except Exception:
+                          status = "unknown"
+                      if status in ("completed", "cancelled"):
+                          break
+                      time.sleep(3)
+              artifacts = gh([f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"])
+              if artifacts.returncode:
+                  print(f"Could not list artifacts for run {run_id}: {artifacts.stderr.strip()[:300]}")
+                  continue
+              try:
+                  items = json.loads(artifacts.stdout).get("artifacts", [])
+              except Exception:
+                  items = []
+              for artifact in items:
+                  artifact_id = artifact.get("id")
+                  if not artifact_id:
+                      continue
+                  deleted = gh(["--method", "DELETE", f"repos/{repo}/actions/artifacts/{artifact_id}"])
+                  if deleted.returncode:
+                      print(f"Could not delete artifact {artifact_id}: {deleted.stderr.strip()[:300]}")
+                  else:
+                      print(f"Deleted stale artifact {artifact.get('name')} ({artifact_id}).")
+          PY
