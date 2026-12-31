@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-multi-architecture-kernel-wave2.yml"
       - "experiments/moe_expert_v1/**"
+      - "experiments/computational_architecture/**"
   workflow_dispatch:
 
 permissions:
