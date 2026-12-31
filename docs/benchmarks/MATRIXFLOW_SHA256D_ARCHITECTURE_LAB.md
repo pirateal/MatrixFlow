@@ -12,3 +12,8 @@ Each implementation is checked byte-for-byte against OpenSSL for every nonce, an
 The parallel-prefix adder uses five doubling-distance prefix stages over 32 bit positions. The carry-save implementation compresses five operands into two before the final carry-propagate addition. The cached midstate removes the fixed first 64-byte header block from repeated batches.
 
 Important: this is an architecture experiment, not a claim of mining competitiveness. Prefix logic may reduce Boolean dependency depth while increasing instruction count; the compressor tree may help or hurt depending on compiler scheduling and CPU SIMD capabilities. Compare both latency and throughput, and retain negative results.
+
+
+## Implementation debugging notes
+
+The first CI compile caught an incorrect C++ type declaration in the prefix network. The next exactness run caught that the prefix group-propagate array had replaced the original per-bit propagate values needed to form sum bits. Both defects were corrected before accepting performance measurements. The benchmark also consumes output bytes through a volatile sink to prevent dead-code elimination.
