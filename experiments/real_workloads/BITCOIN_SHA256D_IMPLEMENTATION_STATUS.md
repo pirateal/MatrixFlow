@@ -1,0 +1,1 @@
+The implementation is being validated against the genesis block known-answer vector and OpenSSL across x86-64 and ARM64. Benchmark figures are not published until both architectures pass exact digest comparison.
