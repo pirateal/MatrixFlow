@@ -55,7 +55,8 @@ Keep your local copy private. The workflow fails closed if this secret is missin
 - Separate vision and spatial readiness indicators.
 - Frame interval, JPEG quality, and image-width controls.
 - Live frame count, end-to-end perception latency, and object count.
-- Latest detections table with class, confidence, relative screen region, centre, and bounding box.
+- Latest detections table with persistent screen-space track IDs, class, confidence, relative region, centre, and estimated motion.
+- Temporal association across frames with track-age and missed-frame expiry; IDs are visual tracks, not authoritative NPC identities.
 - Structured telemetry events for reliable GUI updates.
 - Automatic reconnect with bounded exponential backoff.
 - No game input or control surface.
@@ -75,7 +76,7 @@ The next server revision should preserve this separation while adding:
 7. Structured metrics and health reporting without exposing the session URL.
 8. A stable Cloudflare named tunnel only after the temporary-runner model is proven.
 
-The current spatial worker reports screen coordinates, not true DayZ world coordinates. The next intelligence step is temporal tracking across frames, not pretending that screen-space detections are persistent NPC identities. True world-space entity data would require an explicit, supported DayZ server-side mod/telemetry integration using the Enforce Script API and server-authoritative data.
+The spatial worker now associates detections across frames into approximate screen-space tracks, including track age and per-frame motion estimates. These IDs can switch after occlusion, large camera movement, or detector misses; they are not authoritative NPC identities. YOLOv8n is a general COCO detector and cannot reliably distinguish infected from survivors. The next intelligence step is a DayZ-specific labelled detector and better multi-object tracking. True world-space entity data would require an explicit, supported DayZ server-side mod/telemetry integration using the Enforce Script API and server-authoritative data.
 
 ## Important limitation
 
