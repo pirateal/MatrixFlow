@@ -20,7 +20,7 @@ Vision -> Spatial -> Reasoning -> Planner
 ROS 2 ~/events topic (status / scene / proposal messages)
 ```
 
-Optional `sensor_msgs/CameraInfo` input is attached as source metadata, including the calibration matrices and optical frame identifier. The image timestamp and frame ID are preserved in the metadata. The image frames are sent using the existing Agent Fabric agent handshake and `type=frame` message; the bridge does not require a protocol fork.
+Optional `sensor_msgs/CameraInfo` input is attached as source metadata, including the calibration matrices and optical frame identifier. The image timestamp and frame ID are preserved in metadata and passed through the vision and spatial workers into the returned scene event. A bounded whitelist drops arbitrary source fields and caps the camera metadata payload. The image frames are sent using the existing Agent Fabric agent handshake and `type=frame` message; the bridge does not require a protocol fork.
 
 ## Build on Ubuntu with ROS 2 installed
 
@@ -42,7 +42,9 @@ source install/setup.bash
 Set the temporary authenticated MatrixFlow endpoint in the process environment. Do not put it in a ROS parameter YAML committed to source control, shell history, bag files, logs or screenshots.
 
 ```bash
-export MATRIXFLOW_WS_ENDPOINT='wss://<private-session-endpoint>'
+read -rsp "MatrixFlow endpoint: " MATRIXFLOW_WS_ENDPOINT
+export MATRIXFLOW_WS_ENDPOINT
+echo
 ros2 launch matrixflow_daisy_ros2 daisy_image_bridge.launch.py \
   image_topic:=/camera/image \
   camera_info_topic:=/camera/camera_info \
