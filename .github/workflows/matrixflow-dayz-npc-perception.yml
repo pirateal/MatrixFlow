@@ -6,6 +6,7 @@ on:
       - matrixflow-daisy-capture-engine-v1
     paths:
       - "experiments/embodied_intelligence/dayz_perception/**"
+      - "experiments/embodied_intelligence/fabric/vision_model.py"
       - ".github/workflows/matrixflow-dayz-npc-perception.yml"
 
 concurrency:
@@ -31,13 +32,15 @@ jobs:
             experiments/embodied_intelligence/dayz_perception/annotation_store.py \
             experiments/embodied_intelligence/dayz_perception/npc_annotator.py \
             experiments/embodied_intelligence/dayz_perception/export_yolo_dataset.py \
-            experiments/embodied_intelligence/dayz_perception/test_annotation_store.py
+            experiments/embodied_intelligence/dayz_perception/test_annotation_store.py \
+            experiments/embodied_intelligence/fabric/vision_model.py \
+            experiments/embodied_intelligence/dayz_perception/test_vision_model.py
       - name: Test annotation and dataset export
         run: |
           set -euo pipefail
           python -m pip install "Pillow>=10"
           cd experiments/embodied_intelligence/dayz_perception
-          python -m unittest -v test_annotation_store.py
+          PYTHONPATH=../fabric python -m unittest -v test_annotation_store.py test_vision_model.py
       - name: Package Windows DayZ NPC Perception Lab
         run: |
           set -euo pipefail
