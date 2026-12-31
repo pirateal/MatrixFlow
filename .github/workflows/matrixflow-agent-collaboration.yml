@@ -29,7 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p shared-workspace bootstrap coordinator-results
-          python3 -m pip install --disable-pip-version-check --quiet 'PyJWT[crypto]'
+          python3 -m venv /tmp/mf-venv
+          /tmp/mf-venv/bin/pip install --disable-pip-version-check --quiet 'PyJWT[crypto]'
+          /tmp/mf-venv/bin/python -m py_compile runner-agent/collaboration_server.py runner-agent/matrixflow_api.py
+          (cd runner-agent && /tmp/mf-venv/bin/python -m unittest -v test_collaboration_protocol.py)
           TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$TOKEN"
           printf '%s\n' "$TOKEN" > /tmp/mf-admin-token
@@ -56,7 +59,7 @@ jobs:
           MATRIXFLOW_WAIT_TIMEOUT=300 \
           MATRIXFLOW_STATE_TIMEOUT=900 \
           MATRIXFLOW_RUN_TIMEOUT=1800 \
-          python3 runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
+          /tmp/mf-venv/bin/python runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
           echo $! > /tmp/mf-coordinator.pid
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8765/health >/dev/null && break
