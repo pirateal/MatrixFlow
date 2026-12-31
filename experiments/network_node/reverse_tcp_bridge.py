@@ -482,9 +482,15 @@ def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha)
         raise PermissionError("GitHub Actions run ref does not match this controller")
     jobs_url = f"{API}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
     jobs = github_api("GET", jobs_url, token).get("jobs", [])
-    prefix = f"workers ({worker_id}, "
-    if not any(job.get("name", "").startswith(prefix) and
-               job.get("status") == "in_progress" for job in jobs):
+    # Keep the established current worker job name and accept the previous
+    # AI-compute experiment label during in-flight controller recovery. Both
+    # paths still require the exact worker ID, run ID, branch, SHA and token.
+    prefixes = (f"workers ({worker_id}, ", f"AI compute node {worker_id} (")
+    if not any(
+        job.get("status") == "in_progress" and
+        any(job.get("name", "").startswith(prefix) for prefix in prefixes)
+        for job in jobs
+    ):
         raise PermissionError("no active authorized worker job matches this identity")
 
 
