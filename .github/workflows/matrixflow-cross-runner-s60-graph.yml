@@ -1,0 +1,148 @@
+name: MatrixFlow Cross-Runner S60 Typed Graph Qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-multi-architecture-kernel-v1
+    paths:
+      - 'experiments/computational_architecture/remote_s60_graph.py'
+      - 'experiments/computational_architecture/remote_s60_graph_hosted.py'
+      - 'experiments/computational_architecture/typed_kernel_graph.py'
+      - 'experiments/computational_architecture/test_typed_kernel_graph.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
+      - 'experiments/network_node/secure_tls_stream.py'
+      - 'experiments/network_node/tcp_mux.py'
+      - 'experiments/network_node/virtual_port_map.py'
+      - 'experiments/network_node/ingress_watchdog.py'
+      - '.github/workflows/matrixflow-cross-runner-s60-graph.yml'
+      - 'docs/architecture/CROSS_RUNNER_TYPED_GRAPH_QUALIFICATION.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cross-runner-s60-graph-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile graph and existing network components
+        run: |
+          python -m py_compile \
+            experiments/computational_architecture/typed_kernel_graph.py \
+            experiments/computational_architecture/remote_s60_graph.py \
+            experiments/computational_architecture/remote_s60_graph_hosted.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/secure_tls_stream.py \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/virtual_port_map.py \
+            experiments/network_node/ingress_watchdog.py
+      - name: Run typed graph and local authenticated transport baselines
+        working-directory: experiments/computational_architecture
+        run: |
+          python test_typed_kernel_graph.py
+          python test_remote_s60_graph_network.py
+          python remote_s60_graph.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create run-scoped controller TLS certificate
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-s60-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-s60-controller.crt" \
+            -subj "/CN=matrixflow-s60-${GITHUB_RUN_ID}" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-s60-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-s60-controller.crt"
+      - name: Start existing Pinggy raw-TCP ingress watchdog
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE_FILE="$RUNNER_TEMP/matrixflow-s60-ingress.json"
+          WATCHDOG_LOG="$RUNNER_TEMP/matrixflow-s60-ingress.log"
+          python -u experiments/network_node/ingress_watchdog.py pinggy \
+            --local-port 8766 --state-file "$STATE_FILE" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-s60-controller.crt" \
+            --startup-timeout 90 --health-timeout 60 --health-interval 1 \
+            --health-check-interval 15 --health-check-timeout 12 \
+            --restart-delay 2 --max-restarts 5 > "$WATCHDOG_LOG" 2>&1 &
+          WATCHDOG_PID=$!
+          cleanup() {
+            kill "$WATCHDOG_PID" 2>/dev/null || true
+            wait "$WATCHDOG_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/matrixflow-s60-controller.key"
+            tail -n 100 "$WATCHDOG_LOG" || true
+          }
+          trap cleanup EXIT
+          python -u experiments/computational_architecture/remote_s60_graph_hosted.py controller \
+            --tls-cert "$RUNNER_TEMP/matrixflow-s60-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-s60-controller.key" \
+            --public-url-file "$STATE_FILE" --issue-number 526 \
+            --timeout 420 --ingress-timeout 120
+
+  workers:
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: s60-graph-worker-a
+            runner: ubuntu-24.04
+            architecture: x86_64
+          - node_id: s60-graph-worker-b
+            runner: ubuntu-24.04-arm
+            architecture: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify independent hosted runner architecture
+        run: |
+          set -euo pipefail
+          ACTUAL="$(uname -m)"
+          echo "MATRIXFLOW_S60_RUNNER_ARCH=$ACTUAL"
+          test "$ACTUAL" = "${{ matrix.architecture }}"
+      - name: Authenticate and exchange typed graph with the opposite runner
+        run: |
+          python -u experiments/computational_architecture/remote_s60_graph_hosted.py worker \
+            --node-id "${{ matrix.node_id }}" --issue-number 526 --timeout 420
