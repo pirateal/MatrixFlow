@@ -36,6 +36,6 @@ int main(void) {
     w.chain_stages = 127u;
     expect(w, S60_KERNEL_BINARY_FLAT, 0u); /* conservative stage boundary */
 
-    puts("S60 dispatch policy: 11 cases passed");
+    puts("S60 dispatch policy: 10 cases passed");
     return 0;
 }
