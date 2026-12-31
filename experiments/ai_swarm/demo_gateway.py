@@ -6,7 +6,7 @@ It never executes shell commands, exposes Ollama's port, or accepts model names
 from callers. Intended only for the short-lived GitHub Actions demo runner.
 """
 from __future__ import annotations
-import argparse, json, os, platform, time, urllib.error, urllib.request, uuid
+import argparse, json, os, platform, shutil, sys, time, urllib.error, urllib.request, uuid, threading
 from intelligence_fabric import IntelligenceFabric
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +23,57 @@ SYSTEM = ("You are a live MatrixFlow demo assistant. You are connected to a real
           "Be helpful and concise. Never claim you ran code, accessed GitHub, inspected hardware, or changed MatrixFlow "
           "unless the user supplied that evidence. Clearly label proposals versus verified facts.")
 LIMIT = 12 * 1024
+TOOL_DEFS = [
+ {"type":"function","function":{"name":"system_status","description":"Inspect this agent runner's OS, CPU, memory, disk and uptime. Read-only.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"list_models","description":"List models available in this local Ollama runtime. Read-only.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"fabric_status","description":"Inspect this MatrixFlow agent's local worker, service and task registry. Read-only.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"run_self_test","description":"Run bounded health checks for model runtime, task broker and dashboard files. Read-only.","parameters":{"type":"object","properties":{},"required":[]}}},
+ {"type":"function","function":{"name":"set_runtime_profile","description":"Change this agent's own bounded inference profile to fast, balanced or detailed.","parameters":{"type":"object","properties":{"profile":{"type":"string","enum":["fast","balanced","detailed"]}},"required":["profile"]}}}
+]
+PROFILES = {"fast":{"temperature":0.2,"num_predict":112,"num_ctx":2048},
+ "balanced":{"temperature":0.25,"num_predict":192,"num_ctx":3072},
+ "detailed":{"temperature":0.35,"num_predict":320,"num_ctx":4096}}
+
+def system_status(server):
+    mem = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, v = line.split(":", 1)
+            if k in ("MemTotal", "MemAvailable"): mem[k] = int(v.strip().split()[0]) * 1024
+    except Exception: pass
+    try:
+        disk = shutil.disk_usage("/")
+        disk_data = {"total_bytes":disk.total,"free_bytes":disk.free}
+    except Exception: disk_data = {}
+    try: load = list(os.getloadavg())
+    except (AttributeError, OSError): load = []
+    return {"hostname":platform.node(),"os":platform.platform(),"architecture":platform.machine(),
+      "logical_cpus":os.cpu_count() or 1,"memory":mem,"disk":disk_data,"load_average":load,
+      "python":sys.version.split()[0],"uptime_seconds":int(time.time()-server.started),
+      "worker_id":server.worker_id,"runtime_profile":server.generation_profile}
+
+def list_models(server):
+    req = urllib.request.Request(server.ollama_url + "/api/tags")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return {"models":[{"name":m.get("name"),"size":m.get("size")} for m in json.load(r).get("models",[])]}
+
+def run_tool(server, name, arguments):
+    if not isinstance(arguments, dict): raise ValueError("tool arguments must be an object")
+    if name == "system_status": return system_status(server)
+    if name == "list_models": return list_models(server)
+    if name == "fabric_status": return server.fabric.snapshot()
+    if name == "run_self_test":
+        model = list_models(server); fabric = server.fabric.snapshot()
+        pages = all((server.static_dir / p).is_file() for p in ("index.html","realtime-avatar.html"))
+        return {"model_runtime":"ready" if any(x["name"].split(":")[0] == server.model.split(":")[0] for x in model["models"]) else "missing",
+          "fabric_worker_registered":any(w["worker_id"] == server.worker_id and w["online"] for w in fabric["workers"]),
+          "dashboard_files_present":pages,"runtime_profile":server.generation_profile}
+    if name == "set_runtime_profile":
+        profile = arguments.get("profile")
+        if profile not in PROFILES: raise ValueError("profile must be fast, balanced or detailed")
+        server.generation_profile = profile
+        return {"changed":True,"runtime_profile":profile,"settings":PROFILES[profile]}
+    raise ValueError("tool is not in the MatrixFlow safe allow-list")
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "MatrixFlowDemo/1.0"
@@ -64,6 +115,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/agents":
             self.send_json(200, {"agents":[{"id":k,"name":v[0],"description":v[1]} for k,v in AGENTS.items()]})
             return
+        if path == "/api/tools":
+            self.send_json(200, {"tools":[{"name":x["function"]["name"],"description":x["function"]["description"]} for x in TOOL_DEFS],
+                "policy":"Allow-listed diagnostics and bounded runtime-profile control only. No shell, arbitrary code, secrets or public worker ports."})
+            return
+        if path == "/api/system/status":
+            try: self.send_json(200, system_status(self.server))
+            except Exception as e: self.send_json(503, {"error":str(e)[:180]})
+            return
         if path == "/api/fabric/status":
             self.send_json(200, self.server.fabric.snapshot())
             return
@@ -83,19 +142,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options","nosniff"); self.end_headers(); self.wfile.write(data)
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ("/api/chat", "/api/agent/run"):
+        if path not in ("/api/chat", "/api/agent/run", "/api/tools/run"):
             self.send_json(404, {"error":"unknown API route"}); return
         if not self.rate_ok():
             self.send_json(429, {"error":"Demo rate limit: 18 requests per minute per client"}); return
+        if not self.server.inference_lock.acquire(blocking=False):
+            self.send_json(503, {"error":"The local model is busy. Please retry in a few seconds."}); return
         try:
             body = self.read_body()
+            if path == "/api/tools/run":
+                name = body.get("tool")
+                result = run_tool(self.server, name, body.get("arguments", {}))
+                self.send_json(200, {"ok":True,"tool":name,"result":result}); return
             prompt = body.get("message", "")
             if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 6000:
                 raise ValueError("message must contain 1–6000 characters")
             agent = body.get("agent", "architect") if path.endswith("/agent/run") else "architect"
             if agent not in AGENTS: raise ValueError("unknown agent role")
             name, role = AGENTS[agent]
-            messages = [{"role":"system","content":SYSTEM + "\nAgent role: " + name + ". " + role}]
+            policy = ("You have safe local tools. Use them when useful to inspect your own host, installed models, "
+                "MatrixFlow fabric, run self-tests, or change your own inference profile. Never claim a tool action "
+                "succeeded unless its tool result confirms it. No shell, arbitrary code execution, filesystem writes, "
+                "secrets, network scanning or unrestricted process control.")
+            messages = [{"role":"system","content":SYSTEM + "\nAgent role: " + name + ". " + role + "\n" + policy}]
             history = body.get("history", [])
             if not isinstance(history, list) or len(history) > 8: raise ValueError("history must contain at most 8 messages")
             for item in history:
@@ -112,26 +181,49 @@ class Handler(BaseHTTPRequestHandler):
             lease=self.server.fabric.claim(self.server.worker_id,lease_seconds=180)
             if lease is None:
                 self.send_json(503,{"error":"No MatrixFlow worker capacity available"}); return
-            payload = json.dumps({"model":self.server.model,"messages":messages,"stream":False,
-                                  "options":{"temperature":0.25,"num_predict":320}}).encode()
-            req = urllib.request.Request(self.server.ollama_url + "/api/chat", data=payload,
-                headers={"Content-Type":"application/json"})
-            with urllib.request.urlopen(req, timeout=180) as response: result=json.load(response)
-            answer = result.get("message",{}).get("content","").strip()
-            if not answer: raise RuntimeError("Ollama returned an empty response")
+            tools_used=[]; answer=""
+            result={}
+            for round_index in range(4):
+                profile = PROFILES[self.server.generation_profile]
+                payload = json.dumps({"model":self.server.model,"messages":messages,"stream":False,
+                    "tools":TOOL_DEFS if path.endswith("/agent/run") else [],
+                    "options":profile,"keep_alive":"15m"}).encode()
+                req = urllib.request.Request(self.server.ollama_url + "/api/chat", data=payload,
+                    headers={"Content-Type":"application/json"})
+                with urllib.request.urlopen(req, timeout=75) as response: result=json.load(response)
+                message = result.get("message", {})
+                calls = message.get("tool_calls", []) if path.endswith("/agent/run") else []
+                if not calls:
+                    answer = message.get("content","").strip(); break
+                messages.append(message)
+                for call in calls[:4]:
+                    fn = call.get("function", {}); tool_name = fn.get("name")
+                    arguments = fn.get("arguments", {})
+                    if isinstance(arguments, str): arguments = json.loads(arguments or "{}")
+                    try:
+                        tool_result = run_tool(self.server, tool_name, arguments)
+                        tools_used.append({"tool":tool_name,"ok":True})
+                    except Exception as tool_error:
+                        tool_result = {"error":str(tool_error)[:180]}
+                        tools_used.append({"tool":tool_name,"ok":False})
+                    messages.append({"role":"tool","content":json.dumps(tool_result,separators=(",",":"))})
+            if not answer: raise RuntimeError("Agent did not produce a final answer after its bounded tool cycle")
             self.server.fabric.complete(self.server.worker_id,task_id,lease["lease_token"],
-                {"response":answer,"model":self.server.model})
+                {"response":answer,"model":self.server.model,"tools_used":tools_used})
             self.server.fabric.send_event(task_id,self.server.worker_id,"browser-session",
-                "task.completed",{"characters":len(answer),"model":self.server.model})
+                "task.completed",{"characters":len(answer),"model":self.server.model,"tools_used":len(tools_used)})
             self.send_json(200, {"ok":True,"agent":agent,"agent_name":name,"model":self.server.model,
                 "response":answer,"task_id":task_id,"worker_id":self.server.worker_id,
                 "task_status":"completed","total_duration_ns":result.get("total_duration"),
-                "eval_count":result.get("eval_count"),"done":True})
+                "eval_count":result.get("eval_count"),"tools_used":tools_used,
+                "runtime_profile":self.server.generation_profile,"done":True})
         except urllib.error.HTTPError as e:
             self.send_json(502, {"error":"model gateway error","detail":e.read(500).decode(errors="replace")})
         except Exception as e:
-            self.send_json(400 if isinstance(e,(ValueError,json.JSONDecodeError)) else 502,
-                           {"error":str(e)[:300]})
+            status = 504 if isinstance(e, (TimeoutError, urllib.error.URLError)) else (400 if isinstance(e,(ValueError,json.JSONDecodeError)) else 502)
+            self.send_json(status, {"error":str(e)[:300]})
+        finally:
+            self.server.inference_lock.release()
 
 def main():
     p=argparse.ArgumentParser()
@@ -143,6 +235,7 @@ def main():
     s=ThreadingHTTPServer(("127.0.0.1",a.port),Handler)
     s.static_dir=Path(a.static_dir).resolve(); s.ollama_url=a.ollama_url.rstrip("/")
     s.model=a.model; s.started=time.time(); s.requests=defaultdict(deque)
+    s.inference_lock=threading.BoundedSemaphore(1); s.generation_profile="fast"
     s.fabric=IntelligenceFabric(a.db)
     s.worker_id="demo-preview-worker"
     architecture=platform.machine().lower()
