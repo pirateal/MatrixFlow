@@ -158,28 +158,28 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - node_id: geo-worker-1
+          - node_id: pool-worker-1
             runner: ubuntu-24.04
             architecture: x86-64
-          - node_id: geo-worker-2
+          - node_id: pool-worker-2
             runner: ubuntu-24.04
             architecture: x86-64
-          - node_id: geo-worker-3
+          - node_id: pool-worker-3
             runner: ubuntu-24.04
             architecture: x86-64
-          - node_id: geo-worker-4
+          - node_id: pool-worker-4
             runner: ubuntu-24.04
             architecture: x86-64
-          - node_id: geo-worker-5
+          - node_id: pool-worker-5
             runner: ubuntu-24.04-arm
             architecture: arm64
-          - node_id: geo-worker-6
+          - node_id: pool-worker-6
             runner: ubuntu-24.04-arm
             architecture: arm64
-          - node_id: geo-worker-7
+          - node_id: pool-worker-7
             runner: ubuntu-24.04-arm
             architecture: arm64
-          - node_id: geo-worker-8
+          - node_id: pool-worker-8
             runner: ubuntu-24.04-arm
             architecture: arm64
     steps:
