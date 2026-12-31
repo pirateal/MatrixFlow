@@ -4,11 +4,73 @@ import base64
 import ctypes
 import io
 import json
+import subprocess
 
 import mss
 from PIL import Image
 import pygetwindow as gw
 import websockets
+
+
+
+def conductor_speak(message):
+    """Use Windows' built-in SAPI voice; no extra Python package is required."""
+    print(f"CONDUCTOR: {message}", flush=True)
+    encoded = base64.b64encode(message.encode("utf-8")).decode("ascii")
+    command = (
+        "$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
+        + encoded
+        + "')); $v=New-Object -ComObject SAPI.SpVoice; [void]$v.Speak($t)"
+    )
+    try:
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=12, check=False
+        )
+    except Exception as exc:
+        print(f"CONDUCTOR_TTS_UNAVAILABLE: {exc}", flush=True)
+
+
+def handle_module_status(message, announced):
+    if message.get("type") != "module_status":
+        return
+    if "modules" in message:
+        modules = message["modules"]
+        for role in ("vision", "spatial"):
+            if modules.get(role, {}).get("ready") and role not in announced:
+                announced.add(role)
+                conductor_speak("The " + role + " module is booted and ready.")
+        if all(modules.get(role, {}).get("ready") for role in ("vision", "spatial")):
+            if "all" not in announced:
+                announced.add("all")
+                conductor_speak(
+                    "All MatrixFlow perception modules are online. "
+                    "I am coordinating live observation. Game movement remains under local human control."
+                )
+    elif message.get("ready") and message.get("role") in ("vision", "spatial"):
+        role = message["role"]
+        if role not in announced:
+            announced.add(role)
+            conductor_speak("The " + role + " module is booted and ready.")
+        if {"vision", "spatial"}.issubset(announced) and "all" not in announced:
+            announced.add("all")
+            conductor_speak(
+                "All MatrixFlow perception modules are online. "
+                "I am coordinating live observation. Game movement remains under local human control."
+            )
+
+
+async def receive_scene(ws, announced):
+    deadline = asyncio.get_running_loop().time() + 25
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise asyncio.TimeoutError
+        message = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+        handle_module_status(message, announced)
+        if message.get("type") == "scene_result":
+            return message
 
 
 def choose_window(title_filter=None):
@@ -122,7 +184,19 @@ async def main():
             args.url, max_size=20 * 1024 * 1024, ping_interval=20
         ) as ws:
             await ws.send(json.dumps({"role": "agent"}))
-            print("Relay:", await ws.recv())
+            registration = json.loads(await ws.recv())
+            if registration.get("type") != "registered":
+                raise RuntimeError(f"Unexpected relay response: {registration}")
+            print("Relay:", registration, flush=True)
+            conductor_speak(
+                "MatrixFlow observer connected. I am checking the remote modules now."
+            )
+            announced = set()
+            try:
+                initial = json.loads(await asyncio.wait_for(ws.recv(), timeout=5))
+                handle_module_status(initial, announced)
+            except asyncio.TimeoutError:
+                print("CONDUCTOR: Waiting for module readiness updates.", flush=True)
             frame = 0
 
             while True:
@@ -153,18 +227,11 @@ async def main():
                 }))
 
                 try:
-                    response = json.loads(
-                        await asyncio.wait_for(ws.recv(), timeout=25)
-                    )
+                    response = await receive_scene(ws, announced)
                     print(f"\n--- Frame {frame} | {window.title} ---")
-                    print(json.dumps(
-                        response.get("payload", response), indent=2
-                    ))
+                    print(json.dumps(response.get("payload", response), indent=2))
                 except asyncio.TimeoutError:
-                    print(
-                        f"Frame {frame}: no scene response "
-                        "within 25 seconds."
-                    )
+                    print(f"Frame {frame}: no scene response within 25 seconds.")
 
                 await asyncio.sleep(args.interval)
 
