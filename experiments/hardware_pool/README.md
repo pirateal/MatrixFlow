@@ -69,10 +69,7 @@ Run the complete suite, including pool-manager tests:
 
     PYTHONPATH=experiments/hardware_pool python3 -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
 
-The manager is currently a durable library/CLI, not yet a network daemon.
-Authenticated worker registration, heartbeat, claim and result messages still
-need to be wired into the existing MatrixFlow reverse-link transport. See
-`docs/hardware/MATRIXFLOW_AUTONOMOUS_HARDWARE_POOL.md`.
+The manager remains a SQLite-backed library/CLI, but authenticated worker registration, heartbeat, claim and result messages are now carried by `pool_fabric.py` over the existing MatrixFlow reverse-link transport. See `docs/hardware/MATRIXFLOW_EIGHT_WORKER_AUTONOMOUS_POOL.md`.
 
 
 ## Eight-worker autonomous pool
@@ -93,9 +90,10 @@ Run local protocol and manager tests:
     PYTHONPATH=experiments/hardware_pool:experiments/network_node python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
 
 See `docs/hardware/MATRIXFLOW_EIGHT_WORKER_AUTONOMOUS_POOL.md` for the protocol,
-security boundaries, hosted qualification, and remaining controller-failover
-work. Hosted-runner storage is ephemeral; this is not yet persistent state
-across runner replacement.
+security boundaries, hosted qualification, and remaining durability work. A
+separate-runner controller takeover is now qualified using a checkpointed
+SQLite database transferred as a short-lived GitHub Actions artifact; this is
+a test handoff, not a production durable-storage service.
 
 
 Eight-worker remote failover qualification is now enabled for this branch. The
@@ -124,3 +122,23 @@ recovered the abandoned FP4 task on that promoted worker, and verified all
 four FP4 result digests. All 12 workflow jobs passed. SQLite still resides on
 the ephemeral controller runner; persistent state across controller
 replacement is not yet qualified.
+
+
+## Separate-runner controller takeover
+
+[Qualification run 52911253576](https://github.com/pirateal/MatrixFlow/actions/runs/52911253576)
+passed. Generation 1 and generation 2 ran on separate GitHub-hosted controller
+runners. Generation 1 checkpointed and uploaded SQLite state; generation 2
+downloaded and restored it, published a higher rendezvous generation, and
+accepted all eight workers reconnecting and registering again. The four
+completed FP4 tasks retained their results, and a new FP4 task completed after
+takeover. Each of the eight worker jobs logged two registrations.
+
+The manager now enforces the four-active/four-standby limit during rejoin and
+accepts an identical duplicate completion from the same worker idempotently,
+while rejecting a conflicting result. Local preflight, x86-64, ARM64, both
+controller jobs and all eight worker jobs passed.
+
+The artifact is retained for one day for qualification only. Production still
+needs a durable external state backend or replicated journal; hosted runner
+disks and short-lived workflow artifacts are not permanent storage.
