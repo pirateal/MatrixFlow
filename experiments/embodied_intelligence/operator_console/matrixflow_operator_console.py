@@ -304,7 +304,7 @@ class ObserverWorker(QThread):
     async def _emit_dxgi_preview(self, dxgi_capture):
         image = None
         for _ in range(10):
-            image = dxgi_capture.capture(self.max_width)
+            image = dxgi_capture.capture(self.max_width, new_frame_only=False)
             if image is not None:
                 break
             await asyncio.sleep(0.1)
@@ -324,9 +324,11 @@ class ObserverWorker(QThread):
             if self.capture_mode == "dxgi":
                 if dxgi_capture is None or dxgi_capture.camera is None:
                     raise RuntimeError("DXGI capture adapter is unavailable.")
-                image = dxgi_capture.capture(self.max_width)
+                image = dxgi_capture.capture(self.max_width, new_frame_only=True)
                 if image is None:
-                    raise RuntimeError("DXGI returned no frame.")
+                    self.log_message.emit("DXGI has no newly presented frame; waiting instead of forwarding a stale image.")
+                    await self._pause(0.2)
+                    continue
                 output = dxgi_capture.output
                 source_size = (output.width, output.height)
                 source_window = f"DXGI:GPU{self.dxgi_device_index}/Output{self.dxgi_output_index}"
