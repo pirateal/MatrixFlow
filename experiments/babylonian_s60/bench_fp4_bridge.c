@@ -62,7 +62,7 @@ static void add64(const Planes *a, const Planes *b, uint64_t carry_in,
         carry = (a->p[bit] & b->p[bit]) | (propagate & carry);
     }
     raw[6] = carry;
-    uint64_t overflow = raw[6] | (raw[5] & raw[4] & (raw[3] | raw[2]));
+    uint64_t overflow = raw[6] | (raw[5] & raw[4] & raw[3] & raw[2]);
     add_const_7(raw, 68u, corrected);
     for (unsigned bit = 0; bit < 6; ++bit)
         out->p[bit] = (raw[bit] & ~overflow) | (corrected[bit] & overflow);
