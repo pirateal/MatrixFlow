@@ -49,13 +49,13 @@ Start with a lightweight browser-rendered 2D avatar: idle, listening, thinking a
 
 ## Qualification status and known gaps
 
-The v1 workflow validates Python modules and tests only. It does not qualify real multi-runner connectivity, deployed models, an HTTP API, WebSocket signalling, WebRTC ICE/TURN traversal, remote audio/video inference, or a production avatar.
+The v1 workflow validates Python modules and tests only. Preflight run 52945112052 passed: 15 tests passed, including durable task state, capability matching, aggregate CPU/RAM reservations, the research budget, worker/token-bound leases, agent event routing, and authenticated bounded signalling. This does not qualify real multi-runner connectivity, deployed models, an HTTP API, WebSocket signalling, WebRTC ICE/TURN traversal, remote audio/video inference, or a production avatar.
 
 The current eight-service workflow preflight passed, but two model qualification jobs failed:
 - faster-whisper import failed after a pip --user install because the runner Python environment did not expose that user site.
 - Tiny-SD image generation failed because PyTorch was not installed by the Diffusers dependency list.
 
-Fix those packaging/runtime issues and rerun the eight-role qualification separately.
+The packaging changes are now included on this branch: pip installs target the active Python environment, and the image profile explicitly installs PyTorch. Eight-role requalification run 52945196495 was queued at the time of this documentation update; its result must be checked before calling STT or image generation qualified.
 
 ## Next integration gates
 
