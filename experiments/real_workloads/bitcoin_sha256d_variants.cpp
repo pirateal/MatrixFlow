@@ -72,6 +72,12 @@ static inline void csa3(const BWord&a,const BWord&b,const BWord&c,BWord&s,BWord&
   carry={};
   for(int i=1;i<32;i++)carry[i]=maj[i-1];
 }
+static inline BWord add4(const BWord&a,const BWord&b,const BWord&c,const BWord&d){
+  if(!use_csa)return add(add(add(a,b),c),d);
+  BWord s1,c1,s2,c2;
+  csa3(a,b,c,s1,c1);csa3(s1,c1,d,s2,c2);
+  return add(s2,c2);
+}
 static inline BWord add5(const BWord&a,const BWord&b,const BWord&c,const BWord&d,const BWord&e){
   if(!use_csa)return add(add(add(add(a,b),c),d),e);
   BWord s1,c1,s2,c2,s3,c3;
@@ -97,7 +103,7 @@ static State initial_state(){
 }
 static State compress(const State& input,const Block& block){
   BWord w[64];for(int i=0;i<16;i++)w[i]=block[i];
-  for(int i=16;i<64;i++)w[i]=add5(small1(w[i-2]),w[i-7],small0(w[i-15]),w[i-16],constant_word(0));
+  for(int i=16;i<64;i++)w[i]=add4(small1(w[i-2]),w[i-7],small0(w[i-15]),w[i-16]);
   BWord a=input[0],b=input[1],c=input[2],d=input[3],e=input[4],f=input[5],g=input[6],h=input[7];
   for(int i=0;i<64;i++){
     BWord t1=add5(h,big1(e),choose(e,f,g),constant_word(K[i]),w[i]);
