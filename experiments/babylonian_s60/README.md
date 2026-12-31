@@ -40,3 +40,39 @@ runner cache topology alongside every result.
 3. Compare S60 scalar, packed FP4-pair, and conventional integer encodings.
 4. Add S60 matrix and multidimensional workloads.
 5. Only then evaluate distributed execution across MatrixFlow workers.
+
+
+## Alternative representations and carry-table experiment
+
+The second phase adds:
+
+- `layouts.py`: a 7,200-state precomputed S60 addition/carry table and a
+  big-endian six-bit packed digit format. Six-bit codes 60..63 are reserved and
+  rejected; byte padding is checked.
+- `test_layouts.py`: exhaustive carry-table-state validation, randomized
+  widths up to 128 digits, packed-six round trips over many lengths, and
+  malformed-input rejection.
+- `bench_carry_tables.c`: native C11 comparison of division/remainder carry
+  arithmetic against table-driven carry arithmetic for eight-digit numbers.
+  It validates every output before timing and emits JSON Lines records.
+- The hosted x86-64/ARM64 workflow compiles and runs the new benchmark and
+  archives its output with the existing results.
+
+The table is small (60 x 60 x 2 entries) and should be cache-friendly, but
+random table accesses may still cost more than arithmetic. The benchmark tests
+this rather than assuming a lookup table wins. Six-bit packing reduces storage
+from eight bits to six bits per digit in theory, but requires bit extraction;
+the next benchmark must measure both storage footprint and encode/decode cost.
+
+## Current comparison matrix
+
+| Representation / strategy | Digit storage | Main hypothesis | Main risk |
+|---|---:|---|---|
+| Byte-per-digit S60 | 8 bits | Simple and fast digit access | 25% storage overhead vs 6-bit ideal |
+| FP4 pair | 8 bits | Direct integration with MatrixFlow FP4 fabric | Two nibbles per digit, not compact |
+| Packed six-bit | 6 bits | 25% less storage than byte digits | Cross-byte extraction and alignment |
+| Carry lookup table | 8 bits per input digit | Avoid division/remainder in carry path | Lookup latency/cache effects |
+| Native uint32 | 32 bits per four-digit word | Hardware-native arithmetic baseline | Different range and conversion boundary |
+
+No representation is declared the winner until the same workload, input values,
+output semantics, correctness checks, and repeated measurements are compared.
