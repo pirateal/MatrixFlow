@@ -33,6 +33,8 @@ OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 OIDC_JWKS_URL = OIDC_ISSUER + "/.well-known/jwks"
 OIDC_JWKS = None
 VALID_TOKENS: dict[str, float] = {}
+LAST_REASONING_AT: dict[str, float] = {}
+LAST_REASONING_SIGNATURE: dict[str, tuple] = {}
 CLIENTS: dict[str, dict[str, dict[str, Any]]] = {
     role: {tier: {} for tier in TIERS} for role in ROLES
 }
@@ -187,7 +189,8 @@ def verify_worker_identity(token: str, role: str, tier: str) -> bool:
     if not isinstance(token, str) or not token or role not in ROLES or tier not in TIERS:
         return False
     fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()
-    if VALID_TOKENS.get(fingerprint, 0) > time.time():
+    cache_key = f"{fingerprint}:{role}:{tier}"
+    if VALID_TOKENS.get(cache_key, 0) > time.time():
         return True
     try:
         import jwt
@@ -207,7 +210,7 @@ def verify_worker_identity(token: str, role: str, tier: str) -> bool:
             or float(claims["exp"]) <= time.time()
         ):
             return False
-        VALID_TOKENS[fingerprint] = float(claims["exp"])
+        VALID_TOKENS[cache_key] = float(claims["exp"])
         return True
     except Exception as exc:
         print(f"OIDC_REJECT role={role} tier={tier} error={type(exc).__name__}", flush=True)
@@ -288,6 +291,25 @@ async def health_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWri
 
 async def route_to_reasoning(pending: dict[str, Any], scene: dict[str, Any]) -> None:
     session_id = pending["session_id"]
+    tracks = scene.get("objects") if isinstance(scene.get("objects"), list) else []
+    signature = tuple(sorted(
+        (str(o.get("track_id", "")), str(o.get("class", "")), str(o.get("relative_region", "")))
+        for o in tracks if isinstance(o, dict)
+    ))
+    now = time.time()
+    changed = signature != LAST_REASONING_SIGNATURE.get(session_id)
+    elapsed = now - LAST_REASONING_AT.get(session_id, 0.0)
+    # Avoid invoking the LLM for every camera frame. Run on meaningful scene changes
+    # or at a 12-second refresh interval, while perception continues at frame rate.
+    if not changed and elapsed < 12.0:
+        await send_agent(session_id, {"type": "decision", "payload": {
+            "frame_id": pending["frame_id"], "reasoning_status": "throttled",
+            "summary": "No material track or region change; retained recent reasoning and updated scene memory.",
+        }})
+        PENDING.pop(session_id + ":" + str(pending["frame_id"]), None)
+        return
+    LAST_REASONING_AT[session_id] = now
+    LAST_REASONING_SIGNATURE[session_id] = signature
     event = make_event(
         "reasoning_request", "spatial", "reasoning", session_id,
         str(pending["frame_id"]), str(pending["trace_id"]), pending["sequence"],
@@ -305,6 +327,7 @@ async def route_to_reasoning(pending: dict[str, Any], scene: dict[str, Any]) -> 
                 "reasoning_status": "unavailable",
             },
         })
+        PENDING.pop(session_id + ":" + str(pending["frame_id"]), None)
 
 
 async def route_to_planner(pending: dict[str, Any], scene: dict[str, Any],
@@ -325,6 +348,7 @@ async def route_to_planner(pending: dict[str, Any], scene: dict[str, Any],
                 "summary": "Planning worker is unavailable; no action will be taken.",
             },
         })
+        PENDING.pop(pending["session_id"] + ":" + str(pending["frame_id"]), None)
 
 
 async def handle_agent_message(session_id: str, msg: dict) -> None:
