@@ -56,7 +56,7 @@ class TypedKernelGraphTests(unittest.TestCase):
         graph = self.make_graph()
         outputs = execute_graph(
             graph, self.kernels, self.mappings,
-            {"left": bytes((59, 59)), "right": bytes((0, 1))},
+            {"left": bytes((59, 59)), "right": bytes((1,))},
         )
         self.assertEqual(outputs, {"result": bytes((1, 0, 0))})
 
