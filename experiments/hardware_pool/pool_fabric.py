@@ -184,6 +184,70 @@ def run_controller(args):
         snap=manager.snapshot()
         active=sorted(w["worker_id"] for w in snap["workers"] if w["role"]=="active" and w["status"]=="online")
         if len(active)!=4: raise AssertionError("expected exactly four online active workers")
+        if args.phase=="ai-chat":
+            by_id={worker["worker_id"]:worker for worker in snap["workers"]}
+            missing=[wid for wid in workers if "ai.chat" not in by_id[wid]["capabilities"]]
+            if missing:
+                raise RuntimeError("AI inference capability missing on workers: "+", ".join(missing))
+            drop_worker=active[0]
+            marker="MATRIXFLOW_AI_READY"
+            ai_payload={
+                "system":"You are a MatrixFlow worker. Follow the user's instruction exactly and do not use tools.",
+                "prompt":"Reply with exactly this token and no other text: "+marker,
+                "max_tokens":48,
+            }
+            manager.submit("pool-ai-chat-failover","ai.chat",ai_payload,
+                requirements={"initial_worker_id":drop_worker,
+                    "recovery_only_promoted":True,"test_drop_worker_id":drop_worker},
+                max_attempts=3)
+            deadline=time.monotonic()+args.failover_timeout
+            while time.monotonic()<deadline:
+                task=manager.task("pool-ai-chat-failover")
+                if task["status"] in ("completed","failed"):
+                    break
+                time.sleep(.4)
+            ai_task=manager.task("pool-ai-chat-failover")
+            if ai_task["status"]!="completed":
+                raise TimeoutError("AI chat task did not complete after promoted-standby recovery: "+str(ai_task["error"]))
+            promoted=[w for w in manager.snapshot()["workers"]
+                      if w["role"]=="active" and w["promoted_at"] is not None]
+            promoted_ids={w["worker_id"] for w in promoted}
+            if ai_task["attempts"]<2 or ai_task["worker_id"] not in promoted_ids:
+                raise AssertionError("AI chat task was not recovered by a promoted standby")
+            ai_output=ai_task["result"]["output"]
+            response=ai_output.get("response","")
+            if marker not in response:
+                raise AssertionError("AI model did not return the required verifier token: "+response[:500])
+
+            fp4_payload=task_vectors(211)
+            manager.submit("pool-fp4-after-ai-recovery","fp4.vector_add",fp4_payload,max_attempts=3)
+            deadline=time.monotonic()+args.failover_timeout
+            while time.monotonic()<deadline:
+                fp4_task=manager.task("pool-fp4-after-ai-recovery")
+                if fp4_task["status"] in ("completed","failed"):
+                    break
+                time.sleep(.3)
+            fp4_task=manager.task("pool-fp4-after-ai-recovery")
+            if fp4_task["status"]!="completed" or fp4_task["result"]["output"]["sha256"]!=fp4_payload["expected_sha256"]:
+                raise AssertionError("FP4 logic task failed after AI inference task")
+
+            final=manager.snapshot()
+            print("MATRIXFLOW_AI_COMPUTE_POOL_PASS",json.dumps({
+                "pool":final["pool"],
+                "ai_task":{"task_id":ai_task["task_id"],"attempts":ai_task["attempts"],
+                    "initial_worker":drop_worker,"executed_by":ai_task["worker_id"],
+                    "model":ai_output.get("model"),"generated_tokens":ai_output.get("generated_tokens"),
+                    "tokens_per_second":ai_output.get("tokens_per_second"),
+                    "response_sha256":ai_output.get("response_sha256"),
+                    "verifier_token":marker},
+                "fp4_task":{"task_id":fp4_task["task_id"],"executed_by":fp4_task["worker_id"],
+                    "cells":fp4_task["result"]["output"]["cells"],
+                    "sha256":fp4_task["result"]["output"]["sha256"]},
+                "dropped_worker":drop_worker,
+                "promoted_workers":[w["worker_id"] for w in promoted]},
+                sort_keys=True),flush=True)
+            return 0
+
         drop_worker=active[0]
         task_ids=[]
         for index,worker_id in enumerate(active):
@@ -276,7 +340,8 @@ def run_worker_session(args, record):
                     lease=rpc(control,"claim")
                     if lease:
                         payload=lease["payload"]
-                        if args.enable_fault_injection and payload.get("test_drop_worker_id")==args.worker_id:
+                        if args.enable_fault_injection and (payload.get("test_drop_worker_id")==args.worker_id or
+                           lease.get("requirements",{}).get("test_drop_worker_id")==args.worker_id):
                             print("MATRIXFLOW_TEST_WORKER_DROPPED_AFTER_CLAIM",args.worker_id,flush=True)
                             return 0
                         task={"protocol_version":1,"task_id":lease["task_id"],
@@ -326,7 +391,7 @@ def main():
     c.add_argument("--database",default=os.getenv("MATRIXFLOW_POOL_DB","matrixflow-pool.sqlite3"))
     c.add_argument("--workers",default=",".join(DEFAULT_WORKERS))
     c.add_argument("--generation",type=int,default=1)
-    c.add_argument("--phase",choices=("initial","takeover"),default="initial")
+    c.add_argument("--phase",choices=("initial","takeover","ai-chat"),default="initial")
     c.add_argument("--checkpoint",action="store_true")
     w=sub.add_parser("worker")
     w.add_argument("--worker-id",choices=DEFAULT_WORKERS,required=True)
