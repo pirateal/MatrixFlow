@@ -30,7 +30,7 @@ jobs:
           import re
           page = Path("docs/swarm/realtime-avatar.html").read_text()
           assert "getUserMedia" in page and "RTCPeerConnection" in page
-          assert "/api/chat" in page and "speechSynthesis" in page
+          assert "/api/agent/run" in page and "speechSynthesis" in page and "voiceEnable" in page
           scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
           assert len(scripts) == 1
           Path("/tmp/realtime.js").write_text(scripts[0])
