@@ -26,6 +26,18 @@ class PoolManagerTests(unittest.TestCase):
         lease=self.pool.claim("a",now=102)
         self.assertEqual(lease["task_id"],"t1")
         self.assertEqual(self.pool.complete("a","t1",lease["lease_token"],{"ok":True},now=103)["status"],"completed")
+    def test_completion_is_idempotent_but_rejects_conflicting_result(self):
+        self.add("a")
+        self.pool.submit("once","fp4.vector_add",{},now=101)
+        lease=self.pool.claim("a",now=102)
+        result={"status":"success","output":{"sha256":"abc"}}
+        first=self.pool.complete("a","once",lease["lease_token"],result,now=103)
+        duplicate=self.pool.complete("a","once",lease["lease_token"],result,now=104)
+        self.assertEqual(duplicate["status"],"completed")
+        self.assertEqual(duplicate["result"],first["result"])
+        with self.assertRaises(PermissionError):
+            self.pool.complete("a","once",lease["lease_token"],{"status":"success","output":{"sha256":"different"}},now=105)
+
     def test_requirements_select_matching_worker(self):
         self.add("x86","x86_64",32*1024*1024)
         self.add("arm","aarch64",128*1024*1024)
