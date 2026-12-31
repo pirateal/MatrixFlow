@@ -91,9 +91,22 @@ class TypedKernelGraphTests(unittest.TestCase):
 
     def test_graph_rejects_cycle_and_missing_external_input(self):
         graph = self.make_graph()
+        cycle_nodes = graph.nodes + (
+            GraphNode(
+                "cycle_a", "mapping", {"value": S60_DOMAIN}, {"value": UINT_DOMAIN},
+                mapping_id=MAPPING_ID, mapping_direction="inverse",
+            ),
+            GraphNode(
+                "cycle_b", "mapping", {"value": UINT_DOMAIN}, {"value": S60_DOMAIN},
+                mapping_id=MAPPING_ID, mapping_direction="forward",
+            ),
+        )
         cyclic = TypedKernelGraph(
-            graph.graph_id, graph.nodes,
-            graph.edges + (GraphEdge("result", "missing", "left", "missing"),),
+            graph.graph_id, cycle_nodes,
+            graph.edges + (
+                GraphEdge("cycle_a", "value", "cycle_b", "value"),
+                GraphEdge("cycle_b", "value", "cycle_a", "value"),
+            ),
         )
         with self.assertRaises(ValueError):
             validate_graph(cyclic, self.kernels, self.mappings)
@@ -108,7 +121,7 @@ class TypedKernelGraphTests(unittest.TestCase):
             {"value": S60_DOMAIN}, mapping_id=MAPPING_ID, mapping_direction="inverse",
         )
         bad = TypedKernelGraph(graph.graph_id, tuple(bad_nodes), graph.edges)
-        with self.assertRaisesRegex(ValueError, "mapping input port/domain"):
+        with self.assertRaisesRegex(ValueError, "domain mismatch"):
             validate_graph(bad, self.kernels, self.mappings)
 
     def test_external_input_must_be_bytes(self):
