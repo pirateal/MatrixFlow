@@ -38,7 +38,7 @@ static void scalar_tick(const lattice*l,uint8_t *q,uint8_t *pipe,unsigned cycle)
  memcpy(q,nq,l->sites*LANES);memcpy(pipe,np,l->sites*LANES);free(nq);free(np);
 }
 static uint64_t checksum_packed(const uint64_t*q,const uint64_t*p,size_t n){uint64_t h=UINT64_C(0xcbf29ce484222325);for(size_t i=0;i<n;i++){h^=q[i];h*=UINT64_C(0x100000001b3);h^=p[i];h*=UINT64_C(0x100000001b3);}return h;}
-static uint64_t checksum_scalar(const uint8_t*q,const uint8_t*p,size_t n){uint64_t h=UINT64_C(0xcbf29ce484222325);for(size_t i=0;i<n*LANES;i++){h^=q[i];h*=UINT64_C(0x100000001b3);h^=p[i];h*=UINT64_C(0x100000001b3);}return h;}
+static uint64_t checksum_scalar(const uint8_t*q,const uint8_t*p,size_t n){uint64_t h=UINT64_C(0xcbf29ce484222325);for(size_t i=0;i<n;i++){uint64_t qv=0,pv=0;for(unsigned k=0;k<LANES;k++){if(q[i*LANES+k])qv|=UINT64_C(1)<<k;if(p[i*LANES+k])pv|=UINT64_C(1)<<k;}h^=qv;h*=UINT64_C(0x100000001b3);h^=pv;h*=UINT64_C(0x100000001b3);}return h;}
 static int run(unsigned ndim,const size_t*dims){
  lattice l={0};l.ndim=ndim;l.sites=1;for(unsigned a=0;a<ndim;a++){l.dim[a]=dims[a];l.stride[a]=l.sites;l.sites*=dims[a];}
  if(l.sites>MAX_SITES)return 0;
