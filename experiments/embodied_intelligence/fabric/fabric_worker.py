@@ -19,6 +19,9 @@ import websockets
 LIVE_DIR = Path(__file__).resolve().parents[1] / "live"
 sys.path.insert(0, str(LIVE_DIR))
 from screen_tracker import ScreenSpaceTracker  # noqa: E402
+from vision_model import vision_model_spec  # noqa: E402
+
+VISION_WEIGHTS, VISION_MODEL_NAME, VISION_CUSTOM = vision_model_spec()
 
 ROLE = os.environ["MF_FABRIC_ROLE"]
 TIER = os.environ["MF_FABRIC_TIER"]
@@ -51,8 +54,8 @@ def load_vision_model():
     if ROLE != "vision":
         return None
     from ultralytics import YOLO
-    print("FABRIC_LOADING vision=yolov8n-cpu", flush=True)
-    model = YOLO("yolov8n.pt")
+    print(f"FABRIC_LOADING vision={VISION_MODEL_NAME}-cpu custom={VISION_CUSTOM}", flush=True)
+    model = YOLO(VISION_WEIGHTS)
     return model
 
 
@@ -324,13 +327,15 @@ async def run() -> None:
         try:
             await ws.send(json.dumps({
                 "type": "ready", "role": ROLE, "tier": TIER,
-                "model": ("yolov8n-cpu" if ROLE == "vision" else
+                "model": (f"{VISION_MODEL_NAME}-cpu" if ROLE == "vision" else
                           "screen-space-tracker-v2" if ROLE == "spatial" else
                           MODEL if ROLE == "reasoning" and reasoning_has_model else
                           "rule-reasoner-fallback" if ROLE == "reasoning" else
                           "rule-planner-sandbox-v1"),
                 "capabilities": {
-                    "vision": ["coco-detection", "cpu-inference", "bounding-boxes"],
+                    "vision": (["object-detection", "cpu-inference", "bounding-boxes", "custom-checkpoint"]
+                               if VISION_CUSTOM else
+                               ["coco-detection", "cpu-inference", "bounding-boxes"]),
                     "spatial": ["track-id-association", "motion-estimation", "overlap-analysis"],
                     "reasoning": (["scene-summary", "change-analysis", "memory-conditioned-reasoning", "local-llm"]
                                   if reasoning_has_model else
