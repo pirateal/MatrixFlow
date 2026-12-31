@@ -1,0 +1,64 @@
+name: MatrixFlow Realtime A/V Page — Public Preview
+on:
+  push:
+    branches: [matrixflow-autonomous-intelligence-realtime-v1]
+    paths:
+      - "docs/swarm/**"
+      - ".github/workflows/matrixflow-realtime-page-preview.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: matrixflow-realtime-page-preview
+  cancel-in-progress: true
+jobs:
+  publish-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Validate static pages and JavaScript
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          page = Path("docs/swarm/realtime-avatar.html").read_text()
+          assert "getUserMedia" in page and "RTCPeerConnection" in page
+          assert "local WebRTC loopback" in page
+          scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+          assert len(scripts) == 1
+          Path("/tmp/realtime.js").write_text(scripts[0])
+          deck = Path("docs/swarm/index.html").read_text()
+          assert "realtime-avatar.html" in deck
+          PY
+          node --check /tmp/realtime.js
+      - name: Install Cloudflare Quick Tunnel
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Publish temporary HTTPS preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8080 --bind 127.0.0.1 --directory docs/swarm > "$RUNNER_TEMP/http.log" 2>&1 &
+          HTTP_PID=$!
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$RUNNER_TEMP/tunnel.log" 2>&1 &
+          TUNNEL_PID=$!
+          cleanup() { kill "$HTTP_PID" "$TUNNEL_PID" 2>/dev/null || true; }
+          trap cleanup EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/tunnel.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/tunnel.log"; exit 1; fi
+          echo "MatrixFlow Swarm Deck: $URL/"
+          echo "Realtime A/V Lab: $URL/realtime-avatar.html"
+          gh api "repos/$GITHUB_REPOSITORY/issues/578/comments" -f body="## MatrixFlow realtime page is live\n\n**Swarm Deck:** $URL/\n\n**Phone A/V Lab:** $URL/realtime-avatar.html\n\nThis is a temporary HTTPS preview served by an ephemeral GitHub Actions runner and Cloudflare Quick Tunnel. It will stop when the workflow ends (about 30 minutes). The page tests camera/microphone permissions and browser-local WebRTC loopback; it does not yet connect media to a remote MatrixFlow AI worker. No camera or microphone data is uploaded by the page."
+          sleep 1800
