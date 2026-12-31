@@ -72,7 +72,7 @@ jobs:
           retention-days: 30
 
   controller-generation-1:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
     needs: local-preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -139,7 +139,7 @@ jobs:
           retention-days: 30
 
   controller-generation-2:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
     needs: [local-preflight, controller-generation-1]
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -205,7 +205,7 @@ jobs:
           retention-days: 30
 
   workers:
-    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
     needs: local-preflight
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
