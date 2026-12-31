@@ -138,3 +138,14 @@ The hosted workflow now includes separate architecture-focused jobs in addition 
 - `bench_pipeline.c` compiled with `S60_ARM_LONG_CHAIN`: runs end-to-end six-plane S60 chains at 128, 256 and 512 stages on smaller cache-resident working sets. Input and output conversion costs are included.
 
 Both jobs record CPU/cache topology and upload raw NDJSON plus runner metadata. Their results are architecture-specific; neither track changes the shared arithmetic contract or declares a default representation. Workflow: `.github/workflows/matrixflow-babylonian-s60.yml`.
+ 
+## Architecture-aware execution policy
+
+`s60_dispatch.h` defines a conservative workload planner shared by x86-64 and ARM64. It uses architecture, working-set size, chain length and detected cache capacities to select a candidate kernel class:
+
+- ARM64 persistent six-plane chain only for at least 128 dependent stages when the per-array working set fits the detected L2.
+- x86-64 cache-tiled binary candidate for short chains when the working set falls between detected L2 and L3.
+- Portable flat binary fallback for unknown architectures and workloads outside those measured regions.
+
+The policy is deliberately conservative and is not yet a universal runtime executor: it returns a candidate plan, and the caller must verify the selected kernel is available. Its boundary tests run on both hosted architectures in the shared workflow. See `test_dispatch.c`.
+
