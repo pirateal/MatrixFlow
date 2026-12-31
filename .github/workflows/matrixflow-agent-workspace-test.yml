@@ -27,7 +27,6 @@ jobs:
       matrix:
         model:
           - maternion/ling-3.0-tiny:8b
-          - lfm2.5:8b
 
     env:
       MODEL: ${{ matrix.model }}
@@ -135,44 +134,87 @@ jobs:
           PY
           cat agent-workspace/opencode.json > evidence/opencode-config.json
 
-      - name: Prepare isolated task and independent verifier
+      - name: Prepare multi-file repair project and independent verifier
         run: |
           set -euo pipefail
           cd agent-workspace
+          mkdir -p src/matrixcalc tests
           python3 - <<'PY'
-          import json,secrets
+          import json, secrets
           seed={"nonce":secrets.token_hex(24),"left":37,"right":43}
-          json.dump(seed,open("seed.json","w"),indent=2)
+          (open("input.json","w")).write(json.dumps(seed,indent=2)+"\\n")
           PY
+          cat > README.md <<'EOF'
+          # MatrixCalc starter project
+          A small command-line calculator. The implementation is intentionally incomplete and contains a defect.
+          Run tests with: PYTHONPATH=src python3 -m unittest discover -s tests -v
+          Run CLI with: PYTHONPATH=src python3 -m matrixcalc.cli input.json result.json
+          EOF
+          cat > src/matrixcalc/__init__.py <<'EOF'
+          """MatrixCalc package."""
+          EOF
+          cat > src/matrixcalc/engine.py <<'EOF'
+          """Pure calculation logic."""
+          def calculate(left: int, right: int) -> dict:
+              # BUG: product is incorrectly calculated using addition.
+              return {"product": left + right, "sum": left + right}
+          EOF
+          cat > src/matrixcalc/io.py <<'EOF'
+          """JSON input/output helpers."""
+          # TODO: implement read_input(path) and write_result(path, payload).
+          EOF
+          cat > src/matrixcalc/cli.py <<'EOF'
+          """Command-line entry point."""
+          # TODO: implement main() accepting input and output paths.
+          EOF
+          cat > tests/test_engine.py <<'EOF'
+          import unittest
+          from matrixcalc.engine import calculate
+          class EngineTests(unittest.TestCase):
+              def test_product_and_sum(self):
+                  self.assertEqual(calculate(7, 6), {"product": 42, "sum": 13})
+              def test_zero(self):
+                  self.assertEqual(calculate(0, 9), {"product": 0, "sum": 9})
+          if __name__ == "__main__":
+              unittest.main()
+          EOF
           cat > verify.py <<'PY'
           import json, pathlib, subprocess, sys
           root=pathlib.Path(__file__).resolve().parent
-          seed=json.loads((root/"seed.json").read_text())
+          required=["src/matrixcalc/__init__.py","src/matrixcalc/engine.py",
+                    "src/matrixcalc/io.py","src/matrixcalc/cli.py","tests/test_engine.py"]
+          missing=[p for p in required if not (root/p).is_file()]
+          if missing: raise SystemExit(f"MISSING_PROJECT_FILES {missing}")
+          tests=subprocess.run([sys.executable,"-m","unittest","discover","-s","tests","-v"],
+              cwd=root,env={**__import__("os").environ,"PYTHONPATH":str(root/"src")},
+              text=True,capture_output=True)
+          (root/"verification-tests.log").write_text(tests.stdout+tests.stderr)
+          if tests.returncode: raise SystemExit("UNIT_TESTS_FAILED\\n"+tests.stdout+tests.stderr)
+          seed=json.loads((root/"input.json").read_text())
           result=json.loads((root/"result.json").read_text())
-          expected={"nonce":seed["nonce"],"product":seed["left"]*seed["right"],"sum":seed["left"]+seed["right"]}
-          if result != expected:
-              raise SystemExit(f"RESULT_MISMATCH expected={expected!r} actual={result!r}")
-          source=(root/"worker.py").read_text()
-          for marker in ("seed.json","result.json","nonce","product","sum"):
-              if marker not in source: raise SystemExit(f"WORKER_MISSING_MARKER {marker}")
-          print("MATRIXFLOW_WORKSPACE_TASK_PASS")
-          print(json.dumps({"verified":True,"product":expected["product"],"sum":expected["sum"]}))
+          expected={"nonce":seed["nonce"],"product":seed["left"]*seed["right"],
+                    "sum":seed["left"]+seed["right"]}
+          if result != expected: raise SystemExit(f"CLI_RESULT_MISMATCH expected={expected!r} actual={result!r}")
+          if "def main" not in (root/"src/matrixcalc/cli.py").read_text():
+              raise SystemExit("CLI_ENTRYPOINT_NOT_IMPLEMENTED")
+          print("MATRIXFLOW_MULTIFILE_REPAIR_PASS")
+          print(json.dumps({"verified":True,"files":len(required),"product":expected["product"],"sum":expected["sum"]}))
           PY
           cat > TASK.md <<'EOF'
-          You are operating inside this project workspace. Use your actual tools; do not answer with instructions or code in chat only.
-
-          1. Read seed.json.
-          2. Create worker.py. It must read seed.json and create result.json with exactly these keys:
-             nonce (copied from seed.json), product (left multiplied by right), sum (left plus right).
-          3. Execute the program you created with Python: python3 worker.py.
-          4. Execute the independent verifier: python3 verify.py.
-          5. Report the actual verifier output.
-
-          You have permission to read and write project files and run shell commands in this disposable runner workspace. Do not use network tools or subagents.
+          You are a coding agent working in this existing multi-file Python project. You must use the actual read/edit/bash tools, not merely describe code in chat.
+          Inspect the starter project and identify the deliberate arithmetic defect in src/matrixcalc/engine.py.
+          Complete the project:
+          1. Fix calculate(left, right) so product and sum are mathematically correct.
+          2. Implement JSON input/output helpers in src/matrixcalc/io.py.
+          3. Implement a command-line entry point in src/matrixcalc/cli.py. It must accept input JSON path and output JSON path as positional arguments, read left/right/nonce from input, calculate the values, and write result JSON with exactly nonce, product, sum.
+          4. Add useful tests in tests/ (retain and extend the existing tests).
+          5. Run the complete test suite with PYTHONPATH=src python3 -m unittest discover -s tests -v and fix any failures.
+          6. Run the CLI: PYTHONPATH=src python3 -m matrixcalc.cli input.json result.json
+          7. Read the produced result and report the actual test and CLI outcomes.
+          Do not modify verify.py or input.json. Do not use network tools or subagents. You may create and modify project files and execute programs in this disposable workspace.
           EOF
-          cp seed.json ../evidence/seed.json
+          cp input.json ../evidence/input.json
           cp TASK.md ../evidence/TASK.md
-
       - name: Run the language model as a coding agent
         timeout-minutes: 18
         continue-on-error: true
