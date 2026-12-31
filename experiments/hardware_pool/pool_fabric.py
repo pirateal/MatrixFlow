@@ -189,6 +189,11 @@ def run_controller(args):
             missing=[wid for wid in workers if "ai.chat" not in by_id[wid]["capabilities"]]
             if missing:
                 raise RuntimeError("AI inference capability missing on workers: "+", ".join(missing))
+            model_digests={str(by_id[wid]["inventory"].get("ai_inference",{}).get("model_digest") or "")
+                           for wid in workers}
+            if len(model_digests)!=1 or "" in model_digests:
+                raise RuntimeError("AI workers do not have one identical, verified Ollama model digest")
+            common_model_digest=next(iter(model_digests))
             drop_worker=active[0]
             marker="MATRIXFLOW_AI_READY"
             ai_payload={
@@ -236,7 +241,8 @@ def run_controller(args):
                 "pool":final["pool"],
                 "ai_task":{"task_id":ai_task["task_id"],"attempts":ai_task["attempts"],
                     "initial_worker":drop_worker,"executed_by":ai_task["worker_id"],
-                    "model":ai_output.get("model"),"generated_tokens":ai_output.get("generated_tokens"),
+                    "model":ai_output.get("model"),"model_digest":common_model_digest,
+                    "generated_tokens":ai_output.get("generated_tokens"),
                     "tokens_per_second":ai_output.get("tokens_per_second"),
                     "response_sha256":ai_output.get("response_sha256"),
                     "verifier_token":marker},
