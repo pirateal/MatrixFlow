@@ -55,7 +55,6 @@ class ScreenSpaceTracker:
         frame_number = int(frame_id)
         if self.last_frame is not None and frame_number <= self.last_frame:
             self.tracks.clear()
-            self.next_id = 1
         self.last_frame = frame_number
         normalized = []
         for detection in detections:
