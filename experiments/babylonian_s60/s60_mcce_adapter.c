@@ -229,22 +229,6 @@ static double s60_time_planes_nested(S60Data *d, const TilePlan *plan) {
     return monotonic_seconds() - t;
 }
 
-static double s60_time_planes(S60Data *d, size_t tile) {
-    double t = monotonic_seconds();
-    for (size_t off = 0; off < d->n; off += tile) {
-        size_t count = tile < d->n - off ? tile : d->n - off;
-        s60_bitplane_range(d, off, count);
-    }
-    return monotonic_seconds() - t;
-}
-
-static double s60_median(double *v, unsigned n) {
-    for (unsigned i = 0; i < n; ++i)
-        for (unsigned j = i + 1; j < n; ++j)
-            if (v[j] < v[i]) { double x = v[i]; v[i] = v[j]; v[j] = x; }
-    return v[n / 2u];
-}
-
 static int s60_run_profile(size_t n, const TilePlan *plan) {
     S60Data flat, lattice;
     double flat_samples[5], blocked_samples[5], plane_samples[5], lattice_samples[5];
