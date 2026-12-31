@@ -1,0 +1,231 @@
+name: MatrixFlow Claude Code 3D Web Test
+
+on:
+  push:
+    branches:
+      - matrixflow-claude-code-3d-web-v1
+    paths:
+      - ".github/workflows/matrixflow-claude-code-3d-web.yml"
+      - "docs/agent-runtime/CLAUDE_CODE_3D_WEB_TEST.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-claude-code-3d-web-v1
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Ling 8B / Claude Code / 3D cube / public tunnel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record runner
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          uname -a > evidence/uname.txt
+          lscpu > evidence/lscpu.txt
+          free -h > evidence/memory-before.txt
+          df -h . > evidence/disk.txt
+
+      - name: Install Ollama with 32K context
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-claude-code.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=32768"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_KEEP_ALIVE=30m"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama --version | tee evidence/ollama-version.txt
+          ollama pull maternion/ling-3.0-tiny:8b
+          ollama cp maternion/ling-3.0-tiny:8b claude-sonnet-4-5
+          ollama show claude-sonnet-4-5 > evidence/model-info.txt
+          curl -fsS http://127.0.0.1:11434/api/ps > evidence/model-processes.json || true
+          free -h > evidence/memory-after-model-load.txt
+
+      - name: Install Claude Code
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin:$HOME/.claude/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$HOME/.claude/bin:$PATH"
+          claude --version | tee evidence/claude-code-version.txt
+
+      - name: Run autonomous 3D website task
+        timeout-minutes: 25
+        env:
+          ANTHROPIC_BASE_URL: http://127.0.0.1:11434
+          ANTHROPIC_AUTH_TOKEN: ollama
+          ANTHROPIC_API_KEY: ""
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p agent-workspace
+          cd agent-workspace
+          cat > TASK.txt <<'TASK'
+          Build a polished, responsive 3D cube website from scratch in the site/ directory.
+          You must create all of these files yourself:
+            site/index.html
+            site/styles.css
+            site/app.js
+            site/README.md
+
+          Requirements:
+          - A visually attractive 3D cube with six distinct, labelled faces.
+          - Real CSS 3D transforms using perspective and transform-style: preserve-3d.
+          - Smooth continuous rotation, with a working pause/resume control.
+          - Pointer dragging to rotate the cube interactively.
+          - Responsive layout that works on a phone.
+          - Respect prefers-reduced-motion.
+          - No external libraries, CDNs, image downloads, or other network dependencies.
+          - Semantic HTML, accessible button labels, and a useful page title.
+          - Keep the implementation simple and robust.
+
+          After creating the files:
+          1. Run node --check site/app.js.
+          2. Start a local HTTP server on 127.0.0.1:4173 with site/ as its document root.
+             Use nohup python3 -m http.server 4173 --bind 127.0.0.1 --directory site
+             and save its PID to /tmp/matrixflow-cube-server.pid.
+          3. Use curl to request http://127.0.0.1:4173/ and confirm it returns the page.
+          4. Report the files created and the checks performed.
+
+          Do not merely describe code. Actually create the files, execute the checks, and start the server.
+          TASK
+          PROMPT="$(cat TASK.txt)"
+          set +e
+          timeout 1200s claude -p "$PROMPT" --model claude-sonnet-4-5 \
+            --output-format stream-json --verbose --dangerously-skip-permissions \
+            --max-turns 18 > ../evidence/claude-session.jsonl 2>&1
+          RC=$?
+          set -e
+          echo "$RC" > ../evidence/claude-exit-code.txt
+          cd ..
+          if [ "$RC" -ne 0 ]; then
+            echo "Claude Code exited with $RC"
+            exit "$RC"
+          fi
+
+      - name: Independently verify generated site and local server
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          import json, re, subprocess, urllib.request
+
+          root=Path("agent-workspace/site")
+          required=["index.html","styles.css","app.js","README.md"]
+          missing=[x for x in required if not (root/x).is_file()]
+          if missing: raise SystemExit("Missing generated files: "+", ".join(missing))
+          sizes={x:(root/x).stat().st_size for x in required}
+          if any(v < 80 for v in sizes.values()): raise SystemExit(f"Suspiciously small files: {sizes}")
+          html=(root/"index.html").read_text()
+          css=(root/"styles.css").read_text()
+          js=(root/"app.js").read_text()
+          class Parser(HTMLParser):
+              def __init__(self): super().__init__(); self.faces=0; self.title=False; self.refs=set()
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if "face" in a.get("class","").lower(): self.faces+=1
+                  if tag=="link" and a.get("href"): self.refs.add(a["href"])
+                  if tag=="script" and a.get("src"): self.refs.add(a["src"])
+              def handle_data(self,data):
+                  if data.strip() and "3d" in data.lower(): self.title=True
+          p=Parser(); p.feed(html)
+          checks={
+            "six_or_more_cube_faces":p.faces>=6,
+            "stylesheet_linked":"styles.css" in p.refs,
+            "javascript_linked":"app.js" in p.refs,
+            "css_3d_preserve_3d":"preserve-3d" in css,
+            "css_perspective":"perspective" in css,
+            "rotation_animation":"@keyframes" in css,
+            "pointer_interaction":("pointerdown" in js and "pointermove" in js),
+            "pause_control":("pause" in js.lower() and "addEventListener" in js),
+            "reduced_motion":"prefers-reduced-motion" in css,
+            "no_remote_assets":not re.search(r'(?:src|href)=["\\']https?://',html,re.I)
+          }
+          subprocess.run(["node","--check",str(root/"app.js")],check=True)
+          with urllib.request.urlopen("http://127.0.0.1:4173/",timeout=10) as r:
+              body=r.read().decode("utf-8","replace")
+              checks["local_http_200"]=r.status==200
+              checks["local_http_serves_generated_page"]="<html" in body.lower() and len(body)>500
+          result={"files":sizes,"checks":checks,"all_passed":all(checks.values())}
+          Path("evidence/site-verification.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          if not result["all_passed"]: raise SystemExit("Independent site verification failed")
+          PY
+
+      - name: Publish temporary public URL with Cloudflare Quick Tunnel
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:4173 \
+            > evidence/cloudflared.log 2>&1 &
+          echo $! > evidence/cloudflared.pid
+          URL=""
+          for i in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' evidence/cloudflared.log | head -n1 || true)"
+            if [ -n "$URL" ]; then
+              if curl -fsS --max-time 15 "$URL/" -o evidence/public-page.html; then break; fi
+            fi
+            sleep 2
+          done
+          if [ -z "$URL" ] || [ ! -s evidence/public-page.html ]; then
+            cat evidence/cloudflared.log
+            exit 1
+          fi
+          echo "$URL" > evidence/public-url.txt
+          grep -qi '<html' evidence/public-page.html
+          {
+            echo "## Public 3D cube website"
+            echo
+            echo "**Open on your phone:** $URL"
+            echo
+            echo "This is a temporary Cloudflare Quick Tunnel. It stays online while this workflow job is running."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Public URL: $URL"
+
+      - name: Upload generated website and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-claude-code-3d-cube
+          path: |
+            agent-workspace/site/
+            evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Keep temporary website available for review
+        if: success()
+        run: |
+          echo "Temporary public URL: $(cat evidence/public-url.txt)"
+          sleep 900
+
+      - name: Final runner diagnostics
+        if: always()
+        run: |
+          ollama ps > evidence/ollama-ps-final.txt 2>&1 || true
+          free -h > evidence/memory-final.txt || true
+          sudo journalctl -u ollama --no-pager -n 100 > evidence/ollama-service.log 2>&1 || true
