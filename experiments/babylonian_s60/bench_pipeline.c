@@ -125,7 +125,7 @@ static void native_compute(Pipeline *p,unsigned stages){
         for(unsigned bit=0;bit<6;++bit)p->ps1.p[bit][w]=out[bit];
         p->pc1[w]=carry;
     }
-    p->native_stage1_ok=check_first_stage(p);
+    /* Stage-1 correctness is preflighted outside the timed pipeline. */
     Planes6 *cur=&p->ps1,*next=&p->ps2,*spare=&p->ps3;
     uint64_t *carry_in=p->pc1,*carry_out=p->pc2,*carry_spare=p->pc3;
     for(unsigned stage=1;stage<stages;++stage){
@@ -144,6 +144,18 @@ static void native_compute(Pipeline *p,unsigned stages){
         for(unsigned bit=0;bit<6;++bit)s|=(uint8_t)(((cur->p[bit][w]>>lane)&1u)<<bit);
         p->native_sum[i]=s;p->native_carry[i]=(uint8_t)((carry_in[w]>>lane)&1u);
     }
+}
+static int preflight_stage1(Pipeline *p){
+    transpose_inputs(p);
+    for(size_t w=0;w<p->words;++w){
+        uint64_t a[6],b[6],out[6],carry;
+        for(unsigned bit=0;bit<6;++bit){a[bit]=p->pa.p[bit][w];b[bit]=p->pb.p[bit][w];}
+        add64(a,b,p->pci[w],out,&carry);
+        for(unsigned bit=0;bit<6;++bit)p->ps1.p[bit][w]=out[bit];
+        p->pc1[w]=carry;
+    }
+    p->native_stage1_ok=check_first_stage(p);
+    return p->native_stage1_ok;
 }
 static double native_pipeline(Pipeline *p,unsigned stages){
     double t=now_seconds();transpose_inputs(p);native_compute(p,stages);
@@ -169,6 +181,7 @@ int main(void){
         Pipeline p;size_t n=sizes[k];
         if(!alloc_all(&p,n)){free_all(&p);fprintf(stderr,"allocation failure\\n");return 2;}
         init_inputs(&p);
+        if(!preflight_stage1(&p)){fprintf(stderr,"stage-1 preflight failure\\n");free_all(&p);return 4;}
         for(unsigned si=0;si<sizeof(stages)/sizeof(stages[0]);++si){
             unsigned count=stages[si];double scalar[REPS],native[REPS];
             for(unsigned r=0;r<REPS;++r){
