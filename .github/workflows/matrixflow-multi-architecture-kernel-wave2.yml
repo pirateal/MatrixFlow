@@ -6,7 +6,7 @@ on:
       - matrixflow-multi-architecture-kernel-v1
     paths:
       - ".github/workflows/matrixflow-multi-architecture-kernel-wave2.yml"
-      - "docs/architecture/MULTI_ARCHITECTURE_KERNEL_PROGRAMME.md"
+      - "experiments/moe_expert_v1/**"
   workflow_dispatch:
 
 permissions:
