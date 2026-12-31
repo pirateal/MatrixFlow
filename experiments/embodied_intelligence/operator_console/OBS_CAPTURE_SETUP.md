@@ -49,3 +49,4 @@ is working when the scene is very dark, so compare it with the OBS canvas.
   frames while the game itself is not rendering.
 - Some games or anti-cheat configurations may block capture hooks. Do not bypass
   those protections; use a supported capture method instead.
+\n\n## Capture engine alternative\n\nFor the preferred two-display arrangement, see `CAPTURE_ENGINE_SETUP.md` and use **Dedicated display (second monitor)** in the MatrixFlow console. OBS remains optional.\n
