@@ -122,55 +122,64 @@ jobs:
           set -euo pipefail
           mkdir -p agent-output
           curl -fsSL https://ollama.com/install.sh | sh
-          # Keep CPU inference within the hosted runner's memory and concurrency limits.
+          # The installer creates a root-owned systemd service. Stop it so this
+          # runner owns the daemon, model store, environment and restart lifecycle.
+          sudo systemctl stop ollama || true
+          sudo systemctl disable ollama || true
+          export OLLAMA_HOST=127.0.0.1:11434
+          export OLLAMA_MODELS="$HOME/.ollama/models"
           export OLLAMA_NUM_PARALLEL=1
           export OLLAMA_MAX_LOADED_MODELS=1
           export OLLAMA_MAX_QUEUE=2
           export OLLAMA_KEEP_ALIVE=5m
           export OLLAMA_FLASH_ATTENTION=0
           export OLLAMA_CONTEXT_LENGTH=4096
-          ollama serve >agent-output/ollama-server.log 2>&1 &
-          echo $! > agent-output/ollama.pid
-          for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          start_ollama() {
+            ollama serve >>agent-output/ollama-server.log 2>&1 &
+            OLLAMA_PID=$!
+            echo "$OLLAMA_PID" > agent-output/ollama.pid
+            for i in $(seq 1 60); do
+              curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 && return 0
+              kill -0 "$OLLAMA_PID" 2>/dev/null || { cat agent-output/ollama-server.log; return 1; }
+              sleep 2
+            done
+            return 1
+          }
+          stop_ollama() {
+            if [ -n "${OLLAMA_PID:-}" ] && kill -0 "$OLLAMA_PID" 2>/dev/null; then
+              kill "$OLLAMA_PID" || true
+              wait "$OLLAMA_PID" || true
+            fi
+          }
+          start_ollama
           ollama pull maternion/ling-3.0-tiny:8b
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           ollama show matrixflow-agent >/dev/null
           echo "OLLAMA MODEL INSTALLED ON RUNNER ${{ matrix.agent }}"
-          # Retry model initialisation and retain the HTTP body plus server diagnostics.
           verified=false
           for attempt in 1 2 3; do
             echo "Inference smoke attempt $attempt on runner ${{ matrix.agent }}"
             status="$(curl -sS --max-time 300 -o agent-output/model-smoke.json -w '%{http_code}' \
-              http://127.0.0.1:11434/api/generate \
+              "$OLLAMA_HOST/api/generate" \
               -H 'Content-Type: application/json' \
               -d '{"model":"matrixflow-agent","prompt":"Reply with exactly MODEL_READY","stream":false,"keep_alive":"5m","options":{"num_ctx":4096,"num_predict":32,"temperature":0}}' || true)"
-            if [ "$status" = "200" ]; then
-              if python3 - <<'PY'
+            if [ "$status" = "200" ] && python3 - <<'PY'
           import json
           d=json.load(open("agent-output/model-smoke.json"))
           assert "MODEL_READY" in d.get("response",""), d
           print("Local Ollama inference verified:", d["response"].strip())
           PY
-              then
-                verified=true
-                break
-              fi
+            then
+              verified=true
+              break
             fi
             echo "Ollama HTTP status: $status"
             cat agent-output/model-smoke.json || true
             tail -n 100 agent-output/ollama-server.log || true
             if [ "$attempt" -lt 3 ]; then
-              pkill -x ollama || true
-              sleep 4
-              ollama serve >>agent-output/ollama-server.log 2>&1 &
-              for i in $(seq 1 45); do
-                curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
-                sleep 2
-              done
+              stop_ollama
+              sleep 2
+              start_ollama
             fi
           done
           test "$verified" = true
