@@ -48,6 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           g++ -std=c++20 -O3 -march=native -mtune=native -Wall -Wextra -Wpedantic -pthread \
+            -fopt-info-vec-optimized=vectorization-optimized.txt \
+            -fopt-info-vec-missed=vectorization-missed.txt \
             experiments/circuit_replication/matrix_circuit_replication.cpp -o matrixflow-circuit
           g++ -std=c++17 -O3 -march=native -mtune=native -DNDEBUG -Wno-deprecated-declarations \
             experiments/real_workloads/bitcoin_sha256d_cache_resident.cpp -lcrypto -o sha256d-cache
@@ -56,7 +58,7 @@ jobs:
         run: |
           set -euo pipefail
           ./matrixflow-circuit --self-test | tee circuit-selftest.log
-      - name: Execute MatrixFlow circuit across cache working sets
+      - name: Execute MatrixFlow circuit and collect hardware counters
         if: always() && steps.probe.outcome == 'success'
         env:
           WORKER_ID: ${{ matrix.id }}
@@ -64,7 +66,26 @@ jobs:
           set -euo pipefail
           CPU=$(awk '/Cpus_allowed_list/ {split($2,a,"[-,]"); print a[1]}' /proc/self/status)
           echo "pinned_cpu=$CPU"
-          taskset -c "$CPU" ./matrixflow-circuit --full --output "circuit-cache-$WORKER_ID.json" | tee "circuit-cache-$WORKER_ID.log"
+          if command -v perf >/dev/null 2>&1; then
+            if perf stat -x, -e cycles,instructions,cache-references,cache-misses,L1-dcache-loads,L1-dcache-load-misses \
+              -o "perf-counters-$WORKER_ID.csv" \
+              taskset -c "$CPU" ./matrixflow-circuit --full --output "circuit-cache-$WORKER_ID.json" \
+              2>&1 | tee "circuit-cache-$WORKER_ID.log"; then
+              echo "hardware_counters=collected"
+            else
+              echo "hardware_counters=unavailable_or_denied; rerunning benchmark without perf"
+              taskset -c "$CPU" ./matrixflow-circuit --full --output "circuit-cache-$WORKER_ID.json" 2>&1 | tee "circuit-cache-$WORKER_ID.log"
+            fi
+          else
+            echo "hardware_counters=perf_not_installed"
+            taskset -c "$CPU" ./matrixflow-circuit --full --output "circuit-cache-$WORKER_ID.json" 2>&1 | tee "circuit-cache-$WORKER_ID.log"
+          fi
+          echo "=== compiler vectorization: optimized ==="
+          cat vectorization-optimized.txt || true
+          echo "=== compiler vectorization: missed ==="
+          cat vectorization-missed.txt || true
+          echo "=== relevant instructions ==="
+          objdump -d -C matrixflow-circuit | grep -E -m 80 'vpxor|vpand|vpor|vpternlog|zmm|ymm' || true
       - name: Execute SHA256d on the same acquired host
         if: always() && steps.probe.outcome == 'success'
         env:
@@ -83,6 +104,9 @@ jobs:
             circuit-selftest.log
             circuit-cache-${{ matrix.id }}.json
             circuit-cache-${{ matrix.id }}.log
+            perf-counters-${{ matrix.id }}.csv
+            vectorization-optimized.txt
+            vectorization-missed.txt
             sha256d-cache-${{ matrix.id }}.log
           retention-days: 14
           if-no-files-found: warn
