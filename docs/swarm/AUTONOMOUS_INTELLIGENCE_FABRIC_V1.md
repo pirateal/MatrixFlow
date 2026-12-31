@@ -49,7 +49,7 @@ Start with a lightweight browser-rendered 2D avatar: idle, listening, thinking a
 
 ## Qualification status and known gaps
 
-The v1 workflow validates Python modules and tests only. Preflight run 52945112052 passed: 15 tests passed, including durable task state, capability matching, aggregate CPU/RAM reservations, the research budget, worker/token-bound leases, agent event routing, and authenticated bounded signalling. This does not qualify real multi-runner connectivity, deployed models, an HTTP API, WebSocket signalling, WebRTC ICE/TURN traversal, remote audio/video inference, or a production avatar.
+The v1 workflow validates Python modules and tests only. Preflight run 52945459308 passed: 15 tests passed, including durable task state, capability matching, aggregate CPU/RAM reservations, the research budget, worker/token-bound leases, agent event routing, and authenticated bounded signalling. The phone page now includes a browser-local WebRTC loopback test (offer/answer, ICE and received media tracks); it does not establish a remote MatrixFlow server call. This does not qualify real multi-runner connectivity, deployed models, an HTTP API, WebSocket signalling, WebRTC ICE/TURN traversal, remote audio/video inference, or a production avatar.
 
 The current eight-service workflow preflight passed, but two model qualification jobs failed:
 - faster-whisper import failed after a pip --user install because the runner Python environment did not expose that user site.
