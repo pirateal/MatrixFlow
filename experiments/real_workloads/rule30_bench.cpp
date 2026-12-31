@@ -51,7 +51,7 @@ static uint64_t hash_bytes(const std::vector<uint8_t>& a) {
   return h;
 }
 static void render_ppm(const std::string& path,size_t width,size_t height) {
-  auto row=initial_state(width); std::vector<uint8_t> next(width); std::ofstream f(path,std::ios::binary);
+  std::vector<uint8_t> row(width,0); row[width/2]=1; std::vector<uint8_t> next(width); std::ofstream f(path,std::ios::binary);
   f<<"P6\n"<<width<<" "<<height<<"\n255\n";
   for(size_t y=0;y<height;++y) {
     for(uint8_t v:row) { const unsigned char rgb[3]={static_cast<unsigned char>(v?245:8),static_cast<unsigned char>(v?245:8),static_cast<unsigned char>(v?245:8)}; f.write(reinterpret_cast<const char*>(rgb),3); }
