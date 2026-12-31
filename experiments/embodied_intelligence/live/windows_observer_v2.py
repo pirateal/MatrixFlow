@@ -3,7 +3,6 @@ import asyncio
 import base64
 import io
 import json
-import os
 import random
 import time
 
@@ -64,7 +63,7 @@ def module_snapshot(message):
     return all(states[r]["ready"] for r in ("vision", "spatial"))
 
 
-async def connect(url, agent_token):
+async def connect(url):
     emit("connection", state="connecting")
     ws = await websockets.connect(
         url, max_size=20 * 1024 * 1024, ping_interval=15,
@@ -75,7 +74,7 @@ async def connect(url, agent_token):
         emit("connection", state="handshake")
         await ws.send(json.dumps({
             "type": "hello", "protocol": 1, "role": "agent",
-            "client": "matrixflow-dayz-observer-v2", "auth_token": agent_token,
+            "client": "matrixflow-dayz-observer-v2",
         }))
         reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=12))
         if reply.get("type") != "registered" or reply.get("role") != "agent":
@@ -124,9 +123,6 @@ async def wait_for_result(ws, frame_id, sent_at):
 async def observe(args):
     if not args.url.startswith("wss://"):
         raise ValueError("The endpoint must be a complete wss:// URL.")
-    agent_token = os.environ.get("MF_EI_AGENT_TOKEN", "")
-    if len(agent_token) < 32:
-        raise RuntimeError("Enter the repository's MF_EI_AGENT_TOKEN in the client before connecting.")
     window = choose_window(args.window_title)
     emit("client", version=2, window=window.title, interval=args.interval, quality=args.quality, max_width=args.max_width)
     attempt = 0
@@ -135,7 +131,7 @@ async def observe(args):
         attempt += 1
         try:
             async with mss.MSS() as sct:
-                ws = await connect(args.url, agent_token)
+                ws = await connect(args.url)
                 try:
                     while True:
                         window = choose_window(args.window_title)
