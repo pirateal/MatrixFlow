@@ -1,0 +1,41 @@
+name: MatrixFlow Distributed Workstation Test
+
+on:
+  push:
+    branches:
+      - matrixflow-distributed-workstation-test-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - "docs/swarm/DISTRIBUTED_WORKSTATION_TEST_V1.md"
+      - ".github/workflows/matrixflow-distributed-workstation-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workstation-tests:
+    name: Workstation CLI (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run workstation CLI tests
+        run: |
+          PYTHONPATH=experiments/hardware_pool python3 -m unittest experiments.hardware_pool.test_workstation_cli -v
+      - name: Verify CLI help
+        run: |
+          python3 experiments/hardware_pool/workstation_cli.py --help
