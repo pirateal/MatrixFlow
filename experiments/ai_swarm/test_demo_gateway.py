@@ -75,8 +75,8 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(data["agent_b"]["model"],"tinyllama:1.1b")
     def test_agent_catalogue_has_specialist_roles(self):
         data=self.get_json("/api/agents")
-        self.assertEqual({x["id"] for x in data["agents"]},
-                         {"architect","engineer","researcher","tester"})
+        self.assertTrue({"architect","engineer","researcher","tester","coordinator","integrator","verifier","performance","operator","documenter"} <=
+                        {x["id"] for x in data["agents"]})
     def test_chat_returns_real_backend_completion(self):
         data=self.post_json("/api/chat",{"agent":"architect","message":"Say hello"})
         self.assertTrue(data["ok"]); self.assertIn("Say hello",data["response"])
