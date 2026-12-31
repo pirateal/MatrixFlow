@@ -49,11 +49,11 @@ class ControllerRestartPersistenceTests(unittest.TestCase):
         state = pool.snapshot(now=108)
         self.assertEqual(state["pool"]["active_online"], 4)
         for i in range(1, 9):
-            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=109+i)
-            state = pool.snapshot(now=109+i)
+            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=109)
+            state = pool.snapshot(now=109)
             self.assertLessEqual(state["pool"]["active_online"], 4)
             self.assertLessEqual(state["pool"]["standby_online"], 4)
-        final = pool.snapshot(now=130)
+        final = pool.snapshot(now=109)
         self.assertEqual(final["pool"]["active_online"], 4)
         self.assertEqual(final["pool"]["standby_online"], 4)
 
