@@ -133,7 +133,7 @@ def run_controller(args):
         print("BOTH_HARDWARE_POOL_WORKERS_AUTHENTICATED",flush=True)
         if not controller.result.wait(args.timeout):
             raise TimeoutError(f"received {len(controller.result_record)} of 2 FP4 task reports")
-        time.sleep(.5)
+        time.sleep(1.5)
         if len(controller.result_record)!=2: raise AssertionError("expected two remote task reports")
         print("REMOTE_HARDWARE_POOL_FP4_BIDIRECTIONAL_PASS",
               json.dumps(controller.result_record,sort_keys=True),flush=True)
