@@ -20,7 +20,7 @@ jobs:
   openindiana-gui-live:
     name: OpenIndiana MATE GUI and browser smoke test (QEMU TCG)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 30
     steps:
       - name: Install emulator and evidence tools
         run: |
@@ -69,9 +69,12 @@ jobs:
         run: |
           set -uo pipefail
           cd evidence
+          # GitHub-hosted Ubuntu runner: 4 vCPUs / 16 GiB RAM.
+          # Multi-threaded TCG uses the available guest parallelism; reserve host RAM.
           qemu-system-x86_64 \
-            -machine pc,accel=tcg \
-            -cpu qemu64 -smp 2 -m 4096 \
+            -machine pc \
+            -accel tcg,thread=multi \
+            -cpu qemu64 -smp 4,sockets=1,cores=4,threads=1 -m 6144 \
             -cdrom OI-hipster-gui-20261030.iso -boot d \
             -display vnc=127.0.0.1:1 \
             -serial file:serial.log -monitor none \
@@ -80,21 +83,24 @@ jobs:
             -device e1000,netdev=net0 \
             > qemu.log 2>&1 &
           echo $! > qemu.pid
-          echo "QEMU started; waiting up to 15 minutes for the MATE panel, not merely the VNC server."
+          echo "QEMU started: 4 vCPUs, 6 GiB RAM, multi-threaded TCG; waiting up to 15 minutes for MATE."
           vnc_ready=0
           desktop_ready=0
-          for i in $(seq 1 90); do
+          for i in $(seq 1 20); do
             if timeout 20 "$HOME/.local/bin/vncdotool" -s 127.0.0.1::5901 capture desktop-latest.png > vnc-capture.log 2>&1; then
               vnc_ready=1
-              tesseract desktop-latest.png stdout 2>/dev/null > desktop-latest-ocr.txt || true
-              if grep -Eqi 'Applications.*Places|Places.*System|Applications.*System' desktop-latest-ocr.txt; then
+              # OCR is costly under TCG; run it on alternate captures (~90 s).
+              if (( i % 2 == 0 )); then
+                tesseract desktop-latest.png stdout 2>/dev/null > desktop-latest-ocr.txt || true
+              fi
+              if [ -f desktop-latest-ocr.txt ] && grep -Eqi 'Applications.*Places|Places.*System|Applications.*System' desktop-latest-ocr.txt; then
                 desktop_ready=1
                 cp desktop-latest.png desktop-mate.png
                 cp desktop-latest-ocr.txt desktop-mate-ocr.txt
                 break
               fi
             fi
-            sleep 10
+            sleep 45
           done
           if [ "$vnc_ready" -ne 1 ]; then
             echo "VNC framebuffer did not become available."

@@ -36,3 +36,15 @@ The workflow runs one isolated x86-64 QEMU guest and records:
 ## Next step after qualification
 
 Only after inspecting the screenshots should we integrate the existing MatrixFlow Swarm Deck as a browser-based control surface. Reuse its existing APIs and MatrixFlow authenticated networking. Do not fork or replace the worker fabric, and do not modify `main` without explicit approval.
+
+
+## Faster QEMU qualification retry (2027-01-01)
+
+The retry uses the standard GitHub-hosted Ubuntu runner capacity (4 vCPUs, 16 GiB host RAM) more deliberately:
+
+- QEMU TCG is explicitly configured with `thread=multi` and four guest vCPUs.
+- The guest receives 6 GiB RAM, leaving approximately 10 GiB for the host, QEMU overhead, HTTP server, and evidence tools.
+- Screenshots are sampled every 45 seconds and OCR runs on alternate samples (approximately every 90 seconds), rather than every poll.
+- The GUI wait remains bounded at 15 minutes; the job timeout is reduced to 30 minutes. Serial and QEMU logs remain part of the uploaded evidence.
+
+Multi-threaded TCG can improve throughput for parallel guest vCPUs, but it is not hardware virtualisation and does not guarantee faster boot. This retry measures whether the runner and OpenIndiana boot path benefit.
