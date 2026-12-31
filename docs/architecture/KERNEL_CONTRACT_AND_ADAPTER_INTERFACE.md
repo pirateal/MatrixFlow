@@ -151,3 +151,34 @@ portable C++ and historical differential workflow in
 This JSON/Base64 format is an initial canonical application envelope, not a
 claim of bandwidth efficiency. A compact binary encoding can be evaluated
 later while preserving the same semantic contract and fixture behaviour.
+
+
+## 11. Second, mathematically distinct kernel adapter
+
+A second adapter now uses the same outer invocation and wire contract for a
+narrow Babylonian S60 operation: exact unsigned base-60 positional addition.
+
+Its semantics are recovered from the existing S60 implementation at pinned
+commit `743f3a806893bbf94048dd425f17ffd2d0b7c6ce`, specifically
+`experiments/babylonian_s60/s60.py:add_digits`. The programme branch contains
+an independently executable reference, descriptor and adapter:
+
+- `s60_unsigned_add.py`
+- `s60_unsigned_add_descriptor.json`
+- `s60_unsigned_add_adapter.py`
+
+The scope is intentionally narrow: unsigned integers represented by
+most-significant-first digits in 0..59. It does not claim to implement signed
+S60 numbers, fixed-point scale alignment, division, or the full S60 C engine.
+Reserved digit values 60..255 are rejected. A carry fixture verifies
+`[59,59] + [0,1] = [1,0,0]`.
+
+The S60 adapter uses the same canonical invocation/result JSON/Base64 encoding
+as the weighted 4D GF(16) adapter. Its exact carry fixture, reserved-value
+rejection and wire round trip passed on x86-64 and ARM64 in
+[run 52933974365](https://github.com/pirateal/MatrixFlow/actions/runs/52933974365).
+
+This demonstrates that the common envelope can carry two different native
+domains without translating one into the other's algebra. It is not yet a
+cross-kernel computation: no adapter between GF(16) and S60 has been declared,
+and no lossy or lossless conversion is implied.
