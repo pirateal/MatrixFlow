@@ -118,6 +118,9 @@ def run_controller(args):
     workers=tuple(x.strip() for x in args.workers.split(",") if x.strip())
     if len(workers)!=8 or len(set(workers))!=8:
         raise ValueError("the qualification requires exactly eight unique worker IDs")
+    # The strict AI qualification fills x86 active slots first regardless
+    # of runner arrival order; the manager still promotes ARM standby nodes
+    # after an actual x86 failure. Other pool phases remain architecture-neutral.
     manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
                          heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds,
                          preferred_active_architecture=("x86_64" if args.phase=="ai-chat" else None))
