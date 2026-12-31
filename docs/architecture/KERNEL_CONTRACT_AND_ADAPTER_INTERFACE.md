@@ -330,3 +330,12 @@ carry a serialized typed graph and its intermediate results between separate
 worker processes on each runner. It is a local-process transport integration
 test, not yet a cross-runner WAN execution qualification. No networking
 implementation or authentication policy was replaced.
+
+
+Hosted cross-architecture evidence: [semantic and authenticated graph exchange
+run 52937138965](https://github.com/pirateal/MatrixFlow/actions/runs/52937138965)
+passed on both Ubuntu 24.04 x86-64 and ARM64. Both worker processes authenticated,
+exchanged graph tasks in both directions, returned five intermediate buffers,
+and passed the integer oracle and trace-digest checks. The controller received
+two independent worker reports per architecture. The run is a local-process
+transport qualification, not a cross-runner WAN claim.
