@@ -13,22 +13,28 @@ concurrency:
 
 jobs:
   coordinator:
-    name: Runner 0 — temporary relay
+    name: Runner 0 — temporary secure relay
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      MF_EI_PATH: \${{ secrets.MF_EI_PATH }}
+      MF_EI_PATH: ${{ secrets.MF_EI_PATH }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate private session secret
+        run: |
+          set -euo pipefail
+          if [[ ! "${MF_EI_PATH:-}" =~ ^[A-Za-z0-9_-]{40,}$ ]]; then
+            echo "::error::MF_EI_PATH is missing or invalid. Set it to a 43-character URL-safe random token in repository Actions secrets."
+            exit 1
+          fi
+          echo "::add-mask::$MF_EI_PATH"
       - name: Install relay dependencies and tunnel
         run: |
           set -euo pipefail
-          test -n "$MF_EI_PATH" || { echo "Missing Actions secret MF_EI_PATH"; exit 1; }
-          echo "::add-mask::$MF_EI_PATH"
           python -m pip install --user 'websockets==12.0'
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
-      - name: Start relay and create public hostname bootstrap
+      - name: Start relay and create temporary public hostname
         run: |
           set -euo pipefail
           nohup env MF_EI_PATH="$MF_EI_PATH" python experiments/embodied_intelligence/live/relay_path.py >/tmp/mf-ei-relay.log 2>&1 &
@@ -44,18 +50,21 @@ jobs:
             test -n "$URL" && break
             sleep 2
           done
-          test -n "\${URL:-}"
+          test -n "${URL:-}"
 
+          WSS_HOST="${URL/https:/wss:}"
           mkdir -p /tmp/mf-ei-bootstrap
-          printf '%s\n' "$URL" > /tmp/mf-ei-bootstrap/endpoint.txt
+          printf '%s\n' "$WSS_HOST" > /tmp/mf-ei-bootstrap/endpoint.txt
+
           {
             echo "## MatrixFlow live browser observer"
             echo
             echo "**Relay:** ready"
             echo
-            echo "Download the mf-ei-bootstrap artifact and read endpoint.txt."
-            echo "The artifact contains only the temporary hostname, not the private path token."
-            echo "Enter the hostname and your MF_EI_PATH secret separately in the Windows console."
+            echo "Download the `mf-ei-bootstrap` artifact and read `endpoint.txt`."
+            echo "The artifact contains only the temporary hostname, not the session token."
+            echo
+            echo "Append /MF_EI_PATH locally in the Windows console endpoint field. Never share the token."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "MF_EI_TUNNEL_READY=true"
       - uses: actions/upload-artifact@v4
@@ -76,29 +85,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      MF_EI_PATH: \${{ secrets.MF_EI_PATH }}
+      MF_EI_PATH: ${{ secrets.MF_EI_PATH }}
     steps:
       - uses: actions/checkout@v4
       - name: Install vision dependencies
         run: |
-          test -n "$MF_EI_PATH" || { echo "Missing Actions secret MF_EI_PATH"; exit 1; }
-          echo "::add-mask::$MF_EI_PATH"
           python -m pip install --user 'websockets==12.0' 'ultralytics==8.3.0' pillow
-      - name: Wait for hostname artifact and run YOLO worker
+      - name: Wait for endpoint artifact and run YOLO worker
         env:
-          GH_TOKEN: \${{ github.token }}
-          GH_REPOSITORY: \${{ github.repository }}
-          GH_RUN_ID: \${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          test -n "${MF_EI_PATH:-}"
+          echo "::add-mask::$MF_EI_PATH"
           mkdir -p /tmp/mf-ei-bootstrap
           for i in $(seq 1 120); do
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
             sleep 2
           done
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
-          BASE_URL="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
-          export MF_EI_RELAY="\${BASE_URL/https:/wss:}/$MF_EI_PATH"
+          HOST="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
+          export MF_EI_RELAY="${HOST%/}/$MF_EI_PATH"
           export MF_EI_ROLE=vision
           python experiments/embodied_intelligence/live/worker_path.py
       - name: Stop vision worker
@@ -110,29 +119,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      MF_EI_PATH: \${{ secrets.MF_EI_PATH }}
+      MF_EI_PATH: ${{ secrets.MF_EI_PATH }}
     steps:
       - uses: actions/checkout@v4
       - name: Install spatial dependencies
-        run: |
-          test -n "$MF_EI_PATH" || { echo "Missing Actions secret MF_EI_PATH"; exit 1; }
-          echo "::add-mask::$MF_EI_PATH"
-          python -m pip install --user 'websockets==12.0'
-      - name: Wait for hostname artifact and run spatial worker
+        run: python -m pip install --user 'websockets==12.0'
+      - name: Wait for endpoint artifact and run spatial worker
         env:
-          GH_TOKEN: \${{ github.token }}
-          GH_REPOSITORY: \${{ github.repository }}
-          GH_RUN_ID: \${{ github.run_id }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          test -n "${MF_EI_PATH:-}"
+          echo "::add-mask::$MF_EI_PATH"
           mkdir -p /tmp/mf-ei-bootstrap
           for i in $(seq 1 120); do
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
             sleep 2
           done
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
-          BASE_URL="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
-          export MF_EI_RELAY="\${BASE_URL/https:/wss:}/$MF_EI_PATH"
+          HOST="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
+          export MF_EI_RELAY="${HOST%/}/$MF_EI_PATH"
           export MF_EI_ROLE=spatial
           python experiments/embodied_intelligence/live/worker_path.py
       - name: Stop spatial worker
