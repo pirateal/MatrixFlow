@@ -6,7 +6,7 @@
 #include <time.h>
 
 #define LANES 64u
-#if defined(S60_ARM_LONG_CHAIN)
+#if defined(S60_ARM_LONG_CHAIN) || defined(S60_X86_LONG_CHAIN)
 #define REPS 3u
 #else
 #define REPS 5u
@@ -182,12 +182,18 @@ int main(void){
     /* Keep the extended 256/512-stage ARM run bounded and cache-resident. */
     const size_t sizes[]={256u<<10,1u<<20};
     const unsigned stages[]={128,256,512};
+#elif defined(S60_X86_LONG_CHAIN)
+    /* Probe long chains beyond the tested 32 MiB x86 shared L3. */
+    const size_t sizes[]={64u<<20,128u<<20};
+    const unsigned stages[]={128,256,512};
 #else
     const size_t sizes[]={256u<<10,1u<<20,4u<<20,16u<<20,64u<<20};
     const unsigned stages[]={2,4,8,16,32,64,128};
 #endif
 #if defined(S60_ARM_LONG_CHAIN)
     puts("{\"record\":\"pipeline_header\",\"profile\":\"arm-long-chain\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
+#elif defined(S60_X86_LONG_CHAIN)
+    puts("{\"record\":\"pipeline_header\",\"profile\":\"x86-large-working-set\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
 #else
     puts("{\"record\":\"pipeline_header\",\"profile\":\"standard\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
 #endif
