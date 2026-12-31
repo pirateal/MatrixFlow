@@ -42,7 +42,8 @@ jobs:
             experiments/embodied_intelligence/operator_console/test_dxgi_capture.py \
             experiments/embodied_intelligence/operator_console/console_protocol.py \
             experiments/embodied_intelligence/operator_console/observation_source.py \
-            experiments/embodied_intelligence/operator_console/test_observation_source.py
+            experiments/embodied_intelligence/operator_console/test_observation_source.py \\
+            experiments/embodied_intelligence/operator_console/daisy_operator_client.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
@@ -64,7 +65,20 @@ jobs:
             run_operator_console.bat run_operator_console_dxgi.bat \
             run_capture_preview.bat run_replay.bat run_dxgi_preview.bat \
             README.md OBS_CAPTURE_SETUP.md CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md
+          zip -j "$RUNNER_TEMP/MatrixFlow-Daisy-Operator-Client-v1.zip" \
+            daisy_operator_client.py matrixflow_operator_console.py console_protocol.py \
+            obs_capture.py display_capture.py observation_source.py dxgi_capture.py \
+            frame_recorder.py capture_preview.py replay_observations.py dxgi_capture_preview.py \
+            dxgi_benchmark.py requirements.txt requirements-dxgi.txt \
+            run_daisy_operator_client.bat DAISY_CLIENT_README.md \
+            CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md OBS_CAPTURE_SETUP.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Daisy-Operator-Client-v1.zip"
           unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-Daisy-Operator-Client-v1
+          path: ${{ runner.temp }}/MatrixFlow-Daisy-Operator-Client-v1.zip
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: MatrixFlow-Agent-Operator-Console-v3-Capture
