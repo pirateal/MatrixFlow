@@ -67,7 +67,6 @@ def _snapshot(manager: HardwarePool, workspace: Path) -> dict:
 def make_handler(manager: HardwarePool, workspace: Path, token: str):
     def handler(connection):
         try:
-            connection.socket.settimeout(10)
             raw = connection.recv(timeout=10)
             auth = json.loads(raw)
             if not isinstance(auth, dict) or auth.get("type") != "authenticate":
