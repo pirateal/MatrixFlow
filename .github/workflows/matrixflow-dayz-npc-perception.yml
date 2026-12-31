@@ -51,6 +51,7 @@ jobs:
           PYTHONPATH=../fabric python -m unittest -v test_annotation_store.py test_vision_model.py
           cd ../fabric
           python -m unittest -v test_observation_metadata.py
+          cd ../dayz_perception
           python train_yolo_detector.py --help >/dev/null
           python evaluate_yolo_detector.py --help >/dev/null
       - name: Package Windows DayZ NPC Perception Lab
