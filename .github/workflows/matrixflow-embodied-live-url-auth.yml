@@ -12,6 +12,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  client-package:
+    name: Build Windows-safe DayZ observer client
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: embodied-live-url-auth
+      - name: Validate client and server Python syntax
+        run: |
+          python -m py_compile \
+            experiments/embodied_intelligence/live/relay_path.py \
+            experiments/embodied_intelligence/live/worker_path.py \
+            experiments/embodied_intelligence/live/windows_observer_v2.py \
+            experiments/embodied_intelligence/live/dayz_npc_console_v2.py
+      - name: Build Windows-safe client ZIP
+        run: |
+          set -euo pipefail
+          cd experiments/embodied_intelligence/live
+          zip -j "$RUNNER_TEMP/MatrixFlow-DayZ-Observer-v2.zip" \
+            windows_observer_v2.py \
+            dayz_npc_console_v2.py \
+            requirements-console-v2.txt \
+            run_dayz_npc_console_v2.bat \
+            README_DAYZ_OBSERVER_V2.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-DayZ-Observer-v2.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-DayZ-Observer-v2
+          path: ${{ runner.temp }}/MatrixFlow-DayZ-Observer-v2.zip
+          retention-days: 7
+
   coordinator:
     name: Runner 0 — temporary relay
     runs-on: ubuntu-24.04
