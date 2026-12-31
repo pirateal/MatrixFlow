@@ -68,7 +68,6 @@ static std::uint64_t fnv1a(const std::vector<std::uint8_t>& data) {
 
 int main() {
     constexpr int side=2;
-    const std::array<int,4> dims{4,4,8,8};
     const std::size_t count=1024;
     std::uint32_t seed=0x4d463432u;
     std::vector<std::uint8_t> state(count), input(count);
