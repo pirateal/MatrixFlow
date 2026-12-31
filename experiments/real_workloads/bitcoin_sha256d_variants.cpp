@@ -28,7 +28,7 @@ static inline BWord choose(const BWord&x,const BWord&y,const BWord&z){return bxo
 static inline BWord majority(const BWord&x,const BWord&y,const BWord&z){return bxor(bxor(band(x,y),band(x,z)),band(y,z));}
 static inline BWord rotr(const BWord&a,int n){BWord r;for(int i=0;i<32;i++)r[i]=a[(i+n)&31];return r;}
 static inline BWord shr(const BWord&a,int n){BWord r{};for(int i=0;i<32-n;i++)r[i]=a[i+n];return r;}
-static bool use_prefix=false;
+static int add_mode=0; // 0=ripple, 1=parallel-prefix, 2=4-bit block carry-lookahead
 static bool use_csa=false;
 static inline BWord add_ripple(const BWord&a,const BWord&b){
   BWord r; uint64_t carry=0;
@@ -46,7 +46,26 @@ static inline BWord add_prefix(const BWord&a,const BWord&b){
   for(int i=0;i<32;i++)r[i]=bitprop[i]^(i?g[i-1]:uint64_t(0));
   return r;
 }
-static inline BWord add(const BWord&a,const BWord&b){return use_prefix?add_prefix(a,b):add_ripple(a,b);}
+static inline BWord add_block4(const BWord&a,const BWord&b){
+  BWord p{},g{},r{};for(int i=0;i<32;i++){p[i]=a[i]^b[i];g[i]=a[i]&b[i];}
+  uint64_t carry=0;
+  for(int base=0;base<32;base+=4){
+    const uint64_t cin=carry;
+    uint64_t local=cin;
+    for(int j=0;j<4;j++){int i=base+j;r[i]=p[i]^local;local=g[i]|(p[i]&local);}
+    const uint64_t pg=p[base]&p[base+1]&p[base+2]&p[base+3];
+    const uint64_t gg=g[base+3]|(p[base+3]&g[base+2])|
+      (p[base+3]&p[base+2]&g[base+1])|
+      (p[base+3]&p[base+2]&p[base+1]&g[base]);
+    carry=gg|(pg&cin);
+  }
+  return r;
+}
+static inline BWord add(const BWord&a,const BWord&b){
+  if(add_mode==1)return add_prefix(a,b);
+  if(add_mode==2)return add_block4(a,b);
+  return add_ripple(a,b);
+}
 static inline void csa3(const BWord&a,const BWord&b,const BWord&c,BWord&s,BWord&carry){
   s=bxor(bxor(a,b),c);
   BWord maj=majority(a,b,c);
@@ -152,16 +171,16 @@ template<class Fn> static double elapsed(volatile uint64_t& sink,Fn fn){
 }
 
 static volatile uint64_t benchmark_sink=0;
-static double run_plane(uint32_t count,bool prefix,bool csa,bool reuse){
-  use_prefix=prefix;use_csa=csa;
+static double run_plane(uint32_t count,int mode,bool csa,bool reuse){
+  add_mode=mode;use_csa=csa;
   std::vector<std::array<uint8_t,32>> result;result.reserve(count);
   auto t=Clock::now();
   for(uint32_t i=0;i<count;i+=64){auto batch=bitplane_batch(i,reuse);benchmark_sink+=batch[0][0];result.insert(result.end(),batch.begin(),batch.end());}
   auto e=Clock::now();
   return std::chrono::duration<double>(e-t).count();
 }
-static std::vector<std::array<uint8_t,32>> collect_plane(uint32_t count,bool prefix,bool csa,bool reuse){
-  use_prefix=prefix;use_csa=csa;
+static std::vector<std::array<uint8_t,32>> collect_plane(uint32_t count,int mode,bool csa,bool reuse){
+  add_mode=mode;use_csa=csa;
   std::vector<std::array<uint8_t,32>> result;result.reserve(count);
   for(uint32_t i=0;i<count;i+=64){auto batch=bitplane_batch(i,reuse);result.insert(result.end(),batch.begin(),batch.end());}
   return result;
@@ -179,23 +198,26 @@ int main(int argc,char**argv){
   std::array<double,3> openssl_times{};
   for(int r=0;r<3;r++){auto t=Clock::now();for(uint32_t i=0;i<count;i++)sink+=openssl_hash(i)[0];auto e=Clock::now();openssl_times[r]=std::chrono::duration<double>(e-t).count();}
   const double openssl_s=median3(openssl_times);
-  struct Variant{const char*name;bool prefix,csa,mid;};
+  struct Variant{const char*name;int mode;bool csa,mid;};
   const Variant variants[]={
-    {"ripple_serial_recompute",false,false,false},
-    {"prefix_serial_recompute",true,false,false},
-    {"ripple_csa_recompute",false,true,false},
-    {"prefix_csa_midstate",true,true,true}
+    {"ripple_serial_recompute",0,false,false},
+    {"ripple_serial_midstate",0,false,true},
+    {"block4_serial_midstate",2,false,true},
+    {"prefix_serial_midstate",1,false,true},
+    {"ripple_csa_midstate",0,true,true},
+    {"block4_csa_midstate",2,true,true},
+    {"prefix_csa_midstate",1,true,true}
   };
   std::cout<<std::fixed<<std::setprecision(6)<<"workload=Bitcoin_header_SHA256d\nhashes="<<count
     <<"\nopenssl_median_seconds="<<openssl_s<<"\nopenssl_hashes_per_second="<<count/openssl_s<<"\n";
   for(const auto&v:variants){
-    auto check=collect_plane(count,v.prefix,v.csa,v.mid);
+    auto check=collect_plane(count,v.mode,v.csa,v.mid);
     if(check!=scalar){for(size_t i=0;i<count;i++)if(check[i]!=scalar[i]){std::cerr<<"Mismatch "<<v.name<<" nonce "<<i<<"\n";break;}return 1;}
     std::array<double,3> times{};
-    for(int r=0;r<3;r++)times[r]=run_plane(count,v.prefix,v.csa,v.mid);
-    const double s=median3(times);
-    std::cout<<v.name<<"_seconds="<<s<<"\n"<<v.name<<"_hashes_per_second="<<count/s
-      <<"\n"<<v.name<<"_over_openssl="<<openssl_s/s<<"x\n"<<v.name<<"_exact=PASS\n";
+    for(int r=0;r<3;r++)times[r]=run_plane(count,v.mode,v.csa,v.mid);
+    const double seconds=median3(times);
+    std::cout<<v.name<<"_seconds="<<seconds<<"\n"<<v.name<<"_hashes_per_second="<<count/seconds
+      <<"\n"<<v.name<<"_over_openssl="<<openssl_s/seconds<<"x\n"<<v.name<<"_exact=PASS\n";
   }
   std::cout<<"known_genesis_vector=PASS\nall_variants_exact=PASS\n";
   return 0;
