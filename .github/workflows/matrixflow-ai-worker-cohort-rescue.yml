@@ -38,6 +38,7 @@ jobs:
       - name: Restore the in-flight cohort's protocol implementation
         run: |
           set -euo pipefail
+          git fetch --no-tags --depth=1 origin 63bbfd1546d83e94c7175292e8a521ac5defb796
           git checkout 63bbfd1546d83e94c7175292e8a521ac5defb796 -- experiments/hardware_pool/
           python -m py_compile experiments/hardware_pool/*.py
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py
