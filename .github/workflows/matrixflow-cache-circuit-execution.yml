@@ -1,0 +1,88 @@
+name: MatrixFlow Cache-Resident Circuit Execution Test
+run-name: MatrixFlow 6975P-C round-robin circuit cache test
+
+on:
+  push:
+    branches:
+      - matrixflow-cache-circuit-execution-v1
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  cache-circuit:
+    name: Round-robin 6975P-C candidate ${{ matrix.id }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        id: ["00","01","02","03"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire and identify high-cache CPU
+        id: probe
+        env:
+          WORKER_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          python3 experiments/xeon_6975p_hunter/acquire.py --batch A \
+            --worker-id "$WORKER_ID" --hold-seconds 0 --output "candidate-$WORKER_ID.json"
+          cat "candidate-$WORKER_ID.json"
+      - name: Inventory exact cache topology
+        if: steps.probe.outputs.target_match == 'true'
+        run: |
+          set -euo pipefail
+          lscpu
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            echo "CACHE $d"
+            for f in level type size shared_cpu_list coherency_line_size; do
+              printf '%s=' "$f"; cat "$d/$f" 2>/dev/null || true
+            done
+          done
+      - name: Build MatrixFlow circuit and SHA256d engines
+        if: steps.probe.outputs.target_match == 'true'
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O3 -march=native -mtune=native -Wall -Wextra -Wpedantic -pthread \
+            experiments/circuit_replication/matrix_circuit_replication.cpp -o matrixflow-circuit
+          g++ -std=c++17 -O3 -march=native -mtune=native -DNDEBUG -Wno-deprecated-declarations \
+            experiments/real_workloads/bitcoin_sha256d_cache_resident.cpp -lcrypto -o sha256d-cache
+      - name: Verify the actual MatrixFlow circuit
+        if: steps.probe.outputs.target_match == 'true'
+        run: |
+          set -euo pipefail
+          ./matrixflow-circuit --self-test | tee circuit-selftest.log
+      - name: Execute MatrixFlow circuit across cache working sets
+        if: steps.probe.outputs.target_match == 'true'
+        env:
+          WORKER_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          CPU=$(awk '/Cpus_allowed_list/ {split($2,a,"[-,]"); print a[1]}' /proc/self/status)
+          echo "pinned_cpu=$CPU"
+          taskset -c "$CPU" ./matrixflow-circuit --full --output "circuit-cache-$WORKER_ID.json" | tee "circuit-cache-$WORKER_ID.log"
+      - name: Execute SHA256d on the same acquired host
+        if: steps.probe.outputs.target_match == 'true'
+        env:
+          WORKER_ID: ${{ matrix.id }}
+        run: |
+          set -euo pipefail
+          CPU=$(awk '/Cpus_allowed_list/ {split($2,a,"[-,]"); print a[1]}' /proc/self/status)
+          taskset -c "$CPU" ./sha256d-cache 134217728 | tee "sha256d-cache-$WORKER_ID.log"
+      - name: Upload circuit and hash measurements
+        if: always() && steps.probe.outputs.target_match == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cache-circuit-${{ matrix.id }}
+          path: |
+            candidate-${{ matrix.id }}.json
+            circuit-selftest.log
+            circuit-cache-${{ matrix.id }}.json
+            circuit-cache-${{ matrix.id }}.log
+            sha256d-cache-${{ matrix.id }}.log
+          retention-days: 14
+          if-no-files-found: warn
