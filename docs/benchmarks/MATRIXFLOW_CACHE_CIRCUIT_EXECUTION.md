@@ -15,6 +15,8 @@ Four independent Ubuntu x86-64 candidates are requested concurrently. The existi
 - MatrixFlow bit-sliced circuit evaluations per second.
 - Scalar lane-by-lane reference throughput on the same input and host.
 - Median timing over five repeats with alternating execution order.
+- Compiler vectorization diagnostics and representative AVX/AVX-512 instruction disassembly.
+- Linux perf counters where the hosted runner permits access: cycles, instructions, cache references/misses, and L1 data-cache loads/misses. Counter denial or unsupported events are recorded as unavailable rather than treated as zero.
 - Full correctness verification of outputs after both implementations.
 - Working-set sizes below, near and above the 480 MiB L3 target.
 - SHA256d cache working-set sweep on the same acquired host after the circuit test.
@@ -23,7 +25,7 @@ The SHA256d run is a second workload, not evidence that the ALU fabric itself co
 
 ## Cache interpretation
 
-CPU cache is hardware-managed. Software cannot directly reserve or lock L3 lines. The benchmark creates a persistent circuit data population, repeatedly executes it in place, and measures the cache-size knee. The working-set size includes the full circuit words (input, opcode, output and carry planes), not just the nonce input. Actual residency still requires cache-counter evidence; the 480 MiB label is a capacity target, not proof every byte stays resident.
+CPU cache is hardware-managed. Software cannot directly reserve or lock L3 lines. The benchmark creates a persistent circuit data population, repeatedly executes it in place, and measures the cache-size knee. The working-set size includes the full circuit words (input, opcode, output and carry planes), not just the nonce input. Actual residency still requires cache-counter evidence; the 480 MiB label is a capacity target, not proof every byte stays resident. The next run captures Linux perf counters when permitted, plus compiler vectorization reports and disassembly. The current perf wrapper measures the whole benchmark process (bit-sliced and scalar sections together), so its counters are diagnostic, not yet per-kernel attribution.
 
 The 128-byte circuit word holds 64 ALU instances, or 2 bytes per logical circuit instance. At 480 MiB the active population is approximately 251.7 million circuit instances. This is a large working set and the full sweep may be compute-intensive; the workflow has a 120-minute timeout.
 
