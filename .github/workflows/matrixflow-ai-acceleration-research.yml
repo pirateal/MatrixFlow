@@ -175,6 +175,24 @@ jobs:
           ref: main
           path: BitNet
           submodules: recursive
+      - name: Apply scoped upstream BitNet submodule compatibility fix
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("BitNet/3rdparty/llama.cpp/ggml/src/ggml-cpu/ggml-cpu.c")
+          s = p.read_text()
+          marker = '    // TODO: extract to "extra_op"\n#if GGML_USE_LLAMAFILE'
+          declaration = '    const bool src1_cont = ggml_is_contiguous(src1);\n'
+          inner = declaration + '\n    if (src1_cont) {'
+          assert s.count(marker) == 1, "Unexpected upstream source layout"
+          assert s.count(inner) == 1, "Expected guarded src1_cont declaration not found"
+          s = s.replace(marker, '    // TODO: extract to "extra_op"\n' + declaration + '#if GGML_USE_LLAMAFILE')
+          s = s.replace(inner, '    if (src1_cont) {')
+          p.write_text(s)
+          assert s.count(declaration) == 1
+          assert 'const size_t src1_col_stride = src1_cont' in s
+          print("Applied minimal scope fix: src1_cont is declared outside GGML_USE_LLAMAFILE, where both uses are compiled.")
+          PY
       - name: Install compiler and Python dependencies
         run: |
           sudo apt-get update
