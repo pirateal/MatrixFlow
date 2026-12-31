@@ -141,6 +141,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  monitor:
+    name: MatrixFlow live runner monitor
+    needs: preflight
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ai-compute-pool]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Monitor controller and all eight workers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/hardware_pool/run_monitor.py \
+            --expected-jobs 9 --interval 5 \
+            --startup-timeout 180 --max-runtime 1450 \
+            --cancel-on-failure
+
   workers:
     name: "workers (${{ matrix.node_id }}, ${{ matrix.arch }})"
     needs: preflight
