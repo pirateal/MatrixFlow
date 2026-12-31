@@ -253,3 +253,21 @@ This is a local invocation milestone only. Remote execution, canonical
 transport encoding, a second architecture adapter and network integration
 remain future gates. The existing MatrixFlow authenticated networking fabric
 remains the planned transport; no second network is being created.
+
+
+## Canonical invocation/result wire format
+
+The generic Python contract now has deterministic UTF-8 JSON/Base64
+serialization for invocation and result envelopes in
+`experiments/computational_architecture/kernel_wire.py`. It validates
+versioned schemas and strictly decodes payloads. Invocation and result
+round-trips, stable re-encoding, malformed Base64 and unsupported schema
+rejection all passed on x86-64 and ARM64 in
+[run 52933649462](https://github.com/pirateal/MatrixFlow/actions/runs/52933649462).
+
+This completes the first local contract + native adapter + wire-envelope
+slice. It does not yet provide a remote execution service or distributed
+scheduler. The next architecture milestone is a second mathematically
+different kernel descriptor/adapter and exactness-aware adapter tests; after
+that, the envelope can be bound to existing MatrixFlow authenticated
+bidirectional networking.
