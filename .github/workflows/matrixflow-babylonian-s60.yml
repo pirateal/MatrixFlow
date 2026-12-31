@@ -73,11 +73,14 @@ jobs:
         run: python -m unittest discover -s experiments/babylonian_s60 -v
       - name: Compile native benchmarks
         run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_pipeline.c -o s60-pipeline-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_s60.c -o s60-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_carry_tables.c -o s60-carry-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_packed6.c -o s60-packed6-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_fp4_bridge.c -o s60-fp4-bridge-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe -Iexperiments/simd experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/babylonian_s60/s60_mcce_adapter.c -o s60-mcce-adapter
+      - name: Run two-stage end-to-end S60 pipeline benchmark
+        run: ./s60-pipeline-bench | tee s60-results/pipeline.ndjson
       - name: Run cache working-set sweep
         run: ./s60-bench | tee s60-results/benchmark.json
       - name: Run carry lookup versus arithmetic benchmark
@@ -111,13 +114,20 @@ jobs:
           assert all(x.get("correctness") == "passed" for x in bridge
                      if x.get("record") == "comparison")
           assert bridge[-1]["record"] == "completion"
+          pipeline=[json.loads(line) for line in open("s60-results/pipeline.ndjson")]
+          assert pipeline[0]["record"] == "pipeline_header"
+          assert sum(x.get("record") == "pipeline" for x in pipeline) == 5
+          assert all(x.get("correctness") == "passed" for x in pipeline
+                     if x.get("record") == "pipeline")
+          assert pipeline[-1]["record"] == "pipeline_completion"
           mcce=[json.loads(line) for line in open("s60-results/mcce-s60.ndjson")]
+
           assert mcce[0]["record"] == "mcce_s60_header"
           assert sum(x.get("record") == "mcce_s60" for x in mcce) == 5
           assert all(x.get("correctness") == "passed" for x in mcce
                      if x.get("record") == "mcce_s60")
           assert mcce[-1]["record"] == "mcce_s60_completion"
-          print("S60 arithmetic, carry-table, packed-six, FP4 bridge and MCCE reports validated")
+          print("S60 arithmetic, carry-table, packed-six, FP4 bridge, two-stage pipeline and MCCE reports validated")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
