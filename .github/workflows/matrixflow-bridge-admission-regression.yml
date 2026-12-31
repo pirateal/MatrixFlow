@@ -1,0 +1,46 @@
+name: MatrixFlow Reverse-Link Staggered Admission Regression
+
+on:
+  push:
+    branches:
+      - matrixflow-ai-compute-worker-v1
+    paths:
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/reverse_tcp_bridge_test.py"
+      - "experiments/network_node/test_reverse_tcp_bridge_auth.py"
+      - ".github/workflows/matrixflow-bridge-admission-regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-bridge-admission-regression-v1
+  cancel-in-progress: false
+
+jobs:
+  reverse-link-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile bridge and security modules
+        run: |
+          python -m py_compile \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/secure_tls_stream.py \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/test_reverse_tcp_bridge_auth.py
+      - name: Verify current and legacy worker identity validation
+        env:
+          PYTHONPATH: experiments/network_node
+        run: |
+          python -m unittest test_reverse_tcp_bridge_auth -v
+      - name: Verify staggered worker welcome and peer route barrier
+        run: |
+          python experiments/network_node/reverse_tcp_bridge_test.py
