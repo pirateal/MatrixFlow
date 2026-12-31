@@ -9,6 +9,8 @@ import urllib.request
 
 import websockets
 
+from screen_tracker import ScreenSpaceTracker
+
 ROLE = os.environ.get("MF_EI_ROLE", "vision")
 URL = os.environ["MF_EI_RELAY"]
 MAX_CONNECT_ATTEMPTS = int(os.environ.get("MF_EI_CONNECT_ATTEMPTS", "120"))
@@ -54,7 +56,7 @@ async def connect_with_retry():
     raise RuntimeError(f"{ROLE} could not connect after {MAX_CONNECT_ATTEMPTS} attempts")
 
 
-async def process_message(ws, msg, model):
+async def process_message(ws, msg, model, tracker):
     if ROLE == "vision" and msg.get("type") == "frame":
         frame_id = msg.get("frame_id")
         await ws.send(json.dumps({"type": "frame_received", "frame_id": frame_id}))
@@ -90,24 +92,11 @@ async def process_message(ws, msg, model):
         p = msg.get("payload") or {}
         try:
             w, h = max(1, int(p.get("width", 1))), max(1, int(p.get("height", 1)))
-            objects = []
-            for i, detection in enumerate(p.get("detections", [])):
-                x1, y1, x2, y2 = detection["xyxy"]
-                cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-                horizontal = "left" if cx < w / 3 else "right" if cx > 2 * w / 3 else "center"
-                vertical = "upper" if cy < h / 3 else "lower" if cy > 2 * h / 3 else "middle"
-                objects.append({
-                    "object_id": f"frame_{p.get('frame_id')}_obj_{i:03d}",
-                    "class": detection["label"], "confidence": detection["confidence"],
-                    "screen_center": [round(cx, 1), round(cy, 1)],
-                    "normalized_center": [round(cx / w, 4), round(cy / h, 4)],
-                    "relative_region": horizontal + "_" + vertical,
-                    "bbox": detection["xyxy"],
-                })
+            objects = tracker.update(p.get("frame_id"), p.get("detections", []), w, h)
             scene = {
                 "frame_id": p.get("frame_id"), "screen_size": [w, h],
                 "object_count": len(objects), "objects": objects,
-                "summary": f"Detected {len(objects)} visible objects in screen space.",
+                "summary": f"Tracked {len(objects)} visible objects in screen space.",
             }
             await ws.send(json.dumps({"type": "scene_result", "payload": scene}))
             print(f"SPATIAL_FRAME_DONE frame={p.get('frame_id')} objects={len(objects)}", flush=True)
@@ -121,6 +110,7 @@ async def process_message(ws, msg, model):
 
 async def session(model):
     ws = await connect_with_retry()
+    tracker = ScreenSpaceTracker() if ROLE == "spatial" else None
     try:
         identity_token = get_oidc_token()
         await ws.send(json.dumps({
@@ -138,7 +128,7 @@ async def session(model):
         print(f"WORKER_READY role={ROLE} protocol=1 auth=github-oidc", flush=True)
         while True:
             raw = await ws.recv()
-            await process_message(ws, json.loads(raw), model)
+            await process_message(ws, json.loads(raw), model, tracker)
     finally:
         await ws.close()
 
