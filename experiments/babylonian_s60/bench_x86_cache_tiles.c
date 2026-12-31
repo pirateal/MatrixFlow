@@ -59,6 +59,10 @@ static double full_array(Work *w, unsigned stages) {
         uint8_t *tmp=cur_s;cur_s=next_s;next_s=tmp;
         tmp=cur_c;cur_c=next_c;next_c=tmp;
     }
+    if(cur_s!=w->s0) {
+        memcpy(w->s0,cur_s,w->n);
+        memcpy(w->c0,cur_c,w->n);
+    }
     return now_s()-t;
 }
 /* Same stages, but process a cache-sized tile completely before advancing. */
@@ -87,15 +91,23 @@ static double tiled(Work *w, unsigned stages, size_t tile) {
     return now_s()-t;
 }
 static int verify(Work *w, unsigned stages, size_t tile) {
-    (void)tiled(w,stages,tile);
-    uint8_t *got_s=w->s0,*got_c=w->c0;
+    (void)full_array(w,stages);
     for (size_t i=0;i<w->n;++i) {
         unsigned v=(unsigned)w->a[i]+w->b[i]+w->ci[i];
         uint8_t s=(uint8_t)(v%60u),c=(uint8_t)(v/60u);
         for (unsigned st=1;st<stages;++st) {
             v=(unsigned)s+w->c[i]+c; s=(uint8_t)(v%60u); c=(uint8_t)(v/60u);
         }
-        if (got_s[i]!=s||got_c[i]!=c) return 0;
+        if (w->s0[i]!=s||w->c0[i]!=c) return 0;
+    }
+    (void)tiled(w,stages,tile);
+    for (size_t i=0;i<w->n;++i) {
+        unsigned v=(unsigned)w->a[i]+w->b[i]+w->ci[i];
+        uint8_t s=(uint8_t)(v%60u),c=(uint8_t)(v/60u);
+        for (unsigned st=1;st<stages;++st) {
+            v=(unsigned)s+w->c[i]+c; s=(uint8_t)(v%60u); c=(uint8_t)(v/60u);
+        }
+        if (w->s0[i]!=s||w->c0[i]!=c) return 0;
     }
     return 1;
 }
