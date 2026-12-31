@@ -48,7 +48,10 @@ class ControllerRestartPersistenceTests(unittest.TestCase):
         lease = first.claim("active-1", now=102)
         self.assertIsNotNone(lease)
 
-        # Simulate a controller restart after the worker has gone silent.
+        # Keep the warm standby alive while the active worker is lost.
+        first.heartbeat("standby-1", now=107)
+
+        # Simulate a controller restart after the active worker has gone silent.
         replacement = HardwarePool(self.db_path, active_capacity=1, standby_capacity=1,
                                    heartbeat_timeout=5, lease_seconds=30)
         state = replacement.snapshot(now=108)
