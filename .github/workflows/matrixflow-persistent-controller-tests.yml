@@ -1,0 +1,26 @@
+name: MatrixFlow Persistent Controller Tests
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-persistent-controller-v1
+    paths:
+      - experiments/matrix_bbs/**
+      - docs/matrix_bbs/PERSISTENT_CONTROLLER_AND_JOB_QUEUE.md
+      - .github/workflows/matrixflow-persistent-controller-tests.yml
+permissions:
+  contents: read
+jobs:
+  persistent-queue:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python runtime
+        run: python3 --version
+      - name: Test persistent queue and worker services
+        working-directory: experiments/matrix_bbs
+        run: |
+          python3 -m unittest -v             test_persistent_task_queue.py             test_bbs_ci_credentials.py             test_ollama_tool_adapter.py             test_ollama_distributed_agent.py
+      - name: Verify backup utility syntax
+        run: python3 -m py_compile experiments/matrix_bbs/backup_database.py
