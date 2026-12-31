@@ -1,0 +1,236 @@
+name: MatrixFlow Agent Workspace Execution Test
+
+on:
+  push:
+    branches:
+      - matrixflow-agent-workspace-v1
+    paths:
+      - ".github/workflows/matrixflow-agent-workspace-test.yml"
+      - "docs/agent-runtime/AGENT_WORKSPACE_EXECUTION_TEST.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-agent-workspace-v1
+  cancel-in-progress: false
+
+jobs:
+  workspace-agent:
+    name: ${{ matrix.model }} / OpenCode workspace execution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        model:
+          - maternion/ling-3.0-tiny:8b
+          - lfm2.5:8b
+
+    env:
+      MODEL: ${{ matrix.model }}
+      OLLAMA_HOST: http://127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: "16384"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "30m"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Record runner hardware
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          uname -a > evidence/uname.txt
+          lscpu > evidence/lscpu.txt
+          free -h > evidence/memory-before.txt
+          python3 - <<'PY' > evidence/hardware.json
+          import json, os, platform
+          from pathlib import Path
+          mem={}
+          for line in Path("/proc/meminfo").read_text().splitlines():
+              if line.startswith(("MemTotal:", "MemAvailable:")):
+                  k,v=line.split(":",1); mem[k]=int(v.split()[0])*1024
+          print(json.dumps({"platform":platform.platform(),"machine":platform.machine(),
+              "cpu_count":os.cpu_count(),"memory_bytes":mem},indent=2))
+          PY
+
+      - name: Install and start CPU Ollama
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-agent.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=16384"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_KEEP_ALIVE=30m"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for i in $(seq 1 60); do
+            curl -fsS "$OLLAMA_HOST/api/tags" >/dev/null && break
+            sleep 2
+          done
+          ollama --version | tee evidence/ollama-version.txt
+          ollama pull "$MODEL"
+          ollama show "$MODEL" > evidence/model-info.txt
+          ollama ps > evidence/ollama-ps-after-pull.txt
+
+      - name: Install OpenCode and configure real workspace tools
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          curl -fsSL https://opencode.ai/install | bash
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode --version | tee evidence/opencode-version.txt
+          mkdir -p "$GITHUB_WORKSPACE/agent-workspace"
+          cat > "$GITHUB_WORKSPACE/agent-workspace/opencode.json" <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "ollama/$MODEL",
+            "provider": {
+              "ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Local Ollama",
+                "options": { "baseURL": "http://127.0.0.1:11434/v1" },
+                "models": {
+                  "$MODEL": {
+                    "name": "$MODEL",
+                    "tool_call": true,
+                    "limit": { "context": 16384, "output": 4096 }
+                  }
+                }
+              }
+            },
+            "default_agent": "build",
+            "permission": {
+              "read": "allow",
+              "edit": "allow",
+              "bash": "allow",
+              "glob": "allow",
+              "grep": "allow",
+              "list": "allow",
+              "task": "deny",
+              "webfetch": "deny",
+              "websearch": "deny"
+            }
+          }
+          JSON
+          # Expand only the two model placeholders; keep the JSON schema literal intact.
+          python3 - <<'PY'
+          import json, os
+          p="agent-workspace/opencode.json"
+          s=open(p).read().replace('"ollama/$MODEL"',json.dumps("ollama/"+os.environ["MODEL"]))
+          s=s.replace('"$MODEL"',json.dumps(os.environ["MODEL"]))
+          open(p,"w").write(s)
+          json.load(open(p))
+          PY
+          cat agent-workspace/opencode.json > evidence/opencode-config.json
+
+      - name: Prepare isolated task and independent verifier
+        run: |
+          set -euo pipefail
+          cd agent-workspace
+          python3 - <<'PY'
+          import json,secrets
+          seed={"nonce":secrets.token_hex(24),"left":37,"right":43}
+          json.dump(seed,open("seed.json","w"),indent=2)
+          PY
+          cat > verify.py <<'PY'
+          import json, pathlib, subprocess, sys
+          root=pathlib.Path(__file__).resolve().parent
+          seed=json.loads((root/"seed.json").read_text())
+          result=json.loads((root/"result.json").read_text())
+          expected={"nonce":seed["nonce"],"product":seed["left"]*seed["right"],"sum":seed["left"]+seed["right"]}
+          if result != expected:
+              raise SystemExit(f"RESULT_MISMATCH expected={expected!r} actual={result!r}")
+          source=(root/"worker.py").read_text()
+          for marker in ("seed.json","result.json","nonce","product","sum"):
+              if marker not in source: raise SystemExit(f"WORKER_MISSING_MARKER {marker}")
+          print("MATRIXFLOW_WORKSPACE_TASK_PASS")
+          print(json.dumps({"verified":True,"product":expected["product"],"sum":expected["sum"]}))
+          PY
+          cat > TASK.md <<'EOF'
+          You are operating inside this project workspace. Use your actual tools; do not answer with instructions or code in chat only.
+
+          1. Read seed.json.
+          2. Create worker.py. It must read seed.json and create result.json with exactly these keys:
+             nonce (copied from seed.json), product (left multiplied by right), sum (left plus right).
+          3. Execute the program you created with Python: python3 worker.py.
+          4. Execute the independent verifier: python3 verify.py.
+          5. Report the actual verifier output.
+
+          You have permission to read and write project files and run shell commands in this disposable runner workspace. Do not use network tools or subagents.
+          EOF
+          cp seed.json ../evidence/seed.json
+          cp TASK.md ../evidence/TASK.md
+
+      - name: Run the language model as a coding agent
+        timeout-minutes: 18
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.opencode/bin:$PATH"
+          cd agent-workspace
+          set +e
+          opencode run --model "ollama/$MODEL" --agent build --format json             "$(cat TASK.md)" > ../evidence/opencode-session.jsonl 2>&1
+          RC=$?
+          set -e
+          echo "$RC" > ../evidence/opencode-exit-code.txt
+          echo "OpenCode process exit: $RC"
+          find . -maxdepth 2 -type f -printf '%p %s bytes\n' | sort > ../evidence/workspace-files.txt
+          exit 0
+
+      - name: Independently verify actual file creation and program execution
+        if: always()
+        run: |
+          set -euo pipefail
+          cd agent-workspace
+          if [ -f worker.py ] && [ -f result.json ]; then
+            set +e
+            python3 verify.py | tee ../evidence/independent-verification.txt
+            RC=$?
+            set -e
+          else
+            echo "Missing worker.py or result.json; harness did not complete file creation." | tee ../evidence/independent-verification.txt
+            RC=1
+          fi
+          echo "$RC" > ../evidence/verification-exit-code.txt
+          if [ "$RC" -eq 0 ]; then
+            echo "WORKSPACE_EXECUTION_PASS=true" >> ../evidence/summary.env
+          else
+            echo "WORKSPACE_EXECUTION_PASS=false" >> ../evidence/summary.env
+          fi
+          cp worker.py ../evidence/worker.py 2>/dev/null || true
+          cp result.json ../evidence/result.json 2>/dev/null || true
+
+      - name: Capture runtime and upload all evidence
+        if: always()
+        run: |
+          ollama ps > evidence/ollama-ps-final.txt 2>&1 || true
+          free -h > evidence/memory-after.txt || true
+          sudo journalctl -u ollama --no-pager -n 120 > evidence/ollama-service.log 2>&1 || true
+        continue-on-error: true
+
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-agent-${{ strategy.job-index }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce real workspace execution
+        if: always()
+        run: |
+          set -euo pipefail
+          grep -q '^WORKSPACE_EXECUTION_PASS=true$' evidence/summary.env
