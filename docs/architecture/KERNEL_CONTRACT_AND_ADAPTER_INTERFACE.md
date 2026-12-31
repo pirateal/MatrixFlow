@@ -206,3 +206,30 @@ The current architecture-neutral path is therefore:
 It remains a local execution path. Authentication, remote scheduling, routing,
 reconnect/failover and durable task delivery are not implemented here; those
 must reuse the established MatrixFlow networking and worker infrastructure.
+
+
+## 13. Explicit mapping contract and executable property checks
+
+A separate mapping registry now provides an explicit place to declare conversions
+between native domains without adding implicit conversion to kernel dispatch:
+
+- `mapping_contract.py` defines versioned mapping descriptors, source and
+  destination domain identifiers, and the declared mathematical properties:
+  bijective, injective, surjective, lossy, and inverse availability.
+- The registry rejects contradictory property declarations, duplicate or
+  unknown mapping IDs, inverse claims without an executable inverse, and
+  functions that violate the byte-buffer boundary.
+- Mapping is opt-in by mapping ID. Kernel registration and dispatch never
+  select or apply a mapping automatically.
+
+The test suite exhaustively round-trips all 256 one-byte values through an
+identity bijection and round-trips empty, textual, full-byte-range and larger
+buffers. A deliberately lossy first-byte projection demonstrates a declared
+non-injective, surjective mapping and rejects inverse use. Contradictory
+property combinations and missing inverse implementations are rejected.
+
+This is a property-declaration and execution framework, not a mathematical
+proof engine: callers remain responsible for establishing that a mapping's
+declared properties hold over its stated source and destination domains.
+No GF(16)-to-S60 conversion is introduced or implied. The new tests are part
+of the x86-64 and ARM64 semantic qualification workflow.
