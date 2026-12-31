@@ -364,6 +364,34 @@ class ObserverWorker(QThread):
                 image.thumbnail((self.max_width, self.max_width), Image.Resampling.LANCZOS)
                 source_size = (int(shot.width), int(shot.height))
                 source_window = str(window.title)[:160]
+            source_kinds = {
+                "window": "window",
+                "display": "display",
+                "dxgi": "display",
+                "obs": "game_capture",
+            }
+            capture_backends = {
+                "window": "mss-window",
+                "display": "mss-display",
+                "dxgi": "dxcam-dxgi",
+                "obs": "obs-websocket",
+            }
+            source_metadata = {
+                "schema": "matrixflow.observation.source.v1",
+                "source_kind": source_kinds.get(self.capture_mode, "unknown"),
+                "source_name": source_window[:160],
+                "capture_backend": capture_backends.get(self.capture_mode, "unknown"),
+                "captured_at": datetime.now().astimezone().isoformat(),
+                "source_width": int(source_size[0]),
+                "source_height": int(source_size[1]),
+                "encoded_width": int(image.width),
+                "encoded_height": int(image.height),
+            }
+            if self.capture_mode == "display":
+                source_metadata["display_index"] = self.display_index
+            elif self.capture_mode == "dxgi":
+                source_metadata["gpu_device_index"] = self.dxgi_device_index
+                source_metadata["gpu_output_index"] = self.dxgi_output_index
             frame_bytes = encode_jpeg(image, self.quality)
             self.preview_ready.emit(frame_bytes)
 
@@ -378,6 +406,7 @@ class ObserverWorker(QThread):
                 "trace_id": f"{self.session_id}:{frame_id}",
                 "source_window": source_window[:160],
                 "source_size": [int(source_size[0]), int(source_size[1])],
+                "source_metadata": source_metadata,
                 "goal": self.goal,
                 "image": base64.b64encode(frame_bytes).decode("ascii"),
             }
