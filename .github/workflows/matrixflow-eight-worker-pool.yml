@@ -1,6 +1,11 @@
 name: MatrixFlow Eight-Worker Autonomous Hardware Pool
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "experiments/hardware_pool/**"
+      - "experiments/network_node/**"
+      - ".github/workflows/matrixflow-eight-worker-pool.yml"
   push:
     paths:
       - "experiments/hardware_pool/**"
