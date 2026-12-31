@@ -111,3 +111,37 @@ between published evidence and MatrixFlow implementation evidence, formal
 contracts, unresolved CCA/hex-matrix/Matrix-Cylinder questions, and the next
 research queue. Initial dossier commit:
 `66d6476344e621e0189bf6f19d71f1e5f63f9161`.
+
+
+## Historical architecture recovery and semantic qualification
+
+The reverse-engineering pass recovered the original three-architecture laboratory
+from the historical S60 branch. Its FP4, hex-matrix and multidimensional designs
+are alternative representations of the same eight-register, 256-byte, 8-bit ISA,
+not three independent instruction sets. The original hex representation uses a
+4x4 register-nibble matrix and 16x16 byte-addressed RAM; the multidimensional
+representation uses 2x2x4 register nibbles and 2x16x16 RAM nibbles.
+
+This corrects the earlier prototype interpretation: the generic Z16
+`hex_matrix_kernel` remains an algebra sandbox and must not be mistaken for
+the recovered historical hex-machine representation.
+
+New durable research artefacts:
+- `docs/architecture/MATRIXFLOW_ARCHITECTURE_RESEARCH_DOSSIER.md`
+- `docs/architecture/ARCHITECTURE_SOURCE_RECOVERY.md`
+- `docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json`
+- `experiments/three_architecture/state_models.py`
+- `experiments/three_architecture/test_state_models.py`
+
+A dedicated x86-64/ARM64 semantic qualification workflow was added:
+`.github/workflows/matrixflow-architecture-semantic-qualification.yml`.
+
+Run `52929817460`:
+https://github.com/pirateal/MatrixFlow/actions/runs/52929817460
+
+Both x86-64 and ARM64 jobs completed the semantic registry validation and
+exhaustive Python test suite successfully. The x86-64 job was still completing
+runner cleanup when this record was written; the test and metadata steps were
+already successful. The tests cover all 256 byte values in every register and
+memory address, all 65,536 ADD4 input pairs, common ISA operations, and
+cross-representation canonical packet round trips.
