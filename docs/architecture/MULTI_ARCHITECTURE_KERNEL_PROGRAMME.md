@@ -79,7 +79,7 @@ Repository branch trees and tracked filenames were inspected for CCA/crystalline
 
 Workflow: `.github/workflows/matrixflow-multi-architecture-kernel-wave3.yml`.
 
-Four independent x86-64/ARM64 runner jobs qualify the hexadecimal matrix and Matrix Cylinder candidate kernels. A separate documentation-integrity job ensures CCA remains marked K0 until its original algebra and reconstruction rules are recovered. These are candidate kernels, not a claim that the historical designs have been fully reproduced.
+Four independent x86-64/ARM64 runner jobs qualify the hexadecimal matrix and Matrix Cylinder candidate kernels. A separate documentation-integrity job ensures CCA remains marked K0 until its original algebra and reconstruction rules are recovered. Run 52928466584 passed all five jobs. The first run exposed an incorrect negative-dimension test case in the HexMatrix test oracle; the case was corrected and the complete x86-64/ARM64 rerun passed. These are candidate kernels, not a claim that the historical designs have been fully reproduced.
 
 ## Development sequence
 
