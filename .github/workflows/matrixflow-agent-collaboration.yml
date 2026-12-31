@@ -113,17 +113,25 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bootstrap
-          for i in $(seq 1 60); do
-            ARTIFACT_ID="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" | jq -r '.artifacts[]? | select(.name=="matrixflow-collaboration-bootstrap" and .expired==false) | .id' | head -1)"
+          downloaded=false
+          for i in $(seq 1 90); do
+            ARTIFACT_ID="$(curl -fsS --retry 2 --retry-delay 1 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" 2>/dev/null | jq -r '.artifacts[]? | select(.name=="matrixflow-collaboration-bootstrap" and .expired==false) | .id' | head -1 || true)"
             if [ -n "$ARTIFACT_ID" ]; then
-              curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/$ARTIFACT_ID/zip" -o /tmp/bootstrap.zip
-              unzip -oq /tmp/bootstrap.zip -d bootstrap
-              test -s bootstrap/token && test -s bootstrap/endpoint
-              break
+              rm -f /tmp/bootstrap.zip
+              if curl -fsSL --max-time 45 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/$ARTIFACT_ID/zip" -o /tmp/bootstrap.zip 2>/dev/null &&
+                 unzip -tq /tmp/bootstrap.zip >/dev/null 2>&1; then
+                rm -rf bootstrap/*
+                if unzip -oq /tmp/bootstrap.zip -d bootstrap &&
+                   test -s bootstrap/token && test -s bootstrap/endpoint; then
+                  downloaded=true
+                  break
+                fi
+              fi
+              echo "Bootstrap artifact $ARTIFACT_ID is listed but its ZIP is not ready/valid yet (attempt $i)."
             fi
             sleep 5
           done
-          test -s bootstrap/token && test -s bootstrap/endpoint
+          test "$downloaded" = true
       - name: Install local Ollama model
         shell: bash
         run: |
@@ -141,6 +149,11 @@ jobs:
           export OLLAMA_MAX_QUEUE=2
           export OLLAMA_KEEP_ALIVE=5m
           export OLLAMA_FLASH_ATTENTION=0
+          # Avoid the llama.cpp CPU fused-kernel path implicated by the
+          # GGML_ASSERT(*cur_backend_id != -1) crash seen on some hosted VMs.
+          # This is a correctness-first fallback; benchmark performance later.
+          export GGML_CPU_DISABLE_FUSION=1
+          export OLLAMA_DEBUG=1
           export OLLAMA_CONTEXT_LENGTH=4096
           start_ollama() {
             ollama serve >>agent-output/ollama-server.log 2>&1 &
@@ -159,6 +172,10 @@ jobs:
               wait "$OLLAMA_PID" || true
             fi
           }
+          echo "Ollama version:" | tee agent-output/runtime-diagnostics.txt
+          ollama --version | tee -a agent-output/runtime-diagnostics.txt
+          echo "CPU model/features:" | tee -a agent-output/runtime-diagnostics.txt
+          lscpu | grep -E 'Model name|Architecture|CPU\(s\)|Flags' | tee -a agent-output/runtime-diagnostics.txt || true
           start_ollama
           ollama pull maternion/ling-3.0-tiny:8b
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
