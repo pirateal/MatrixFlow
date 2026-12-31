@@ -47,18 +47,18 @@ class ControllerRestartPersistenceTests(unittest.TestCase):
         # Lose one active worker while the other seven remain healthy. A
         # standby is promoted, leaving five historical active-role identities.
         for i in range(2, 9):
-            pool.heartbeat(f"worker-{i}", now=107)
-        state = pool.snapshot(now=108)
+            pool.heartbeat(f"worker-{i}", now=104)
+        state = pool.snapshot(now=106)
         self.assertEqual(state["pool"]["active_online"], 4)
         self.assertTrue(any(w["promoted_at"] is not None for w in state["workers"]))
         # Controller downtime then makes every heartbeat stale.
-        pool.snapshot(now=114)
+        pool.snapshot(now=112)
         for i in range(1, 9):
-            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=115)
-            state = pool.snapshot(now=115)
+            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=113)
+            state = pool.snapshot(now=113)
             self.assertLessEqual(state["pool"]["active_online"], 4)
             self.assertLessEqual(state["pool"]["standby_online"], 4)
-        final = pool.snapshot(now=115)
+        final = pool.snapshot(now=113)
         self.assertEqual(final["pool"]["active_online"], 4)
         self.assertEqual(final["pool"]["standby_online"], 4)
 
@@ -73,7 +73,7 @@ class ControllerRestartPersistenceTests(unittest.TestCase):
         self.assertIsNotNone(lease)
 
         # Keep the warm standby alive while the active worker is lost.
-        first.heartbeat("standby-1", now=107)
+        first.heartbeat("standby-1", now=104)
 
         # Simulate a controller restart after the active worker has gone silent.
         replacement = HardwarePool(self.db_path, active_capacity=1, standby_capacity=1,
