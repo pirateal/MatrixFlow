@@ -7,7 +7,8 @@ import time
 
 import websockets
 
-ROLES = {"agent", "vision", "spatial"}
+ROLES = {"agent", "vision", "spatial", "scene", "reasoning", "feedback"}
+WORKER_ROLES = ROLES - {"agent"}
 REQUIRED = {"vision", "spatial"}
 CLIENTS = {}
 READY = {}
@@ -35,20 +36,21 @@ VALID_TOKENS = {}
 
 def status_message():
     modules = {}
-    for role in sorted(REQUIRED):
+    for role in sorted(WORKER_ROLES):
         connected = bool(CLIENTS.get(role) and not CLIENTS[role].closed)
         modules[role] = {
             "ready": bool(READY.get(role)) and connected,
             "connected": connected,
             "model": READY_META.get(role, {}).get("model"),
             "last_seen": LAST_SEEN.get(role),
+            "capabilities": READY_META.get(role, {}).get("capabilities", []),
         }
     return {"type": "module_status", "protocol": 1, "modules": modules}
 
 
 def verify_worker_identity(token, role):
     global OIDC_JWKS
-    if not isinstance(token, str) or not token or role not in REQUIRED:
+    if not isinstance(token, str) or not token or role not in WORKER_ROLES:
         return False
     fingerprint = hashlib.sha256(token.encode("utf-8")).hexdigest()
     cached_expiry = VALID_TOKENS.get(fingerprint)
@@ -189,7 +191,7 @@ async def handler(ws):
             CLIENTS[role] = ws
             registered = True
             LAST_SEEN[role] = time.time()
-            if role in REQUIRED:
+            if role in WORKER_ROLES:
                 READY.pop(role, None)
                 READY_META.pop(role, None)
 
@@ -218,11 +220,15 @@ async def handler(ws):
             if kind == "status_request" and role == "agent":
                 await send_to(role, status_message())
                 continue
-            if kind == "ready" and role in REQUIRED:
+            if kind == "ready" and role in WORKER_ROLES:
                 READY[role] = True
                 READY_META[role] = {
                     "model": str(msg.get("model", "unspecified"))[:100],
                     "client": str(msg.get("client", "worker"))[:100],
+                    "capabilities": [
+                        str(item)[:80] for item in msg.get("capabilities", [])
+                        if isinstance(item, (str, int, float))
+                    ][:32],
                 }
                 print(f"RELAY_MODULE_READY role={role} model={READY_META[role]['model']}", flush=True)
                 await send_agent_status()
@@ -299,7 +305,7 @@ async def handler(ws):
             async with LOCK:
                 if CLIENTS.get(role) is ws:
                     CLIENTS.pop(role, None)
-                if role in REQUIRED:
+                if role in WORKER_ROLES:
                     READY.pop(role, None)
                     READY_META.pop(role, None)
             print(f"RELAY_DISCONNECTED role={role}", flush=True)
