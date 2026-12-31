@@ -9,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-realtime-page-preview
+  group: matrixflow-realtime-page-preview-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   publish-preview:
