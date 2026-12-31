@@ -1,0 +1,148 @@
+name: MatrixFlow Persistent Development — Issue 582
+
+on:
+  push:
+    branches:
+      - matrixflow-persistent-dayz-issue582
+    paths:
+      - '.matrixflow/persistent/**'
+      - 'experiments/embodied_intelligence/live/**'
+      - '.github/workflows/matrixflow-persistent-issue-582.yml'
+  workflow_dispatch:
+    inputs:
+      session_minutes:
+        description: 'Bounded development session duration (10–300 minutes)'
+        required: false
+        default: '240'
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: matrixflow-persistent-issue-582
+  cancel-in-progress: false
+
+jobs:
+  persistent-development:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-persistent-dayz-issue582
+          fetch-depth: 0
+
+      - name: Check agent credentials
+        env:
+          MATRIXFLOW_AGENT_API_KEY: ${{ secrets.MATRIXFLOW_AGENT_API_KEY }}
+        run: |
+          if [ -z "$MATRIXFLOW_AGENT_API_KEY" ]; then
+            echo "::error::Missing repository secret MATRIXFLOW_AGENT_API_KEY. Add an OpenAI-compatible model API key in repository Settings > Secrets and variables > Actions, then rerun this workflow."
+            exit 1
+          fi
+
+      - name: Configure development environment
+        env:
+          MATRIXFLOW_AGENT_API_KEY: ${{ secrets.MATRIXFLOW_AGENT_API_KEY }}
+          MATRIXFLOW_AGENT_BASE_URL: ${{ vars.MATRIXFLOW_AGENT_BASE_URL }}
+          MATRIXFLOW_AGENT_MODEL: ${{ vars.MATRIXFLOW_AGENT_MODEL }}
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install aider-chat
+          git config user.name "MatrixFlow Persistent Worker"
+          git config user.email "matrixflow-persistent-worker@users.noreply.github.com"
+          echo "OPENAI_API_KEY=$MATRIXFLOW_AGENT_API_KEY" >> "$GITHUB_ENV"
+          if [ -n "$MATRIXFLOW_AGENT_BASE_URL" ]; then
+            echo "OPENAI_API_BASE=$MATRIXFLOW_AGENT_BASE_URL" >> "$GITHUB_ENV"
+          fi
+          echo "MATRIXFLOW_AGENT_MODEL=${MATRIXFLOW_AGENT_MODEL:-openai/gpt-4.1}" >> "$GITHUB_ENV"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from datetime import datetime, timezone
+          p = Path(".matrixflow/persistent/issue-582.json")
+          state = json.loads(p.read_text())
+          state["session_count"] = int(state.get("session_count", 0)) + 1
+          state["last_runner"] = "GitHub-hosted ubuntu-24.04"
+          state["last_session_started_utc"] = datetime.now(timezone.utc).isoformat()
+          p.write_text(json.dumps(state, indent=2) + "\n")
+          PY
+
+      - name: Run bounded autonomous engineering sessions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          SESSION_MINUTES="${{ github.event.inputs.session_minutes || '240' }}"
+          case "$SESSION_MINUTES" in *[!0-9]*|'') echo "::error::session_minutes must be an integer"; exit 1;; esac
+          if [ "$SESSION_MINUTES" -lt 10 ] || [ "$SESSION_MINUTES" -gt 300 ]; then
+            echo "::error::session_minutes must be between 10 and 300"; exit 1
+          fi
+          DEADLINE=$(( $(date +%s) + SESSION_MINUTES * 60 ))
+          mkdir -p .matrixflow/persistent/logs
+          while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+            STATUS="$(python -c "import json;print(json.load(open('.matrixflow/persistent/issue-582.json')).get('status','in_progress'))")"
+            if [ "$STATUS" = "complete" ] || [ "$STATUS" = "blocked" ]; then
+              echo "Task reached terminal state: $STATUS"
+              break
+            fi
+            cat > /tmp/matrixflow-session-prompt.md <<'PROMPT'
+          Continue MatrixFlow Issue #582 using the persistent task instructions in experiments/embodied_intelligence/live/PERSISTENT_ISSUE_582_TASK.md and state manifest .matrixflow/persistent/issue-582.json. Inspect git status and recent commits first. Implement the next smallest valuable increment. Do not reimplement transport or change unrelated subsystems. Add deterministic tests and run relevant tests. Update the manifest with exact checkpoint, test result, phase, next action and evidence. Never set status=complete unless every completion gate is truly evidenced, including runner replacement/resume. If blocked, set status=blocked and explain why. Work only on this feature branch.
+          PROMPT
+            LOG=".matrixflow/persistent/logs/session-$(date -u +%Y%m%dT%H%M%SZ).log"
+            set +e
+            timeout 35m aider --model "$MATRIXFLOW_AGENT_MODEL" --yes-always --no-auto-commits --message-file /tmp/matrixflow-session-prompt.md 2>&1 | tee "$LOG"
+            AIDER_RC=${PIPESTATUS[0]}
+            set -e
+            if [ "$AIDER_RC" -ne 0 ] && [ "$AIDER_RC" -ne 124 ]; then
+              echo "Aider returned $AIDER_RC; preserving checkpoint."
+            fi
+            python -m py_compile experiments/embodied_intelligence/live/*.py
+            (cd experiments/embodied_intelligence/live && python -m unittest -v test_screen_tracker.py)
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path(".matrixflow/persistent/issue-582.json")
+          s=json.loads(p.read_text())
+          s["last_checkpoint"]="session-"+str(s.get("session_count",0))
+          s["last_test_result"]="baseline_syntax_and_screen_tracker_passed"
+          p.write_text(json.dumps(s,indent=2)+"\n")
+          PY
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "Persistent worker checkpoint: issue 582 session"
+              git push origin matrixflow-persistent-dayz-issue582
+            fi
+            STATUS="$(python -c "import json;print(json.load(open('.matrixflow/persistent/issue-582.json')).get('status','in_progress'))")"
+            if [ "$STATUS" = "blocked" ] || [ "$STATUS" = "complete" ]; then break; fi
+            sleep 10
+          done
+          echo "Session ended; branch commits contain resumable checkpoints."
+
+      - name: Upload session evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-issue-582-session-${{ github.run_id }}
+          path: .matrixflow/persistent/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish session summary
+        if: always()
+        run: |
+          {
+            echo "## MatrixFlow persistent development — Issue #582"
+            echo
+            echo "- Branch: matrixflow-persistent-dayz-issue582"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            if [ -f .matrixflow/persistent/issue-582.json ]; then
+              echo 'Manifest:'
+              cat .matrixflow/persistent/issue-582.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
