@@ -68,3 +68,15 @@ Build a matched conventional-binary baseline for the existing 2–128-stage pipe
 - ARM64 job: longer six-plane chains, break-even sweep, and conventional-vs-S60 comparison.
 
 Keep the existing shared correctness suite and common result schema. The two jobs may use different benchmark parameters and kernels, but must emit comparable metadata and correctness records.
+ 
+## Phase 9 — x86 large-working-set long chains
+
+The repeat MCCE results show native planes remain slower than flat scalar at 256 KiB–16 MiB on the tested x86 allocation, but are faster at 64 MiB (above its detected 32 MiB shared L3). The standard pipeline also reached a small end-to-end win at 64 MiB and 128 stages. This motivates a bounded x86-only follow-up rather than assuming the ARM profile transfers to x86.
+
+- New compile profile: `S60_X86_LONG_CHAIN`.
+- Working sets: 64 MiB and 128 MiB per digit array, both above the measured 32 MiB L3.
+- Chain lengths: 128, 256 and 512 dependent stages.
+- The native path includes byte-to-plane and plane-to-byte conversion.
+- Three timed repetitions, exact output/carry verification, and runner/cache metadata are retained as artifacts.
+- No global kernel default is changed. The result determines whether x86 has a useful long-chain, above-L3 niche and where its end-to-end break-even lies.
+
