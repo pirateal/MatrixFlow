@@ -55,6 +55,7 @@ jobs:
             sleep 1
           done
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/tunnel.log"; exit 1; fi
+          printf "SWARM_DECK=%s/\\nAV_LAB=%s/realtime-avatar.html\\n" "$URL" "$URL" > "$RUNNER_TEMP/live-preview.txt"
           echo "MatrixFlow Swarm Deck: $URL/"
           echo "Realtime A/V Lab: $URL/realtime-avatar.html"
           {
