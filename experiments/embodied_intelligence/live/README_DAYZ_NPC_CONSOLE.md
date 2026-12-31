@@ -26,7 +26,7 @@ The workers load YOLOv8n before registering as ready, then provide object detect
 8. Confirm the status changes to relay connected and then remote perception responding.
 9. Stop the observer and cancel the Actions workflow after the experiment.
 
-No repository secret or password is required. The workflow generates the random access path automatically for each run and shares it with its own workers.
+The workflow now requires a repository Actions secret named `MF_EI_AGENT_TOKEN` for the Windows agent. Vision and spatial workers use run-scoped GitHub OIDC identity tokens. The endpoint artifact contains only the temporary URL, not an authentication secret.
 
 ## Important
 
@@ -50,7 +50,7 @@ Add it as repository secret `MF_EI_AGENT_TOKEN` under **Settings → Secrets and
 ## Safety and limitations
 
 - Start in an offline/private test session, not a public server.
-- Manual controls are local, explicit button presses with a short key-down duration. No remote worker can send movement commands in this version.
+- The v2 console has no keyboard or mouse controls. No remote worker can send movement commands.
 - The selected game window must remain visible and unobstructed.
 
 
