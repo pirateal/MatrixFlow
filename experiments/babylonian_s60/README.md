@@ -162,4 +162,4 @@ The experimental C engine is now exposed through `s60_engine.h` / `s60_engine.c`
 The current kernels preserve the S60 stage contract: first stage is `a+b+carry_in`; subsequent stages are `previous_sum+c+previous_carry`. Every stage emits a normalized digit 0..59 and carry 0..1. The engine is a reusable C research API, not yet wired into a general MatrixFlow runtime service.
 
 `test_engine.c` validates selected-kernel identity and exact outputs for flat, tiled, and plane execution, includes an irregular-length fallback, and exhaustively tests all 60×60 digit pairs with both carry-in values through the plane kernel. The hosted workflow compiles and runs these tests on x86-64 and ARM64.
-
+Phase 10 execution-engine implementation and qualification methodology: [S60_PHASE10_EXECUTION_ENGINE.md](../../docs/babylonian/S60_PHASE10_EXECUTION_ENGINE.md).
