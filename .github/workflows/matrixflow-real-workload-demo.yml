@@ -1,0 +1,43 @@
+name: MatrixFlow Real Workload Demo
+
+on:
+  push:
+    branches:
+      - matrixflow-real-workload-demo-v1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rule30:
+    name: Rule 30 bit-plane benchmark (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record machine and compiler
+        run: |
+          uname -a
+          lscpu || true
+          g++ --version
+      - name: Build benchmark
+        run: g++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -pedantic experiments/real_workloads/rule30_bench.cpp -o rule30_bench
+      - name: Run exactness and performance benchmark
+        run: ./rule30_bench 32768 4096 7 | tee rule30-console.txt
+      - name: Upload benchmark and visual demo
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-rule30-${{ matrix.arch }}
+          path: |
+            rule30-result.json
+            rule30-demo.ppm
+            rule30-console.txt
+          if-no-files-found: error
