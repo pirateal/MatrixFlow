@@ -189,7 +189,7 @@ def service_connector(metadata, address):
 
 def make_task(seed: int, graph_wire: bytes) -> tuple[dict, bytes, bytes]:
     if seed == 1:
-        left, right = bytes((59, 59)), bytes((0, 1))
+        left, right = bytes((59, 59)), bytes((1,))
     else:
         left, right = bytes((59, 59, 59, 59)), bytes((1,))
     task = {
