@@ -16,6 +16,7 @@ from std_msgs.msg import String
 
 from .protocol import build_agent_frame, camera_info_to_dict
 from .relay_client import MatrixFlowRelayClient
+from .detection_mapper import scene_to_detection_array
 
 
 class DaisyImageBridge(Node):
@@ -40,6 +41,10 @@ class DaisyImageBridge(Node):
         self.last_frame_time = 0.0
         self.camera_info = None
         self.events = self.create_publisher(String, "~/events", 20)
+        self.detections = self.create_publisher(
+            __import__("vision_msgs.msg", fromlist=["Detection2DArray"]).Detection2DArray,
+            "~/detections", 10,
+        )
 
         if not endpoint:
             self.relay = None
@@ -115,6 +120,15 @@ class DaisyImageBridge(Node):
             message = String()
             message.data = __import__("json").dumps(event, ensure_ascii=False, separators=(",", ":"))
             self.events.publish(message)
+            if event.get("type") == "scene_result":
+                payload = event.get("payload")
+                if isinstance(payload, dict):
+                    try:
+                        self.detections.publish(scene_to_detection_array(payload))
+                    except (TypeError, ValueError) as exc:
+                        self.get_logger().warning(
+                            f"Detection2DArray mapping skipped: {type(exc).__name__}"
+                        )
             if event.get("type") == "bridge_status":
                 self.get_logger().info(
                     f"MatrixFlow bridge: {event.get('state')} (attempt {event.get('attempt', 0)})"
