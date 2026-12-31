@@ -8,6 +8,11 @@ on:
         required: false
         default: '60'
         type: string
+  push:
+    branches:
+      - embodied-live-url-auth
+    paths:
+      - '.github/dispatch/START_DAYZ_OBSERVER'
 
 permissions:
   contents: read
@@ -92,7 +97,7 @@ jobs:
         env:
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
-          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+          SESSION_MINUTES: ${{ github.event.inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
           case "$SESSION_MINUTES" in *[!0-9]*|'') echo "::error::session_minutes must be an integer"; exit 1;; esac
@@ -161,7 +166,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep relay alive for the requested session duration
         env:
-          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+          SESSION_MINUTES: ${{ github.event.inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
           echo "Relay will remain available for ${SESSION_MINUTES} minutes after all workers are ready."
