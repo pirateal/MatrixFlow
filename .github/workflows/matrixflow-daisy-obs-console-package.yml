@@ -40,8 +40,10 @@ jobs:
             experiments/embodied_intelligence/operator_console/dxgi_capture.py \
             experiments/embodied_intelligence/operator_console/dxgi_capture_preview.py \
             experiments/embodied_intelligence/operator_console/test_dxgi_capture.py \
-            experiments/embodied_intelligence/operator_console/console_protocol.py \\
-            experiments/embodied_intelligence/operator_console/observation_source.py \\
+            experiments/embodied_intelligence/operator_console/console_protocol.py \
+            experiments/embodied_intelligence/operator_console/observation_source.py \
+            experiments/embodied_intelligence/operator_console/test_observation_source.py
+            experiments/embodied_intelligence/operator_console/observation_source.py \
             experiments/embodied_intelligence/operator_console/test_observation_source.py
       - name: Test OBS adapter and console helpers
         run: |
@@ -56,6 +58,7 @@ jobs:
           cd experiments/embodied_intelligence/operator_console
           zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip" \
             matrixflow_operator_console.py console_protocol.py obs_capture.py display_capture.py \
+            observation_source.py test_observation_source.py \
             capture_preview.py frame_recorder.py replay_observations.py \
             dxgi_capture.py dxgi_capture_preview.py test_dxgi_capture.py \
             dxgi_benchmark.py test_dxgi_benchmark.py run_dxgi_benchmark.bat \
