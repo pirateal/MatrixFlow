@@ -1,0 +1,104 @@
+# MatrixFlow Kernel Contract and Adapter Interface
+
+**Status:** interface proposal for the multi-architecture kernel programme.  
+**Scope:** semantic and buffer contract; transport is deliberately out of scope.
+
+## 1. Design rule
+
+A common interface must make kernels composable without pretending they share one algebra. The common layer describes identity, state ownership, invocation, validation, results and adapter declarations. Each kernel retains its own state domain, algebra, topology, operators and update semantics.
+
+The interface is not a universal instruction set and does not require converting every kernel into FP4, bytes, GF(16), Z16 or floating point.
+
+## 2. Required kernel descriptor
+
+Every executable kernel publishes a versioned descriptor with these fields:
+
+| Field | Meaning |
+|---|---|
+| `kernel_id` | Stable, globally unique MatrixFlow identifier. |
+| `contract_version` | Version of the descriptor/invocation contract. |
+| `kernel_version` | Version of the kernel's mathematical semantics. |
+| `state_domain` | Native symbol/value domain and validity constraints. |
+| `algebra` | Exact operations and constants used by the kernel. |
+| `topology` | Coordinate system, shape, adjacency and boundary rules. |
+| `operator` | Exact transformation/update equation and ordering. |
+| `execution_model` | Synchronous/asynchronous semantics, buffer ownership and barriers. |
+| `serialization` | Canonical state encoding, byte order and versioning. |
+| `fixtures` | Deterministic inputs, expected outputs/digests and fixture version. |
+| `implementations` | Available implementations, language, ISA constraints and supported platforms. |
+
+Unknown or inapplicable fields must be explicitly marked; adapters may not infer missing semantics from a kernel name.
+
+## 3. Invocation lifecycle
+
+A kernel invocation has five stages:
+
+1. **Describe:** resolve `kernel_id`, contract version and kernel semantic version.
+2. **Validate:** check input domain, shape, topology parameters, fixture/schema version and implementation compatibility.
+3. **Execute:** run the kernel's native operation without hidden conversion or mutation of caller-owned input.
+4. **Verify:** validate output shape/domain and any requested exact reference/digest checks.
+5. **Return:** provide output state plus the exact implementation/version and execution metadata.
+
+The generic invocation envelope carries identity and opaque typed payloads; it does not prescribe the internal arithmetic:
+
+- `invocation_id`
+- `kernel_id`
+- `contract_version`
+- `kernel_version`
+- `implementation_id` (optional selector; otherwise deterministic dispatch policy)
+- `parameters` (kernel-defined, schema-validated)
+- `input_payload` (kernel-native serialized state)
+- `verification_profile` (optional exactness/test request)
+
+The result carries the matching invocation and kernel versions, native output payload, status, validation evidence and execution metadata. A kernel must reject unsupported contract or semantic versions rather than silently reinterpret them.
+
+## 4. Adapter contract
+
+An adapter is a separately versioned mapping between two declared kernel domains. It must declare:
+
+- source and destination `kernel_id` / semantic versions;
+- input and output state schemas;
+- mapping algorithm and parameters;
+- whether the mapping is bijective, injective, surjective or lossy;
+- exactness guarantee and any error/rounding bounds;
+- information discarded or auxiliary state required for reconstruction;
+- deterministic fixtures and a reverse/inverse test when an inverse is claimed.
+
+A conversion is never considered lossless merely because it returns the same number of bytes or symbols. If a mapping cannot preserve the source semantics, it must be labelled as an approximation or lossy projection.
+
+## 5. Execution and concurrency invariants
+
+- Input buffers are immutable for the duration of an invocation unless the descriptor explicitly specifies in-place semantics.
+- Parallel implementations must define ownership of output regions and synchronization points.
+- A synchronous iterative kernel reads one complete current-state generation and writes a disjoint next-state generation; the generation barrier occurs before the next iteration.
+- Output must be independent of worker scheduling unless nondeterminism is explicitly part of the kernel semantics.
+- Serial/reference implementations remain available as semantic oracles where practical.
+- Performance and hardware metadata are descriptive evidence, not correctness criteria.
+
+## 6. Weighted 4D lattice example
+
+The weighted 4D lattice descriptor must preserve its own semantics:
+
+- state domain: GF(16), polynomial basis modulo `x^4+x+1` (0x13);
+- tile shape: `2×2×4×4`, with four-dimensional periodic global coordinates;
+- topology: eight orthogonal neighbours;
+- coefficients: `1 + ((3a + 5b + 7c + 11d + 2r) mod 15)`;
+- operator: field-XOR weighted neighbour aggregation, followed by the specified inverse-affine S-box;
+- execution: synchronous ping-pong state; all outputs for one iteration read the same immutable generation.
+
+This descriptor must not relabel the field as Z16 or IEEE FP4. A different architecture supplies its own algebra and topology under the same outer invocation lifecycle.
+
+## 7. Transport boundary
+
+The contract is transport-agnostic. When kernels become distributed, the adapter should bind this invocation/result envelope to the existing MatrixFlow authenticated bidirectional networking and routing fabric. This document does not introduce a second network, authentication scheme, relay, or transport protocol.
+
+## 8. Promotion gates
+
+Before the interface is treated as stable:
+
+1. implement descriptor validation and version rejection;
+2. implement one native invocation adapter for the weighted 4D kernel;
+3. verify canonical serialization round trips and deterministic fixtures;
+4. add a second, mathematically distinct kernel without changing the generic envelope;
+5. test adapter exactness/loss declarations;
+6. only then bind invocations to the existing MatrixFlow network.
