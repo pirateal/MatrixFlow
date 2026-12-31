@@ -1,4 +1,5 @@
 name: MatrixFlow Controller Handoff Qualification
+# Two independent architectures: x64 active -> ARM64 standby. Snapshot-based qualification only.
 on:
   workflow_dispatch:
   push:
