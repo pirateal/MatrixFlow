@@ -1,0 +1,28 @@
+name: MatrixFlow Server Wars prototype
+
+on:
+  push:
+    branches:
+      - matrixflow-server-wars-3d-v1
+    paths:
+      - "docs/server-wars/**"
+      - "experiments/hardware_pool/test_server_wars_prototype.py"
+      - ".github/workflows/server-wars-prototype.yml"
+  pull_request:
+    paths:
+      - "docs/server-wars/**"
+      - "experiments/hardware_pool/test_server_wars_prototype.py"
+
+permissions:
+  contents: read
+
+jobs:
+  prototype-contract:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate prototype assets and integration boundary
+        run: python -m unittest experiments.hardware_pool.test_server_wars_prototype -v
