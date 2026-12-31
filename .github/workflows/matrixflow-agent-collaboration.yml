@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: matrixflow-agent-collaboration-v1
   cancel-in-progress: false
@@ -10,56 +11,70 @@ jobs:
   coordinator:
     runs-on: ubuntu-24.04
     timeout-minutes: 42
-    outputs:
-      endpoint: ${{ steps.tunnel.outputs.endpoint }}
-      token: ${{ steps.tunnel.outputs.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: matrixflow-agent-collaboration-v1
-      - name: Prepare shared project seed and coordinator
+      - name: Prepare project and authenticated coordinator
+        id: bootstrap
         shell: bash
         run: |
-          mkdir -p shared-workspace
+          set -euo pipefail
+          mkdir -p shared-workspace bootstrap
           TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$TOKEN"
-          echo "MATRIXFLOW_SWARM_TOKEN=$TOKEN" >> "$GITHUB_ENV"
           cat > shared-workspace/PROJECT_BRIEF.md <<'EOF'
           # Collaborative project: MatrixFlow shared task ledger
           Build a small, auditable Python prototype for a distributed task ledger.
-          Required: task records with IDs, owner, state, description and result; safe state transitions; JSON persistence; a simple CLI; and tests.
-          Each agent owns a separate deliverable. Read other agents' messages/files before finalizing. Use the shared coordinator to exchange design decisions and files. Do not modify the checked-out repository; work only through the shared-file API and your runner workspace. Agent 01: architecture and data model. Agent 02: implementation. Agent 03: tests and edge cases. Agent 04: independent review and integration notes.
+          Required: task records with IDs, owner, state, description and result; validated state transitions; JSON persistence; a CLI; and unittest tests.
+          Agent 01: architecture and data model. Agent 02: implementation. Agent 03: tests and edge cases. Agent 04: independent review and integration.
+          Each runner has its own local Ollama model and OpenCode. Coordinate through the authenticated MatrixFlow HTTP API. Read peers' messages and files before finalizing. Work only in shared files; do not change the repository source.
           EOF
           MATRIXFLOW_SWARM_TOKEN="$TOKEN" python3 runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
           echo $! > /tmp/mf-coordinator.pid
-      - name: Start free Cloudflare Quick Tunnel
-        id: tunnel
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8765/health -H "Authorization: Bearer $TOKEN" >/dev/null && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8765/health -H "Authorization: Bearer $TOKEN"
+          URL_TOKEN="$TOKEN"
+          printf '%s\n' "$URL_TOKEN" > bootstrap/token
+          echo "http://127.0.0.1:8765" > bootstrap/local-endpoint
+      - name: Start Cloudflare Quick Tunnel and publish bootstrap artifact
         shell: bash
         run: |
+          set -euo pipefail
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           chmod +x /tmp/cloudflared
           /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > /tmp/cloudflared.log 2>&1 &
           for i in $(seq 1 90); do
             URL="$(grep -o 'https://[-a-z0-9]*\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)"
-            if [ -n "$URL" ] && curl -fsS "$URL/health" -H "Authorization: Bearer $TOKEN" >/dev/null; then break; fi
+            [ -n "$URL" ] && break
             sleep 2
           done
           test -n "${URL:-}"
-          echo "endpoint=$URL" >> "$GITHUB_OUTPUT"
-          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
-          echo "Quick Tunnel established: $URL"
-      - name: Wait for all four agents and publish shared workspace
+          echo "$URL" > bootstrap/endpoint
+          echo "Quick Tunnel established."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-collaboration-bootstrap
+          path: bootstrap/
+          retention-days: 1
+      - name: Wait for four independent agents
         shell: bash
         run: |
-          for i in $(seq 1 240); do
-            N="$(curl -fsS http://127.0.0.1:8765/status -H "Authorization: Bearer ${{ steps.tunnel.outputs.token }}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["completed"])')"
-            echo "Agents completed: $N/4"
+          set -euo pipefail
+          TOKEN="$(cat bootstrap/token)"
+          for i in $(seq 1 210); do
+            N="$(curl -fsS http://127.0.0.1:8765/status -H "Authorization: Bearer $TOKEN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["completed"])')"
+            echo "Independent agents completed: $N of 4"
             [ "$N" -ge 4 ] && break
             sleep 10
           done
           mkdir -p coordinator-results
           cp -a shared-workspace/. coordinator-results/
-          test "$(find coordinator-results -type f | wc -l)" -ge 4
+          test "$(find coordinator-results -type f | wc -l)" -ge 5
+          curl -fsS http://127.0.0.1:8765/messages -H "Authorization: Bearer $TOKEN" > coordinator-results/message-log.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,7 +83,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
   agents:
-    needs: coordinator
     runs-on: ubuntu-24.04
     timeout-minutes: 36
     strategy:
@@ -84,17 +98,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: matrixflow-agent-collaboration-v1
+      - name: Download live coordinator bootstrap
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-collaboration-bootstrap
+          path: bootstrap
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
       - name: Install local Ollama model
         shell: bash
         run: |
+          set -euo pipefail
           curl -fsSL https://ollama.com/install.sh | sh
           ollama serve >/tmp/ollama.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
           ollama pull maternion/ling-3.0-tiny:8b
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
+          ollama show matrixflow-agent >/dev/null
       - name: Install OpenCode without sudo
         shell: bash
         run: |
+          set -euo pipefail
           install_root="$RUNNER_TEMP/matrixflow-opencode"
           mkdir -p "$install_root"
           npm install --prefix "$install_root" --no-audit --no-fund opencode-ai
@@ -103,6 +128,7 @@ jobs:
       - name: Configure OpenCode tool calling
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p .opencode
           cat > .opencode/opencode.json <<'JSON'
           {
@@ -118,24 +144,35 @@ jobs:
             "permission": {"*": "allow"}
           }
           JSON
-      - name: Collaborate through MatrixFlow coordinator
+          python3 -m json.tool .opencode/opencode.json >/dev/null
+      - name: Verify coordinator authentication
+        env:
+          MF_TOKEN: ${{ env.MATRIXFLOW_SWARM_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ENDPOINT="$(cat bootstrap/endpoint)"
+          TOKEN="$(cat bootstrap/token)"
+          curl -fsS "$ENDPOINT/health" -H "Authorization: Bearer $TOKEN"
+          if curl -sS -o /dev/null -w '%{http_code}' "$ENDPOINT/health" | grep -q '^200$'; then
+            echo "Unauthenticated endpoint unexpectedly returned success"; exit 1
+          fi
+      - name: Run OpenCode collaborative agent
         env:
           AGENT_ID: ${{ matrix.agent }}
           FOCUS: ${{ matrix.focus }}
-          MF_ENDPOINT: ${{ needs.coordinator.outputs.endpoint }}
-          MF_TOKEN: ${{ needs.coordinator.outputs.token }}
+          MF_ENDPOINT_FILE: bootstrap/endpoint
+          MF_TOKEN_FILE: bootstrap/token
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p agent-output
-          curl -fsS "$MF_ENDPOINT/health" -H "Authorization: Bearer $MF_TOKEN"
-          PROMPT="You are MatrixFlow agent $AGENT_ID. Your assigned role is: $FOCUS. You are one of four independent Ubuntu machines, each running its own local Ollama Ling 8B model and OpenCode. Collaborate through the shared HTTP coordinator at $MF_ENDPOINT. Use bash and curl as your tools. Auth header: Authorization: Bearer $MF_TOKEN. First GET /files/PROJECT_BRIEF.md and GET /messages. Send design updates with POST /messages JSON {agent,text}. Share files with POST /files JSON {path,content}; read shared files with GET /files/PATH. Coordinate with the other agents: read their messages and artifacts, build on them, and send at least two useful messages. Your work must be saved under your own directory: agent-$AGENT_ID/. For each file POST /files with a relative path and full content. Agent 01 defines architecture/schema; agent 02 implements Python ledger and CLI based on shared architecture; agent 03 writes unittest tests based on shared implementation and identifies edge cases; agent 04 reviews all shared files, identifies defects, and posts integration/review notes. Do not claim tests ran unless you actually run them locally. Before finishing, GET /messages and relevant files, then POST a final summary message. Finally POST /complete with JSON {agent: "$AGENT_ID"}. Keep work focused and concise."
-          set +e
-          opencode run --model ollama/matrixflow-agent --auto --format json "$PROMPT" > "agent-output/opencode.jsonl" 2>&1
-          CODE=$?
-          set -e
-          echo "$CODE" > agent-output/exit-code.txt
+          export MF_ENDPOINT="$(cat "$MF_ENDPOINT_FILE")"
+          export MF_TOKEN="$(cat "$MF_TOKEN_FILE")"
+          PROMPT="You are MatrixFlow agent $AGENT_ID. Role: $FOCUS. This is an independent GitHub Actions runner with its own local Ollama Ling 8B model and OpenCode. Use bash and curl to collaborate with peers through $MF_ENDPOINT. Authenticate with Authorization: Bearer $MF_TOKEN. First GET /files/PROJECT_BRIEF.md and GET /messages. Send progress/design updates using POST /messages with JSON {agent,text}. Save deliverables through POST /files with JSON {path,content}; read peers' files through GET /files/PATH. Your directory is agent-$AGENT_ID/. Agent 01 publishes architecture.md and schema.json. Agent 02 reads architecture then publishes ledger.py and cli.py. Agent 03 reads the architecture and implementation then publishes test_ledger.py and edge-cases.md. Agent 04 reviews all available work and publishes review.md plus concrete integration fixes or recommendations. Each agent must read peer messages/files, send at least two meaningful messages, and publish its own deliverable(s). Use Python locally to validate syntax and run tests if applicable; report exact commands and outcomes, never claim unrun tests. Finish by posting a summary message and POST /complete with JSON {agent: $AGENT_ID}. Keep outputs concise and useful."
+          opencode run --model ollama/matrixflow-agent --auto --format json "$PROMPT" > agent-output/opencode.jsonl 2>&1
+          grep -Eiq 'tool|bash|curl' agent-output/opencode.jsonl
           printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nharness=OpenCode\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
-          test "$CODE" -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
