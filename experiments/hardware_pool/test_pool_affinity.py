@@ -9,7 +9,7 @@ class InitialWorkerAffinityTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory()
         self.pool=HardwarePool(Path(self.tmp.name)/"pool.db",active_capacity=2,
-            standby_capacity=1,heartbeat_timeout=10,lease_seconds=5)
+            standby_capacity=1,heartbeat_timeout=10,lease_seconds=30)
         self.pool.register("worker-a",inv(),["fp4.vector_add"],now=100)
         self.pool.register("worker-b",inv(),["fp4.vector_add"],now=100)
     def tearDown(self): self.tmp.cleanup()
@@ -32,7 +32,8 @@ class InitialWorkerAffinityTests(unittest.TestCase):
         lease=self.pool.claim("worker-a",now=102)
         self.assertIsNotNone(lease)
         # Keep standby fresh while the active worker misses its heartbeat.
-        self.pool.heartbeat("worker-c",now=112)
+        self.pool.heartbeat("worker-c",now=109)
+        self.pool.snapshot(now=111)
         self.assertEqual(self.pool.task("standby-recovery")["status"],"queued")
         self.assertEqual(self.pool.worker("worker-c")["role"],"active")
         self.assertIsNone(self.pool.claim("worker-b",now=113))
