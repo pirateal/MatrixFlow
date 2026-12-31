@@ -27,6 +27,8 @@ concurrency:
 
 jobs:
   preflight:
+    env:
+      PYTHONPATH: experiments/computational_architecture:experiments/network_node
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -64,6 +66,7 @@ jobs:
       actions: read
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONPATH: experiments/computational_architecture:experiments/network_node
     steps:
       - uses: actions/checkout@v4
         with:
