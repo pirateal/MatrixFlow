@@ -1,0 +1,189 @@
+name: MatrixFlow Mobile Swarm Deck — Live Eight-Runner Preview
+on:
+  push:
+    branches: [matrixflow-mobile-swarm-console-v1]
+    paths:
+      - "docs/swarm/**"
+      - "experiments/hardware_pool/swarm_console.py"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/pool_manager.py"
+      - ".github/workflows/matrixflow-mobile-swarm-console.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-mobile-swarm-console
+  cancel-in-progress: true
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-mobile-swarm-console-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile pool, transport and dashboard
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py experiments/network_node/secure_tls_stream.py
+      - name: Run existing hardware pool and network adapter tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+      - name: Validate mobile dashboard JavaScript
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/swarm.js"
+          from pathlib import Path
+          import re
+          page = Path("docs/swarm/index.html").read_text()
+          assert "MATRIXFLOW / SWARM DECK" in page
+          assert "api/v1/status" in page
+          scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+          assert len(scripts) == 1
+          print(scripts[0])
+          PY
+          node --check "$RUNNER_TEMP/swarm.js"
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-mobile-swarm-console-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Cloudflare Quick Tunnel
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Start public read-only dashboard and authenticated worker relay
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller.key" -out "$RUNNER_TEMP/controller.crt" \
+            -subj "/CN=matrixflow-mobile-swarm-controller" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller.key"
+
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
+            > "$RUNNER_TEMP/dashboard-tunnel.log" 2>&1 &
+          DASH_TUNNEL_PID=$!
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+            > "$RUNNER_TEMP/relay-tunnel.log" 2>&1 &
+          RELAY_TUNNEL_PID=$!
+          cleanup() {
+            kill "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          DASH_URL=""
+          RELAY_URL=""
+          for attempt in $(seq 1 90); do
+            DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
+            RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
+            if [ -n "$DASH_URL" ] && [ -n "$RELAY_URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$DASH_URL" ] || [ -z "$RELAY_URL" ]; then
+            cat "$RUNNER_TEMP/dashboard-tunnel.log"
+            cat "$RUNNER_TEMP/relay-tunnel.log"
+            exit 1
+          fi
+
+          gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
+            "## MatrixFlow Swarm Deck is starting
+
+          **Phone dashboard:** $DASH_URL
+
+          This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is expected to remain available for about 30 minutes.
+
+          Open the link in Chrome on Android and use the tabs for Servers, AI Lab, Tools and Arcade. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
+
+          python experiments/hardware_pool/swarm_console.py \
+            --relay-url "${RELAY_URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller.crt" \
+            --tls-key "$RUNNER_TEMP/controller.key" \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --issue-number 526 \
+            --database "$RUNNER_TEMP/matrixflow-swarm.sqlite3" \
+            --timeout 300 --duration 1800 \
+            | tee "$RUNNER_TEMP/swarm-controller.log"
+
+      - name: Preserve controller report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-swarm-console-controller-report
+          path: ${{ runner.temp }}/swarm-controller.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  workers:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker_id: pool-worker-1
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-2
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-3
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-4
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-5
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-6
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-7
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-8
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 36
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-mobile-swarm-console-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Join authenticated MatrixFlow hardware pool
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --issue-number 526 \
+            --timeout 240 \
+            --duration 1800 \
+            --max-generations 1
