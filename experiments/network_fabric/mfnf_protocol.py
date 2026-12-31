@@ -35,6 +35,24 @@ class Frame:
     flags: int = 0
 
 
+@dataclass
+class SequenceGuard:
+    """Per-session monotonic sequence check; instantiate after authentication.
+
+    A guard is intentionally scoped to one worker session. It rejects duplicate
+    and out-of-order records, but does not provide durable replay protection
+    across reconnects; the coordinator must bind session IDs and ticket use.
+    """
+    highest: int = -1
+
+    def accept(self, sequence: int) -> None:
+        if type(sequence) is not int or not 0 <= sequence <= 0xFFFFFFFF:
+            raise ProtocolError("sequence out of range")
+        if sequence <= self.highest:
+            raise ProtocolError("duplicate or out-of-order sequence")
+        self.highest = sequence
+
+
 def encode_frame(frame: Frame, key: bytes) -> bytes:
     if not isinstance(key, bytes) or len(key) < 32:
         raise ProtocolError("frame key must contain at least 32 bytes")
