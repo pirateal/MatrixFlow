@@ -60,7 +60,7 @@ All source adapters should normalize into a common event envelope before enterin
 }
 ```
 
-The actual wire protocol remains the existing Agent Fabric frame message until a versioned protocol migration is separately tested. The envelope above is a target contract, not a claim that every field is already transmitted.
+The current desktop and ROS 2 adapters now attach the shared `matrixflow.observation.source.v1` metadata block to the existing Agent Fabric v1 frame message. It records the source kind/name, capture backend, original source dimensions, encoded image dimensions and capture timestamp; ROS additionally records topic, optical frame ID, ROS timestamp and bounded CameraInfo. The frame payload itself remains the existing v1 message to preserve relay compatibility.
 
 ## ROS 2 integration direction
 
