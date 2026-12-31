@@ -96,7 +96,7 @@ jobs:
           PROMPT
             LOG=".matrixflow/persistent/logs/session-$(date -u +%Y%m%dT%H%M%SZ).log"
             set +e
-            timeout 35m aider --model "$MATRIXFLOW_AGENT_MODEL" --yes-always --no-auto-commits --message-file /tmp/matrixflow-session-prompt.md 2>&1 | tee "$LOG"
+            timeout 35m aider --model "$MATRIXFLOW_AGENT_MODEL" --yes-always --no-auto-commits --read experiments/embodied_intelligence/live/PERSISTENT_ISSUE_582_TASK.md --read .matrixflow/persistent/issue-582.json --file experiments/embodied_intelligence/live/relay_path.py --file experiments/embodied_intelligence/live/worker_path.py --file experiments/embodied_intelligence/live/windows_observer_path.py --file experiments/embodied_intelligence/live/test_screen_tracker.py --message-file /tmp/matrixflow-session-prompt.md 2>&1 | tee "$LOG"
             AIDER_RC=${PIPESTATUS[0]}
             set -e
             if [ "$AIDER_RC" -ne 0 ] && [ "$AIDER_RC" -ne 124 ]; then
