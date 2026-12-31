@@ -1,0 +1,153 @@
+name: MatrixFlow Hardware Pool Remote Worker Test
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hardware-pool-remote-v2
+    paths:
+      - "experiments/hardware_pool/**"
+      - ".github/workflows/matrixflow-hardware-pool-remote.yml"
+permissions:
+  contents: read
+jobs:
+  local-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-pool-remote-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker and transport adapter
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py
+      - name: Run hardware pool unit tests
+        env:
+          PYTHONPATH: experiments/hardware_pool
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+      - name: Run two-worker remote FP4 task integration locally
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python experiments/hardware_pool/remote_worker_test.py
+
+  cross-architecture:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-pool-remote-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record actual worker inventory
+        run: |
+          mkdir -p hardware-pool-output
+          python experiments/hardware_pool/worker.py --inventory-only | tee hardware-pool-output/inventory.json
+      - name: Run worker runtime tests
+        env:
+          PYTHONPATH: experiments/hardware_pool
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v 2>&1 | tee hardware-pool-output/tests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-hardware-pool-inventory-${{ matrix.arch }}
+          path: hardware-pool-output/
+          if-no-files-found: error
+          retention-days: 30
+
+  remote-controller:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-pool]') }}
+    needs: local-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-pool-remote-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Create ephemeral TLS certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller.key" -out "$RUNNER_TEMP/controller.crt" \
+            -subj "/CN=matrixflow-hardware-pool-controller" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller.key"
+      - name: Publish temporary ingress and accept two remote workers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+            > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          PYTHONPATH=experiments/hardware_pool:experiments/network_node python experiments/hardware_pool/remote_worker.py controller \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller.crt" \
+            --tls-key "$RUNNER_TEMP/controller.key" --timeout 180
+
+  remote-workers:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-pool]') }}
+    needs: local-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: pool-worker-a
+          - node_id: pool-worker-b
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hardware-pool-remote-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Connect worker and execute a remote peer FP4 task
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/remote_worker.py
+          python experiments/hardware_pool/remote_worker.py worker \
+            --node-id "${{ matrix.node_id }}" --timeout 180
