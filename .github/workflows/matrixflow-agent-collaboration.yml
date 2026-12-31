@@ -490,6 +490,7 @@ jobs:
           set -euo pipefail
           export MF_ENDPOINT="$(cat "$MF_ENDPOINT_FILE")"
           cd agent-output
+          cp ../runner-agent/matrixflow_api.py matrixflow_api.py
           PROMPT="Read PROJECT_BRIEF.md using the read tool. Use the write tool to create readiness.md with the agent ID, the five required task fields, the four states, and the transition rules. Then use the shell tool to run python3 matrixflow_api.py write agent-$AGENT_ID/readiness.md readiness.md and python3 matrixflow_api.py message 'READINESS_PASS agent $AGENT_ID created and uploaded its independent readiness note'. Do not wait for peers or do any other task."
           python3 ../runner-agent/matrixflow_api.py read PROJECT_BRIEF.md PROJECT_BRIEF.md
           python3 ../runner-agent/matrixflow_api.py guard --timeout 240 -- opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > readiness-opencode.jsonl 2>&1
