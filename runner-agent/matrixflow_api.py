@@ -72,6 +72,7 @@ def cmd_read(args: argparse.Namespace) -> None:
     print(f"read {args.remote} -> {args.local} ({len(content.encode('utf-8'))} bytes)")
 
 def cmd_write(args: argparse.Namespace) -> None:
+    remote_path(args.remote)
     content = pathlib.Path(args.local).read_text(encoding="utf-8")
     result = request("POST", "/files", {"path": args.remote, "content": content})
     print(json.dumps({"saved": result.get("saved"), "path": result.get("path"), "bytes": result.get("bytes")}))
