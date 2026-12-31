@@ -83,13 +83,14 @@ jobs:
               print(path, path.stat().st_size, "bytes")
           PY
       - name: Upload controller dispatch package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-agent-team-dispatch
           path: |
             dispatch/
             agent-run/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
   workers:
