@@ -40,13 +40,15 @@ jobs:
             experiments/embodied_intelligence/operator_console/dxgi_capture.py \
             experiments/embodied_intelligence/operator_console/dxgi_capture_preview.py \
             experiments/embodied_intelligence/operator_console/test_dxgi_capture.py \
-            experiments/embodied_intelligence/operator_console/console_protocol.py
+            experiments/embodied_intelligence/operator_console/console_protocol.py \\
+            experiments/embodied_intelligence/operator_console/observation_source.py \\
+            experiments/embodied_intelligence/operator_console/test_observation_source.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
           python -m pip install -r requirements.txt
-          python -m unittest -v test_obs_capture.py test_display_capture.py test_frame_recorder.py test_dxgi_capture.py test_dxgi_benchmark.py
+          python -m unittest -v test_obs_capture.py test_display_capture.py test_frame_recorder.py test_dxgi_capture.py test_dxgi_benchmark.py test_observation_source.py
           python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Package Windows operator console
         run: |
