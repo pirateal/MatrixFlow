@@ -321,7 +321,11 @@ async def run() -> None:
             }))
             print(f"FABRIC_WORKER_READY role={ROLE} tier={TIER} id={WORKER_ID}", flush=True)
             async for raw in ws:
-                await process_message(ws, json.loads(raw), model, tracker)
+                message = json.loads(raw)
+                if message.get("type") == "server_shutdown":
+                    print(f"FABRIC_SERVER_SHUTDOWN role={ROLE} tier={TIER}", flush=True)
+                    return
+                await process_message(ws, message, model, tracker)
         except websockets.ConnectionClosed:
             print(f"FABRIC_WORKER_DISCONNECTED role={ROLE} tier={TIER}", flush=True)
         finally:
