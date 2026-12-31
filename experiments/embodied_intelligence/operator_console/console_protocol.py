@@ -63,6 +63,7 @@ def feedback_record(session_id: str, frame: dict, outcome: str, note: str) -> di
         "frame_id": payload.get("frame_id"),
         "outcome": outcome,
         "note": str(note).strip(),
+        "goal": payload.get("goal", ""),
         "scene_summary": payload.get("summary", ""),
         "objects": payload.get("objects", []),
         "source": "human_operator",
