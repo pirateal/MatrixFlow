@@ -1,0 +1,90 @@
+# MatrixFlow Distributed Computing Environment (MF-DCE)
+
+## First implementation milestone: swarm resource accounting
+
+Branch: `matrixflow-distributed-environment-v1`
+
+MF-DCE turns the existing MatrixFlow hardware pool into one logical, observable
+compute environment. The first milestone is a read-only aggregate resource
+view built directly from authenticated worker inventory and the durable
+`HardwarePool.snapshot()` state. It does not introduce another transport,
+scheduler, or worker identity system.
+
+## Existing components reused
+
+- `experiments/hardware_pool/worker.py`: guest-visible CPU, architecture,
+  cache, RAM, storage, network-interface and accelerator-tool inventory.
+- `experiments/hardware_pool/pool_manager.py`: SQLite worker registry,
+  active/standby roles, heartbeat state, durable task queue and event history.
+- `experiments/hardware_pool/pool_fabric.py`: registration, heartbeat, task
+  claim and result RPC over the existing authenticated MatrixFlow reverse-link
+  and MuxTunnel fabric.
+- Existing MatrixFlow networking and typed-kernel graph work remain the
+  communications and computation foundations.
+
+## Resource view
+
+`resource_view.py` aggregates:
+
+- Registered, online, active, standby and unavailable worker counts.
+- Logical CPU counts and guest-visible physical RAM totals/available amounts.
+- Root filesystem capacity and free space.
+- Architecture-specific CPU/RAM subtotals.
+- Cache-domain counts and reported capacity by cache level/type.
+- Existing global task queue counts and per-worker inventory rows.
+
+Run it against the controller's existing pool database:
+
+```bash
+PYTHONPATH=experiments/hardware_pool python experiments/hardware_pool/resource_view.py \
+  --db /path/to/matrixflow-pool.sqlite3
+```
+
+The JSON output is intended as the stable read model for a future local API
+and MatrixFlow control-center dashboard.
+
+## Accounting and hardware boundaries
+
+The aggregate is a **distributed capacity view**, not a claim that Linux has
+one local machine or one coherent shared-memory address space.
+
+- CPU totals represent schedulable logical CPUs across online workers.
+- RAM totals are the sum of guest-visible RAM on online workers. Remote RAM
+  remains remote; applications must use explicit data placement and transfer.
+- Active and standby totals are reported separately. Standby capacity exists
+  for failover and must not be counted as simultaneously active execution.
+- Cache capacities are shown as separate worker cache domains. They are not
+  one pooled cache and cache topology may be incomplete in a virtualized guest.
+- Offline workers are excluded from online capacity.
+- GitHub-hosted runner inventory is guest-visible and ephemeral. It must not
+  be presented as bare-metal host capacity or durable storage.
+
+## Scheduling and memory direction
+
+Keep the current SQLite task lease manager as the initial scheduler and
+preserve capability allowlists, architecture/cache requirements, leases,
+retries and audit events. The next layer should add explicit per-worker
+resource reservations and backpressure, then a content-addressed distributed
+object store with owner/location/version/hash metadata and explicit fetch,
+replication and eviction. Never emulate transparent coherent RAM over this
+network fabric.
+
+Ray documentation provides a useful comparison: its object references identify
+remote immutable objects, with an object store on each node; a missing local
+object is fetched from another node. This is a useful model for data placement,
+not a reason to replace MatrixFlow's fabric or pool manager.
+Slurm's heterogeneous job support is a useful reference for later multi-node
+resource requests, but the first implementation keeps the MatrixFlow pool
+manager authoritative.
+
+## Qualification
+
+The resource aggregation tests use a synthetic 8-worker topology to verify
+32 logical CPUs and 128 GiB of guest-visible RAM are accounted correctly,
+with four active and four standby workers. This is a deterministic accounting
+fixture, not a claim that eight hosted runners are currently connected or
+provide those exact resources.
+
+The workflow also runs the hardware-pool test suite and collects actual
+inventory independently on Ubuntu x86-64 and ARM64. A green local or
+cross-architecture test does not by itself prove an eight-runner live pool.
