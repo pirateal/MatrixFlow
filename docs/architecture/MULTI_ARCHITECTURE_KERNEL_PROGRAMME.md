@@ -194,3 +194,16 @@ Important engineering gates from the audit:
 - Keep the 4D lattice distinct from CCA until an authoritative formal specification establishes a connection.
 
 The historical Pass45 11–12× ratios remain descriptive runner-specific results. They are not architecture acceptance gates and do not establish physical cache residency.
+
+
+## Independent weighted-4D reference and portable kernel
+
+The weighted-4D workstream now includes:
+- `experiments/computational_architecture/weighted_4d_reference.py`: independent flat global-coordinate Python oracle with explicit periodic wrapping.
+- `test_weighted_4d_reference.py`: deterministic side-2/two-step golden digest and input validation.
+- `weighted_4d_portable.cpp`: architecture-neutral C++17 scalar kernel, no AVX2 intrinsics, with a deterministic FNV-1a fixture.
+- Semantic workflow steps for the Python oracle and strict C++17 build/run on both Ubuntu x86-64 and ARM64.
+
+A review found and corrected an initial transcription error in the Pass46 shared ANF test equations. The corrected direct and shared ANF forms match the scalar S-box for all 16 inputs. The exact correction and rationale are documented in the weighted-4D audit.
+
+The completed run 52931533783 passed the earlier exhaustive GF(16)/S-box and three-representation tests on both x86-64 and ARM64. It predates the independent global-coordinate oracle and portable C++ steps; those newest steps remain pending runner confirmation and must not be reported as cross-architecture passed yet.
