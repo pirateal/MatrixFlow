@@ -36,7 +36,7 @@ static void read_caches(size_t out[4]){
     struct dirent *ent;
     while((ent=readdir(d))!=NULL){
         if(strncmp(ent->d_name,"index",5)!=0)continue;
-        char path[256],buf[64],type[64];int level=0;
+        char path[512],buf[64],type[64];int level=0;
         snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu0/cache/%s/level",ent->d_name);
         FILE *f=fopen(path,"r");if(!f)continue;if(fgets(buf,sizeof(buf),f))level=atoi(buf);fclose(f);
         snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu0/cache/%s/type",ent->d_name);
