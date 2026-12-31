@@ -294,3 +294,39 @@ inputs and invalid byte-buffer inputs. The graph is a local composition
 prototype; it does not yet schedule distributed nodes, stream intermediate
 buffers, or add network transport. The qualification workflow runs this test
 on both x86-64 and ARM64.
+
+
+## 16. Bounded graph wire format and authenticated Mux exchange
+
+The typed graph now has a canonical UTF-8 JSON wire representation with a
+fixed schema ID, sorted keys and compact separators. It serializes graph
+metadata only—node kinds, named ports, domain IDs, kernel/mapping IDs and
+edges. It never serializes Python code, callbacks or executable plugins.
+Deserialization rejects unknown fields, unsupported schema versions,
+noncanonical encodings, oversized graphs and oversized wire documents.
+The executor also captures named intermediate byte buffers when a trace is
+requested, enforces exact external input sets and checks declared kernel output
+ports.
+
+A two-worker integration harness,
+`experiments/computational_architecture/remote_s60_graph.py`, reuses the
+existing MatrixFlow reverse-link stack:
+- `BridgeController` worker authentication and run-bound HMAC proof;
+- pinned inner TLS via `TLSByteStream`;
+- `MuxTunnel` bidirectional multiplexed streams;
+- `VirtualPortRegistry` worker/service allowlisting;
+- loopback-only typed-graph service on each worker.
+
+Each worker sends its serialized graph plus two S60 operands to the other
+worker. The receiving worker deserializes the graph, resolves only its
+pre-registered S60 kernel and integer/S60 mapping, executes it, and returns
+the final result plus named intermediate buffers. The sending worker verifies
+the independent arbitrary-precision integer sum, each intermediate stage and
+the trace digest. Both workers also send a digest report to the controller.
+
+The x86-64/ARM64 semantic workflow runs this full TLS/Mux two-process exchange
+on each architecture. This proves the existing authenticated transport can
+carry a serialized typed graph and its intermediate results between separate
+worker processes on each runner. It is a local-process transport integration
+test, not yet a cross-runner WAN execution qualification. No networking
+implementation or authentication policy was replaced.
