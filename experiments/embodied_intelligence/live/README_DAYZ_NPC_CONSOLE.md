@@ -1,11 +1,11 @@
 # MatrixFlow DayZ NPC Console
 
-A Windows PyQt6 front end for the existing MatrixFlow token-authenticated embodied-intelligence relay.
+A Windows PyQt6 front end for the temporary MatrixFlow embodied-intelligence relay.
 
 ## What it does
 
-- Accepts the temporary WSS hostname and private authentication token separately.
-- Sends the token in the WebSocket role-registration message; the token is not part of the URL or public artifact.
+- Uses one complete WebSocket address; there is no password field or separate secret setup.
+- The address contains a random, one-run access path generated automatically by the coordinator.
 - Selects a visible DayZ/game window and starts the screenshot observer.
 - Displays relay and remote perception output.
 - Provides optional manually clicked local WASD taps, disabled by default.
@@ -13,38 +13,25 @@ A Windows PyQt6 front end for the existing MatrixFlow token-authenticated embodi
 
 The workers provide YOLOv8n object detection and screen-space spatial descriptions. They do not yet understand DayZ-specific assets or autonomously plan movement. The WASD pad is a local input-path smoke test, not AI control.
 
-## One-time secret setup
+## Launch the test
 
-Generate a URL-safe random token locally in Windows Command Prompt:
+1. Open the [MatrixFlow single-URL live observer workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-embodied-live-url-auth.yml).
+2. Select the `embodied-live-url-auth` branch and click **Run workflow**.
+3. Wait for the coordinator job to publish the `mf-ei-bootstrap` artifact.
+4. Download the artifact and open `endpoint.txt`. Copy the complete `wss://` address, including the long path.
+5. Paste that one address into **WebSocket address** in the Windows console.
+6. Select the DayZ window and click **Connect + observe**.
+7. Confirm the status changes to relay connected and then remote perception responding.
+8. Stop the observer and cancel the Actions workflow after the experiment.
 
-```bat
-py -c "import secrets; print(secrets.token_urlsafe(32))"
-```
+No repository secret or password is required. The workflow generates the random access path automatically for each run and shares it with its own workers.
 
-Copy the output directly into GitHub:
-**Repository → Settings → Secrets and variables → Actions → New repository secret**
-- Name: `MF_EI_ACCESS_TOKEN`
-- Secret: the generated token
+## Important
 
-Do not commit the token, put it in a workflow file, or share it in a screenshot. The existing main-branch workflow uses the secret on the coordinator and both workers.
-
-## Launch the existing server
-
-1. Open the [MatrixFlow Embodied Intelligence Live Browser Trial workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-embodied-live.yml).
-2. Select the `main` branch and click **Run workflow**. No PR merge is required.
-3. Wait for the coordinator job to start and publish the temporary hostname.
-4. Open the workflow run summary or download the `mf-ei-bootstrap` artifact and read `endpoint.txt`. Both contain only the temporary WSS hostname, not the token.
-5. In the Windows console, paste the `wss://....trycloudflare.com` hostname into **Temporary Cloudflare hostname**.
-6. Enter the same token used for `MF_EI_ACCESS_TOKEN` into **Private session token**. The field is password-masked.
-7. Select the DayZ window and click **Connect + observe**.
-8. Confirm the status changes to relay connected and then remote perception responding.
-9. Stop the observer and cancel the Actions workflow after the experiment.
-
-The Windows observer authenticates by sending the token in its WebSocket registration message. It does not append the token to the URL.
+The complete WebSocket address is a bearer access link: anyone who obtains it can connect while that temporary runner is alive. Do not post it publicly or include it in screenshots. The relay stops automatically after approximately 25 minutes, or when the workflow is cancelled.
 
 ## Safety and limitations
 
 - Start in an offline/private test session, not a public server.
 - Manual controls are local, explicit button presses with a short key-down duration. No remote worker can send movement commands in this version.
-- Keep the token private; anyone who obtains it while the runner is alive could authenticate to the relay.
 - The selected game window must remain visible and unobstructed.
