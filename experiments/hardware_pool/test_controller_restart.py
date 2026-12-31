@@ -38,6 +38,25 @@ class ControllerRestartPersistenceTests(unittest.TestCase):
         self.assertEqual(task["result"], expected)
         self.assertEqual(task["attempts"], 1)
 
+
+    def test_rejoining_workers_never_exceed_active_capacity(self):
+        pool = HardwarePool(self.db_path, active_capacity=4, standby_capacity=4,
+                            heartbeat_timeout=5, lease_seconds=30)
+        for i in range(1, 9):
+            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=100)
+        # Controller downtime: all registrations become stale. Promotion occurs
+        # before workers reconnect, as it would on the replacement controller.
+        state = pool.snapshot(now=108)
+        self.assertEqual(state["pool"]["active_online"], 4)
+        for i in range(1, 9):
+            pool.register(f"worker-{i}", self.inventory, ["fp4.vector_add"], now=109+i)
+            state = pool.snapshot(now=109+i)
+            self.assertLessEqual(state["pool"]["active_online"], 4)
+            self.assertLessEqual(state["pool"]["standby_online"], 4)
+        final = pool.snapshot(now=130)
+        self.assertEqual(final["pool"]["active_online"], 4)
+        self.assertEqual(final["pool"]["standby_online"], 4)
+
     def test_replacement_controller_recovers_orphaned_lease(self):
         first = HardwarePool(self.db_path, active_capacity=1, standby_capacity=1,
                              heartbeat_timeout=5, lease_seconds=30)
