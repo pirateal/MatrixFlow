@@ -1,0 +1,171 @@
+name: MatrixFlow CPU Distributed Fractal Engine
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-fractal-cpu-distributed-engine-v1
+    paths:
+      - "experiments/fractal_compute/**"
+      - ".github/workflows/matrixflow-fractal-cpu-distributed-engine.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-fractal-cpu-distributed-engine
+  cancel-in-progress: false
+
+env:
+  FRACTAL_WIDTH: "3840"
+  FRACTAL_HEIGHT: "2160"
+  FRACTAL_ITERATIONS: "768"
+  FRACTAL_WORKERS: "8"
+
+jobs:
+  unit-tests:
+    name: CPU tile correctness tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Compile native CPU kernel
+        run: gcc -O3 -std=c11 -fopenmp -fno-fast-math -ffp-contract=off experiments/fractal_compute/mandelbrot_worker.c -o mandelbrot_worker
+      - name: Verify four-worker tile assembly against serial
+        run: python experiments/fractal_compute/test_engine.py --binary ./mandelbrot_worker
+
+  distributed-workers:
+    name: "Fractal CPU worker ${{ matrix.worker }} / ${{ matrix.arch }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker: 0
+            arch: x86-64
+            runner: ubuntu-latest
+          - worker: 1
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker: 2
+            arch: x86-64
+            runner: ubuntu-latest
+          - worker: 3
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker: 4
+            arch: x86-64
+            runner: ubuntu-latest
+          - worker: 5
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker: 6
+            arch: x86-64
+            runner: ubuntu-latest
+          - worker: 7
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/fractal_compute
+      - name: Install Pillow
+        run: python -m pip install --disable-pip-version-check Pillow==11.2.1
+      - name: Compile native CPU worker
+        run: gcc -O3 -std=c11 -fopenmp -fno-fast-math -ffp-contract=off experiments/fractal_compute/mandelbrot_worker.c -o mandelbrot_worker
+      - name: Render assigned tiles
+        shell: bash
+        env:
+          OMP_NUM_THREADS: "4"
+          OMP_DYNAMIC: "FALSE"
+        run: |
+          set -euo pipefail
+          python experiments/fractal_compute/run_worker.py \
+            --binary ./mandelbrot_worker \
+            --width "$FRACTAL_WIDTH" \
+            --height "$FRACTAL_HEIGHT" \
+            --iterations "$FRACTAL_ITERATIONS" \
+            --worker-id "${{ matrix.worker }}" \
+            --workers "$FRACTAL_WORKERS" \
+            --prefix "worker-${{ matrix.worker }}"
+          python - <<'PY'
+          import json, platform
+          m=json.load(open("worker-${{ matrix.worker }}.json"))
+          print("CPU_ARCH:", platform.machine())
+          print("LOGICAL_CPUS:", m["logical_cpus"])
+          print("TILES:", m["tiles"], "PIXELS:", m["pixels"])
+          print("COMPUTE_SECONDS:", m["compute_seconds"])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fractal-worker-${{ matrix.worker }}
+          path: |
+            worker-${{ matrix.worker }}.raw
+            worker-${{ matrix.worker }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  serial-reference:
+    name: Serial CPU reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/fractal_compute
+      - name: Compile native CPU kernel
+        run: gcc -O3 -std=c11 -fopenmp -fno-fast-math -ffp-contract=off experiments/fractal_compute/mandelbrot_worker.c -o mandelbrot_worker
+      - name: Render complete serial reference
+        env:
+          OMP_NUM_THREADS: "4"
+          OMP_DYNAMIC: "FALSE"
+        run: |
+          set -euo pipefail
+          python experiments/fractal_compute/run_worker.py \
+            --binary ./mandelbrot_worker \
+            --width "$FRACTAL_WIDTH" \
+            --height "$FRACTAL_HEIGHT" \
+            --iterations "$FRACTAL_ITERATIONS" \
+            --worker-id 0 --workers 1 --prefix serial
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fractal-serial
+          path: |
+            serial.raw
+            serial.json
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble-and-verify:
+    name: Assemble image and prove exact distributed result
+    needs: [unit-tests, distributed-workers, serial-reference]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/fractal_compute
+      - name: Install Pillow
+        run: python -m pip install --disable-pip-version-check Pillow==11.2.1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fractal-*
+          path: fractal-input
+          merge-multiple: true
+      - name: Reassemble, verify exact pixels and generate PNG
+        run: |
+          set -euo pipefail
+          python experiments/fractal_compute/assemble_and_verify.py \
+            --input-dir fractal-input --output-dir fractal-results \
+            --width "$FRACTAL_WIDTH" --height "$FRACTAL_HEIGHT" \
+            --iterations "$FRACTAL_ITERATIONS" --workers "$FRACTAL_WORKERS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-fractal-cpu-demo
+          path: fractal-results/*
+          if-no-files-found: error
+          retention-days: 30
