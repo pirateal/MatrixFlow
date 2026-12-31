@@ -1,0 +1,38 @@
+name: MatrixFlow FP4 Sequential Circuit Suite
+on:
+  push:
+    branches: [matrixflow-clocked-multidimensional-fabric-v1]
+    paths:
+      - 'experiments/emulator_overlay/matrixflow_fp4_sequential_suite.c'
+      - '.github/workflows/matrixflow-fp4-sequential-suite.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile strict C11
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
+            experiments/emulator_overlay/matrixflow_fp4_sequential_suite.c \
+            -o fp4_sequential_suite
+      - name: Run sequential and ALU tests
+        run: |
+          ./fp4_sequential_suite | tee fp4-sequential-${{ matrix.arch }}.json
+          grep -q '"status":"PASS"' fp4-sequential-${{ matrix.arch }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fp4-sequential-suite-${{ matrix.arch }}
+          path: fp4-sequential-${{ matrix.arch }}.json
+          retention-days: 30
