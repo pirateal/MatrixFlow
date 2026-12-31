@@ -100,6 +100,7 @@ class ScreenSpaceTracker:
                 track_id = f"obj_{self.next_id:06d}"
                 self.next_id += 1
                 dx = dy = 0.0
+                age_gap = 1
                 track = {
                     "label": str(detection.get("label", "unknown")),
                     "first_frame": frame_number, "last_frame": frame_number,
