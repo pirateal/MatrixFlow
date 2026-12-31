@@ -36,7 +36,7 @@ static inline BWord add_ripple(const BWord&a,const BWord&b){
   return r;
 }
 static inline BWord add_prefix(const BWord&a,const BWord&b){
-  std::array<BWord,32> p{},g{};
+  BWord p{},g{};
   for(int i=0;i<32;i++){p[i]=a[i]^b[i];g[i]=a[i]&b[i];}
   for(int d=1;d<32;d<<=1){
     auto oldp=p; auto oldg=g;
