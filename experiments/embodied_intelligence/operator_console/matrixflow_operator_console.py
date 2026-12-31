@@ -270,6 +270,19 @@ class ObserverWorker(QThread):
             sender_task.cancel()
             await asyncio.gather(sender_task, return_exceptions=True)
 
+    async def _emit_obs_preview(self, obs_capture):
+        """Show one local OBS frame before depending on the remote MatrixFlow relay."""
+        image = await obs_capture.capture(self.max_width, self.quality)
+        frame_bytes = encode_jpeg(image, self.quality)
+        self.preview_ready.emit(frame_bytes)
+        # A 1x1 luminance sample gives a compact diagnostic without storing the frame.
+        mean_luminance = int(image.convert("L").resize((1, 1)).getpixel((0, 0)))
+        note = "near-black; inspect the OBS canvas/source" if mean_luminance <= 2 else "pixels received"
+        self.log_message.emit(
+            f"OBS local screenshot: {image.width}x{image.height}, "
+            f"average luminance {mean_luminance}/255 ({note})."
+        )
+
     async def _observe_loop(self, ws, screen, obs_capture=None):
         while not self._stopping():
             if self.capture_mode == "obs":
@@ -333,6 +346,10 @@ class ObserverWorker(QThread):
                     self._attempt += 1
                     if obs_capture is not None:
                         await obs_capture.connect()
+                        # Render a local diagnostic frame before trying the remote relay.
+                        # This lets the operator verify OBS capture even while the server
+                        # endpoint is queued, offline, or reconnecting.
+                        await self._emit_obs_preview(obs_capture)
                     ws = await self._connect()
                     self._attempt = 0
                     await self._session(ws, screen, obs_capture)
