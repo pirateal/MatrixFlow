@@ -9,6 +9,7 @@ A PyQt6 Windows desktop console for the existing MatrixFlow embodied-observer We
 - Existing protocol v1 compatibility: agent hello/registered handshake, status requests, frame uploads, module status, frame acknowledgements, delivery errors and scene results.
 - Annotated live preview with tracked bounding boxes and IDs.
 - Dynamic worker registry (it displays every role reported by the relay; the current relay reports vision and spatial).
+- Operator-defined session objective carried with every frame and returned scene record.
 - Agent decision feed for future `agent_proposal`, `action_proposal`, `decision` and `feedback_result` protocol events.
 - Local JSONL observation and human feedback journal in `Documents\MatrixFlowSessions`.
 - Session URL is masked by default and is never written into the local session log.
@@ -61,9 +62,11 @@ Each successful scene result is written as one JSON object per line. The **Feedb
 ## Current server capabilities and limits
 
 The current v1 relay routes:
-1. Windows agent frames to the vision worker.
-2. Vision detections to the spatial worker.
+1. Windows agent frames (including the operator objective) to the vision worker.
+2. Vision detections and objective context to the spatial worker.
 3. Spatial scene results back to the Windows agent.
+
+The relay registry recognises optional authenticated `scene`, `reasoning` and `feedback` roles and reports their advertised capabilities. Those roles are not yet backed by deployed worker jobs or task routes; only vision and spatial are currently implemented and required for a complete scene result.
 
 The current workers are a general YOLOv8n detector and a screen-space tracker. They do not provide DayZ-specific NPC classification, true world coordinates, scene-language reasoning, or autonomous action execution. The v3 client has UI support for future worker and agent-proposal events, but no future AI services are claimed as deployed.
 
