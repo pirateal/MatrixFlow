@@ -90,3 +90,11 @@ Do not place a temporary WSS endpoint or credential in this document, source con
 - CPU is the default; an NVIDIA CUDA device must be selected explicitly. It reports mean/p50/p95 latency, images per second, and detected class distribution in JSON/CSV.
 - The benchmark does not train, download model weights, or deploy checkpoints. It is included in the NPC-perception package workflow and has pure summary/report tests.
 - Full model benchmark still requires the user's actual checkpoint and local hardware.
+
+
+## Additional implementation — ROS camera geometry consistency
+
+- The ROS 2 bridge now rescales CameraInfo dimensions and pixel-coordinate intrinsics/projection terms (K and P matrices) when it resizes a camera image before sending it to MatrixFlow.
+- Distortion coefficients and rectification rotation are retained; missing/invalid calibration dimensions cause calibration metadata to be omitted instead of advertising mismatched geometry.
+- Added unit tests for focal length, principal-point and projection-translation scaling and for input immutability.
+- ROS 2 Jazzy CI run is in progress; a real camera/driver integration test remains required.
