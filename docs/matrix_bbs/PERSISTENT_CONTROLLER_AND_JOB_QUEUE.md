@@ -132,3 +132,16 @@ A DNS or endpoint switch alone is not fencing. Never allow two controllers to wr
 ## Immediate next implementation task
 
 Build and test the persistent-primary service around the existing Matrix BBS task queue, then add a fault-injection test suite for process restart and lease recovery. Do not implement standby promotion until fencing and replication semantics are explicit and testable.
+
+
+## Round-robin hardware pool deployment choice
+
+The deployment target is the existing MatrixFlow round-robin worker pool, not a single hard-coded host. Controller candidates are selected from currently healthy Ubuntu x86-64 and ARM64 pool members. Prefer a high-availability x86-64 host for the active role and a compatible ARM64 host for warm standby when both are healthy; rotate candidates based on availability, health, cache/memory profile, and network reachability. A handoff must preserve the stable service identity while changing the physical host.
+
+The existing `experiments/runner_pool/worker.py` implementation is a hosted-runner presence/packet experiment whose coordination currently uses GitHub issue comments. It is not itself a durable controller transport or a shared filesystem. Therefore the first qualification workflow uses a GitHub Actions artifact as a controlled snapshot-transfer channel between separate x86-64 and ARM64 jobs. This validates backup integrity, restore, task reclaim, stale lease rejection, and result completion across architectures. It does **not** validate live bidirectional replication, continuous service routing, fencing against a partitioned old primary, or zero-loss failover.
+
+### Handoff qualification evidence
+
+- `MatrixFlow Persistent Controller Tests` run validates task persistence after queue reopen, lease expiry/reclaim, stale-owner rejection, and result persistence.
+- `MatrixFlow Controller Handoff Qualification` run uses an Ubuntu x86-64 active job to create and back up the SQLite database, then an Ubuntu ARM64 standby job to restore it, reclaim the expired job, reject the old lease, submit a result, and verify completion.
+- Until the second job passes, the cross-architecture handoff remains unqualified. Even after it passes, production promotion still requires a real fencing/ownership mechanism and a continuously reachable stable endpoint.
