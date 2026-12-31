@@ -120,3 +120,6 @@ Phase 5 hosted measurements: `docs/babylonian/S60_PHASE5_NATIVE_PLANES_RESULTS.m
 `bench_pipeline.c` measures byte input conversion, multiple dependent S60 additions while values remain in six-plane storage, and final byte output conversion. It compares 2, 4, 8, 16 and 32 chained stages across the five working-set sizes, with exact intermediate and final correctness checks.
 
 Phase 6 results: `docs/babylonian/S60_PHASE6_PIPELINE_RESULTS.md`. On the tested ARM64 allocation, the end-to-end native path only narrowly crossed break-even at 32 stages (about 1.02–1.04x). On x86-64 it remained slower at every tested stage count. This is why native planes remain an optional ARM-oriented research path rather than a default representation.
+
+
+Long-chain extension (64 and 128 dependent stages): `docs/babylonian/S60_PHASE7_LONG_CHAIN_RESULTS.md`. On the tested ARM64 runner, end-to-end native planes reached 1.9–2.2x versus byte scalar at 64–128 stages. The same representation remained slower on x86-64. Treat this as an ARM64 workload-specific path; CI is validating the 35-record extended matrix.
