@@ -26,12 +26,14 @@ class ConsoleProtocolTests(unittest.TestCase):
 
     def test_module_rows_keep_all_roles_and_states(self):
         rows = module_rows({"modules": {
-            "vision": {"ready": True, "connected": True, "model": "detector"},
+            "vision": {"ready": True, "connected": True, "model": "detector",
+                       "capabilities": ["boxes", "cpu"]},
             "reasoning": {"ready": False, "connected": False},
         }})
         self.assertEqual([row["role"] for row in rows], ["reasoning", "vision"])
         self.assertEqual(rows[0]["state"], "OFFLINE")
         self.assertEqual(rows[1]["state"], "READY")
+        self.assertEqual(rows[1]["capabilities"], "boxes, cpu")
 
     def test_object_row_formats_confidence_and_position(self):
         row = object_row({
