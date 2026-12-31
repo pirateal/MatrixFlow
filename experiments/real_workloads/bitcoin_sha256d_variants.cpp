@@ -133,7 +133,7 @@ static State cached_midstate(){
   }();
   return mid;
 }
-static std::vector<std::array<uint8_t,32>> bitplane_batch(uint32_t start,bool reuse_midstate){
+static std::array<std::array<uint8_t,32>,64> bitplane_batch(uint32_t start,bool reuse_midstate){
   std::array<std::array<uint8_t,80>,64> headers{};
   const auto prefix=genesis_prefix();
   for(int lane=0;lane<64;lane++){
@@ -162,7 +162,7 @@ static std::vector<std::array<uint8_t,32>> bitplane_batch(uint32_t start,bool re
     finalblock[lane][32]=0x80; finalblock[lane][62]=0x01; // 256-bit length
   }
   State second_digest=compress(initial_state(),pack_block(finalblock));
-  std::vector<std::array<uint8_t,32>> out(64);
+  std::array<std::array<uint8_t,32>,64> out{};
   for(int lane=0;lane<64;lane++)out[lane]=extract_digest(second_digest,lane);
   return out;
 }
@@ -179,10 +179,14 @@ template<class Fn> static double elapsed(volatile uint64_t& sink,Fn fn){
 static volatile uint64_t benchmark_sink=0;
 static double run_plane(uint32_t count,int mode,bool csa,bool reuse){
   add_mode=mode;use_csa=csa;
-  std::vector<std::array<uint8_t,32>> result;result.reserve(count);
+  uint64_t checksum=0;
   auto t=Clock::now();
-  for(uint32_t i=0;i<count;i+=64){auto batch=bitplane_batch(i,reuse);benchmark_sink+=batch[0][0];result.insert(result.end(),batch.begin(),batch.end());}
+  for(uint32_t i=0;i<count;i+=64){
+    const auto batch=bitplane_batch(i,reuse);
+    for(const auto& digest:batch)checksum+=digest[0];
+  }
   auto e=Clock::now();
+  benchmark_sink+=checksum;
   return std::chrono::duration<double>(e-t).count();
 }
 static std::vector<std::array<uint8_t,32>> collect_plane(uint32_t count,int mode,bool csa,bool reuse){
