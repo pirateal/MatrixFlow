@@ -12,6 +12,7 @@ class ScreenSpaceTracker:
         self.min_iou = float(min_iou)
         self.tracks = {}
         self.next_id = 1
+        self.last_frame = None
 
     @staticmethod
     def _box(box, width, height):
@@ -52,6 +53,10 @@ class ScreenSpaceTracker:
     def update(self, frame_id, detections, width, height):
         width, height = max(1, int(width)), max(1, int(height))
         frame_number = int(frame_id)
+        if self.last_frame is not None and frame_number <= self.last_frame:
+            self.tracks.clear()
+            self.next_id = 1
+        self.last_frame = frame_number
         normalized = []
         for detection in detections:
             box = self._box(detection["xyxy"], width, height)
