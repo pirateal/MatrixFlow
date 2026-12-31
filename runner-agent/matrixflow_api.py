@@ -262,17 +262,27 @@ def cmd_fail(args: argparse.Namespace) -> None:
 
 
 def cmd_heartbeat(_: argparse.Namespace) -> None:
-    print(json.dumps(request("POST", "/heartbeat", {})))
+    result = request("POST", "/heartbeat", {})
+    if not result.get("accepted") or result.get("mission") != "RUNNING":
+        raise CoordinatorUnavailable("coordinator has fenced this agent generation")
+    print(json.dumps(result))
 
 
 def _terminate(child: subprocess.Popen, grace: float = 4.0) -> None:
+    """Terminate the whole supervised process tree, not just its shell parent."""
     if child.poll() is not None:
         return
-    child.terminate()
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
     try:
         child.wait(timeout=grace)
     except subprocess.TimeoutExpired:
-        child.kill()
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         child.wait(timeout=2)
 
 
@@ -283,7 +293,7 @@ def cmd_guard(args: argparse.Namespace) -> None:
     if not command:
         raise SystemExit("guard requires a command after --")
     request("POST", "/state", {"state": "WORKING", "detail": "supervising: " + " ".join(command[:4])[:250]})
-    child = subprocess.Popen(command)
+    child = subprocess.Popen(command, start_new_session=True)
     started = time.monotonic()
     next_heartbeat = started
     consecutive_failures = 0
