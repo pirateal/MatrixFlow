@@ -100,12 +100,7 @@ Run the hosted qualification from the GitHub Actions workflow
 
 ## Next qualification
 
-After the eight-runner run passes, extend the controller into a restartable
-service with a durable external database or replicated journal, add reconnect
-and idempotent task replay tests, then qualify controller replacement without
-losing worker registration or task state. Only after that should the pool
-manager be connected to automated hardware acquisition and warm-standby
-replacement.
+Next, replace the short-lived Actions artifact handoff with a production-grade durable state backend or replicated journal, then qualify repeated controller/worker cycling and lease recovery under longer outages. Only after durable state and service lifecycle are established should the pool manager be connected to automated hardware acquisition and warm-standby replacement.
 
 
 ## Hosted eight-worker qualification PASSED — 2026-12-31
@@ -165,3 +160,49 @@ next step is to checkpoint and transfer the database through a same-workflow
 artifact, launch a generation-2 controller, and make all workers discover and
 re-authenticate to the new generation. GitHub Actions artifacts are test
 handoff only, not production-grade durable storage.
+
+
+## Separate-runner controller takeover PASSED — 2026-12-31
+
+[GitHub Actions run 52911253576](https://github.com/pirateal/MatrixFlow/actions/runs/52911253576)
+completed successfully. This qualification used distinct GitHub-hosted runners
+for controller generation 1 and controller generation 2.
+
+Generation 1:
+- Started the mixed-architecture eight-worker pool.
+- Deliberately disconnected active worker `pool-worker-4` after task claim.
+- Recovered `pool-fp4-1` on promoted standby `pool-worker-2`, attempt 2.
+- Completed all four initial FP4 tasks with independently checked SHA-256 digests.
+- Closed controller sessions, checkpointed SQLite WAL, and uploaded the database
+  as the `matrixflow-controller-state-g1` workflow artifact.
+
+Generation 2:
+- Ran on a separate hosted runner with a new process, TLS certificate, and
+  Cloudflare Quick Tunnel endpoint.
+- Downloaded and reopened the generation-1 SQLite artifact.
+- Published rendezvous generation 2.
+- All eight worker jobs reconnected and registered a second time; all eight
+  worker jobs completed successfully.
+- Restored a pool with four active and four standby workers online.
+- Verified the four generation-1 task results remained completed and their
+  stored digests were unchanged.
+- Submitted and executed a new FP4 task,
+  `pool-fp4-after-controller-takeover`, on `pool-worker-4`, attempt 1, with
+  SHA-256 `520a689157bc8f346fae00633df51667c09c1b42629ca37a5cb6a112400776d7`.
+
+The eight worker logs each contain two successful registration records,
+confirming generation-1 and generation-2 authentication. The worker deliberately
+dropped during generation 1 also reconnected to generation 2.
+
+Additional state-machine protection:
+- Existing worker roles are rebalanced on rejoin so historical promotions do
+  not exceed the four-active/four-standby capacity.
+- Successful task completion is idempotent for the same authenticated worker
+  and identical result; conflicting duplicate completions are rejected.
+- Local preflight and both x86-64 and ARM64 test jobs passed.
+
+**Durability boundary:** the database crossed a real hosted-runner boundary
+through a GitHub Actions artifact retained for one day. This proves replacement
+runner restoration for the qualification, not a permanent database service or
+indefinite storage guarantee. A durable external backend/replicated journal is
+still required for production operation.
