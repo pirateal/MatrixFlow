@@ -16,7 +16,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: matrixflow-unified-hub-preview
+  group: matrixflow-unified-hub-preview-v2
   cancel-in-progress: true
 
 jobs:
