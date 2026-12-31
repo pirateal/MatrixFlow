@@ -68,7 +68,7 @@ def add_planes(left: tuple[int, ...], right: tuple[int, ...],
 
     # A 7-bit binary sum is in 0..119. For values >=60, subtract 60
     # in parallel; the threshold mask is the outgoing base-60 carry.
-    overflow = raw[6] | (raw[5] & raw[4] & (raw[3] | raw[2]))
+    overflow = raw[6] | (raw[5] & raw[4] & raw[3] & raw[2])
     corrected = _add_constant_7(raw, 68)  # 128 - 60, modulo 128
     result = tuple((raw[p] & ~overflow) | (corrected[p] & overflow)
                    for p in range(6))
