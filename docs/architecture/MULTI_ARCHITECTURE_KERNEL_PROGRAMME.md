@@ -69,7 +69,7 @@ Twelve independent x86-64/ARM64 runner jobs are launched across six existing wor
 - Virtual volume-holographic channel, ECC and spatial channel.
 - Exhaustive four-bit algebra, 8×8 toroidal FP4 lattice and contractive nonlinear feedback lattice.
 
-These jobs reuse the source branches that already contain the experiments. Their results must be reported separately; successful tests qualify the existing implementation, not every conceptual architecture in the programme. Run 52927250826 passed the ten original wave-2 jobs on both ISAs. That campaign exposed two mismatches in the six-axis feedback test fixture (rank/axis shape and input shape); both were corrected on this programme branch. Corrected run 52927536679 then passed all twelve x86-64/ARM64 jobs, including the additional four-bit algebra, toroidal FP4 and contractive nonlinear feedback workstream. A second repeatability run is also underway.
+These jobs reuse the source branches that already contain the experiments. Their results must be reported separately; successful tests qualify the existing implementation, not every conceptual architecture in the programme. Run 52927250826 passed the ten original wave-2 jobs on both ISAs. That campaign exposed two mismatches in the six-axis feedback test fixture (rank/axis shape and input shape); both were corrected on this programme branch. Corrected run 52927536679 and repeat run 52927575007 both passed all twelve x86-64/ARM64 jobs, including the additional four-bit algebra, toroidal FP4 and contractive nonlinear feedback workstream.
 
 ## Discovery gaps requiring original architecture specifications
 
