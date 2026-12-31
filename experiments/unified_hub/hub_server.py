@@ -50,6 +50,7 @@ SERVICES = [
     ("hardware_pool","Hardware pool controller","MF_HARDWARE_POOL_HEALTH_URL"),
     ("network_fabric","MatrixFlow network fabric","MF_NETWORK_HEALTH_URL"),
     ("embodied_vision","Embodied vision/spatial pipeline","MF_EMBODIED_HEALTH_URL"),
+    ("voice_agents","Two-agent voice gateway","MF_VOICE_HEALTH_URL"),
 ]
 
 def connect():
@@ -134,7 +135,7 @@ def snapshot():
 class Handler(BaseHTTPRequestHandler):
     server_version="MatrixFlowHub/1.0"
     def log_message(self,fmt,*args): print("hub:",fmt%args,flush=True)
-    def path(self):
+    def route_path(self):
         p=urlsplit(self.path).path
         if SESSION_PATH:
             prefix="/"+SESSION_PATH
@@ -155,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(obj,dict): raise ValueError("JSON object required")
         return obj
     def do_GET(self):
-        p=self.path()
+        p=self.route_path()
         if p is None: return self.send_json(404,{"error":"not found"})
         q=parse_qs(urlsplit(self.path).query)
         if p in ("/","/index.html"):
