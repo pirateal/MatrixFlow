@@ -16,7 +16,7 @@ import demo_gateway
 class FakeOllama(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
     def do_GET(self):
-        data = {"models":[{"name":"qwen2.5:1.5b"}]}
+        data = {"models":[{"name":"qwen2.5:1.5b"},{"name":"tinyllama:1.1b"}]}
         raw = json.dumps(data).encode()
         self.send_response(200); self.send_header("Content-Length",str(len(raw)))
         self.end_headers(); self.wfile.write(raw)
@@ -37,7 +37,7 @@ class GatewayTests(unittest.TestCase):
         cls.gateway=ThreadingHTTPServer(("127.0.0.1",0),demo_gateway.Handler)
         cls.gateway.static_dir=Path(__file__).resolve().parents[2]/"docs"/"swarm"
         cls.gateway.ollama_url="http://127.0.0.1:%d"%cls.ollama.server_port
-        cls.gateway.model="qwen2.5:1.5b"; cls.gateway.started=0
+        cls.gateway.model="qwen2.5:1.5b"; cls.gateway.second_model="tinyllama:1.1b"; cls.gateway.started=0
         cls.tempdir=tempfile.TemporaryDirectory()
         cls.gateway.fabric=demo_gateway.IntelligenceFabric(Path(cls.tempdir.name)/"fabric.db")
         cls.gateway.worker_id="demo-preview-worker"
@@ -66,6 +66,13 @@ class GatewayTests(unittest.TestCase):
         data=self.get_json("/api/health")
         self.assertEqual(data["status"],"ready")
         self.assertIn("qwen2.5:1.5b",data["model"])
+    def test_two_model_roundtrip_returns_both_agents(self):
+        data=self.post_json("/api/duo/run",{"message":"Say hello"})
+        self.assertEqual(data["mode"],"two-model-roundtrip")
+        self.assertIn("Say hello",data["agent_a"]["response"])
+        self.assertIn("Agent A said",data["agent_b"]["response"])
+        self.assertEqual(data["agent_a"]["model"],"qwen2.5:1.5b")
+        self.assertEqual(data["agent_b"]["model"],"tinyllama:1.1b")
     def test_agent_catalogue_has_four_roles(self):
         data=self.get_json("/api/agents")
         self.assertEqual({x["id"] for x in data["agents"]},
