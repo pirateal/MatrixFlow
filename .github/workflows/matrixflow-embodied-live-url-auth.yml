@@ -24,6 +24,8 @@ jobs:
           python -m py_compile \
             experiments/embodied_intelligence/live/relay_path.py \
             experiments/embodied_intelligence/live/worker_path.py \
+            experiments/embodied_intelligence/live/screen_tracker.py \
+            experiments/embodied_intelligence/live/test_screen_tracker.py \
             experiments/embodied_intelligence/live/windows_observer_v2.py \
             experiments/embodied_intelligence/live/dayz_npc_console_v2.py
           cd experiments/embodied_intelligence/live
