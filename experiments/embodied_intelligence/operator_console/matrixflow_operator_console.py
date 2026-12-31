@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
 )
 
 from obs_capture import OBSWebSocketCapture
+from display_capture import FrameHealth, capture_display, list_displays
 
 from console_protocol import (
     feedback_record, module_rows, normalize_endpoint, object_row, redact_endpoint,
@@ -125,7 +126,8 @@ class ObserverWorker(QThread):
     def __init__(self, endpoint: str, window_title: str, goal: str, interval: float,
                  quality: int, max_width: int, session_id: str | None = None,
                  capture_mode: str = "window", obs_url: str = "ws://127.0.0.1:4455",
-                 obs_password: str = "", obs_source: str = "DayZ Game Capture"):
+                 obs_password: str = "", obs_source: str = "DayZ Game Capture",
+                 display_index: int = 1):
         super().__init__()
         self.endpoint = endpoint
         self.window_title = window_title
@@ -137,6 +139,8 @@ class ObserverWorker(QThread):
         self.obs_url = obs_url
         self.obs_password = obs_password
         self.obs_source = obs_source
+        self.display_index = int(display_index)
+        self._frame_health = FrameHealth()
         self._stop_event = threading.Event()
         self._frame_id = 0
         self._attempt = 0
@@ -283,9 +287,26 @@ class ObserverWorker(QThread):
             f"average luminance {mean_luminance}/255 ({note})."
         )
 
+    async def _emit_display_preview(self, screen):
+        image, meta = capture_display(screen, self.display_index, self.max_width)
+        self.preview_ready.emit(encode_jpeg(image, self.quality))
+        health = self._frame_health.inspect(image)
+        self.log_message.emit(
+            f"Local display preview: Display {self.display_index}, "
+            f"{meta['display_size'][0]}x{meta['display_size'][1]}, health={health['state']}, "
+            f"mean luminance={health['mean_luminance']}/255."
+        )
+
     async def _observe_loop(self, ws, screen, obs_capture=None):
         while not self._stopping():
-            if self.capture_mode == "obs":
+            if self.capture_mode == "display":
+                image, display_meta = capture_display(screen, self.display_index, self.max_width)
+                source_size = tuple(display_meta['display_size'])
+                source_window = f"Display {self.display_index}"
+                health = self._frame_health.inspect(image)
+                if health['state'] != "OK":
+                    self.log_message.emit(f"Display capture health warning: {health['state']}.")
+            elif self.capture_mode == "obs":
                 if obs_capture is None:
                     raise RuntimeError("OBS capture adapter is unavailable.")
                 image = await obs_capture.capture(self.max_width, self.quality)
@@ -344,6 +365,9 @@ class ObserverWorker(QThread):
                 ws = None
                 try:
                     self._attempt += 1
+                    if self.capture_mode == "display":
+                        # Verify local monitor capture before depending on the remote relay.
+                        await self._emit_display_preview(screen)
                     if obs_capture is not None:
                         await obs_capture.connect()
                         # Render a local diagnostic frame before trying the remote relay.
@@ -397,6 +421,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.pending_proposals = {}
         self._build_ui()
         self.refresh_windows()
+        self.refresh_displays()
 
     def _build_ui(self):
         self.setStyleSheet("""
@@ -485,6 +510,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         form.addWidget(QLabel("Capture source"), 4, 0)
         self.capture_mode = QComboBox()
         self.capture_mode.addItem("Window (desktop pixels)", "window")
+        self.capture_mode.addItem("Dedicated display (second monitor)", "display")
         self.capture_mode.addItem("OBS Game Capture (occlusion-resistant)", "obs")
         self.capture_mode.currentIndexChanged.connect(self.on_capture_mode_changed)
         form.addWidget(self.capture_mode, 4, 1)
@@ -499,6 +525,12 @@ class MatrixFlowOperatorConsole(QMainWindow):
         form.addWidget(QLabel("OBS address"), 5, 3)
         self.obs_url = QLineEdit("ws://127.0.0.1:4455")
         form.addWidget(self.obs_url, 5, 4, 1, 2)
+        form.addWidget(QLabel("Display to capture"), 6, 0)
+        self.display_box = QComboBox()
+        form.addWidget(self.display_box, 6, 1, 1, 3)
+        refresh_displays = QPushButton("Refresh displays")
+        refresh_displays.clicked.connect(self.refresh_displays)
+        form.addWidget(refresh_displays, 6, 4)
         outer.addWidget(connection)
 
         metrics = QHBoxLayout()
@@ -647,13 +679,18 @@ class MatrixFlowOperatorConsole(QMainWindow):
         panel.value_label.setText(str(value))
 
     def on_capture_mode_changed(self):
-        use_obs = self.capture_mode.currentData() == "obs"
-        self.window_box.setEnabled(not use_obs)
+        mode = self.capture_mode.currentData()
+        use_obs = mode == "obs"
+        use_display = mode == "display"
+        self.window_box.setEnabled(mode == "window")
+        self.display_box.setEnabled(use_display)
         self.obs_source.setEnabled(use_obs)
         self.obs_password.setEnabled(use_obs)
         self.obs_url.setEnabled(use_obs)
         if use_obs:
             self.log_message("OBS mode uses the named OBS source; configure Game Capture in OBS first.")
+        elif use_display:
+            self.log_message("Dedicated display mode captures the selected monitor; keep DayZ on that display in borderless mode.")
 
     def refresh_windows(self):
         selected = self.window_box.currentData() if hasattr(self, "window_box") else None
@@ -672,6 +709,20 @@ class MatrixFlowOperatorConsole(QMainWindow):
                 self.log_message("No visible windows found. Open the target application and refresh.")
         except Exception as exc:
             self.log_message("Window enumeration failed: " + str(exc))
+
+    def refresh_displays(self):
+        selected = self.display_box.currentData() if hasattr(self, "display_box") else None
+        self.display_box.clear()
+        try:
+            for display in list_displays():
+                self.display_box.addItem(display.label, display.index)
+            index = self.display_box.findData(selected)
+            if index >= 0:
+                self.display_box.setCurrentIndex(index)
+            if self.display_box.count() == 0:
+                self.log_message("No physical displays detected by MSS.")
+        except Exception as exc:
+            self.log_message("Display enumeration failed: " + str(exc))
 
     def _start_session_log(self):
         directory = Path.home() / "Documents" / "MatrixFlowSessions"
@@ -703,6 +754,9 @@ class MatrixFlowOperatorConsole(QMainWindow):
         if capture_mode == "window" and not window_title:
             QMessageBox.warning(self, "No window selected", "Select a visible capture window first.")
             return
+        if capture_mode == "display" and self.display_box.currentData() is None:
+            QMessageBox.warning(self, "No display selected", "Refresh displays and select a physical monitor.")
+            return
         if capture_mode == "obs" and not self.obs_source.text().strip():
             QMessageBox.warning(self, "No OBS source", "Enter the exact OBS Game Capture source name.")
             return
@@ -722,6 +776,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
             obs_url=self.obs_url.text().strip(),
             obs_password=self.obs_password.text(),
             obs_source=self.obs_source.text().strip(),
+            display_index=int(self.display_box.currentData() or 1),
         )
         self.worker.connection_changed.connect(self.on_connection)
         self.worker.worker_status.connect(self.on_worker_status)
@@ -734,7 +789,10 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.stop_button.setEnabled(True)
         self.log_message(
             "Starting read-only OBS Game Capture: " + self.obs_source.text().strip()
-            if capture_mode == "obs" else f"Starting read-only observation of window: {window_title}"
+            if capture_mode == "obs" else (
+                f"Starting dedicated display capture: Display {self.display_box.currentData()}"
+                if capture_mode == "display" else f"Starting read-only observation of window: {window_title}"
+            )
         )
 
     def stop_observation(self):
