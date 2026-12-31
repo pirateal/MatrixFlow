@@ -120,21 +120,60 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p agent-output
           curl -fsSL https://ollama.com/install.sh | sh
-          ollama serve >/tmp/ollama.log 2>&1 &
-          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          # Keep CPU inference within the hosted runner's memory and concurrency limits.
+          export OLLAMA_NUM_PARALLEL=1
+          export OLLAMA_MAX_LOADED_MODELS=1
+          export OLLAMA_MAX_QUEUE=2
+          export OLLAMA_KEEP_ALIVE=5m
+          export OLLAMA_FLASH_ATTENTION=0
+          export OLLAMA_CONTEXT_LENGTH=4096
+          ollama serve >agent-output/ollama-server.log 2>&1 &
+          echo $! > agent-output/ollama.pid
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
           curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
           ollama pull maternion/ling-3.0-tiny:8b
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
           ollama show matrixflow-agent >/dev/null
           echo "OLLAMA MODEL INSTALLED ON RUNNER ${{ matrix.agent }}"
-          curl -fsS http://127.0.0.1:11434/api/generate -d '{"model":"matrixflow-agent","prompt":"Reply with exactly MODEL_READY","stream":false}' > /tmp/model-smoke.json
-          python3 - <<'PY'
+          # Retry model initialisation and retain the HTTP body plus server diagnostics.
+          for attempt in 1 2 3; do
+            echo "Inference smoke attempt $attempt on runner ${{ matrix.agent }}"
+            status="$(curl -sS --max-time 300 -o agent-output/model-smoke.json -w '%{http_code}' \
+              http://127.0.0.1:11434/api/generate \
+              -H 'Content-Type: application/json' \
+              -d '{"model":"matrixflow-agent","prompt":"Reply with exactly MODEL_READY","stream":false,"keep_alive":"5m","options":{"num_ctx":4096,"num_predict":32,"temperature":0}}' || true)"
+            if [ "$status" = "200" ]; then
+              if python3 - <<'PY'
           import json
-          d=json.load(open('/tmp/model-smoke.json'))
-          assert 'response' in d and 'MODEL_READY' in d['response'], d
-          print('Local Ollama inference verified:', d['response'].strip())
+          d=json.load(open("agent-output/model-smoke.json"))
+          assert "MODEL_READY" in d.get("response",""), d
+          print("Local Ollama inference verified:", d["response"].strip())
           PY
+              then
+                echo "OLLAMA_INFERENCE_VERIFIED=true" >> "$GITHUB_ENV"
+                break
+              fi
+            fi
+            echo "Ollama HTTP status: $status"
+            cat agent-output/model-smoke.json || true
+            tail -n 100 agent-output/ollama-server.log || true
+            if [ "$attempt" -lt 3 ]; then
+              pkill -x ollama || true
+              sleep 4
+              ollama serve >>agent-output/ollama-server.log 2>&1 &
+              for i in $(seq 1 45); do
+                curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+                sleep 2
+              done
+            fi
+          done
+          test "${OLLAMA_INFERENCE_VERIFIED:-false}" = true
+          free -h | tee agent-output/memory-after-inference.txt
       - name: Install OpenCode without sudo
         shell: bash
         run: |
