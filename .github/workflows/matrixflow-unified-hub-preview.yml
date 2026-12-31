@@ -1,0 +1,191 @@
+name: MatrixFlow Unified Operations Hub Preview
+
+on:
+  push:
+    branches: [matrixflow-unified-operations-hub-v1]
+    paths:
+      - "experiments/unified_hub/**"
+      - "experiments/ai_swarm/**"
+      - "docs/swarm/two-agent-voice.html"
+      - "docs/UNIFIED_OPERATIONS_HUB.md"
+      - ".github/workflows/matrixflow-unified-hub-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-unified-hub-preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-unified-operations-hub-v1
+
+      - name: Validate Python, browser pages and contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile \
+            experiments/unified_hub/hub_server.py \
+            experiments/unified_hub/test_hub.py \
+            experiments/ai_swarm/demo_gateway.py \
+            experiments/ai_swarm/intelligence_fabric.py \
+            experiments/ai_swarm/test_demo_gateway.py
+          python3 -m unittest \
+            experiments.unified_hub.test_hub \
+            experiments.ai_swarm.test_demo_gateway -v
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for path in (Path("experiments/unified_hub/index.html"), Path("docs/swarm/two-agent-voice.html")):
+              html = path.read_text()
+              scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+              assert len(scripts) == 1, f"{path}: expected one inline script"
+              out = Path("/tmp") / (path.parent.name + "-" + path.stem + ".js")
+              out.write_text(scripts[0])
+              print(f"validated {path} -> {out}")
+          PY
+          node --check /tmp/unified_hub-index.js
+          node --check /tmp/swarm-two-agent-voice.js
+
+      - name: Install Ollama and tunnel runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for attempt in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/version >/dev/null
+
+      - name: Pull and verify both AI models
+        shell: bash
+        run: |
+          set -euo pipefail
+          ollama pull qwen2.5:1.5b
+          ollama pull tinyllama:1.1b
+          for MODEL in qwen2.5:1.5b tinyllama:1.1b; do
+            BODY="$(jq -n --arg model "$MODEL" '{model:$model,messages:[{role:"user",content:"Reply with exactly MATRIXFLOW_MODEL_READY"}],stream:false,options:{num_predict:24}}')"
+            RESULT="$(curl -fsS http://127.0.0.1:11434/api/chat -d "$BODY")"
+            echo "$RESULT" | jq -e '.message.content | length > 0' >/dev/null
+            echo "MODEL_READY=$MODEL"
+          done
+
+      - name: Start AI gateway and unified operations hub
+        id: start
+        shell: bash
+        run: |
+          set -euo pipefail
+          SESSION_PATH="$(openssl rand -hex 32)"
+          echo "::add-mask::$SESSION_PATH"
+          echo "MF_HUB_SESSION_PATH=$SESSION_PATH" >> "$GITHUB_ENV"
+          echo "MF_OLLAMA_HEALTH_URL=http://127.0.0.1:11434/api/version" >> "$GITHUB_ENV"
+          echo "MF_AGENT_HEALTH_URL=http://127.0.0.1:8766/api/health" >> "$GITHUB_ENV"
+          echo "MF_VOICE_HEALTH_URL=http://127.0.0.1:8766/api/health" >> "$GITHUB_ENV"
+          export MF_HUB_SESSION_PATH="$SESSION_PATH"
+          export MF_OLLAMA_HEALTH_URL="http://127.0.0.1:11434/api/version"
+          export MF_AGENT_HEALTH_URL="http://127.0.0.1:8766/api/health"
+          export MF_VOICE_HEALTH_URL="http://127.0.0.1:8766/api/health"
+          nohup python3 experiments/ai_swarm/demo_gateway.py \
+            --static-dir docs/swarm --port 8766 \
+            --db "$RUNNER_TEMP/matrixflow-agent-fabric.sqlite3" \
+            > "$RUNNER_TEMP/agent-gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/agent-gateway.pid"
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8766/api/health >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8766/api/health | jq -e '.ok == true' >/dev/null
+          nohup python3 experiments/unified_hub/hub_server.py \
+            --host 127.0.0.1 --port 8787 --session-path "$SESSION_PATH" \
+            > "$RUNNER_TEMP/unified-hub.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/unified-hub.pid"
+          LOCAL="http://127.0.0.1:8787/$SESSION_PATH"
+          for attempt in $(seq 1 30); do
+            curl -fsS "$LOCAL/api/status" >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS "$LOCAL/api/status" | jq -e '.ok == true and (.services[] | select(.id=="ollama") | .status=="online")' >/dev/null
+          curl -fsS "$LOCAL/voice" | grep -q "Two agents"
+          curl -fsS "$LOCAL/api/voice/health" | jq -e '.ok == true' >/dev/null
+          ROUNDTRIP="$(curl -fsS "$LOCAL/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Describe one safe way two MatrixFlow agents can collaborate. Keep it short."}')"
+          echo "$ROUNDTRIP" | jq -e '.agent_a.response | length > 0' >/dev/null
+          echo "$ROUNDTRIP" | jq -e '.agent_b.response | length > 0' >/dev/null
+          echo "LOCAL_TWO_AGENT_ROUNDTRIP=PASS"
+
+      - name: Expose hub through temporary HTTPS tunnel and verify public paths
+        id: tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8787 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          for attempt in $(seq 1 60); do
+            URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n1 || true)"
+            test -n "$URL" && break
+            sleep 2
+          done
+          test -n "\${URL:-}"
+          SESSION_PATH="$MF_HUB_SESSION_PATH"
+          PUBLIC="$URL/$SESSION_PATH"
+          READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsS --connect-timeout 5 --max-time 15 "$PUBLIC/api/status" >/tmp/mf-public-status.json 2>/dev/null; then READY=1; break; fi
+            sleep 3
+          done
+          test "$READY" -eq 1
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/voice/health" | jq -e '.ok == true' >/dev/null
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/voice" | grep -q "Two agents"
+          PUBLIC_RESULT="$(curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Reply with a brief greeting and have the second agent verify it."}')"
+          echo "$PUBLIC_RESULT" | jq -e '.agent_a.response | length > 0' >/dev/null
+          echo "$PUBLIC_RESULT" | jq -e '.agent_b.response | length > 0' >/dev/null
+          mkdir -p "$RUNNER_TEMP/matrixflow-hub-link"
+          {
+            echo "MATRIXFLOW_HUB=$PUBLIC/"
+            echo "MATRIXFLOW_VOICE=$PUBLIC/voice"
+            echo "MATRIXFLOW_TESTS=$PUBLIC/api/tests"
+            echo "MATRIXFLOW_RUN=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Temporary preview expires when this workflow run ends."
+          } > "$RUNNER_TEMP/matrixflow-hub-link/OPEN-MATRIXFLOW.txt"
+          {
+            echo "## MatrixFlow Unified Operations Hub"
+            echo
+            echo "Public HTTPS smoke tests passed: hub API, forum-ready control plane, voice page, and real Agent A → Agent B model roundtrip."
+            echo
+            echo "Open the **matrixflow-unified-hub-link** artifact for the temporary phone URL."
+            echo
+            echo "The preview is session-path protected and temporary. Do not share the URL publicly."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish temporary phone address
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-unified-hub-link
+          path: \${{ runner.temp }}/matrixflow-hub-link/OPEN-MATRIXFLOW.txt
+          retention-days: 1
+
+      - name: Keep hub and AI agents online for phone testing
+        shell: bash
+        run: |
+          echo "MatrixFlow hub and two-model voice gateway remain online for 55 minutes."
+          sleep 3300
+
+      - name: Stop preview services
+        if: always()
+        shell: bash
+        run: |
+          for F in "$RUNNER_TEMP/unified-hub.pid" "$RUNNER_TEMP/agent-gateway.pid" "$RUNNER_TEMP/cloudflared.pid" "$RUNNER_TEMP/ollama.pid"; do
+            if [ -f "$F" ]; then kill "$(cat "$F")" 2>/dev/null || true; fi
+          done
