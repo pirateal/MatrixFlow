@@ -1,0 +1,288 @@
+name: MatrixFlow AI Acceleration CPU and FPGA Research
+
+on:
+  push:
+    branches:
+      - matrixflow-ai-acceleration-research-v1
+    paths:
+      - ".github/workflows/matrixflow-ai-acceleration-research.yml"
+      - "experiments/cache_circuits/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ai-acceleration-research-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  matrixflow-fp4-cpu:
+    name: "MatrixFlow FP4 fabric / ${{ matrix.arch }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Record actual CPU and cache fingerprint
+        run: |
+          mkdir -p results
+          { date -u; uname -a; lscpu; free -h; echo "--- cache ---";
+            for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+              echo "[$d]"
+              cat "$d"/{level,type,size,coherency_line_size,ways_of_associativity,number_of_sets} 2>/dev/null || true
+            done
+          } | tee results/hardware.txt
+      - name: Compile the existing FP4 LUT2 bit-sliced fabric
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            experiments/cache_circuits/fp4_logic_fabric.c \
+            -o results/fp4_logic_fabric
+      - name: Exhaustive truth-table, ALU and bit-sliced throughput test
+        shell: bash
+        run: |
+          set -euo pipefail
+          results/fp4_logic_fabric --target-ms 20 --repeats 7 \
+            | tee results/fp4-logic-results.jsonl
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("results/fp4-logic-results.jsonl") if x.strip()]
+          assert any(x.get("type")=="correctness" and x.get("status")=="PASS" for x in rows), rows[:3]
+          benches=[x for x in rows if x.get("type")=="bench"]
+          assert len(benches)==12, len(benches)
+          by_size={}
+          for row in benches:
+              by_size.setdefault(row["logical_input_bytes"],{})[row["backend"]]=row
+          assert len(by_size)==6, by_size.keys()
+          for size,pair in by_size.items():
+              assert set(pair)=={"scalar_reference","fp4_lut2_bitsliced64"}, (size,pair.keys())
+              assert pair["scalar_reference"]["checksum"]==pair["fp4_lut2_bitsliced64"]["checksum"], size
+          print("PASS: six working sets, scalar-equivalent outputs and 64-lane FP4 fabric.")
+          PY
+      - name: Upload MatrixFlow fabric measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-fp4-fabric-${{ matrix.arch }}-${{ github.run_id }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  llama-cpp-kv-cache:
+    name: "llama.cpp Q4 baseline and KV cache / ${{ matrix.arch }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout MatrixFlow test harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: master
+          path: llama.cpp
+      - name: Record hardware and source revisions
+        run: |
+          mkdir -p results
+          { date -u; uname -a; lscpu; free -h; df -h; } | tee results/hardware.txt
+          git -C llama.cpp rev-parse HEAD | tee results/llama-cpp-revision.txt
+      - name: Build native CPU llama-bench
+        run: |
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_TESTS=OFF
+          cmake --build llama.cpp/build --config Release --target llama-bench -j 2
+      - name: Download pinned Qwen3 0.6B Q4_K_M baseline
+        run: |
+          curl --fail --location --retry 3 \
+            "https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/8e42d41f70cb6c571f58c3f31bd9287b372d97cc/Qwen3-0.6B-Q4_K_M.gguf" \
+            --output qwen3-0.6b-q4_k_m.gguf
+          sha256sum qwen3-0.6b-q4_k_m.gguf | tee results/model-sha256.txt
+          ls -lh qwen3-0.6b-q4_k_m.gguf | tee results/model-size.txt
+      - name: Measure generation with full-precision KV cache
+        run: |
+          llama.cpp/build/bin/llama-bench -m qwen3-0.6b-q4_k_m.gguf \
+            -p 2048 -n 256 -r 2 -t 4 -ctk f16 -ctv f16 -o json \
+            | tee results/kv-f16.json
+      - name: Measure reduced-precision KV cache variants
+        shell: bash
+        run: |
+          set -uo pipefail
+          for type in q8_0 q4_0; do
+            echo "Testing KV cache type $type"
+            if llama.cpp/build/bin/llama-bench -m qwen3-0.6b-q4_k_m.gguf \
+                 -p 2048 -n 256 -r 2 -t 4 -fa 1 \
+                 -ctk "$type" -ctv "$type" -o json \
+                 > "results/kv-$type.json" 2> "results/kv-$type.stderr"; then
+              echo "KV_CACHE_$type=PASS" | tee -a results/kv-support.txt
+            else
+              echo "KV_CACHE_$type=UNSUPPORTED_OR_FAILED" | tee -a results/kv-support.txt
+              tail -n 80 "results/kv-$type.stderr" || true
+            fi
+          done
+      - name: Upload llama.cpp and KV cache results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-llama-kv-${{ matrix.arch }}-${{ github.run_id }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  bitnet-cpu:
+    name: "Microsoft BitNet I2_S CPU inference / ${{ matrix.arch }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout MatrixFlow test harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Checkout official Microsoft BitNet
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/BitNet
+          ref: main
+          path: BitNet
+          submodules: recursive
+      - name: Install compiler and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake ninja-build git-lfs
+          git lfs install
+          clang-18 --version
+          cmake --version
+          git -C BitNet rev-parse HEAD | tee bitnet-revision.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install BitNet requirements and Hugging Face CLI
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r BitNet/requirements.txt
+          python -m pip install --upgrade "huggingface_hub[cli]"
+          hf --help >/dev/null
+      - name: Record runner CPU and cache details
+        run: |
+          mkdir -p results
+          { date -u; uname -a; lscpu; free -h; df -h; } | tee results/hardware.txt
+          git -C BitNet rev-parse HEAD | tee results/bitnet-revision.txt
+      - name: Download official 2.4B BitNet ternary model
+        run: |
+          mkdir -p BitNet/models/BitNet-b1.58-2B-4T
+          hf download microsoft/BitNet-b1.58-2B-4T-gguf \
+            --local-dir BitNet/models/BitNet-b1.58-2B-4T
+          find BitNet/models/BitNet-b1.58-2B-4T -maxdepth 1 -type f -printf '%f %s bytes\n' \
+            | tee results/model-files.txt
+      - name: Build BitNet I2_S CPU kernels
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          cd BitNet
+          python setup_env.py -md models/BitNet-b1.58-2B-4T -q i2_s
+          test -s models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf
+      - name: Run 2.4B model correctness smoke test
+        run: |
+          cd BitNet
+          python run_inference.py \
+            -m models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf \
+            -p "You are a concise engineering assistant. Explain why CPU cache locality matters." \
+            -n 96 -t 4 -c 2048 -cnv \
+            2>&1 | tee ../results/bitnet-inference.log
+      - name: Benchmark BitNet prompt processing and token generation
+        run: |
+          cd BitNet
+          python utils/e2e_benchmark.py \
+            -m models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf \
+            -p 256 -n 128 -t 4 \
+            2>&1 | tee ../results/bitnet-e2e-benchmark.log
+      - name: Upload BitNet CPU results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-bitnet-${{ matrix.arch }}-${{ github.run_id }}
+          path: |
+            results/
+            bitnet-revision.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  fpga-rtl-synthesis:
+    name: MatrixFlow asynchronous FP4 RTL simulation and synthesis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Install open-source RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+          iverilog -V | head -n 1
+          yosys -V
+      - name: Simulate the asynchronous FP4 lookup tile
+        run: |
+          mkdir -p results
+          iverilog -g2012 -Wall -s tb_matrixflow_fp4_lut_async_tile \
+            -o results/fp4_lut_tb \
+            experiments/cache_circuits/fp4_async_tile.sv \
+            experiments/cache_circuits/fp4_lut_async_tile.sv \
+            experiments/cache_circuits/tb_fp4_lut_async_tile.sv
+          vvp results/fp4_lut_tb | tee results/fp4-lut-simulation.txt
+          grep -q "PASS: 256 FP4 pairs" results/fp4-lut-simulation.txt
+      - name: Synthesize and inspect generic logic netlist
+        run: |
+          yosys -p "read_verilog -sv experiments/cache_circuits/fp4_async_tile.sv experiments/cache_circuits/fp4_lut_async_tile.sv; hierarchy -check -top matrixflow_fp4_lut_async_tile; proc; flatten; opt; check; stat; write_json results/fp4_lut_netlist.json" \
+            | tee results/fp4-lut-synthesis.log
+          python - <<'PY'
+          import json
+          net=json.load(open("results/fp4_lut_netlist.json"))
+          module=net["modules"]["matrixflow_fp4_lut_async_tile"]
+          kinds=[cell["type"].lower() for cell in module.get("cells",{}).values()]
+          latches=sum("dlatch" in kind for kind in kinds)
+          flops=[kind for kind in kinds if "dff" in kind or "adff" in kind]
+          clocks=[name for name in module.get("ports",{}) if "clk" in name.lower() or "clock" in name.lower()]
+          assert latches==1, (latches,kinds)
+          assert not flops, flops
+          assert not clocks, clocks
+          print("PASS: asynchronous LUT tile has one handshake latch, no clock port and no edge-triggered FFs.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-fpga-rtl-synthesis-${{ github.run_id }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
