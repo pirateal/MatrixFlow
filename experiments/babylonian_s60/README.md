@@ -123,3 +123,8 @@ Phase 6 results: `docs/babylonian/S60_PHASE6_PIPELINE_RESULTS.md`. On the tested
 
 
 Long-chain extension (64 and 128 dependent stages): `docs/babylonian/S60_PHASE7_LONG_CHAIN_RESULTS.md`. On the tested ARM64 runner, end-to-end native planes reached 1.34–1.63x versus byte scalar at 64–128 stages in the corrected successful run. The same representation remained slower on x86-64. Treat this as an ARM64 workload-specific path; CI is validating the 35-record extended matrix.
+
+
+## Architecture-specific research tracks
+
+The next phase separates optimization priorities without splitting the arithmetic semantics: x86-64 investigates cache-capacity-relative blocking and fused tiles; ARM64 investigates persistent six-plane chains and their break-even point; heterogeneous execution is deferred until both local paths are qualified. See `docs/babylonian/S60_ARCHITECTURE_SPLIT_RESEARCH_PLAN.md` for hypotheses, success criteria and benchmark discipline.
