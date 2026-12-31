@@ -106,3 +106,22 @@ Historical Pass45 records report exact output equality and roughly 11–12× AVX
 - [Pass45 packed end-to-end harness](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/fp4_weighted_4d_anf_packed_e2e.cpp)
 - [Pass45 benchmark record](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/PASS45_ANF_PACKED_END_TO_END.md)
 - [Pass14 architecture record](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd2/experiments/computational_architecture/PASS14_WEIGHTED_4D_MESH.md)
+
+
+## 9. Programme-owned independent reference added
+
+The programme now has a second implementation in `experiments/computational_architecture/weighted_4d_reference.py`. Unlike the historical bit-sliced code, it stores a flat array in global coordinate order and resolves each of the eight neighbours by explicit modulo wrapping over the four global dimensions. It uses a separately written GF(16) scalar multiplication table and direct scalar S-box.
+
+Its tests include:
+- a deterministic side-2, two-step golden output digest;
+- zero-iteration identity;
+- field-table range and scalar consistency;
+- rejection of invalid dimensions and symbols.
+
+This oracle is intended as a stable cross-implementation contract for the next portable C++ kernel and later bit-sliced differential tests. It does not yet constitute a direct differential comparison against the historical C++ executable in CI; that is the next integration gate.
+
+## 10. Exhaustive S-box qualification correction
+
+During source-to-test review, an initial programme test draft contained an incorrect transcription of Pass46's shared-subexpression ANF equations. The equations were re-read directly from the pinned historical source and corrected to match the exact five shared intermediates and four output expressions. The corrected shared ANF and direct ANF were then evaluated against the scalar inverse-based S-box for all 16 inputs; all outputs match.
+
+This is recorded explicitly because independent test code must not be treated as an oracle merely because it is separately written. The source transcription itself required review.
