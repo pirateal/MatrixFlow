@@ -1,0 +1,143 @@
+name: MatrixFlow OpenIndiana desktop demo qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-openindiana-desktop-demo-v1
+    paths:
+      - ".github/workflows/matrixflow-openindiana-desktop-demo.yml"
+      - "docs/OPENINDIANA_DESKTOP_DEMO_QUALIFICATION.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openindiana-desktop-demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  openindiana-gui-live:
+    name: OpenIndiana MATE GUI and browser smoke test (QEMU TCG)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Install emulator and evidence tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils tigervnc-tools tesseract-ocr curl
+          python3 -m pip install --user --break-system-packages vncdotool
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Download official OpenIndiana GUI Live ISO and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cd evidence
+          base="https://mirror.math.princeton.edu/pub/openindiana-iso/hipster/20261030"
+          iso="OI-hipster-gui-20261030.iso"
+          curl --fail --location --retry 3 --output "$iso" "$base/$iso"
+          curl --fail --location --retry 3 --output "$iso.sha256sum" "$base/$iso.sha256sum"
+          cat "$iso.sha256sum"
+          sha256sum --check "$iso.sha256sum"
+          echo "ISO_SHA256=$(sha256sum "$iso" | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Start local HTTP test page
+        run: |
+          mkdir -p evidence/www
+          cat > evidence/www/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>MATRIXFLOW OPENINDIANA CONNECTIVITY CHECK</title></head>
+          <body style="font-family:sans-serif;background:#182536;color:#f3f6fa;padding:4rem">
+          <h1>MATRIXFLOW OPENINDIANA CONNECTIVITY CHECK</h1>
+          <p>Guest-to-host HTTP path is reachable.</p>
+          <p>OpenIndiana MATE desktop demonstration qualification.</p>
+          </body></html>
+          HTML
+          python3 -m http.server 8080 --bind 0.0.0.0 --directory evidence/www > evidence/http-server.log 2>&1 &
+          echo $! > evidence/http-server.pid
+          for i in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:8080/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8080/ | grep -q "MATRIXFLOW OPENINDIANA CONNECTIVITY CHECK"
+
+      - name: Boot OpenIndiana GUI in QEMU TCG
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd evidence
+          qemu-system-x86_64 \
+            -machine pc,accel=tcg \
+            -cpu qemu64 -smp 2 -m 4096 \
+            -cdrom OI-hipster-gui-20261030.iso -boot d \
+            -display vnc=127.0.0.1:1 \
+            -serial file:serial.log -monitor none \
+            -no-reboot -no-shutdown \
+            -netdev user,id=net0,hostfwd=tcp::18080-:8080 \
+            -device e1000,netdev=net0 \
+            > qemu.log 2>&1 &
+          echo $! > qemu.pid
+          echo "QEMU started; waiting up to 15 minutes for a usable VNC desktop."
+          ready=0
+          for i in $(seq 1 90); do
+            if timeout 20 "$HOME/.local/bin/vncdotool" -s 127.0.0.1::5901 capture desktop-initial.png > vnc-capture.log 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 10
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "VNC framebuffer did not become available."
+            cat vnc-capture.log || true
+            exit 1
+          fi
+          file desktop-initial.png
+          tesseract desktop-initial.png stdout 2>/dev/null | tee desktop-initial-ocr.txt || true
+
+      - name: Attempt Firefox guest-to-host browser check
+        shell: bash
+        continue-on-error: true
+        run: |
+          cd evidence
+          VNC="$HOME/.local/bin/vncdotool"
+          "$VNC" -s 127.0.0.1::5901 key alt-f2 || true
+          sleep 2
+          "$VNC" -s 127.0.0.1::5901 type "firefox http://10.0.2.2:8080/" || true
+          "$VNC" -s 127.0.0.1::5901 key enter || true
+          sleep 45
+          "$VNC" -s 127.0.0.1::5901 capture desktop-firefox.png || true
+          if [ -f desktop-firefox.png ]; then
+            tesseract desktop-firefox.png stdout 2>/dev/null | tee desktop-firefox-ocr.txt || true
+          fi
+          if [ -f desktop-firefox-ocr.txt ] && grep -qi "MATRIXFLOW OPENINDIANA CONNECTIVITY CHECK" desktop-firefox-ocr.txt; then
+            echo "BROWSER_HTTP_EVIDENCE=PASS" | tee browser-result.txt
+          else
+            echo "BROWSER_HTTP_EVIDENCE=NOT_CONFIRMED" | tee browser-result.txt
+          fi
+
+      - name: Summarize evidence
+        if: always()
+        run: |
+          {
+            echo "# OpenIndiana GUI qualification evidence"
+            echo
+            echo "- ISO SHA-256: ${ISO_SHA256:-not recorded}"
+            echo "- QEMU TCG: attempted"
+            if [ -f evidence/desktop-initial.png ]; then echo "- VNC screenshot: captured"; else echo "- VNC screenshot: not captured"; fi
+            if [ -f evidence/desktop-firefox.png ]; then echo "- Firefox screenshot: captured"; else echo "- Firefox screenshot: not captured"; fi
+            if [ -f evidence/browser-result.txt ]; then cat evidence/browser-result.txt; else echo "- Browser result: not confirmed"; fi
+            echo
+            echo "Inspect screenshots manually. OCR is supporting evidence only."
+          } | tee evidence/RESULTS.md
+
+      - name: Upload desktop and boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openindiana-mate-desktop-evidence
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 14
