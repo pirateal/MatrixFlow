@@ -131,6 +131,46 @@ static void s60_bitplane_range(S60Data *d, size_t start, size_t count) {
     }
 }
 
+
+static void s60_bitplane_physical_range(S60Data *d, size_t start, size_t count) {
+    size_t end = start + count;
+    for (size_t i = start; i + S60_LANES <= end; i += S60_LANES) {
+        uint8_t aa[S60_LANES], bb[S60_LANES], ss[S60_LANES];
+        uint64_t ap[6], bp[6], op[6], ci = 0, co;
+        for (unsigned lane = 0; lane < S60_LANES; ++lane) {
+            size_t p = i + lane;
+            aa[lane] = d->a[p]; bb[lane] = d->b[p];
+            ci |= (uint64_t)d->ci[p] << lane;
+        }
+        s60_planes_in(aa, ap); s60_planes_in(bb, bp);
+        s60_planes_add64(ap, bp, ci, op, &co);
+        s60_planes_out(op, ss);
+        for (unsigned lane = 0; lane < S60_LANES; ++lane) {
+            size_t p = i + lane;
+            d->sum[p] = ss[lane];
+            d->co[p] = (uint8_t)((co >> lane) & 1u);
+        }
+    }
+    for (size_t i = start + ((count / S60_LANES) * S60_LANES); i < end; ++i) {
+        unsigned total = (unsigned)d->a[i] + d->b[i] + d->ci[i];
+        d->sum[i] = (uint8_t)(total % 60u);
+        d->co[i] = (uint8_t)(total / 60u);
+    }
+}
+
+static double s60_time_lattice_cells(S60Data *d) {
+    const size_t cell_bytes = LATTICE_TILE_BYTES;
+    size_t grid = d->side / LATTICE_SIDE;
+    double t = monotonic_seconds();
+    for (size_t outer_y = 0; outer_y < grid; ++outer_y) {
+        for (size_t outer_x = 0; outer_x < grid; ++outer_x) {
+            size_t cell = (outer_y * grid + outer_x) * cell_bytes;
+            s60_bitplane_physical_range(d, cell, cell_bytes);
+        }
+    }
+    return monotonic_seconds() - t;
+}
+
 static uint64_t s60_hash(const uint8_t *p, const S60Data *d) {
     uint64_t h = UINT64_C(1469598103934665603);
     for (size_t i = 0; i < d->n; ++i) {
@@ -196,7 +236,7 @@ static int s60_run_profile(size_t n, const TilePlan *plan) {
     if (!s60_alloc(&lattice, n, 1)) { s60_free(&flat); return 0; }
     s60_init(&lattice);
     for (unsigned r = 0; r < reps; ++r)
-        lattice_samples[r] = s60_time_planes(&lattice, plan->l1_tile);
+        lattice_samples[r] = s60_time_lattice_cells(&lattice);
     int ok = s60_verify(&lattice) &&
              s60_hash(lattice.sum, &lattice) == expected_sum &&
              s60_hash(lattice.co, &lattice) == expected_co;
