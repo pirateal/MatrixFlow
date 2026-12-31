@@ -1,0 +1,782 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import io
+import json
+import random
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import mss
+import pygetwindow as gw
+import websockets
+from PIL import Image, ImageDraw
+
+from PyQt6.QtCore import QThread, Qt, pyqtSignal
+from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMainWindow, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
+    QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout,
+    QWidget,
+)
+
+from console_protocol import (
+    feedback_record, module_rows, normalize_endpoint, object_row, redact_endpoint,
+)
+
+
+APP_NAME = "MatrixFlow Agent Operator Console"
+PROTOCOL_VERSION = 1
+MAX_FRAME_WIDTH = 1600
+MAX_FRAME_BYTES = 12 * 1024 * 1024
+
+
+def emit_log(signal, message: str) -> None:
+    signal.emit(str(message))
+
+
+def visible_windows() -> list:
+    windows = []
+    for window in gw.getAllWindows():
+        title = str(getattr(window, "title", "") or "").strip()
+        width = int(getattr(window, "width", 0) or 0)
+        height = int(getattr(window, "height", 0) or 0)
+        if title and width > 100 and height > 100 and not getattr(window, "isMinimized", False):
+            windows.append(window)
+    return sorted(windows, key=lambda item: str(item.title).casefold())
+
+
+def capture_region(window) -> dict:
+    hwnd = getattr(window, "_hWnd", None)
+    if hwnd:
+        try:
+            import ctypes
+
+            class RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long), ("top", ctypes.c_long),
+                    ("right", ctypes.c_long), ("bottom", ctypes.c_long),
+                ]
+
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            rect, origin = RECT(), POINT(0, 0)
+            user32 = ctypes.windll.user32
+            if user32.GetClientRect(hwnd, ctypes.byref(rect)) and user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+                width, height = rect.right - rect.left, rect.bottom - rect.top
+                if width > 0 and height > 0:
+                    return {"left": origin.x, "top": origin.y, "width": width, "height": height}
+        except Exception:
+            pass
+    return {
+        "left": int(window.left), "top": int(window.top),
+        "width": int(window.width), "height": int(window.height),
+    }
+
+
+def encode_jpeg(image: Image.Image, quality: int) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality, optimize=True)
+    data = buffer.getvalue()
+    if len(data) > MAX_FRAME_BYTES:
+        raise ValueError(f"Encoded frame too large ({len(data)} bytes). Lower JPEG quality or resolution.")
+    return data
+
+
+def draw_tracks(image: Image.Image, objects: list[dict]) -> Image.Image:
+    annotated = image.copy()
+    draw = ImageDraw.Draw(annotated)
+    for obj in objects[:200]:
+        box = obj.get("bbox")
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            continue
+        try:
+            x1, y1, x2, y2 = (int(float(value)) for value in box)
+        except (TypeError, ValueError):
+            continue
+        label = str(obj.get("track_id") or obj.get("class") or "object")
+        confidence = obj.get("confidence")
+        text = f"{label} {float(confidence):.2f}" if isinstance(confidence, (int, float)) else label
+        draw.rectangle((x1, y1, x2, y2), outline=(50, 220, 120), width=3)
+        draw.rectangle((x1, max(0, y1 - 19), x1 + min(320, len(text) * 8 + 8), y1), fill=(20, 90, 55))
+        draw.text((x1 + 4, max(0, y1 - 18)), text, fill=(255, 255, 255))
+    return annotated
+
+
+class ObserverWorker(QThread):
+    connection_changed = pyqtSignal(str, str)
+    worker_status = pyqtSignal(dict)
+    preview_ready = pyqtSignal(bytes)
+    scene_ready = pyqtSignal(dict)
+    agent_message = pyqtSignal(dict)
+    log_message = pyqtSignal(str)
+
+    def __init__(self, endpoint: str, window_title: str, interval: float,
+                 quality: int, max_width: int):
+        super().__init__()
+        self.endpoint = endpoint
+        self.window_title = window_title
+        self.interval = interval
+        self.quality = quality
+        self.max_width = max_width
+        self._stop_event = threading.Event()
+        self._frame_id = 0
+        self._attempt = 0
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def _stopping(self) -> bool:
+        return self._stop_event.is_set()
+
+    def _safe_error(self, exc: Exception) -> str:
+        return redact_endpoint(f"{type(exc).__name__}: {exc}", self.endpoint)
+
+    async def _connect(self):
+        self.connection_changed.emit("CONNECTING", "Opening secure WebSocket")
+        ws = await websockets.connect(
+            self.endpoint,
+            max_size=20 * 1024 * 1024,
+            ping_interval=15,
+            ping_timeout=15,
+            open_timeout=15,
+            close_timeout=5,
+            max_queue=16,
+            compression=None,
+        )
+        try:
+            self.connection_changed.emit("HANDSHAKE", "Checking relay protocol")
+            await ws.send(json.dumps({
+                "type": "hello", "protocol": PROTOCOL_VERSION,
+                "role": "agent", "client": "matrixflow-agent-operator-v3",
+            }))
+            reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+            if reply.get("type") != "registered" or reply.get("role") != "agent":
+                raise RuntimeError("Relay did not accept the agent handshake.")
+            await ws.send(json.dumps({"type": "status_request", "protocol": PROTOCOL_VERSION}))
+            self.connection_changed.emit("CONNECTED", "Relay handshake accepted")
+            return ws
+        except Exception:
+            await ws.close()
+            raise
+
+    async def _handle_message(self, message: dict, frame_id: int, sent_at: float,
+                              captured_image: Image.Image | None):
+        kind = message.get("type")
+        if kind == "module_status":
+            self.worker_status.emit(message)
+            return None
+        if kind in {"agent_proposal", "action_proposal", "decision", "feedback_result"}:
+            self.agent_message.emit(message)
+            return None
+        if kind == "frame_accepted" and message.get("frame_id") == frame_id:
+            self.log_message.emit(f"Relay accepted frame {frame_id} for perception.")
+            return None
+        if kind == "delivery_error" and message.get("frame_id") == frame_id:
+            self.log_message.emit(
+                f"Frame {frame_id} was rejected at {message.get('stage', 'unknown')}: "
+                f"{message.get('reason', 'unspecified')}"
+            )
+            return {"delivery_error": message}
+        if kind == "scene_result":
+            payload = message.get("payload") or {}
+            if payload.get("frame_id") != frame_id:
+                return None
+            payload = dict(payload)
+            payload["client_latency_ms"] = round((time.monotonic() - sent_at) * 1000, 1)
+            payload["received_at"] = datetime.now().astimezone().isoformat()
+            if captured_image is not None:
+                annotated = draw_tracks(captured_image, payload.get("objects") or [])
+                self.preview_ready.emit(encode_jpeg(annotated, 82))
+            self.scene_ready.emit(payload)
+            return {"scene_result": payload}
+        if kind == "protocol_error":
+            self.log_message.emit(f"Relay protocol warning: {message.get('reason', 'unknown')}")
+        return None
+
+    async def _wait_for_result(self, ws, frame_id: int, sent_at: float,
+                               captured_image: Image.Image):
+        deadline = time.monotonic() + 50.0
+        while not self._stopping():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise asyncio.TimeoutError(f"Frame {frame_id} exceeded its 50-second deadline.")
+            try:
+                raw = await asyncio.wait_for(ws.recv(), timeout=min(1.0, remaining))
+            except asyncio.TimeoutError:
+                continue
+            try:
+                message = json.loads(raw)
+            except (TypeError, json.JSONDecodeError):
+                self.log_message.emit("Ignored a malformed relay message.")
+                continue
+            outcome = await self._handle_message(message, frame_id, sent_at, captured_image)
+            if outcome and "scene_result" in outcome:
+                return outcome["scene_result"]
+            if outcome and "delivery_error" in outcome:
+                return None
+        return None
+
+    async def _session(self, ws, screen):
+        while not self._stopping():
+            matches = [
+                window for window in visible_windows()
+                if self.window_title.casefold() in str(window.title).casefold()
+            ]
+            if not matches:
+                raise RuntimeError("Selected window disappeared or was minimized.")
+            window = max(matches, key=lambda item: int(item.width) * int(item.height))
+            region = capture_region(window)
+            if region["width"] <= 0 or region["height"] <= 0:
+                raise RuntimeError("Selected window has an invalid capture area.")
+            shot = screen.grab(region)
+            image = Image.frombytes("RGB", shot.size, shot.rgb)
+            image.thumbnail((self.max_width, self.max_width), Image.Resampling.LANCZOS)
+            frame_bytes = encode_jpeg(image, self.quality)
+            self.preview_ready.emit(frame_bytes)
+
+            self._frame_id += 1
+            frame_id = self._frame_id
+            sent_at = time.monotonic()
+            frame = {
+                "type": "frame",
+                "protocol": PROTOCOL_VERSION,
+                "frame_id": frame_id,
+                "source_window": str(window.title)[:160],
+                "source_size": [int(shot.width), int(shot.height)],
+                "image": base64.b64encode(frame_bytes).decode("ascii"),
+            }
+            await ws.send(json.dumps(frame, separators=(",", ":")))
+            result = await self._wait_for_result(ws, frame_id, sent_at, image)
+            if result is None:
+                self.log_message.emit(f"Frame {frame_id} produced no complete scene result.")
+            if not self._stopping():
+                await asyncio.sleep(self.interval)
+
+    async def _run_async(self):
+        with mss.mss() as screen:
+            while not self._stopping():
+                ws = None
+                try:
+                    self._attempt += 1
+                    ws = await self._connect()
+                    self._attempt = 0
+                    await self._session(ws, screen)
+                    if self._stopping():
+                        break
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if self._stopping():
+                        break
+                    message = self._safe_error(exc)
+                    self.connection_changed.emit("RECONNECTING", message)
+                    self.log_message.emit("Connection/session interrupted: " + message)
+                    delay = min(30.0, 2.0 * (2 ** min(self._attempt, 4))) + random.uniform(0.0, 1.0)
+                    await asyncio.sleep(delay)
+                finally:
+                    if ws is not None:
+                        try:
+                            await ws.close()
+                        except Exception:
+                            pass
+        self.connection_changed.emit("STOPPED", "Observation stopped locally")
+
+    def run(self):
+        try:
+            asyncio.run(self._run_async())
+        except Exception as exc:
+            self.connection_changed.emit("FAILED", self._safe_error(exc))
+            self.log_message.emit("Observer stopped: " + self._safe_error(exc))
+
+
+class MatrixFlowOperatorConsole(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(APP_NAME + " v3")
+        self.resize(1480, 940)
+        self.worker: ObserverWorker | None = None
+        self.latest_scene: dict = {}
+        self.latest_pixmap: QPixmap | None = None
+        self.session_id = str(uuid.uuid4())
+        self.session_path: Path | None = None
+        self.event_count = 0
+        self._build_ui()
+        self.refresh_windows()
+
+    def _build_ui(self):
+        self.setStyleSheet("""
+            QMainWindow, QWidget { background: #111720; color: #e7edf5; }
+            QGroupBox { border: 1px solid #344252; border-radius: 8px; margin-top: 10px; padding: 10px; font-weight: 700; }
+            QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }
+            QLineEdit, QComboBox, QDoubleSpinBox, QTextEdit, QPlainTextEdit, QTableWidget {
+                background: #192431; color: #e7edf5; border: 1px solid #3c4d60; border-radius: 5px; padding: 5px;
+            }
+            QPushButton { background: #245b87; border: 0; border-radius: 6px; padding: 8px 14px; color: white; font-weight: 700; }
+            QPushButton:disabled { background: #343e49; color: #8995a2; }
+            QHeaderView::section { background: #263647; color: #f0f4f8; padding: 6px; border: 0; }
+            QTabWidget::pane { border: 1px solid #344252; border-radius: 7px; }
+            QTabBar::tab { background: #1c2835; padding: 10px 18px; margin-right: 3px; }
+            QTabBar::tab:selected { background: #245b87; }
+        """)
+        root = QWidget()
+        outer = QVBoxLayout(root)
+
+        header = QHBoxLayout()
+        title = QLabel("MATRIXFLOW  /  AGENT OPERATOR CONSOLE")
+        title.setStyleSheet("font-size: 22px; font-weight: 900; letter-spacing: 1px;")
+        header.addWidget(title)
+        header.addStretch(1)
+        self.connection_label = QLabel("OFFLINE")
+        self.connection_label.setStyleSheet("font-size: 15px; font-weight: 900; color: #e2ad55;")
+        header.addWidget(self.connection_label)
+        outer.addLayout(header)
+        subtitle = QLabel(
+            "Live perception · multi-worker health · agent proposals · human feedback · local session recording"
+        )
+        subtitle.setStyleSheet("color: #aab9c8;")
+        outer.addWidget(subtitle)
+
+        connection = QGroupBox("Session connection")
+        form = QGridLayout(connection)
+        form.addWidget(QLabel("Temporary session endpoint"), 0, 0)
+        self.endpoint = QLineEdit()
+        self.endpoint.setEchoMode(QLineEdit.EchoMode.Password)
+        self.endpoint.setPlaceholderText("Paste the complete wss:// endpoint from the private workflow artifact")
+        form.addWidget(self.endpoint, 0, 1, 1, 4)
+        self.show_endpoint = QPushButton("Show")
+        self.show_endpoint.setCheckable(True)
+        self.show_endpoint.toggled.connect(
+            lambda visible: self.endpoint.setEchoMode(
+                QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+            )
+        )
+        form.addWidget(self.show_endpoint, 0, 5)
+        form.addWidget(QLabel("Capture window"), 1, 0)
+        self.window_box = QComboBox()
+        form.addWidget(self.window_box, 1, 1, 1, 3)
+        refresh = QPushButton("Refresh windows")
+        refresh.clicked.connect(self.refresh_windows)
+        form.addWidget(refresh, 1, 4)
+        self.start_button = QPushButton("START OBSERVATION")
+        self.start_button.clicked.connect(self.start_observation)
+        form.addWidget(self.start_button, 1, 5)
+        form.addWidget(QLabel("Frame interval"), 2, 0)
+        self.interval = QDoubleSpinBox()
+        self.interval.setRange(0.5, 15.0)
+        self.interval.setSingleStep(0.5)
+        self.interval.setValue(2.0)
+        self.interval.setSuffix(" s")
+        form.addWidget(self.interval, 2, 1)
+        form.addWidget(QLabel("JPEG quality"), 2, 2)
+        self.quality = QDoubleSpinBox()
+        self.quality.setDecimals(0)
+        self.quality.setRange(40, 90)
+        self.quality.setValue(72)
+        form.addWidget(self.quality, 2, 3)
+        form.addWidget(QLabel("Max width"), 2, 4)
+        self.max_width = QComboBox()
+        self.max_width.addItems(["960", "1280", "1600"])
+        self.max_width.setCurrentText("1280")
+        form.addWidget(self.max_width, 2, 5)
+        self.stop_button = QPushButton("STOP")
+        self.stop_button.setEnabled(False)
+        self.stop_button.clicked.connect(self.stop_observation)
+        form.addWidget(self.stop_button, 3, 5)
+        outer.addWidget(connection)
+
+        metrics = QHBoxLayout()
+        self.frame_metric = self._metric("Frames", "0")
+        self.latency_metric = self._metric("Pipeline latency", "—")
+        self.object_metric = self._metric("Visible objects", "—")
+        self.worker_metric = self._metric("Ready workers", "0")
+        self.session_metric = self._metric("Session log", "Not recording")
+        for metric in (self.frame_metric, self.latency_metric, self.object_metric,
+                       self.worker_metric, self.session_metric):
+            metrics.addWidget(metric, 1)
+        outer.addLayout(metrics)
+
+        self.tabs = QTabWidget()
+        self.live_tab = QWidget()
+        live_layout = QVBoxLayout(self.live_tab)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        preview_group = QGroupBox("Annotated live view")
+        preview_layout = QVBoxLayout(preview_group)
+        self.preview = QLabel("Waiting for first captured frame")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setMinimumSize(640, 420)
+        self.preview.setStyleSheet("background: #080d12; color: #8292a3; border: 1px solid #344252;")
+        preview_layout.addWidget(self.preview, 1)
+        self.scene_summary = QLabel("Scene summary will appear when the remote spatial worker returns a result.")
+        self.scene_summary.setWordWrap(True)
+        preview_layout.addWidget(self.scene_summary)
+        splitter.addWidget(preview_group)
+
+        detections_group = QGroupBox("Tracked detections")
+        detections_layout = QVBoxLayout(detections_group)
+        self.detections_table = QTableWidget(0, 7)
+        self.detections_table.setHorizontalHeaderLabels(
+            ["Track ID", "Class", "Confidence", "Region", "Screen centre", "Motion", "Age"]
+        )
+        self.detections_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.detections_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.detections_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        detections_layout.addWidget(self.detections_table)
+        splitter.addWidget(detections_group)
+        splitter.setSizes([760, 560])
+        live_layout.addWidget(splitter)
+        self.tabs.addTab(self.live_tab, "Live view")
+
+        self.agents_tab = QWidget()
+        agents_layout = QVBoxLayout(self.agents_tab)
+        self.agent_table = QTableWidget(0, 4)
+        self.agent_table.setHorizontalHeaderLabels(["Worker role", "Model / service", "State", "Last heartbeat"])
+        self.agent_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.agent_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        agents_layout.addWidget(self.agent_table)
+        self.agent_note = QLabel(
+            "The current relay exposes vision and spatial worker readiness. Scene-understanding, reasoning and feedback rows will appear when those services register."
+        )
+        self.agent_note.setWordWrap(True)
+        self.agent_note.setStyleSheet("color: #aab9c8;")
+        agents_layout.addWidget(self.agent_note)
+        self.tabs.addTab(self.agents_tab, "AI workers")
+
+        self.decisions_tab = QWidget()
+        decisions_layout = QVBoxLayout(self.decisions_tab)
+        self.proposal_table = QTableWidget(0, 4)
+        self.proposal_table.setHorizontalHeaderLabels(["Time", "Type", "Frame", "Proposal / details"])
+        self.proposal_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.proposal_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        decisions_layout.addWidget(self.proposal_table)
+        safety_note = QLabel(
+            "Proposals are displayed for review only. This v3 client has no remote action-execution channel and cannot control game input."
+        )
+        safety_note.setWordWrap(True)
+        safety_note.setStyleSheet("color: #e2ad55;")
+        decisions_layout.addWidget(safety_note)
+        self.tabs.addTab(self.decisions_tab, "Agent decisions")
+
+        self.feedback_tab = QWidget()
+        feedback_layout = QVBoxLayout(self.feedback_tab)
+        feedback_help = QLabel(
+            "Label the latest observation to create a local feedback record. These annotations are saved for later evaluation; they do not train a model automatically."
+        )
+        feedback_help.setWordWrap(True)
+        feedback_layout.addWidget(feedback_help)
+        self.latest_scene_label = QLabel("No scene result received yet.")
+        self.latest_scene_label.setWordWrap(True)
+        feedback_layout.addWidget(self.latest_scene_label)
+        feedback_form = QFormLayout()
+        self.outcome_box = QComboBox()
+        self.outcome_box.addItems([
+            "not reviewed", "prediction matched", "prediction incorrect", "unclear",
+        ])
+        feedback_form.addRow("Assessment", self.outcome_box)
+        self.feedback_note = QTextEdit()
+        self.feedback_note.setPlaceholderText("What did the AI miss or interpret correctly?")
+        self.feedback_note.setMaximumHeight(140)
+        feedback_form.addRow("Operator note", self.feedback_note)
+        feedback_layout.addLayout(feedback_form)
+        feedback_buttons = QHBoxLayout()
+        self.save_feedback_button = QPushButton("SAVE LOCAL FEEDBACK")
+        self.save_feedback_button.clicked.connect(self.save_feedback)
+        feedback_buttons.addWidget(self.save_feedback_button)
+        self.open_log_button = QPushButton("CHOOSE SESSION LOG")
+        self.open_log_button.clicked.connect(self.choose_session_log)
+        feedback_buttons.addWidget(self.open_log_button)
+        feedback_layout.addLayout(feedback_buttons)
+        self.session_file_label = QLabel("Session log has not been created.")
+        self.session_file_label.setWordWrap(True)
+        feedback_layout.addWidget(self.session_file_label)
+        self.tabs.addTab(self.feedback_tab, "Feedback")
+
+        self.diagnostics_tab = QWidget()
+        diagnostics_layout = QVBoxLayout(self.diagnostics_tab)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(3000)
+        diagnostics_layout.addWidget(self.log)
+        self.tabs.addTab(self.diagnostics_tab, "Diagnostics")
+        outer.addWidget(self.tabs, 1)
+
+        footer = QLabel(
+            "Read-only observer · endpoint is a private bearer credential and is never saved in the session log · "
+            "no keyboard/mouse injection, game-memory access, game-file modification or anti-cheat bypass"
+        )
+        footer.setWordWrap(True)
+        footer.setStyleSheet("color: #91a0af; font-size: 10px;")
+        outer.addWidget(footer)
+        self.setCentralWidget(root)
+
+    def _metric(self, title: str, value: str) -> QWidget:
+        panel = QGroupBox(title)
+        layout = QVBoxLayout(panel)
+        value_label = QLabel(value)
+        value_label.setStyleSheet("font-size: 18px; font-weight: 900;")
+        layout.addWidget(value_label)
+        panel.value_label = value_label
+        return panel
+
+    def _set_metric(self, panel: QWidget, value: str):
+        panel.value_label.setText(str(value))
+
+    def refresh_windows(self):
+        selected = self.window_box.currentData() if hasattr(self, "window_box") else None
+        self.window_box.clear()
+        try:
+            windows = visible_windows()
+            for window in windows:
+                self.window_box.addItem(
+                    f"{window.title}  ({window.width}×{window.height})",
+                    str(window.title),
+                )
+            index = self.window_box.findData(selected)
+            if index >= 0:
+                self.window_box.setCurrentIndex(index)
+            if not windows:
+                self.log_message("No visible windows found. Open the target application and refresh.")
+        except Exception as exc:
+            self.log_message("Window enumeration failed: " + str(exc))
+
+    def _start_session_log(self):
+        directory = Path.home() / "Documents" / "MatrixFlowSessions"
+        directory.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.session_path = directory / f"session_{stamp}_{self.session_id[:8]}.jsonl"
+        self.session_path.write_text("", encoding="utf-8")
+        self._set_metric(self.session_metric, "Recording locally")
+        self.session_file_label.setText(str(self.session_path))
+
+    def _append_record(self, record: dict):
+        if self.session_path is None:
+            self._start_session_log()
+        line = json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        with self.session_path.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+        self.event_count += 1
+
+    def start_observation(self):
+        if self.worker is not None and self.worker.isRunning():
+            return
+        try:
+            endpoint = normalize_endpoint(self.endpoint.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid endpoint", str(exc))
+            return
+        window_title = self.window_box.currentData()
+        if not window_title:
+            QMessageBox.warning(self, "No window selected", "Select a visible capture window first.")
+            return
+        self.session_id = str(uuid.uuid4())
+        self.latest_scene = {}
+        self.event_count = 0
+        self._start_session_log()
+        self.worker = ObserverWorker(
+            endpoint=endpoint,
+            window_title=str(window_title),
+            interval=float(self.interval.value()),
+            quality=int(self.quality.value()),
+            max_width=int(self.max_width.currentText()),
+        )
+        self.worker.connection_changed.connect(self.on_connection)
+        self.worker.worker_status.connect(self.on_worker_status)
+        self.worker.preview_ready.connect(self.on_preview)
+        self.worker.scene_ready.connect(self.on_scene)
+        self.worker.agent_message.connect(self.on_agent_message)
+        self.worker.log_message.connect(self.log_message)
+        self.worker.start()
+        self.start_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+        self.log_message(f"Starting read-only observation of window: {window_title}")
+
+    def stop_observation(self):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop()
+            if not self.worker.wait(3500):
+                self.log_message("Observer is still closing its WebSocket; wait for STOPPED.")
+        self.start_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+
+    def on_connection(self, state: str, detail: str):
+        self.connection_label.setText(state)
+        self.log_message(f"Connection: {state} — {detail}")
+        if state in {"STOPPED", "FAILED"}:
+            self.start_button.setEnabled(True)
+            self.stop_button.setEnabled(False)
+
+    def on_worker_status(self, status: dict):
+        rows = module_rows(status)
+        self.agent_table.setRowCount(0)
+        for data in rows:
+            row = self.agent_table.rowCount()
+            self.agent_table.insertRow(row)
+            values = [
+                data["role"], data["model"], data["state"],
+                str(data.get("last_seen") or "not reported"),
+            ]
+            for col, value in enumerate(values):
+                self.agent_table.setItem(row, col, QTableWidgetItem(value))
+        ready = sum(1 for item in rows if item["state"] == "READY")
+        self._set_metric(self.worker_metric, f"{ready}/{len(rows)}")
+        self.log_message(f"Worker registry update: {ready} of {len(rows)} reported workers ready.")
+
+    def on_preview(self, image_bytes: bytes):
+        image = QImage.fromData(image_bytes, "JPEG")
+        if image.isNull():
+            return
+        self.latest_pixmap = QPixmap.fromImage(image)
+        self._scale_preview()
+
+    def _scale_preview(self):
+        if self.latest_pixmap is not None and not self.preview.size().isEmpty():
+            self.preview.setPixmap(self.latest_pixmap.scaled(
+                self.preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._scale_preview()
+
+    def on_scene(self, payload: dict):
+        self.latest_scene = payload
+        frame_id = payload.get("frame_id")
+        objects = payload.get("objects") or []
+        latency = payload.get("pipeline_ms", payload.get("client_latency_ms", "—"))
+        self._set_metric(self.frame_metric, str(frame_id if frame_id is not None else "—"))
+        self._set_metric(self.latency_metric, f"{latency} ms")
+        self._set_metric(self.object_metric, str(payload.get("object_count", len(objects))))
+        self.scene_summary.setText(str(payload.get("summary") or "Scene processed; no summary supplied."))
+        self.latest_scene_label.setText(
+            f"Latest frame: {frame_id} · {len(objects)} tracked objects\n"
+            + str(payload.get("summary") or "No scene description.")
+        )
+        self.detections_table.setRowCount(0)
+        for obj in objects[:200]:
+            row = self.detections_table.rowCount()
+            self.detections_table.insertRow(row)
+            for col, value in enumerate(object_row(obj)):
+                self.detections_table.setItem(row, col, QTableWidgetItem(value))
+        record = {
+            "type": "scene_observation",
+            "timestamp": payload.get("received_at") or datetime.now().astimezone().isoformat(),
+            "session_id": self.session_id,
+            "frame_id": frame_id,
+            "pipeline_ms": payload.get("pipeline_ms"),
+            "client_latency_ms": payload.get("client_latency_ms"),
+            "screen_size": payload.get("screen_size"),
+            "summary": payload.get("summary"),
+            "object_count": payload.get("object_count", len(objects)),
+            "objects": objects,
+        }
+        try:
+            self._append_record(record)
+        except Exception as exc:
+            self.log_message("Could not record observation: " + str(exc))
+        self.log_message(
+            f"Frame {frame_id}: {len(objects)} objects · pipeline {latency} ms · "
+            f"{payload.get('summary', '')}"
+        )
+
+    def on_agent_message(self, message: dict):
+        kind = str(message.get("type") or "agent_event")
+        payload = message.get("payload", message)
+        if not isinstance(payload, dict):
+            payload = {"value": payload}
+        row = self.proposal_table.rowCount()
+        self.proposal_table.insertRow(row)
+        values = [
+            datetime.now().astimezone().strftime("%H:%M:%S"),
+            kind,
+            str(payload.get("frame_id", "—")),
+            json.dumps(payload, ensure_ascii=False)[:1800],
+        ]
+        for col, value in enumerate(values):
+            self.proposal_table.setItem(row, col, QTableWidgetItem(value))
+        self.log_message(f"Agent message received: {kind}")
+        try:
+            self._append_record({
+                "type": "agent_message", "timestamp": datetime.now().astimezone().isoformat(),
+                "session_id": self.session_id, "message": message,
+            })
+        except Exception as exc:
+            self.log_message("Could not record agent message: " + str(exc))
+
+    def save_feedback(self):
+        if not self.latest_scene:
+            QMessageBox.information(self, "No observation yet", "Wait for a scene result before labelling it.")
+            return
+        record = feedback_record(
+            self.session_id, self.latest_scene,
+            self.outcome_box.currentText(), self.feedback_note.toPlainText(),
+        )
+        try:
+            self._append_record(record)
+        except Exception as exc:
+            QMessageBox.critical(self, "Feedback not saved", str(exc))
+            return
+        self.feedback_note.clear()
+        self.log_message(
+            f"Saved local feedback for frame {record.get('frame_id')}: {record['outcome']}"
+        )
+        QMessageBox.information(
+            self, "Feedback saved",
+            "The annotation was saved to the local session log. It has not been sent to a model or remote runner.",
+        )
+
+    def choose_session_log(self):
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Choose a session log", str(self.session_path or Path.home()),
+            "JSON Lines (*.jsonl);;All files (*.*)",
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        if path.suffix.lower() != ".jsonl":
+            path = path.with_suffix(".jsonl")
+        self.session_path = path
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+        self.session_file_label.setText(str(path))
+        self._set_metric(self.session_metric, "Recording locally")
+        self.log_message("Session log path changed to: " + str(path))
+
+    def log_message(self, message: str):
+        self.log.appendPlainText(f"[{datetime.now().astimezone().strftime('%H:%M:%S')}] {message}")
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.stop()
+            self.worker.wait(3500)
+        event.accept()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=APP_NAME + " v3")
+    parser.add_argument("--self-test", action="store_true", help="Run helper and import checks, then exit.")
+    args = parser.parse_args()
+    if args.self_test:
+        from console_protocol import normalize_endpoint
+        normalize_endpoint("wss://example.invalid/test")
+        print("operator-console import/self-test passed")
+        return 0
+    app = QApplication(sys.argv)
+    window = MatrixFlowOperatorConsole()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
