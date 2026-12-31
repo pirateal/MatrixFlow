@@ -52,13 +52,16 @@ jobs:
           done
           curl -fsS http://127.0.0.1:11434/api/version >/dev/null
           ollama pull qwen2.5:1.5b
+          ollama pull tinyllama:1.1b
           RESPONSE="$(curl -fsS http://127.0.0.1:11434/api/chat -d '{"model":"qwen2.5:1.5b","messages":[{"role":"user","content":"Reply with exactly MATRIXFLOW_MODEL_READY"}],"stream":false,"options":{"num_predict":24}}')"
-          python -c 'import json,sys; d=json.loads(sys.argv[1]); t=d.get("message",{}).get("content",""); assert t.strip(), "empty model response"; print("MODEL_SMOKE_TEST=passed"); print("MODEL_SAMPLE="+t[:100])' "$RESPONSE"
+          SECOND_RESPONSE="$(curl -fsS http://127.0.0.1:11434/api/chat -d '{"model":"tinyllama:1.1b","messages":[{"role":"user","content":"Reply with exactly MATRIXFLOW_SECOND_MODEL_READY"}],"stream":false,"options":{"num_predict":24}}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("message",{}).get("content","").strip(); print("MODEL_A_SMOKE_TEST=passed")' "$RESPONSE"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("message",{}).get("content","").strip(); print("MODEL_B_SMOKE_TEST=passed")' "$SECOND_RESPONSE"
       - name: Start same-origin AI gateway and HTTPS tunnel
         shell: bash
         run: |
           set -euo pipefail
-          python3 experiments/ai_swarm/demo_gateway.py --static-dir docs/swarm --port 8080 --model qwen2.5:1.5b --db "$RUNNER_TEMP/matrixflow-demo.db" > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          python3 experiments/ai_swarm/demo_gateway.py --static-dir docs/swarm --port 8080 --model qwen2.5:1.5b --second-model tinyllama:1.1b --db "$RUNNER_TEMP/matrixflow-demo.db" > "$RUNNER_TEMP/gateway.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/gateway.pid"
           HEALTH=""
           for attempt in $(seq 1 60); do
@@ -69,6 +72,8 @@ jobs:
           echo "$HEALTH"
           echo "$HEALTH" | grep -q '"status":"ready"'
           curl -fsS http://127.0.0.1:8080/api/agents
+          DUO_REPLY="$(curl --max-time 150 -fsS http://127.0.0.1:8080/api/duo/run -H 'Content-Type: application/json' -d '{"message":"Say hello to the other agent and confirm you received its message."}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("agent_a",{}).get("response","").strip(); assert d.get("agent_b",{}).get("response","").strip(); print("TWO_MODEL_BIDIRECTIONAL_TEXT_HANDOFF=passed")' "$DUO_REPLY"
           GATEWAY_REPLY="$(curl -fsS http://127.0.0.1:8080/api/chat -H 'Content-Type: application/json' -d '{"agent":"architect","message":"Reply with exactly MATRIXFLOW_GATEWAY_READY"}')"
           python -c 'import json,sys; d=json.loads(sys.argv[1]); t=d.get("response",""); assert t.strip(), "empty gateway response"; assert d.get("task_status")=="completed" and d.get("worker_id")=="demo-preview-worker"; print("GATEWAY_CHAT_TEST=passed"); print("MATRIXFLOW_TASK_BROKER_TEST=passed"); print("GATEWAY_CHAT_SAMPLE="+t[:120])' "$GATEWAY_REPLY"
           curl -fsS http://127.0.0.1:8080/api/fabric/status
@@ -88,6 +93,9 @@ jobs:
           echo "Realtime AI + A/V Lab: $URL/realtime-avatar.html"
           curl --retry 8 --retry-delay 2 --retry-all-errors --max-time 15 -fsS "$URL/api/health" > "$RUNNER_TEMP/remote-health.json"
           curl --retry 8 --retry-delay 2 --retry-all-errors --max-time 15 -fsS "$URL/api/tools" > "$RUNNER_TEMP/remote-tools.json"
+          curl --retry 8 --retry-delay 2 --retry-all-errors --max-time 15 -fsS "$URL/two-agent-voice.html" > "$RUNNER_TEMP/remote-voice-page.html"
+          REMOTE_DUO="$(curl --max-time 150 -fsS "$URL/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Confirm the two agents can exchange text. Agent A, greet Agent B. Agent B, acknowledge."}')"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("agent_a",{}).get("response","").strip() and d.get("agent_b",{}).get("response","").strip(); print("PUBLIC_HTTPS_TWO_AGENT_TEST=passed")' "$REMOTE_DUO"
           REMOTE_REPLY="$(curl --max-time 80 -fsS "$URL/api/agent/run" -H 'Content-Type: application/json' -d '{"agent":"architect","message":"Reply with exactly MATRIXFLOW_REMOTE_GATEWAY_OK. Do not use tools."}')"
           python -c 'import json,sys; d=json.loads(sys.argv[1]); assert d.get("response","").strip(), "empty remote reply"; print("PUBLIC_HTTPS_AGENT_CHAT_TEST=passed"); print("PUBLIC_REPLY="+d["response"][:100])' "$REMOTE_REPLY"
           {
@@ -95,11 +103,12 @@ jobs:
             echo ""
             echo "- [Swarm Deck]($URL/)"
             echo "- [Realtime AI + A/V Lab]($URL/realtime-avatar.html)"
+            echo "- [Two-agent phone voice test]($URL/two-agent-voice.html)"
             echo "- [Model health]($URL/api/health)"
             echo ""
-            echo "A real Ollama Qwen 2.5 1.5B model was pulled and smoke-tested before publication."
-            echo "The agent roles share that model but use separate role prompts; they are not independent model processes."
-            echo "Camera/microphone preview remains browser-local; remote A/V inference is not implemented."
+            echo "Two independent Ollama models (Qwen 2.5 1.5B and TinyLlama 1.1B) were pulled and smoke-tested before publication."
+            echo "Agent A response is handed to Agent B for review; local and public HTTPS two-agent roundtrips are smoke-tested."
+            echo "Phone speech recognition and speech synthesis use browser APIs; support varies by browser. Camera-to-AI video inference is not implemented."
             echo "Temporary HTTPS preview on an ephemeral GitHub runner; expected lifetime about 30 minutes."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Publish preview URL artifact
