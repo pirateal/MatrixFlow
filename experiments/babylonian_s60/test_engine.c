@@ -45,7 +45,7 @@ static void run_exhaustive_plane(S60Engine *e){
     for(size_t i=0;i<n;++i){
         size_t pair=i%3600u;
         a[i]=(uint8_t)(pair/60u);b[i]=(uint8_t)(pair%60u);
-        c[i]=0;ci[i]=(uint8_t)(i/3600u);
+        c[i]=0;ci[i]=(uint8_t)((i/3600u)&1u);
     }
     reference(a,b,c,ci,want,wc,n,1u);
     S60Workload w={S60_ARCH_ARM64,n,1u,64u<<10,1u<<20,128u<<20};
