@@ -68,7 +68,7 @@ jobs:
           retention-days: 30
 
   remote-controller:
-    if: \${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
     needs: local-preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -90,7 +90,7 @@ jobs:
           sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
       - name: Start generation 1 controller and run the first FP4 workload
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -114,7 +114,7 @@ jobs:
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-g1.log"; exit 1; fi
           python experiments/hardware_pool/pool_fabric.py controller \
             --generation 1 --phase initial --checkpoint \
-            --public-url "\${URL/https:/wss:}/mfrpc" \
+            --public-url "${URL/https:/wss:}/mfrpc" \
             --tls-cert "$RUNNER_TEMP/controller-g1.crt" \
             --tls-key "$RUNNER_TEMP/controller-g1.key" \
             --database "$RUNNER_TEMP/matrixflow-pool.sqlite3" \
@@ -123,16 +123,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: matrixflow-controller-state-g1
-          path: \${{ runner.temp }}/matrixflow-pool.sqlite3
+          path: ${{ runner.temp }}/matrixflow-pool.sqlite3
           if-no-files-found: error
           retention-days: 1
       - uses: actions/download-artifact@v4
         with:
           name: matrixflow-controller-state-g1
-          path: \${{ runner.temp }}/pool-state-g1
+          path: ${{ runner.temp }}/pool-state-g1
       - name: Start generation 2 controller from restored state
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -156,7 +156,7 @@ jobs:
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-g2.log"; exit 1; fi
           python experiments/hardware_pool/pool_fabric.py controller \
             --generation 2 --phase takeover \
-            --public-url "\${URL/https:/wss:}/mfrpc" \
+            --public-url "${URL/https:/wss:}/mfrpc" \
             --tls-cert "$RUNNER_TEMP/controller-g2.crt" \
             --tls-key "$RUNNER_TEMP/controller-g2.key" \
             --database "$RUNNER_TEMP/pool-state-g1/matrixflow-pool.sqlite3" \
@@ -167,8 +167,8 @@ jobs:
         with:
           name: matrixflow-controller-takeover-report
           path: |
-            \${{ runner.temp }}/pool-controller-g1.log
-            \${{ runner.temp }}/pool-controller-g2.log
+            ${{ runner.temp }}/pool-controller-g1.log
+            ${{ runner.temp }}/pool-controller-g2.log
           if-no-files-found: ignore
           retention-days: 30
 
