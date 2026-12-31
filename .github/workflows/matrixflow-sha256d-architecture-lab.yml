@@ -25,10 +25,17 @@ jobs:
           lscpu || true
           g++ --version
           openssl version
-      - name: Build architecture variants
-        run: g++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants
-      - name: Run exactness and throughput tournament
-        run: set -o pipefail; ./sha256d_variants 16384 | tee sha256d-variants-${{ matrix.arch }}.txt
+      - name: Build generic and architecture-native variants
+        run: |
+          g++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants_generic
+          g++ -O3 -march=native -mtune=native -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants_native
+      - name: Run generic and architecture-native tournament
+        run: |
+          set -o pipefail
+          echo '=== GENERIC BUILD ===' | tee sha256d-variants-${{ matrix.arch }}.txt
+          ./sha256d_variants_generic 16384 | tee -a sha256d-variants-${{ matrix.arch }}.txt
+          echo '=== ARCHITECTURE-NATIVE BUILD ===' | tee -a sha256d-variants-${{ matrix.arch }}.txt
+          ./sha256d_variants_native 16384 | tee -a sha256d-variants-${{ matrix.arch }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: sha256d-architecture-lab-${{ matrix.arch }}
