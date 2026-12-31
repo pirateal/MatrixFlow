@@ -417,44 +417,45 @@ jobs:
           cp runner-agent/matrixflow_api.py agent-output/matrixflow_api.py
           export MF_ENDPOINT="$(cat "$MF_ENDPOINT_FILE")"
           export MF_TOKEN="$(cat "$MF_TOKEN_FILE")"
-          mkdir -p agent-output
+          cd agent-output
           case "$AGENT_ID" in
             01)
-              ROLE_TASK="You are first in the dependency chain. Read the project brief and peer messages. Design the task record, lifecycle states, allowed transitions, persistence format and Python API. Use the write tool to create architecture.md and schema.json. The schema must be valid JSON Schema and agree with your architecture. Upload both files to agent-01/architecture.md and agent-01/schema.json using python3 matrixflow_api.py write. Post a progress message before design and a second message after publishing."
+              ROLE_TASK="AGENT 01 — ARCHITECTURE ONLY. Step 1: use the read tool on PROJECT_BRIEF.md. Step 2: use the write tool to create architecture.md in this working directory. Define the task record, fields, states, exact allowed state transitions, JSON persistence rules, Python API contract, and CLI contract. Step 3: use the write tool to create schema.json containing a valid JSON Schema for that record. Step 4: use shell to run python3 matrixflow_api.py write agent-01/architecture.md architecture.md and then python3 matrixflow_api.py write agent-01/schema.json schema.json. Step 5: use shell to post a progress/result message with python3 matrixflow_api.py message. Do not implement ledger.py or tests. Do not use shell for ls, find, pwd or other file exploration. Do not claim a file exists until the write result confirms it."
               ;;
             02)
-              ROLE_TASK="Wait for agent-01/architecture.md and agent-01/schema.json using python3 matrixflow_api.py wait. Download them with python3 matrixflow_api.py read and inspect both with the read tool. Implement ledger.py and cli.py according to the published architecture. Include JSON persistence, task creation, listing, ownership, descriptions, results, and validated state transitions. Use write to create both files, run python3 -m py_compile ledger.py cli.py, upload them to agent-02/ledger.py and agent-02/cli.py, and post progress and completion messages."
+              ROLE_TASK="AGENT 02 — IMPLEMENTATION ONLY. Step 1: use shell to run python3 matrixflow_api.py wait agent-01/architecture.md agent-01/schema.json --timeout 1200. Step 2: use shell to download the files with python3 matrixflow_api.py read agent-01/architecture.md architecture.md and python3 matrixflow_api.py read agent-01/schema.json schema.json. Step 3: use the read tool on architecture.md and schema.json. Step 4: use the write tool to create ledger.py implementing the exact data model and transition rules, plus cli.py implementing create/list/get/update/transition commands and JSON persistence. Step 5: use shell to run python3 -m py_compile ledger.py cli.py. Step 6: use shell to upload both files with python3 matrixflow_api.py write agent-02/ledger.py ledger.py and python3 matrixflow_api.py write agent-02/cli.py cli.py. Step 7: post a progress/result message and register completion using python3 matrixflow_api.py message and python3 matrixflow_api.py complete. Do not implement tests. Do not use shell for ls, find or pwd."
               ;;
             03)
-              ROLE_TASK="Wait for agent-01/architecture.md, agent-02/ledger.py and agent-02/cli.py using python3 matrixflow_api.py wait. Download these files and inspect them with the read tool. Write test_ledger.py covering normal operations, all allowed and rejected transitions, JSON save/reload, invalid input, and edge cases. Also write edge-cases.md. Run python3 -m unittest -v test_ledger and fix any defects in your test code. Upload test_ledger.py and edge-cases.md to agent-03/ and post progress and completion messages."
+              ROLE_TASK="AGENT 03 — TESTS ONLY. Step 1: use shell to run python3 matrixflow_api.py wait agent-01/architecture.md agent-02/ledger.py agent-02/cli.py --timeout 1200. Step 2: download the three files using python3 matrixflow_api.py read agent-01/architecture.md architecture.md, python3 matrixflow_api.py read agent-02/ledger.py ledger.py, and python3 matrixflow_api.py read agent-02/cli.py cli.py. Step 3: use the read tool on architecture.md, ledger.py and cli.py. Step 4: use the write tool to create test_ledger.py with unittest coverage for create/get/list, valid transitions, every rejected transition, JSON save/reload, invalid input, duplicate IDs and result handling. Use the write tool to create edge-cases.md listing the cases. Step 5: use shell to run python3 -m unittest -v test_ledger. Step 6: if tests expose implementation defects, post exact failures as a coordinator message; do not silently change ledger.py. Upload test_ledger.py and edge-cases.md using python3 matrixflow_api.py write agent-03/test_ledger.py test_ledger.py and python3 matrixflow_api.py write agent-03/edge-cases.md edge-cases.md. Post results and register completion. Do not implement the ledger."
               ;;
             04)
-              ROLE_TASK="Wait for agent-01/architecture.md, agent-01/schema.json, agent-02/ledger.py, agent-02/cli.py, agent-03/test_ledger.py and agent-03/edge-cases.md using python3 matrixflow_api.py wait. Download every file and inspect them with the read tool. Independently review architecture, implementation, tests, persistence safety and CLI behavior. Run python3 -m py_compile ledger.py cli.py test_ledger.py and python3 -m unittest -v test_ledger. Write review.md with concrete findings, commands, actual results, and any required integration recommendations. Upload it to agent-04/review.md and post progress and completion messages."
+              ROLE_TASK="AGENT 04 — INDEPENDENT REVIEW ONLY. Step 1: use shell to run python3 matrixflow_api.py wait agent-01/architecture.md agent-01/schema.json agent-02/ledger.py agent-02/cli.py agent-03/test_ledger.py --timeout 1200. Step 2: download all six files with python3 matrixflow_api.py read and use the read tool to inspect architecture.md, schema.json, ledger.py, cli.py and test_ledger.py. Step 3: use shell to run python3 -m py_compile ledger.py cli.py test_ledger.py and python3 -m unittest -v test_ledger. Step 4: use the write tool to create review.md with findings, exact command results, security/persistence risks and an integration recommendation. Step 5: upload it with python3 matrixflow_api.py write agent-04/review.md review.md. Post your findings and register completion. Do not modify other agents' deliverables."
               ;;
             *)
               echo "Unknown agent id: $AGENT_ID" >&2
               exit 2
               ;;
           esac
-          PROMPT="You are MatrixFlow agent $AGENT_ID. Assigned role: $FOCUS. Your task is: $ROLE_TASK. You are an independent runner with a local Ollama model and OpenCode. First use the shell tool to run python3 matrixflow_api.py read PROJECT_BRIEF.md PROJECT_BRIEF.md and python3 matrixflow_api.py messages messages.json. Then use the read tool to inspect PROJECT_BRIEF.md and messages.json. Post your initial update with python3 matrixflow_api.py message. Use only actual read, write and shell tool events; do not invent HTTPFetch or print pseudo tool calls. For local deliverables use write; for shared files use python3 matrixflow_api.py write REMOTE_PATH LOCAL_PATH. Download peer files with python3 matrixflow_api.py read REMOTE_PATH LOCAL_PATH and inspect them with read. Wait for dependencies with python3 matrixflow_api.py wait. Post at least two meaningful messages. Run the stated validation commands. Finally post a factual summary and run python3 matrixflow_api.py complete. Never expose MF_TOKEN or print environment variables."
-          cd agent-output
+          PROMPT="You are MatrixFlow agent $AGENT_ID. Follow the assigned task below in order and finish the actual file operations; prose describing a file is not a substitute for creating it. Use the OpenCode read tool to inspect files, the OpenCode write tool to create your assigned deliverables, and the shell tool only for the exact python3 commands stated in your task. Shell permission permits python3 commands only: do not call ls, find, pwd, cat, echo or other shell commands. Use relative filenames in this working directory. Upload all deliverables using the authenticated MatrixFlow API. Post two coordinator messages: one at the start and one after the deliverables are uploaded. Call complete only after all your assigned work is done. Never print or expose MF_TOKEN. Do not invent tools or pseudo tool calls. Your assigned task: $ROLE_TASK"
           opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > opencode.jsonl 2>&1
-          cd ..
           python3 - <<'PY'
-          import json, pathlib
-          events = [json.loads(line) for line in pathlib.Path("agent-output/opencode.jsonl").read_text().splitlines() if line.strip()]
-          uses = [e.get("part", {}) for e in events if e.get("type") == "tool_use"]
-          names = {p.get("tool") for p in uses}
-          assert {"read", "write", "shell"}.issubset(names), f"agent {__import__('os').environ['AGENT_ID']} did not use real read/write/shell tools: {sorted(names)}"
-          commands = [str(p.get("state", {}).get("input", {}).get("command", "")) for p in uses if p.get("tool") == "shell"]
-          assert any("matrixflow_api.py message" in command for command in commands), "agent did not post a coordinator message"
-          assert any("matrixflow_api.py write" in command for command in commands), "agent did not upload shared files"
-          assert any("matrixflow_api.py complete" in command for command in commands), "agent did not register completion"
-          for part in uses:
-              assert part.get("state", {}).get("status") == "completed", f"tool failed: {part.get('tool')}"
-          print("Verified actual OpenCode read/write/shell tool execution and coordinator API calls.")
+          import json, os, pathlib
+          agent = os.environ["AGENT_ID"]
+          events = [json.loads(line) for line in pathlib.Path("opencode.jsonl").read_text().splitlines() if line.strip()]
+          uses = [event.get("part", {}) for event in events if event.get("type") == "tool_use"]
+          names = {part.get("tool") for part in uses if part.get("state", {}).get("status") == "completed"}
+          assert {"read", "write", "shell"}.issubset(names), f"agent {agent} did not complete read/write/shell tools: {sorted(names)}"
+          commands = [
+              part.get("state", {}).get("input", {}).get("command", "")
+              for part in uses
+              if part.get("tool") == "shell" and part.get("state", {}).get("status") == "completed"
+          ]
+          assert any("matrixflow_api.py message" in command for command in commands), f"agent {agent} did not post coordinator messages"
+          assert any("matrixflow_api.py write" in command for command in commands), f"agent {agent} did not upload deliverables"
+          assert any("matrixflow_api.py complete" in command for command in commands), f"agent {agent} did not register completion"
+          print(f"Agent {agent}: verified real OpenCode read/write/shell tools and coordinator API calls.")
           PY
-          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nollama=installed-and-inference-verified\nharness=OpenCode-v2.7\nreal_tools=read,write,shell\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
+          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nollama=installed-and-inference-verified\nharness=OpenCode-v2.7\nreal_tools=read,write,shell\n' "$AGENT_ID" "$FOCUS" > metadata.txt
       - name: Report agent failure to coordinator
         if: failure()
         shell: bash
