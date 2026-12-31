@@ -82,3 +82,11 @@ Do not place a temporary WSS endpoint or credential in this document, source con
 - Added JSON and CSV report output plus a Windows launcher and deterministic unit tests.
 - Added a DayZ background-rendering check: select the in-game **Update in Background → Graphics only** mode, verify on-focus-loss first, then test taskbar minimisation separately. The capture code deliberately does not claim that minimised rendering is guaranteed.
 - Current benchmark code is source-complete; automated workflow and the user's actual RTX 3060/RX 570 hardware results are pending.
+
+
+## Additional implementation — NPC detector performance
+
+- Added an optional local inference benchmark for an existing trained checkpoint and held-out validation images.
+- CPU is the default; an NVIDIA CUDA device must be selected explicitly. It reports mean/p50/p95 latency, images per second, and detected class distribution in JSON/CSV.
+- The benchmark does not train, download model weights, or deploy checkpoints. It is included in the NPC-perception package workflow and has pure summary/report tests.
+- Full model benchmark still requires the user's actual checkpoint and local hardware.
