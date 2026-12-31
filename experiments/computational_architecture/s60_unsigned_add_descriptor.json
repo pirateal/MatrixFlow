@@ -1,0 +1,73 @@
+{
+  "contract_version": "1.0",
+  "kernel_id": "matrixflow.s60.unsigned-positional-add",
+  "kernel_version": "1.0.0-experimental",
+  "status": "experimental",
+  "source": {
+    "repository_branch": "matrixflow-babylonian-s60-v1",
+    "source_commit": "743f3a806893bbf94048dd425f17ffd2d0b7c6ce",
+    "source_path": "experiments/babylonian_s60/s60.py",
+    "operation": "add_digits"
+  },
+  "state_domain": {
+    "id": "unsigned-base60-positional-digits",
+    "radix": 60,
+    "valid_digit_range": [0, 59],
+    "sign": "not represented; negative values are outside this kernel",
+    "scale": "not represented; this kernel operates on unsigned integers only"
+  },
+  "topology": {
+    "kind": "ordered positional digit vector",
+    "digit_order": "most-significant digit first",
+    "adjacency": "each position is weighted by its base-60 positional significance",
+    "spatial_neighbourhood": "not applicable"
+  },
+  "operator": {
+    "id": "unsigned_integer_addition",
+    "definition": "decode_base60(left) + decode_base60(right), then encode the exact non-negative result in minimal big-endian base-60 digits",
+    "carry_rule": "ordinary positional carry in radix 60",
+    "overflow": "no fixed-width overflow; result grows by one leading digit when required",
+    "rounding": "none; exact integer arithmetic"
+  },
+  "execution_model": {
+    "iteration_semantics": "single exact function application",
+    "input_mutation": false,
+    "output_determinism": "deterministic",
+    "in_place_update": false
+  },
+  "serialization": {
+    "encoding": "one byte per digit; each byte must be in 0..59",
+    "digit_order": "most-significant digit first",
+    "padding": "none; leading zero digits are not emitted except the canonical zero value [0]",
+    "version": "s60-u8-msd-first-v1"
+  },
+  "fixtures": [
+    {
+      "id": "two-digit-carry-v1",
+      "left_digits": [59, 59],
+      "right_digits": [0, 1],
+      "expected_sum_digits": [1, 0, 0],
+      "expected_integer": 3600
+    },
+    {
+      "id": "zero-plus-zero-v1",
+      "left_digits": [0],
+      "right_digits": [0],
+      "expected_sum_digits": [0],
+      "expected_integer": 0
+    }
+  ],
+  "implementations": [
+    {
+      "id": "python-s60-unsigned-reference",
+      "path": "experiments/computational_architecture/s60_unsigned_add.py",
+      "role": "exact unsigned positional addition",
+      "platforms": ["portable Python 3"]
+    }
+  ],
+  "scope_limits": [
+    "This kernel does not implement signed S60Number arithmetic.",
+    "This kernel does not implement fixed-point scale alignment or division rounding.",
+    "This kernel does not represent the full S60 architecture or its native C execution engine."
+  ]
+}
