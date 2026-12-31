@@ -70,3 +70,23 @@ The packaging changes are now included on this branch: pip installs target the a
 ## Resource policy
 
 The 20% research budget is a starting default, not a fixed fleet allocation. The scheduler should enforce it per worker, while reserving user-priority tasks and memory headroom. The current prototype applies the CPU fraction to queued research task leases; production scheduling must additionally account for concurrent service processes, memory pressure, GPU use, cache affinity, network cost and standby reservations.
+
+
+## Live model + agent demo integration (2026-12-31)
+
+The temporary preview has now been upgraded from a static A/V loopback page to a real model-backed interaction:
+
+- `experiments/ai_swarm/demo_gateway.py` serves the Swarm Deck and a same-origin, allow-listed HTTP API. It proxies only bounded chat requests to a fixed local Ollama model; it does not expose the Ollama port, accept arbitrary model names, execute shell commands, or expose worker ports.
+- The preview workflow installs Ollama, pulls `qwen2.5:1.5b`, sends a smoke-test prompt and refuses to publish the tunnel unless the model returns non-empty text and the gateway health endpoint reports ready.
+- Four role prompts are available: architect, engineer, researcher and tester. They share one model process in this demo; they are not four independently deployed agents or the existing distributed OpenCode agent runtime.
+- The phone page now sends prompts to the same-origin gateway, displays actual model responses, supports browser speech recognition and speech synthesis where the browser provides them, and animates the 2D avatar while the model responds.
+- Camera preview and browser-local WebRTC loopback remain local browser tests. Camera frames/audio are not sent to the model. Remote two-way A/V inference, STT service integration, remote TTS audio tracks, WebSocket signalling and TURN remain unimplemented.
+- The gateway limits request size, prompt/history length and per-client request rate; exposes only health, agent catalogue and chat routes; and binds to loopback behind the temporary HTTPS tunnel.
+
+### Verification gates
+
+The preflight now includes five gateway HTTP integration tests using a fake Ollama-compatible endpoint. The public preview has a separate real-model smoke test against the actual Ollama process. A preview URL is valid only for the lifetime of its GitHub-hosted runner (approximately 30 minutes after publication); it is not a permanent service endpoint. Never enter secrets or private data into this public temporary demo.
+
+### Integration boundary
+
+This demo proves that a phone browser can reach a live local model through a same-origin HTTPS gateway and receive generated responses. It does not yet bridge the existing authenticated MuxTunnel worker fabric, pool registry, qualified multi-runner model services or OpenCode agent harness. The next production integration step is an allow-listed service RPC stream over the existing authenticated MuxTunnel, with worker identity binding, health/telemetry registration, user-priority scheduling and reconnect/failover. Do not expose Ollama, SSH, shell or arbitrary TCP ports to make this work.
