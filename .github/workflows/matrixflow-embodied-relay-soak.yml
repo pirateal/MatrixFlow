@@ -1,0 +1,125 @@
+name: MatrixFlow Embodied Relay Protocol Soak
+
+on:
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: "Soak duration in minutes (1–120)"
+        required: false
+        default: "120"
+        type: string
+  push:
+    branches:
+      - embodied-live-url-auth
+    paths:
+      - ".github/dispatch/START_EI_PROTOCOL_SOAK"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-embodied-relay-protocol-soak
+  cancel-in-progress: false
+
+jobs:
+  relay-soak:
+    name: ${{ matrix.arch }} — synthetic protocol qualification
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: ubuntu-x86_64
+            runner: ubuntu-24.04
+          - arch: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 140
+    env:
+      SOAK_MINUTES: ${{ github.event.inputs.soak_minutes || '120' }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: embodied-live-url-auth
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install minimal test dependency
+        run: python -m pip install --disable-pip-version-check "websockets==12.0"
+
+      - name: Record runner environment
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mf-ei-soak"
+          {
+            echo "Architecture: ${{ matrix.arch }}"
+            echo "Runner: ${{ matrix.runner }}"
+            echo "Kernel: $(uname -a)"
+            echo "Python: $(python --version)"
+            echo "CPU:"
+            lscpu | grep -E 'Model name|Architecture|CPU\\(s\\)' | head -n 5 || true
+            python -c "import websockets; print('websockets:', websockets.__version__)"
+          } | tee "$RUNNER_TEMP/mf-ei-soak/environment.txt"
+          case "$SOAK_MINUTES" in *[!0-9]*|'') echo "::error::soak_minutes must be an integer"; exit 1;; esac
+          if [ "$SOAK_MINUTES" -lt 1 ] || [ "$SOAK_MINUTES" -gt 120 ]; then
+            echo "::error::soak_minutes must be between 1 and 120"
+            exit 1
+          fi
+
+      - name: Run initial protocol qualification
+        run: |
+          set -euo pipefail
+          python -m py_compile \\
+            experiments/embodied_intelligence/live/relay_path.py \\
+            experiments/embodied_intelligence/live/worker_path.py \\
+            experiments/embodied_intelligence/live/screen_tracker.py \\
+            experiments/embodied_intelligence/live/test_screen_tracker.py \\
+            experiments/embodied_intelligence/live/test_relay_soak.py
+          python -m unittest discover \\
+            -s experiments/embodied_intelligence/live \\
+            -p 'test_*.py' -v 2>&1 | tee "$RUNNER_TEMP/mf-ei-soak/initial-tests.log"
+
+      - name: Two-hour repeated synthetic relay soak
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/mf-ei-soak/soak-tests.log"
+          START="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "SOAK_START_UTC=$START"
+          echo "SOAK_TARGET_MINUTES=$SOAK_MINUTES"
+          DEADLINE=$((SECONDS + SOAK_MINUTES * 60))
+          ITERATION=0
+          while [ "$SECONDS" -lt "$DEADLINE" ]; do
+            ITERATION=$((ITERATION + 1))
+            echo "=== iteration=$ITERATION utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) ===" | tee -a "$LOG"
+            python -m unittest discover \\
+              -s experiments/embodied_intelligence/live \\
+              -p 'test_*.py' -v 2>&1 | tee -a "$LOG"
+            sleep 5
+          done
+          END="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "SOAK_START_UTC=$START"
+            echo "SOAK_END_UTC=$END"
+            echo "SOAK_TARGET_MINUTES=$SOAK_MINUTES"
+            echo "SOAK_ITERATIONS=$ITERATION"
+            echo "SOAK_RESULT=PASS"
+          } | tee "$RUNNER_TEMP/mf-ei-soak/result.txt"
+          {
+            echo "## ${{ matrix.arch }} protocol soak"
+            echo
+            echo "- Start: $START"
+            echo "- End: $END"
+            echo "- Target duration: $SOAK_MINUTES minutes"
+            echo "- Completed test iterations: $ITERATION"
+            echo "- Result: PASS"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload qualification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-ei-relay-soak-${{ matrix.arch }}
+          path: ${{ runner.temp }}/mf-ei-soak/
+          retention-days: 7
