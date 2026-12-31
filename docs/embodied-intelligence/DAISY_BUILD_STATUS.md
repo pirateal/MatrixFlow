@@ -98,3 +98,12 @@ Do not place a temporary WSS endpoint or credential in this document, source con
 - Distortion coefficients and rectification rotation are retained; missing/invalid calibration dimensions cause calibration metadata to be omitted instead of advertising mismatched geometry.
 - Added unit tests for focal length, principal-point and projection-translation scaling and for input immutability.
 - ROS 2 Jazzy CI run is in progress; a real camera/driver integration test remains required.
+
+
+## Additional implementation — common observation-source metadata
+
+- Desktop/window, OBS, MSS display and DXGI frame inputs now attach the shared `matrixflow.observation.source.v1` metadata block before entering Agent Fabric.
+- ROS 2 camera input emits the same block, including source topic, camera frame ID, original source dimensions and resized encoded dimensions.
+- The worker metadata sanitizer applies a whitelist, string limits and numeric bounds before forwarding source metadata into scene results.
+- ROS CameraInfo K/P intrinsics are resized consistently with outgoing image pixels.
+- New unit tests cover metadata whitelisting and calibration scaling. Capture, ROS 2 and NPC workflows have been triggered for the updated source; results are pending.
