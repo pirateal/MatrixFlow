@@ -420,6 +420,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.event_count = 0
         self.pending_proposals = {}
         self._build_ui()
+        self.on_capture_mode_changed()
         self.refresh_windows()
         self.refresh_displays()
 
