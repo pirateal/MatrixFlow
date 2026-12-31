@@ -34,20 +34,26 @@ jobs:
             experiments/embodied_intelligence/dayz_perception/export_yolo_dataset.py \
             experiments/embodied_intelligence/dayz_perception/test_annotation_store.py \
             experiments/embodied_intelligence/fabric/vision_model.py \
-            experiments/embodied_intelligence/dayz_perception/test_vision_model.py
+            experiments/embodied_intelligence/dayz_perception/test_vision_model.py \
+            experiments/embodied_intelligence/dayz_perception/train_yolo_detector.py \
+            experiments/embodied_intelligence/dayz_perception/evaluate_yolo_detector.py
       - name: Test annotation and dataset export
         run: |
           set -euo pipefail
           python -m pip install "Pillow>=10"
           cd experiments/embodied_intelligence/dayz_perception
           PYTHONPATH=../fabric python -m unittest -v test_annotation_store.py test_vision_model.py
+          python train_yolo_detector.py --help >/dev/null
+          python evaluate_yolo_detector.py --help >/dev/null
       - name: Package Windows DayZ NPC Perception Lab
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/dayz_perception
           zip -j "$RUNNER_TEMP/MatrixFlow-DayZ-NPC-Perception-Lab.zip" \
             npc_annotator.py annotation_store.py export_yolo_dataset.py \
-            requirements.txt run_npc_annotator.bat export_npc_dataset.bat README.md
+            requirements.txt requirements-training.txt run_npc_annotator.bat \
+            export_npc_dataset.bat train_dayz_detector.bat evaluate_dayz_detector.bat \
+            README.md LICENSING.md
           unzip -l "$RUNNER_TEMP/MatrixFlow-DayZ-NPC-Perception-Lab.zip"
       - uses: actions/upload-artifact@v4
         with:
