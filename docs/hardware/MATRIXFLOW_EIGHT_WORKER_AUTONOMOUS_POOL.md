@@ -108,15 +108,36 @@ manager be connected to automated hardware acquisition and warm-standby
 replacement.
 
 
-## Implementation checkpoint — remote qualification queued
+## Hosted eight-worker qualification PASSED — 2026-12-31
 
-The first integrated implementation is committed. Local-preflight and cross-architecture
-checks run on pushes to this branch. The full eight-runner test uses the
-\`[eight-worker-pool]\` commit marker (or manual workflow dispatch), so ordinary
-code pushes do not unexpectedly allocate eight hosted runners. The test uses
-one controller, four x86-64 workers and four ARM64 workers.
+[GitHub Actions run 52909370328](https://github.com/pirateal/MatrixFlow/actions/runs/52909370328)
+completed successfully. All 12 jobs passed:
+- Local pool manager and control-RPC preflight.
+- Ubuntu x86-64 and Ubuntu ARM64 cross-architecture qualification.
+- One controller and all eight independent worker jobs.
 
-Do not treat the integration as hosted-qualified until the workflow logs show
-\`MATRIXFLOW_EIGHT_WORKER_FAILOVER_PASS\` and all eight worker jobs complete
-successfully. A passing syntax/unit suite alone does not prove the remote
-control stream or failover path.
+The run authenticated eight distinct workers over the existing MatrixFlow
+reverse-link fabric. Initial admission produced four active workers and four
+warm standbys. The test deliberately disconnected active worker
+\`pool-worker-2\` immediately after it claimed its FP4 task. The controller
+detected the missed heartbeat, recovered the lease, promoted standby
+\`pool-worker-3\`, and required that promoted worker to complete the recovered
+task. The task completed on attempt 2 with the expected SHA-256 digest.
+The three other active workers each completed their assigned FP4 task on
+attempt 1. All four output digests matched the controller's independent
+reference calculation.
+
+Observed result:
+- Dropped worker: \`pool-worker-2\`.
+- Promoted standby: \`pool-worker-3\`.
+- Recovered task: \`pool-fp4-1\`, attempt 2, executed by \`pool-worker-3\`.
+- Remaining tasks: \`pool-fp4-2\`, \`pool-fp4-3\`, \`pool-fp4-4\`, all attempt 1.
+- Final pool: four active online, three standby online, one failed worker offline.
+- Every worker job exited successfully, including the intentionally disconnected
+  worker and all seven surviving workers.
+
+This qualifies an eight-runner, mixed x86-64/ARM64 pool for authenticated
+registration, heartbeats, task claiming, FP4 execution, lease recovery and
+warm-standby promotion. It does not qualify persistent state across hosted
+runner replacement: the controller's SQLite database still resides on the
+ephemeral controller runner.
