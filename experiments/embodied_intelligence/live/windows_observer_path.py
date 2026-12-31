@@ -83,11 +83,7 @@ async def main():
     )
     parser.add_argument(
         "--url", required=True,
-        help="temporary wss:// hostname from the GitHub Actions run"
-    )
-    parser.add_argument(
-        "--token", required=True,
-        help="private MF_EI_ACCESS_TOKEN; never publish or log this value"
+        help="complete temporary wss:// address, including its private session path"
     )
     parser.add_argument(
         "--window-title",
@@ -121,12 +117,11 @@ async def main():
         "Ctrl+C stops capture."
     )
 
-    # MSS uses a synchronous context manager, not async with.
     with mss.MSS() as sct:
         async with websockets.connect(
             args.url, max_size=20 * 1024 * 1024, ping_interval=20
         ) as ws:
-            await ws.send(json.dumps({"role": "agent", "token": args.token}))
+            await ws.send(json.dumps({"role": "agent"}))
             print("Relay:", await ws.recv())
             frame = 0
 
