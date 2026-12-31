@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: matrixflow-agent-harness-comparison-v1
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   compare:
