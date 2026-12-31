@@ -1,0 +1,119 @@
+name: MatrixFlow Unified Hub Remote Workers
+on:
+  push:
+    branches: [matrixflow-unified-operations-hub-v1]
+    paths:
+      - ".github/workflows/matrixflow-unified-remote-workers.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: matrixflow-unified-remote-workers
+  cancel-in-progress: true
+jobs:
+  remote-agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            model: tinyllama:1.1b
+            agent_id: remote-x86-operator
+            agent_name: Remote-x86-Operator
+            program: operator
+            role: operator
+            capability: remote_x86
+            task_title: Remote-x86-server-report
+            task_description: Report your own CPU architecture and explain one safe way to monitor a remote worker. Do not claim to inspect any other machine.
+            review_after: true
+          - runner: ubuntu-24.04-arm
+            model: qwen2.5:1.5b
+            agent_id: remote-arm-research
+            agent_name: Remote-ARM-Researcher
+            program: researcher
+            role: researcher
+            capability: remote_arm
+            task_title: Remote-ARM-research-report
+            task_description: Give a short checklist for comparing ARM64 and x86 CPU worker performance fairly. Do not claim to run a benchmark.
+            review_after: false
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-unified-operations-hub-v1
+      - name: Find active hub preview and retrieve its session URL
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARTIFACT_ID=""
+          for attempt in $(seq 1 180); do
+            RUNS="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs?branch=matrixflow-unified-operations-hub-v1&per_page=20")"
+            RUN_ID="$(echo "$RUNS" | jq -r '.workflow_runs[] | select(.workflow_id==475586046 and .status=="in_progress") | .id' | head -n1)"
+            if [ -n "$RUN_ID" ]; then
+              ITEMS="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts")"
+              ARTIFACT_ID="$(echo "$ITEMS" | jq -r '.artifacts[] | select(.name=="matrixflow-unified-hub-link" and .expired==false) | .id' | head -n1)"
+              if [ -n "$ARTIFACT_ID" ]; then break; fi
+            fi
+            sleep 5
+          done
+          test -n "$ARTIFACT_ID"
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" -o /tmp/mf-hub-link.zip
+          unzip -p /tmp/mf-hub-link.zip OPEN-MATRIXFLOW.txt > /tmp/mf-hub-link.txt
+          HUB_URL="$(sed -n 's/^MATRIXFLOW_HUB=//p' /tmp/mf-hub-link.txt | head -n1)"
+          test -n "$HUB_URL"
+          echo "::add-mask::$HUB_URL"
+          HUB_BASE="$(printf '%s' "$HUB_URL" | sed 's:/*$::')"
+          echo "MF_HUB_URL=$HUB_BASE" >> "$GITHUB_ENV"
+          curl -fsS "$HUB_BASE/api/status" | jq -e '.ok == true' >/dev/null
+          echo "REMOTE_HUB_CONNECTED=PASS"
+      - name: Install and verify this server's local model
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for attempt in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break
+            sleep 2
+          done
+          ollama pull \${{ matrix.model }}
+          BODY="$(jq -n --arg model '\${{ matrix.model }}' '{model:$model,messages:[{role:"user",content:"Reply with READY"}],stream:false,options:{num_predict:12}}')"
+          curl -fsS http://127.0.0.1:11434/api/chat -d "$BODY" | jq -e '.message.content | length > 0' >/dev/null
+      - name: Register this remote agent and complete a real task
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS=(--hub "$MF_HUB_URL" --model "\${{ matrix.model }}" --agent-id "\${{ matrix.agent_id }}" --name "\${{ matrix.agent_name }}" --role "\${{ matrix.role }}" --program "\${{ matrix.program }}" --capabilities "\${{ matrix.capability }}")
+          if [ "\${{ matrix.review_after }}" = "true" ]; then ARGS+=(--review-after); fi
+          nohup python3 experiments/unified_hub/agent_worker.py "\${ARGS[@]}" > "$RUNNER_TEMP/remote-agent.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/remote-agent.pid"
+          for attempt in $(seq 1 60); do
+            curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "\${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id and .status=="online")' >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS "$MF_HUB_URL/api/agents" | jq -e --arg id "\${{ matrix.agent_id }}" '.agents[] | select(.agent_id==$id)' >/dev/null
+          TASK="$(jq -n --arg title '\${{ matrix.task_title }}' --arg description '\${{ matrix.task_description }}' --arg capability '\${{ matrix.capability }}' '{title:$title,description:$description,required_capability:$capability}')"
+          TASK_RESPONSE="$(curl -fsS "$MF_HUB_URL/api/tasks" -H 'Content-Type: application/json' -d "$TASK")"
+          TASK_ID="$(echo "$TASK_RESPONSE" | jq -r '.task_id')"
+          COMPLETE=0
+          for attempt in $(seq 1 90); do
+            TASKS="$(curl -fsS "$MF_HUB_URL/api/tasks")"
+            STATUS="$(echo "$TASKS" | jq -r --arg id "$TASK_ID" '.tasks[] | select(.task_id==$id) | .status')"
+            if [ "$STATUS" = "completed" ]; then COMPLETE=1; break; fi
+            sleep 2
+          done
+          test "$COMPLETE" -eq 1
+          echo "REMOTE_AGENT_TASK=PASS"
+          sleep 900
+      - name: Stop remote worker and local model server
+        if: always()
+        shell: bash
+        run: |
+          for F in "$RUNNER_TEMP/remote-agent.pid" "$RUNNER_TEMP/ollama.pid"; do
+            if [ -f "$F" ]; then kill "$(cat "$F")" 2>/dev/null || true; fi
+          done
