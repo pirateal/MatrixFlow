@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Python syntax and protocol files
+        run: python -m py_compile experiments/embodied_intelligence/live/relay_path.py experiments/embodied_intelligence/live/worker_path.py experiments/embodied_intelligence/live/windows_observer_path.py experiments/embodied_intelligence/live/dayz_npc_console.py
       - name: Install relay dependencies and tunnel
         run: |
           set -euo pipefail
