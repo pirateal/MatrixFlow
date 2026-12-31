@@ -2,6 +2,9 @@ name: MatrixFlow DayZ Observer Client Package
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - embodied-live-url-auth
 
 permissions:
   contents: read
