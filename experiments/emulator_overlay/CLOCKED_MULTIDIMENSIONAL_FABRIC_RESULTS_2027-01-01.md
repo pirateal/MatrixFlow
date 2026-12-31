@@ -99,3 +99,26 @@ The important new result is architectural: a single deterministic logical clock 
 ## Engineering conclusion
 
 This is a successful first prototype of a **clocked, cache-resident, multidimensional logic fabric model**. It advances beyond a stateless virtual CPU representation: the fabric now has logical clock edges, enabled state transitions, persistent pipeline registers and multidimensional neighbour connectivity. The next milestone is to replace the fixed Boolean recurrence with a programmable FP4 LUT/netlist fabric.
+
+
+## Programmable FP4 sequential-cell qualification
+
+Follow-up workflow: https://github.com/pirateal/MatrixFlow/actions/runs/52989642602
+
+The follow-up added `experiments/emulator_overlay/matrixflow_fp4_sequential_cells.c` and extended the x86-64/ARM64 workflow. Both jobs passed.
+
+Verified on both architectures:
+- All 16 possible two-input Boolean truth tables using 4-bit LUT descriptors.
+- A 4-bit binary counter evaluated across 64 packed lanes for 257 logical edges.
+- Synchronous reset, with reset taking priority over clock enable.
+- Clock-enable hold behaviour during disabled edges.
+- A 4-bit shift register.
+- A 4-bit LFSR with feedback.
+- Simultaneous next-state evaluation from the old register snapshot before committing new state.
+
+The sequential test output was identical in meaning on both hosts:
+`{"status":"PASS","lut_truth_tables":16,"register_lanes":64,"counter_cycles":257,"sequential_tests":["4-bit counter","clock enable","synchronous reset","shift register","4-bit LFSR"]}`
+
+The multidimensional fabric test also passed in the same run. It compared the packed and byte-per-lane implementations exactly for 1D, 2D, 3D and 6D geometries. In this later run, the packed implementation measured 2.58–2.61× faster than the simple scalar reference on x86-64 and 2.99–3.04× on ARM64. These remain comparisons against the byte-per-lane reference, not optimized SIMD.
+
+This is still a set of verified sequential primitives and test circuits, not yet a general netlist compiler. The next engineering step is to combine the programmable LUT cells and register descriptors into one reusable netlist representation, then map that same netlist onto the multidimensional layouts.
