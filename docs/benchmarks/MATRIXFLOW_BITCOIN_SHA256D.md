@@ -17,6 +17,19 @@ Bitcoin serializes an 80-byte block header and hashes it twice with SHA-256. The
 - OpenSSL SHA256 is the conventional optimized library baseline.
 - The genesis block nonce is checked against its known double-SHA-256 digest, and every tested nonce result is compared byte-for-byte with OpenSSL.
 
+## Verified initial result
+
+GitHub Actions run [#52954074349](https://github.com/pirateal/MatrixFlow/actions/runs/52954074349) passed on both Ubuntu 24.04 architectures. Each runner hashed 4,096 nonce candidates, checked the Bitcoin genesis known-answer vector, and compared every bit-plane digest byte-for-byte with OpenSSL.
+
+| Runner | OpenSSL SHA256d | 64-lane bit-plane | Bit-plane / OpenSSL |
+|---|---:|---:|---:|
+| x86-64 AMD EPYC 7763 | 1.543M hashes/s | 307.0K hashes/s | 0.199x |
+| ARM64 Neoverse-N2 | 1.117M hashes/s | 313.5K hashes/s | 0.281x |
+
+The first implementation is therefore slower than OpenSSL: approximately 5.03x slower on this x86 runner and 3.56x slower on ARM. This is a useful negative result, not a failed correctness test. It confirms exact SHA256d logic across 64 lanes, while exposing the cost of software bit-sliced carry propagation and the strength of OpenSSL's CPU-specific SHA acceleration.
+
+The current prototype recomputes the first 64 bytes of the fixed header for each 64-nonce batch. A mining-oriented optimization should precompute the first-block SHA-256 midstate once, then process the nonce-dependent second block and final SHA256. Further comparison should include specialized multi-buffer SHA256 and architecture-native SHA instructions. Do not interpret the current result as evidence of mining competitiveness.
+
 ## Interpretation
 
 This measures hash throughput, not successful mining probability or profitability. It does not submit work to a pool or the Bitcoin network. It is a software bit-plane implementation, not dedicated mining silicon.
