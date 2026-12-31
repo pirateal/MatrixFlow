@@ -115,3 +115,12 @@ The failover recovery assertion now requires the abandoned FP4 task to be
 executed by the worker whose `promoted_at` records a standby-to-active
 transition. A controller-initiated Mux shutdown is treated as a normal worker
 exit after the control stream closes.
+
+
+Hosted qualification passed: [run 52909370328](https://github.com/pirateal/MatrixFlow/actions/runs/52909370328).
+All eight workers authenticated across four x86-64 and four ARM64 runners.
+The test dropped active `pool-worker-2`, promoted standby `pool-worker-3`,
+recovered the abandoned FP4 task on that promoted worker, and verified all
+four FP4 result digests. All 12 workflow jobs passed. SQLite still resides on
+the ephemeral controller runner; persistent state across controller
+replacement is not yet qualified.
