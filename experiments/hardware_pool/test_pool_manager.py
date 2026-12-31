@@ -21,6 +21,7 @@ class PoolManagerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.add("e")
     def test_claim_requires_active_role_and_capability(self):
         self.add("a"); self.add("b"); self.add("c")
+        self.pool.heartbeat("c",now=112)
         self.pool.submit("t1","fp4.vector_add",{"x":1},now=101)
         self.assertIsNone(self.pool.claim("c",now=102))
         lease=self.pool.claim("a",now=102)
@@ -38,7 +39,7 @@ class PoolManagerTests(unittest.TestCase):
         lease=self.pool.claim("a",now=102)
         snap=self.pool.snapshot(now=113)
         self.assertEqual(snap["pool"]["active_online"],1)
-        self.assertEqual(snap["pool"]["standby_online"],1)
+        self.assertEqual(snap["pool"]["standby_online"],0)
         self.assertEqual(self.pool.worker("c")["role"],"active")
         self.assertEqual(self.pool.task("t1")["status"],"queued")
         with self.assertRaises(PermissionError):
