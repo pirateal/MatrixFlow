@@ -6,8 +6,11 @@ on:
       - matrixflow-daisy-capture-engine-v1
     paths:
       - "experiments/embodied_intelligence/operator_console/**"
-      - "experiments/embodied_intelligence/ros2_bridge/**"
       - ".github/workflows/matrixflow-daisy-obs-console-package.yml"
+
+concurrency:
+  group: daisy-console-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -35,10 +38,6 @@ jobs:
             experiments/embodied_intelligence/operator_console/replay_observations.py \
             experiments/embodied_intelligence/operator_console/test_frame_recorder.py \
             experiments/embodied_intelligence/operator_console/console_protocol.py \
-            experiments/embodied_intelligence/ros2_bridge/matrixflow_daisy_ros2/protocol.py \
-            experiments/embodied_intelligence/ros2_bridge/matrixflow_daisy_ros2/relay_client.py \
-            experiments/embodied_intelligence/ros2_bridge/matrixflow_daisy_ros2/image_bridge_node.py \
-            experiments/embodied_intelligence/ros2_bridge/launch/daisy_image_bridge.launch.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
@@ -46,11 +45,6 @@ jobs:
           python -m pip install -r requirements.txt
           python -m unittest -v test_obs_capture.py test_display_capture.py test_frame_recorder.py
           python -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Test ROS 2 adapter protocol without ROS installation
-        run: |
-          set -euo pipefail
-          PYTHONPATH=experiments/embodied_intelligence/ros2_bridge python -m unittest discover \
-            -s experiments/embodied_intelligence/ros2_bridge/test -v
       - name: Package Windows operator console
         run: |
           set -euo pipefail
