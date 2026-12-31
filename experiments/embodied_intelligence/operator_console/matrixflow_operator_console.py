@@ -120,11 +120,12 @@ class ObserverWorker(QThread):
     agent_message = pyqtSignal(dict)
     log_message = pyqtSignal(str)
 
-    def __init__(self, endpoint: str, window_title: str, interval: float,
+    def __init__(self, endpoint: str, window_title: str, goal: str, interval: float,
                  quality: int, max_width: int):
         super().__init__()
         self.endpoint = endpoint
         self.window_title = window_title
+        self.goal = str(goal or "").strip()[:500]
         self.interval = interval
         self.quality = quality
         self.max_width = max_width
@@ -261,6 +262,7 @@ class ObserverWorker(QThread):
                 "frame_id": frame_id,
                 "source_window": str(window.title)[:160],
                 "source_size": [int(shot.width), int(shot.height)],
+                "goal": self.goal,
                 "image": base64.b64encode(frame_bytes).decode("ascii"),
             }
             await ws.send(json.dumps(frame, separators=(",", ":")))
@@ -378,6 +380,11 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.start_button = QPushButton("START OBSERVATION")
         self.start_button.clicked.connect(self.start_observation)
         form.addWidget(self.start_button, 1, 5)
+        form.addWidget(QLabel("Session objective"), 3, 0)
+        self.goal = QLineEdit()
+        self.goal.setText("Observe the scene, track visible objects and report notable changes. Do not control the game.")
+        self.goal.setMaxLength(500)
+        form.addWidget(self.goal, 3, 1, 1, 4)
         form.addWidget(QLabel("Frame interval"), 2, 0)
         self.interval = QDoubleSpinBox()
         self.interval.setRange(0.5, 15.0)
@@ -592,6 +599,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.worker = ObserverWorker(
             endpoint=endpoint,
             window_title=str(window_title),
+            goal=self.goal.text(),
             interval=float(self.interval.value()),
             quality=int(self.quality.value()),
             max_width=int(self.max_width.currentText()),
@@ -668,6 +676,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.scene_summary.setText(str(payload.get("summary") or "Scene processed; no summary supplied."))
         self.latest_scene_label.setText(
             f"Latest frame: {frame_id} · {len(objects)} tracked objects\n"
+            + f"Objective: {payload.get('goal') or self.goal.text()}\n"
             + str(payload.get("summary") or "No scene description.")
         )
         self.detections_table.setRowCount(0)
@@ -684,6 +693,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
             "pipeline_ms": payload.get("pipeline_ms"),
             "client_latency_ms": payload.get("client_latency_ms"),
             "screen_size": payload.get("screen_size"),
+            "goal": payload.get("goal", self.goal.text()),
             "summary": payload.get("summary"),
             "object_count": payload.get("object_count", len(objects)),
             "objects": objects,
