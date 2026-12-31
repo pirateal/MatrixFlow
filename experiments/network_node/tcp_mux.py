@@ -49,10 +49,32 @@ class MuxTunnel:
         self._closing = threading.Event()
         self._shutdown_ack = threading.Event()
         self._heartbeat_interval = max(0.05, float(heartbeat_interval))
-        self._reader = threading.Thread(target=self._read_loop, daemon=True)
-        self._reader.start()
-        self._heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
-        self._heartbeat.start()
+        self._threads_lock = threading.Lock()
+        self._threads = set()
+        self._reader = self._spawn(self._read_loop)
+        self._heartbeat = self._spawn(self._heartbeat_loop)
+
+    def _spawn(self, target, *args):
+        """Start and track a transport thread so close() can join it."""
+        def run():
+            try:
+                target(*args)
+            finally:
+                with self._threads_lock:
+                    self._threads.discard(threading.current_thread())
+
+        thread = threading.Thread(target=run, daemon=True)
+        with self._threads_lock:
+            if self._closed.is_set():
+                raise RuntimeError("cannot start a thread on a closed tunnel")
+            self._threads.add(thread)
+        try:
+            thread.start()
+        except RuntimeError:
+            with self._threads_lock:
+                self._threads.discard(thread)
+            raise
+        return thread
 
     def _notify_failure(self, exc):
         if self.on_failure is None or self._failure_notified.is_set():
@@ -121,8 +143,7 @@ class MuxTunnel:
         stream_id = next(self._ids)
         local, pump_sock = socket.socketpair()
         state = self._new_stream(stream_id)
-        threading.Thread(target=self._pump, args=(stream_id, pump_sock, state),
-                         daemon=True).start()
+        self._spawn(self._pump, stream_id, pump_sock, state)
         self._send({"t": "OPEN", "id": stream_id, "meta": metadata})
         if not state["ready"].wait(timeout):
             self._finish(stream_id)
@@ -180,13 +201,8 @@ class MuxTunnel:
                         self._send({"t": "ERROR", "id": sid,
                                     "error": "too many concurrent OPEN requests"})
                         continue
-                    thread = threading.Thread(
-                        target=self._dispatch_open,
-                        args=(sid, msg.get("meta", {})),
-                        daemon=True,
-                    )
                     try:
-                        thread.start()
+                        self._spawn(self._dispatch_open, sid, msg.get("meta", {}))
                     except RuntimeError:
                         self._open_slots.release()
                         self._send({"t": "ERROR", "id": sid,
@@ -279,8 +295,7 @@ class MuxTunnel:
             if not isinstance(upstream, socket.socket):
                 raise TypeError("stream handler must return a socket")
             self._send({"t": "OK", "id": sid})
-            threading.Thread(target=self._pump, args=(sid, upstream, state),
-                             daemon=True).start()
+            self._spawn(self._pump, sid, upstream, state)
         except Exception as exc:
             print("MUX_OPEN_ERROR", sid, type(exc).__name__, str(exc)[:200], flush=True)
             state["error"] = str(exc)
@@ -372,15 +387,40 @@ class MuxTunnel:
                         print("MUX_SHUTDOWN_SENT", flush=True)
                     except OSError as exc:
                         print("MUX_SHUTDOWN_SEND_ERROR " + type(exc).__name__ + " " + str(exc)[:160], flush=True)
-                        pass
                 else:
+                    self._closing.set()
                     self._closed.set()
         if sent_shutdown:
             acknowledged = self._shutdown_ack.wait(max(0.0, float(shutdown_timeout)))
             print("MUX_SHUTDOWN_ACK_WAIT " + ("received" if acknowledged else "timeout"), flush=True)
+
         self._closed.set()
         try:
             self.transport.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
         self.transport.close()
+
+        # Wake every stream pump before joining it. A daemon reader or pump
+        # still writing to stdout during interpreter finalization can abort
+        # Python with _enter_buffered_busy; transport shutdown must be joined.
+        with self._lock:
+            states = list(self._streams.values())
+        for state in states:
+            try:
+                state["in"].put_nowait(None)
+            except queue.Full:
+                pass
+            self._wake_stream(state)
+
+        deadline = time.monotonic() + max(0.25, float(shutdown_timeout))
+        current = threading.current_thread()
+        with self._threads_lock:
+            threads = list(self._threads)
+        for thread in threads:
+            if thread is current:
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            thread.join(remaining)
