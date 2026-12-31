@@ -110,7 +110,7 @@ jobs:
             --tls-cert "$RUNNER_TEMP/mf-ai-controller.crt" \
             --tls-key "$RUNNER_TEMP/mf-ai-controller.key" \
             --database "$RUNNER_TEMP/matrixflow-ai-pool.sqlite3" \
-            --issue-number 527 \
+            --issue-number 526 \
             --heartbeat-timeout 12 --lease-seconds 90 \
             --timeout 360 --failover-timeout 240 \
             | tee "$RUNNER_TEMP/matrixflow-ai-controller.log"
