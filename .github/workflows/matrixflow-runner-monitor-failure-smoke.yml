@@ -1,0 +1,61 @@
+name: MatrixFlow Runner Monitor Failure-Injection Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-ai-compute-worker-v1
+    paths:
+      - ".github/workflows/matrixflow-runner-monitor-failure-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-runner-monitor-failure-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workers:
+    name: "workers (${{ matrix.node_id }}, x86-64)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        node_id: [failure-injection-a, slow-worker-b]
+    steps:
+      - name: Inject a controlled worker failure
+        if: ${{ matrix.node_id == 'failure-injection-a' }}
+        run: |
+          echo "intentional test failure after startup"
+          sleep 8
+          exit 23
+      - name: Hold the second worker to verify early cancellation
+        if: ${{ matrix.node_id == 'slow-worker-b' }}
+        run: |
+          echo "This worker should be cancelled by the monitor, not by its timeout."
+          sleep 120
+
+  monitor:
+    name: MatrixFlow failure watchdog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Detect failure and cancel the stalled cohort
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/hardware_pool/run_monitor.py \
+            --expected-jobs 2 --interval 2 \
+            --startup-timeout 60 --max-runtime 150 \
+            --cancel-on-failure
