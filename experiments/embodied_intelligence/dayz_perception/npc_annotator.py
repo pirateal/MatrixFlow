@@ -278,6 +278,7 @@ class DayZNpcAnnotator(QMainWindow):
             f"Frame {sequence} saved · {len(self.canvas.boxes)} boxes · "
             f"{len(self.annotations)} annotated frames · local only"
         )
+        self._update_controls()
 
     def canvas_delete_selected(self):
         self.canvas.delete_selected()
