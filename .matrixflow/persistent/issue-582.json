@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "task_id": "matrixflow-issue-582",
+  "issue": "https://github.com/pirateal/MatrixFlow/issues/582",
+  "status": "active",
+  "phase": "repository_inspection",
+  "session_count": 0,
+  "last_checkpoint": null,
+  "last_test_result": null,
+  "next_action": "Inspect existing coordinator and worker protocol, tests, and branch history. Write an implementation plan before changing behavior.",
+  "completion_evidence": [],
+  "constraints": ["Never modify main", "Work only on matrixflow-persistent-dayz-issue582", "Reuse existing MatrixFlow authenticated transport", "Do not use Tailscale", "Keep Windows observer read-only", "No live game control"]
+}
