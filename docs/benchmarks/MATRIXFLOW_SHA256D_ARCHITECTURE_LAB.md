@@ -47,3 +47,6 @@ OpenSSL measured 1,327,661 hashes/s on x86-64 and 1,127,047 hashes/s on ARM64 in
 - Even with midstate reuse, OpenSSL remains about 3.9x faster on x86-64 and 2.6x faster on ARM64. This is not yet an accelerated SHA256d implementation.
 
 The best next optimisation target is not a more elaborate adder. It is to improve the bit-plane SHA execution itself: reduce per-batch packing/unpacking, precompute invariant schedule components where mathematically possible, test wider batches, and compile with architecture-native vectorisation. A fair follow-up should measure generic versus `-march=native` builds, longer workloads, and repeated trials.
+
+
+The generic-versus-native compiler comparison was added after the first tournament. The next run increases the sample to 131,072 nonce candidates per build to reduce timer noise in the short native runs.
