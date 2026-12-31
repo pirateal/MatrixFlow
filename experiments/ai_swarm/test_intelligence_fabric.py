@@ -17,7 +17,7 @@ class IntelligenceFabricTests(unittest.TestCase):
   self.assertEqual(reopened.snapshot()["task_counts"]["completed"],1)
  def test_research_budget_reserves_user_capacity(self):
   self.fabric.register_worker("worker-1",self.inventory,self.services)
-  self.fabric.submit("research-1","research",{},"research",1.0,128,"research")
+  self.fabric.submit("research-1","research",{},"research",2.0,128,"research")
   self.fabric.submit("user-1","user",{},"research",1.0,128,"user")
   self.assertEqual(self.fabric.claim("worker-1")["task_id"],"user-1")
  def test_lease_is_worker_and_token_bound(self):
