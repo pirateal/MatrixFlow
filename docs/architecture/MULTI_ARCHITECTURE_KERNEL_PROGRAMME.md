@@ -235,3 +235,21 @@ state domain, algebra, topology and operator native. It deliberately does not
 create a new transport: distributed invocation will bind to the existing
 authenticated MatrixFlow networking fabric after descriptor validation,
 serialization and adapter exactness are implemented.
+
+
+## First executable architecture-neutral invocation contract
+
+A versioned outer kernel contract now exists in
+`docs/architecture/KERNEL_CONTRACT_AND_ADAPTER_INTERFACE.md`. The first
+machine-readable kernel descriptor is
+`experiments/computational_architecture/weighted_4d_kernel_descriptor.json`.
+The Python contract module validates descriptors and invocation versions;
+the weighted 4D adapter accepts native serialized GF(16) buffers, invokes the
+independent reference and returns a typed result envelope.
+
+The descriptor and adapter tests passed on both x86-64 and ARM64 in run
+[52933487089](https://github.com/pirateal/MatrixFlow/actions/runs/52933487089).
+This is a local invocation milestone only. Remote execution, canonical
+transport encoding, a second architecture adapter and network integration
+remain future gates. The existing MatrixFlow authenticated networking fabric
+remains the planned transport; no second network is being created.
