@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import threading
 import unittest
 from pathlib import Path
@@ -67,6 +68,10 @@ class HubContractTests(unittest.TestCase):
             "name": "Verifier 01", "role": "reviewer", "program": "verifier",
             "capabilities": ["verification", "general"]
         })
+        backup = self.post("/api/agents/register", {
+            "name": "Verifier 02", "role": "reviewer", "program": "verifier",
+            "capabilities": ["verification"]
+        })
         self.post("/api/tasks", {
             "title": "Verify integration", "description": "Run the test suite.",
             "required_capability": "verification"
@@ -75,8 +80,24 @@ class HubContractTests(unittest.TestCase):
             "agent_id": agent["agent_id"], "capabilities": ["verification"]
         })
         self.assertIsNotNone(claimed["task"])
+        self.assertEqual(self.post("/api/tasks/heartbeat", {
+            "task_id": claimed["task"]["task_id"], "agent_id": agent["agent_id"]
+        })["lease_seconds"], 90)
+        with hub_server.connect() as db:
+            db.execute("UPDATE tasks SET lease_until=? WHERE task_id=?",
+                       (time.time()-1, claimed["task"]["task_id"]))
+            db.commit()
+        reclaimed = self.post("/api/tasks/claim", {
+            "agent_id": backup["agent_id"], "capabilities": ["verification"]
+        })
+        self.assertEqual(reclaimed["task"]["claimed_by"], backup["agent_id"])
+        with self.assertRaises(HTTPError):
+            self.post("/api/tasks/result", {
+                "task_id": claimed["task"]["task_id"], "agent_id": agent["agent_id"],
+                "status": "completed", "result": "Stale lease must be rejected."
+            })
         result = self.post("/api/tasks/result", {
-            "task_id": claimed["task"]["task_id"], "agent_id": agent["agent_id"],
+            "task_id": claimed["task"]["task_id"], "agent_id": backup["agent_id"],
             "status": "completed", "result": "All checks passed."
         })
         self.assertEqual(result["status"], "completed")
