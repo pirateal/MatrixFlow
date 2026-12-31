@@ -1,0 +1,66 @@
+name: MatrixFlow Distributed Environment Resource View
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-distributed-environment-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - "docs/architecture/MATRIXFLOW_DISTRIBUTED_COMPUTING_ENVIRONMENT.md"
+      - ".github/workflows/matrixflow-distributed-environment.yml"
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-distributed-environment-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile hardware-pool modules
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m py_compile experiments/hardware_pool/*.py
+      - name: Run complete hardware-pool suite including swarm accounting
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+  architecture-inventory:
+    needs: unit
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            expected: x86_64
+          - runner: ubuntu-24.04-arm
+            expected: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-distributed-environment-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Collect guest-visible inventory
+        run: |
+          python experiments/hardware_pool/worker.py --inventory-only > inventory.json
+          python - <<'PY'
+          import json, os, platform
+          data=json.load(open("inventory.json", encoding="utf-8"))
+          expected="${{ matrix.expected }}"
+          actual=data["cpu"]["architecture"]
+          assert actual == expected, f"expected {expected}, got {actual}"
+          assert data["cpu"]["logical_cpus"] and data["cpu"]["logical_cpus"] > 0
+          assert data["memory"].get("memtotal_bytes", 0) > 0
+          print(json.dumps({"architecture": actual, "logical_cpus": data["cpu"]["logical_cpus"],
+                            "memory_total_bytes": data["memory"]["memtotal_bytes"],
+                            "cache_domains": len(data["cpu"]["cache"])}, sort_keys=True))
+          PY
