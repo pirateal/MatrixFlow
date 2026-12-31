@@ -27,7 +27,7 @@ class SixAxisTests(unittest.TestCase):
         w, _ = make_cp_tensor(shape=(6, 5, 4, 3, 3, 3), rank=3)
         model = SixAxisCPWeights.fit(w, rank=3, iterations=60, seed=7)
         cell = SixAxisBraidCell(model)
-        x = np.ones((2, 5, 3, 2), np.float32)
+        x = np.ones((2, 5, 3, 3), np.float32)
         y = None
         for _ in range(25):
             y = cell.step(x)
