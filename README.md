@@ -121,3 +121,8 @@ Copy
 Edit
 Embedding-Based GPU Computation • Low-Energy Matrix Flow • Software-Defined Chips
 MatrixFlow: Reimagining computation at the intersection of mathematics, physics and next-gen hardware.
+
+
+## Experimental architecture: Multidimensional Knowledge Fabric
+
+A CPU reference experiment for six-axis sparse relationship lookup and hierarchical routing is documented in [`experiments/multidim_fabric/MATRIXFLOW_MULTIDIMENSIONAL_KNOWLEDGE_FABRIC.md`](experiments/multidim_fabric/MATRIXFLOW_MULTIDIMENSIONAL_KNOWLEDGE_FABRIC.md). It distinguishes exact stored-answer retrieval from graph traversal and reports misses rather than inventing results. This is an experimental reference model; performance and hardware advantages remain to be measured.

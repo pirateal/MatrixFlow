@@ -6,6 +6,8 @@ module von_neumann_cpu16 #(
     parameter ALU_LAYOUT = 0,
     parameter PIPELINED_FETCH = 0,
     parameter MEMORY_WAIT_CYCLES = 0,
+    // 0 keeps the original internal 256x16 RAM; 1 exposes its request port.
+    parameter EXTERNAL_MEMORY = 0,
     parameter FETCH_ADDRESS_LAYOUT = 2,
     parameter ARBITER_ADDRESS_LAYOUT = 2,
     parameter STACK_TOP = 8'hFF,
@@ -15,7 +17,14 @@ module von_neumann_cpu16 #(
     output wire [7:0] debug_pc, output wire debug_halted,
     output wire [127:0] debug_registers, output wire debug_zero_flag,
     output wire [7:0] debug_stack_pointer, output wire debug_stack_fault,
-    output wire debug_fault
+    output wire debug_fault,
+    output wire [7:0] external_memory_address,
+    output wire [15:0] external_memory_write_data,
+    output wire external_memory_write_enable,
+    output wire external_memory_access_kind,
+    output wire external_memory_valid,
+    input wire external_memory_ready,
+    input wire [15:0] external_memory_read_data
 );
     // Current Pareto compromises from the latest full-CPU Nangate45 sweep:
     // RF_LAYOUT=2 without fusion is near-minimum area and much faster than
@@ -41,8 +50,9 @@ module von_neumann_cpu16 #(
 
     // Optional deterministic ready/valid wait-state model. The default zero
     // preserves the original immediate-ready shared-memory behavior.
-    assign memory_ready = (MEMORY_WAIT_CYCLES == 0) ? memory_valid :
+    wire modeled_memory_ready = (MEMORY_WAIT_CYCLES == 0) ? memory_valid :
         (memory_valid && memory_wait_busy && (memory_wait_counter == 0));
+    assign memory_ready = (EXTERNAL_MEMORY != 0) ? external_memory_ready : modeled_memory_ready;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -97,13 +107,31 @@ module von_neumann_cpu16 #(
         .debug_stack_fault(debug_stack_fault), .debug_fault(debug_fault)
     );
 
-    // A synchronous reset aborts any in-flight bus transaction. In
-    // particular, do not allow a STORE or CALL stack push to commit on the
-    // same rising edge that resets the controller/execution-unit state.
+    // Keep the historical root-level instance name "memory": existing
+    // CPU testbenches use cpu.memory.mem[] to load and inspect programs.
+    // In external-memory mode this local RAM is held inactive and optimized
+    // away; the exact same CPU request channel is presented to the SoC.
+    wire [15:0] internal_memory_read_data;
+    assign external_memory_address =
+        (EXTERNAL_MEMORY != 0) ? memory_address : 8'b0;
+    assign external_memory_write_data =
+        (EXTERNAL_MEMORY != 0) ? memory_write_data : 16'b0;
+    assign external_memory_write_enable =
+        (EXTERNAL_MEMORY != 0) ? memory_write_enable : 1'b0;
+    assign external_memory_access_kind =
+        (EXTERNAL_MEMORY != 0) ? memory_access_kind : 1'b0;
+    assign external_memory_valid =
+        (EXTERNAL_MEMORY != 0) ? (memory_valid && !reset) : 1'b0;
+
+    assign memory_read_data =
+        (EXTERNAL_MEMORY != 0) ? external_memory_read_data :
+                                 internal_memory_read_data;
+
     von_neumann_shared_memory256x16 memory (
-        .clk(clk), .valid(memory_valid && memory_ready && !reset), .access_kind(memory_access_kind),
-        .write_enable(memory_write_enable), .address(memory_address),
-        .write_data(memory_write_data), .read_data(memory_read_data),
-        .ready(memory_ram_ready)
+        .clk(clk), .reset(reset),
+        .valid(memory_valid && memory_ready && !reset && (EXTERNAL_MEMORY == 0)),
+        .access_kind(memory_access_kind), .write_enable(memory_write_enable),
+        .address(memory_address), .write_data(memory_write_data),
+        .read_data(internal_memory_read_data), .ready(memory_ram_ready)
     );
 endmodule

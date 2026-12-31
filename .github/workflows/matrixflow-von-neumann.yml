@@ -11,6 +11,15 @@ on:
       - "experiments/von_neumann/**"
       - "von_neumann/**/*.md"
       - ".github/workflows/matrixflow-von-neumann.yml"
+  pull_request:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "von_neumann/rtl/**"
+      - "von_neumann/reference/**"
+      - "experiments/von_neumann/**"
+      - "von_neumann/**/*.md"
+      - ".github/workflows/matrixflow-von-neumann.yml"
   workflow_dispatch:
 
 # Keep only the newest push for this branch under test. This avoids spending
