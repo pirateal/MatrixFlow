@@ -44,6 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
+          : > evidence/summary.env
           uname -a > evidence/uname.txt
           lscpu > evidence/lscpu.txt
           free -h > evidence/memory-before.txt
@@ -86,16 +87,29 @@ jobs:
           # separates runtime/model failures from agent-tool orchestration.
           python3 - <<'PY'
           import json, os, urllib.request
-          payload={"model":os.environ["MODEL"],"messages":[{"role":"user","content":"Reply with exactly READY."}],
-                   "stream":False,"options":{"num_ctx":4096,"num_predict":16,"temperature":0}}
-          req=urllib.request.Request(os.environ["OLLAMA_HOST"]+"/api/chat",
-              data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
+          base=os.environ["OLLAMA_HOST"]
+          payload={"model":os.environ["MODEL"],
+                   "messages":[{"role":"user","content":"Reply with exactly READY. Do not explain."}],
+                   "stream":False,"think":False,
+                   "options":{"num_ctx":4096,"num_predict":64,"temperature":0}}
+          req=urllib.request.Request(base+"/api/chat",data=json.dumps(payload).encode(),
+              headers={"Content-Type":"application/json"})
           with urllib.request.urlopen(req,timeout=600) as r: result=json.load(r)
-          text=(result.get("message") or {}).get("content","").strip()
-          if "READY" not in text.upper(): raise SystemExit("MODEL_PREFLIGHT_BAD_RESPONSE: "+repr(text))
-          json.dump({"passed":True,"response":text,"eval_count":result.get("eval_count"),
-                     "eval_duration":result.get("eval_duration")},open("evidence/model-preflight.json","w"),indent=2)
-          print("MODEL_PREFLIGHT_PASS",text)
+          json.dump(result,open("evidence/model-preflight-raw.json","w"),indent=2)
+          message=result.get("message") or {}
+          content=(message.get("content") or "").strip()
+          thinking=(message.get("thinking") or "").strip()
+          stats={"passed":bool(content) and "READY" in content.upper(),
+                 "content":content,"thinking_chars":len(thinking),
+                 "eval_count":result.get("eval_count"),
+                 "prompt_eval_count":result.get("prompt_eval_count"),
+                 "done_reason":result.get("done_reason"),
+                 "total_duration":result.get("total_duration")}
+          json.dump(stats,open("evidence/model-preflight.json","w"),indent=2)
+          print(json.dumps(stats,indent=2))
+          if not stats["passed"]:
+              raise SystemExit("MODEL_PREFLIGHT_FAILED: model did not return READY with thinking disabled")
+          print("MODEL_PREFLIGHT_PASS")
           PY
 
       - name: Install OpenCode and configure real workspace tools
@@ -250,6 +264,12 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
+          if [ ! -d agent-workspace ]; then
+            echo "Agent workspace was not prepared because model preflight failed." | tee evidence/independent-verification.txt
+            echo "WORKSPACE_EXECUTION_PASS=false" >> evidence/summary.env
+            echo "1" > evidence/verification-exit-code.txt
+            exit 0
+          fi
           cd agent-workspace
           if [ -f result.json ]; then
             set +e
