@@ -20,6 +20,8 @@ on:
       - "experiments/computational_architecture/s60_unsigned_add_descriptor.json"
       - "experiments/computational_architecture/s60_unsigned_add_adapter.py"
       - "experiments/computational_architecture/test_s60_unsigned_add_adapter.py"
+      - "experiments/computational_architecture/kernel_registry.py"
+      - "experiments/computational_architecture/test_kernel_registry.py"
       - "experiments/computational_architecture/weighted_4d_portable.cpp"
       - "experiments/computational_architecture/test_weighted_4d_historical_differential.cpp"
       - "docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json"
@@ -61,6 +63,8 @@ jobs:
         run: python -m unittest discover -s experiments/computational_architecture -p "test_kernel_wire.py" -v
       - name: Verify second native architecture adapter (Babylonian S60)
         run: python -m unittest discover -s experiments/computational_architecture -p "test_s60_unsigned_add_adapter.py" -v
+      - name: Verify local multi-kernel registry and dispatch
+        run: python -m unittest discover -s experiments/computational_architecture -p "test_kernel_registry.py" -v
       - name: Build and execute portable weighted 4D C++ kernel
         run: |
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread experiments/computational_architecture/weighted_4d_portable.cpp -o /tmp/weighted_4d_portable
