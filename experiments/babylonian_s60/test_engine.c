@@ -36,6 +36,24 @@ static void run_case(S60Engine *e,size_t n,S60Workload w,
     for(size_t i=0;i<n;++i)assert(got[i]==want[i]&&gc[i]==wc[i]);
     free(a);free(b);free(c);free(ci);free(got);free(gc);free(want);free(wc);
 }
+
+static void run_exhaustive_plane(S60Engine *e){
+    const size_t n=7232u;
+    uint8_t *a=malloc(n),*b=malloc(n),*c=malloc(n),*ci=malloc(n);
+    uint8_t *got=malloc(n),*gc=malloc(n),*want=malloc(n),*wc=malloc(n);
+    assert(a&&b&&c&&ci&&got&&gc&&want&&wc);
+    for(size_t i=0;i<n;++i){
+        size_t pair=i%3600u;
+        a[i]=(uint8_t)(pair/60u);b[i]=(uint8_t)(pair%60u);
+        c[i]=0;ci[i]=(uint8_t)(i/3600u);
+    }
+    reference(a,b,c,ci,want,wc,n,1u);
+    S60Workload w={S60_ARCH_ARM64,n,1u,64u<<10,1u<<20,128u<<20};
+    assert(s60_engine_execute(e,&w,a,b,c,ci,got,gc,n)==S60_KERNEL_ARM64_SIX_PLANE_CHAIN);
+    for(size_t i=0;i<n;++i)assert(got[i]==want[i]&&gc[i]==wc[i]);
+    free(a);free(b);free(c);free(ci);free(got);free(gc);free(want);free(wc);
+}
+
 int main(void){
     S60Engine *e=s60_engine_create(4u<<20);assert(e);
     S60Workload w={S60_ARCH_UNKNOWN,257u,7u,32u<<10,256u<<10,8u<<20};
@@ -48,7 +66,8 @@ int main(void){
     run_case(e,1u<<20,w,S60_KERNEL_ARM64_SIX_PLANE_CHAIN);
     w=(S60Workload){S60_ARCH_ARM64,65535u,128u,64u<<10,1u<<20,128u<<20};
     run_case(e,65535u,w,S60_KERNEL_BINARY_FLAT);
+    run_exhaustive_plane(e);
     s60_engine_destroy(e);
-    puts("S60 execution engine: 5 kernel-selection and exact-output cases passed");
+    puts("S60 execution engine: 6 cases passed, including exhaustive single-digit plane arithmetic");
     return 0;
 }
