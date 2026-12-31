@@ -79,6 +79,10 @@ static double tiled(Work *w, unsigned stages, size_t tile) {
             uint8_t *tmp=cur_s;cur_s=next_s;next_s=tmp;
             tmp=cur_c;cur_c=next_c;next_c=tmp;
         }
+        if(cur_s!=w->s0) {
+            memcpy(w->s0+base,cur_s+base,end-base);
+            memcpy(w->c0+base,cur_c+base,end-base);
+        }
     }
     return now_s()-t;
 }
