@@ -1,0 +1,76 @@
+"""End-to-end HTTP contract tests for the temporary Ollama demo gateway."""
+import json
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import demo_gateway
+
+
+class FakeOllama(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def do_GET(self):
+        data = {"models":[{"name":"qwen2.5:1.5b"}]}
+        raw = json.dumps(data).encode()
+        self.send_response(200); self.send_header("Content-Length",str(len(raw)))
+        self.end_headers(); self.wfile.write(raw)
+    def do_POST(self):
+        n=int(self.headers.get("Content-Length","0")); body=json.loads(self.rfile.read(n))
+        data={"message":{"content":"MatrixFlow demo response: "+body["messages"][-1]["content"]},
+              "eval_count":17,"total_duration":123456}
+        raw=json.dumps(data).encode()
+        self.send_response(200); self.send_header("Content-Length",str(len(raw)))
+        self.end_headers(); self.wfile.write(raw)
+
+
+class GatewayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ollama=ThreadingHTTPServer(("127.0.0.1",0),FakeOllama)
+        cls.ot=threading.Thread(target=cls.ollama.serve_forever,daemon=True); cls.ot.start()
+        cls.gateway=ThreadingHTTPServer(("127.0.0.1",0),demo_gateway.Handler)
+        cls.gateway.static_dir=Path(__file__).resolve().parents[2]/"docs"/"swarm"
+        cls.gateway.ollama_url="http://127.0.0.1:%d"%cls.ollama.server_port
+        cls.gateway.model="qwen2.5:1.5b"; cls.gateway.started=0
+        from collections import defaultdict,deque
+        cls.gateway.requests=defaultdict(deque)
+        cls.gt=threading.Thread(target=cls.gateway.serve_forever,daemon=True); cls.gt.start()
+        cls.base="http://127.0.0.1:%d"%cls.gateway.server_port
+    @classmethod
+    def tearDownClass(cls):
+        cls.gateway.shutdown(); cls.gateway.server_close()
+        cls.ollama.shutdown(); cls.ollama.server_close()
+    def get_json(self,path):
+        with urlopen(self.base+path,timeout=3) as r: return json.load(r)
+    def post_json(self,path,payload):
+        req=Request(self.base+path,data=json.dumps(payload).encode(),
+                    headers={"Content-Type":"application/json"})
+        with urlopen(req,timeout=3) as r: return json.load(r)
+    def test_health_reports_model_ready(self):
+        data=self.get_json("/api/health")
+        self.assertEqual(data["status"],"ready")
+        self.assertIn("qwen2.5:1.5b",data["model"])
+    def test_agent_catalogue_has_four_roles(self):
+        data=self.get_json("/api/agents")
+        self.assertEqual({x["id"] for x in data["agents"]},
+                         {"architect","engineer","researcher","tester"})
+    def test_chat_returns_real_backend_completion(self):
+        data=self.post_json("/api/chat",{"agent":"architect","message":"Say hello"})
+        self.assertTrue(data["ok"]); self.assertIn("Say hello",data["response"])
+        self.assertEqual(data["model"],"qwen2.5:1.5b")
+    def test_engineer_role_routes_through_agent_endpoint(self):
+        data=self.post_json("/api/agent/run",{"agent":"engineer","message":"Design a test"})
+        self.assertEqual(data["agent"],"engineer")
+        self.assertIn("Design a test",data["response"])
+    def test_unknown_agent_is_rejected(self):
+        with self.assertRaises(HTTPError) as ctx:
+            self.post_json("/api/agent/run",{"agent":"shell","message":"run command"})
+        self.assertEqual(ctx.exception.code,400)
+
+
+if __name__=="__main__": unittest.main(verbosity=2)
