@@ -1,4 +1,5 @@
 name: MatrixFlow Historical Architecture Semantic Qualification
+# Cross-architecture semantic and representation-mapping qualification.
 
 on:
   push:
