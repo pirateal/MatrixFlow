@@ -30,6 +30,16 @@ py -3 -m unittest -v test_obs_capture.py
 The unit tests validate URL restrictions and OBS authentication derivation. A live
 OBS screenshot test still requires OBS running with a configured Game Capture source.
 
+## Client-side diagnostic preview
+
+When OBS capture mode starts, the operator console first requests one local
+`GetSourceScreenshot` image and displays it before attempting the remote
+MatrixFlow relay connection. This means a missing or queued server cannot suppress
+the first local OBS preview. The Diagnostics tab reports the returned dimensions and
+an average luminance sample; a near-zero value is a strong indication that OBS
+returned an effectively black frame. This diagnostic does not prove the game capture
+is working when the scene is very dark, so compare it with the OBS canvas.
+
 ## Important capture limits
 
 - OBS Game Capture is expected to continue capturing while another desktop window
