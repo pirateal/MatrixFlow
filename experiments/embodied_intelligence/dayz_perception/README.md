@@ -75,3 +75,41 @@ The exporter verifies every image SHA-256 against the capture manifest, refuses 
 - This is a detection dataset, not NPC behaviour or identity recognition.
 - Use separate capture sessions and map areas for evaluation. Do not randomly mix adjacent frames across the train/validation split.
 - Future improvements: track-consistent annotation, video clip grouping, COCO export, detection evaluation, active-learning sampling and model/runtime benchmarking.
+
+
+## Optional detector training and evaluation
+
+The capture/annotation/export workflow does **not** install a training framework. Once you have a sufficiently large and representative labelled dataset, the optional Ultralytics scripts can train and evaluate a detector.
+
+Review `LICENSING.md` before installing the training dependency. Ultralytics is optional and pinned to 8.3.0 to match the current experimental Agent Fabric worker runtime.
+
+CPU-first training example:
+
+```bat
+train_dayz_detector.bat "C:\path\to\new_yolo_dataset" --weights yolov8n.pt --epochs 50 --imgsz 640 --batch 8 --device cpu
+```
+
+On a compatible NVIDIA CUDA setup, explicitly choose the first GPU:
+
+```bat
+train_dayz_detector.bat "C:\path\to\new_yolo_dataset" --weights yolov8n.pt --epochs 50 --imgsz 640 --batch 8 --device 0
+```
+
+The default is CPU; the script does not select a GPU automatically. Lower the batch size if GPU memory is insufficient. Training outputs are created under `runs/dayz_npc/dayz_npc_v1` by default. The best checkpoint is `weights\best.pt`. Training is never started automatically.
+
+Evaluate a checkpoint against the held-out validation split:
+
+```bat
+evaluate_dayz_detector.bat "C:\path\to\best.pt" "C:\path\to\new_yolo_dataset" --device cpu
+```
+
+When the checkpoint is ready for a worker, provision it as a local file in the vision worker environment and set:
+
+```bash
+MF_FABRIC_VISION_WEIGHTS=/path/to/best.pt
+MF_FABRIC_VISION_MODEL_NAME=dayz-npc-v1
+```
+
+Those variables must be set on the vision worker only. The generic worker reads the checkpoint through `fabric/vision_model.py`; no frame transport or planner changes are required. The current GitHub Actions worker deployment does not yet automatically transfer locally trained checkpoints between sessions, so do not assume that setting is already provisioned on hosted workers.
+
+A useful model is not established by training loss alone. Collect multiple game sessions, different maps/weather/lighting, diverse player/NPC distances, partial occlusion and negative/background frames. Keep whole sessions or contiguous capture groups out of training when evaluating generalisation.
