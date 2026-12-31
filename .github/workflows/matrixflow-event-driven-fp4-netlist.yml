@@ -1,0 +1,38 @@
+name: MatrixFlow Event-Driven FP4 Netlist
+on:
+  push:
+    branches: [matrixflow-clocked-multidimensional-fabric-v1]
+    paths:
+      - 'experiments/emulator_overlay/matrixflow_event_driven_fp4_netlist.c'
+      - '.github/workflows/matrixflow-event-driven-fp4-netlist.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile strict C11
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic \
+            experiments/emulator_overlay/matrixflow_event_driven_fp4_netlist.c \
+            -o event_driven_fp4_netlist
+      - name: Run no-clock dataflow tests
+        run: |
+          ./event_driven_fp4_netlist | tee event-driven-${{ matrix.arch }}.jsonl
+          grep -q '"status":"PASS"' event-driven-${{ matrix.arch }}.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: event-driven-fp4-${{ matrix.arch }}
+          path: event-driven-${{ matrix.arch }}.jsonl
+          retention-days: 30
