@@ -198,6 +198,37 @@ static double s60_time_scalar(S60Data *d, size_t tile) {
     return monotonic_seconds() - t;
 }
 
+
+static double s60_time_scalar_nested(S60Data *d, const TilePlan *plan) {
+    double t = monotonic_seconds();
+    for (size_t l3 = 0; l3 < d->n; l3 += plan->l3_tile) {
+        size_t e3 = l3 + plan->l3_tile < d->n ? l3 + plan->l3_tile : d->n;
+        for (size_t l2 = l3; l2 < e3; l2 += plan->l2_tile) {
+            size_t e2 = l2 + plan->l2_tile < e3 ? l2 + plan->l2_tile : e3;
+            for (size_t l1 = l2; l1 < e2; l1 += plan->l1_tile) {
+                size_t e1 = l1 + plan->l1_tile < e2 ? l1 + plan->l1_tile : e2;
+                s60_scalar_range(d, l1, e1 - l1);
+            }
+        }
+    }
+    return monotonic_seconds() - t;
+}
+
+static double s60_time_planes_nested(S60Data *d, const TilePlan *plan) {
+    double t = monotonic_seconds();
+    for (size_t l3 = 0; l3 < d->n; l3 += plan->l3_tile) {
+        size_t e3 = l3 + plan->l3_tile < d->n ? l3 + plan->l3_tile : d->n;
+        for (size_t l2 = l3; l2 < e3; l2 += plan->l2_tile) {
+            size_t e2 = l2 + plan->l2_tile < e3 ? l2 + plan->l2_tile : e3;
+            for (size_t l1 = l2; l1 < e2; l1 += plan->l1_tile) {
+                size_t e1 = l1 + plan->l1_tile < e2 ? l1 + plan->l1_tile : e2;
+                s60_bitplane_range(d, l1, e1 - l1);
+            }
+        }
+    }
+    return monotonic_seconds() - t;
+}
+
 static double s60_time_planes(S60Data *d, size_t tile) {
     double t = monotonic_seconds();
     for (size_t off = 0; off < d->n; off += tile) {
@@ -227,8 +258,8 @@ static int s60_run_profile(size_t n, const TilePlan *plan) {
 
     for (unsigned r = 0; r < reps; ++r) {
         flat_samples[r] = s60_time_scalar(&flat, n);
-        blocked_samples[r] = s60_time_scalar(&flat, plan->l1_tile);
-        plane_samples[r] = s60_time_planes(&flat, plan->l1_tile);
+        blocked_samples[r] = s60_time_scalar_nested(&flat, plan);
+        plane_samples[r] = s60_time_planes_nested(&flat, plan);
     }
     if (!s60_verify(&flat) || s60_hash(flat.sum, &flat) != expected_sum ||
         s60_hash(flat.co, &flat) != expected_co) { s60_free(&flat); return 0; }
