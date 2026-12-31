@@ -100,3 +100,14 @@ No speed threshold is required at any gate. Correctness, semantics and completen
 - Keep numerical correctness, conversion loss, overflow, rounding and boundary behaviour explicit.
 - Distinguish virtual/sampled holographic models from physical optical systems.
 - Reuse the existing MatrixFlow networking and runner infrastructure for later distributed kernel tests; do not invent a second network fabric.
+
+
+## Research dossier
+
+The reverse-engineering and literature baseline is now preserved in
+`docs/architecture/MATRIXFLOW_ARCHITECTURE_RESEARCH_DOSSIER.md`.
+It records published mathematical foundations, source references, the distinction
+between published evidence and MatrixFlow implementation evidence, formal
+contracts, unresolved CCA/hex-matrix/Matrix-Cylinder questions, and the next
+research queue. Initial dossier commit:
+`66d6476344e621e0189bf6f19d71f1e5f63f9161`.
