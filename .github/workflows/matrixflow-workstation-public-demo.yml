@@ -1,0 +1,80 @@
+name: MatrixFlow Temporary Public Workstation Demo
+on:
+  push:
+    branches: [matrixflow-distributed-workstation-test-v1]
+    paths:
+      - "experiments/hardware_pool/workstation_ws.py"
+      - "experiments/hardware_pool/web/**"
+      - ".github/workflows/matrixflow-workstation-public-demo.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-demo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install gateway dependency and nginx
+        run: |
+          python3 -m pip install "websockets>=12,<16"
+          sudo apt-get update
+          sudo apt-get install -y nginx
+      - name: Start MatrixFlow read-only gateway
+        run: |
+          mkdir -p matrixflow-workspace
+          echo "MatrixFlow temporary public demo workspace" > matrixflow-workspace/README.txt
+          PYTHONPATH=experiments/hardware_pool nohup python3 experiments/hardware_pool/workstation_ws.py --db matrixflow-demo.sqlite3 --workspace matrixflow-workspace --demo-no-auth > /tmp/mf-ws.log 2>&1 &
+          for i in $(seq 1 30); do grep -q matrixflow_workstation_ws_ready /tmp/mf-ws.log && break; sleep 1; done
+          cat /tmp/mf-ws.log
+      - name: Configure HTTP and WebSocket reverse proxy
+        run: |
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo tee /etc/nginx/sites-available/matrixflow >/dev/null <<'NGINX'
+          server {
+            listen 8081;
+            server_name _;
+            location /ws {
+              proxy_pass http://127.0.0.1:8766;
+              proxy_http_version 1.1;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_set_header Host $host;
+              proxy_read_timeout 3600s;
+            }
+            location / {
+              root ${{ github.workspace }}/experiments/hardware_pool/web;
+              index index.html;
+              try_files $uri $uri/ =404;
+            }
+          }
+          NGINX
+          sudo ln -s /etc/nginx/sites-available/matrixflow /etc/nginx/sites-enabled/matrixflow
+          sudo nginx -t
+          sudo systemctl restart nginx
+          curl --fail http://127.0.0.1:8081/ >/dev/null
+      - name: Start Cloudflare Quick Tunnel
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8081 > /tmp/cloudflared.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)
+            [ -n "$URL" ] && break
+            sleep 2
+          done
+          if [ -z "$URL" ]; then cat /tmp/cloudflared.log; exit 1; fi
+          echo "## MatrixFlow temporary workstation" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Open:** $URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**WebSocket:** wss://${URL#https://}/ws" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Temporary, unauthenticated, read-only demo. Expires when this workflow stops (maximum 55 minutes)." >> "$GITHUB_STEP_SUMMARY"
+          echo "DEMO_URL=$URL" >> "$GITHUB_ENV"
+          echo "Public demo: $URL"
+      - name: Keep demo available
+        run: |
+          for i in $(seq 1 45); do curl --fail --silent "$DEMO_URL/" >/dev/null || true; sleep 60; done
