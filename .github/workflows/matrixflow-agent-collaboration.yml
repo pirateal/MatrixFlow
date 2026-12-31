@@ -381,14 +381,14 @@ jobs:
                   "matrixflow-agent": {
                     "name": "MatrixFlow Ling 8B",
                     "tool_call": true,
-                    "limit": {"context": 4096, "output": 2048}
+                    "limit": {"context": 8192, "output": 2048}
                   }
                 }
               }
             },
             "tools": {
               "bash": true, "read": true, "write": true, "edit": true,
-              "glob": false, "grep": false, "task": false,
+              "glob": true, "grep": true, "task": false,
               "todowrite": false, "webfetch": false, "skill": false
             },
             "permission": {
@@ -403,10 +403,10 @@ jobs:
                 "mode": "primary",
                 "description": "MatrixFlow collaboration agent with real file and shell tools",
                 "system": "You are a careful MatrixFlow software agent. You MUST use the actual OpenCode read, write and shell tools for file reads, file creation and commands. Never emit pseudo tool-call markup and never invent tools such as HTTPFetch. The shell tool is used by requesting a shell command; use python3 matrixflow_api.py for all coordinator messages, shared-file reads/writes, waits and completion. Do not print environment variables, MF_TOKEN, credentials or bearer tokens. Do not copy secrets into files or messages. Work only inside the current agent-output directory. Read shared files with the read tool after downloading them. Use write tool to create local deliverables, then shell to upload them. Run the stated checks and report exact results. Never claim a tool action happened unless its tool result confirms it.",
-                "steps": 24,
+                "steps": 12,
                 "tools": {
                   "bash": true, "read": true, "write": true, "edit": true,
-                  "glob": false, "grep": false, "task": false,
+                  "glob": true, "grep": true, "task": false,
                   "todowrite": false, "webfetch": false, "skill": false
                 },
                 "permissions": [
@@ -414,7 +414,9 @@ jobs:
                   {"action": "read", "resource": "*", "effect": "allow"},
                   {"action": "write", "resource": "*", "effect": "allow"},
                   {"action": "edit", "resource": "*", "effect": "allow"},
-                  {"action": "shell", "resource": "python3 *", "effect": "allow"}
+                  {"action": "shell", "resource": "python3 *", "effect": "allow"},
+                  {"action": "glob", "resource": "*", "effect": "allow"},
+                  {"action": "grep", "resource": "*", "effect": "allow"}
                 ]
               }
             }
@@ -491,7 +493,7 @@ jobs:
           export MF_ENDPOINT="$(cat "$MF_ENDPOINT_FILE")"
           cd agent-output
           cp ../runner-agent/matrixflow_api.py matrixflow_api.py
-          PROMPT="Read PROJECT_BRIEF.md using the read tool. Use the write tool to create readiness.md with the agent ID, the five required task fields, the four states, and the transition rules. Then use the shell tool to run python3 matrixflow_api.py write agent-$AGENT_ID/readiness.md readiness.md and python3 matrixflow_api.py message 'READINESS_PASS agent $AGENT_ID created and uploaded its independent readiness note'. Do not wait for peers or do any other task."
+          PROMPT="Read agent-output/PROJECT_BRIEF.md using the read tool. Use the write tool to create readiness.md with the agent ID, the five required task fields, the four states, and the transition rules. Then use the shell tool to run python3 matrixflow_api.py write agent-$AGENT_ID/readiness.md readiness.md and python3 matrixflow_api.py message 'READINESS_PASS agent $AGENT_ID created and uploaded its independent readiness note'. Do not wait for peers or do any other task."
           python3 ../runner-agent/matrixflow_api.py read PROJECT_BRIEF.md PROJECT_BRIEF.md
           python3 ../runner-agent/matrixflow_api.py guard --timeout 240 -- opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > readiness-opencode.jsonl 2>&1
           python3 - <<'PY'
@@ -522,7 +524,7 @@ jobs:
           case "$AGENT_ID" in
             01)
               ROLE_TASK=$(cat <<'MATRIXFLOW_TASK_01'
-          AGENT 01 — ARCHITECTURE. Do not wait for peers. Post a start message using the shell tool: python3 matrixflow_api.py message "Agent 01 started architecture and schema." Read PROJECT_BRIEF.md with the read tool. Use the write tool to create architecture.md specifying the exact record contract, transitions, persistence, Python API and CLI from the brief. Use the write tool to create schema.json as a valid JSON Schema. Upload both with python3 matrixflow_api.py write agent-01/architecture.md architecture.md and python3 matrixflow_api.py write agent-01/schema.json schema.json. Post a milestone message after upload, post a final result message confirming both files were uploaded, then complete. Do not implement code or tests.
+          AGENT 01 — ARCHITECTURE. Do not wait for peers. Post a start message using the shell tool: python3 matrixflow_api.py message "Agent 01 started architecture and schema." Read agent-output/PROJECT_BRIEF.md with the read tool. Use the write tool to create architecture.md specifying the exact record contract, transitions, persistence, Python API and CLI from the brief. Use the write tool to create schema.json as a valid JSON Schema. Upload both with python3 matrixflow_api.py write agent-01/architecture.md architecture.md and python3 matrixflow_api.py write agent-01/schema.json schema.json. Post a milestone message after upload, post a final result message confirming both files were uploaded, then complete. Do not implement code or tests.
           MATRIXFLOW_TASK_01
           )
               ;;
@@ -549,8 +551,8 @@ jobs:
               exit 2
               ;;
           esac
-          PROMPT="You are MatrixFlow agent $AGENT_ID. Complete the independent assigned deliverable now; never wait for peer files. Use real OpenCode read/write/shell tools. Shell permission allows python3 commands only. Work only in this directory, upload files through the authenticated API, and post start, milestone and completion messages. Never expose MF_TOKEN or invent tool calls. Your task: $ROLE_TASK"
-          python3 matrixflow_api.py guard --timeout 900 -- opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > opencode.jsonl 2>&1
+          PROMPT="You are MatrixFlow agent $AGENT_ID. Complete the independent assigned deliverable now; never wait for peer files. Use real OpenCode read/write/shell tools. The OpenCode workspace root is the repository root; read the brief at agent-output/PROJECT_BRIEF.md. The shell starts in agent-output: run only python3 commands there; do not use cd, ls, pwd or find. Use glob/grep for file discovery. Work only in agent-output, upload files through the authenticated API, and post start, milestone and completion messages. Never expose MF_TOKEN or invent tool calls. Your task: $ROLE_TASK"
+          python3 matrixflow_api.py guard --interval 10 --failure-threshold 6 --timeout 900 -- opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > opencode.jsonl 2>&1
           python3 - <<'PY'
           import json, os, pathlib
           agent = os.environ["AGENT_ID"]
