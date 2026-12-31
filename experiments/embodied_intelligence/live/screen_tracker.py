@@ -70,23 +70,23 @@ class ScreenSpaceTracker:
                 overlap = self._iou(box, track["box"])
                 if distance <= self.max_center_distance or overlap >= self.min_iou:
                     score = distance + (1.0 - overlap) * 0.04
-                    candidates.append((score, index, track_id, dx, dy))
+                    candidates.append((score, index, track_id, dx, dy, age_gap))
         candidates.sort(key=lambda item: item[0])
 
         assigned_detections = set()
         assigned_tracks = set()
         assignments = {}
-        for score, index, track_id, dx, dy in candidates:
+        for score, index, track_id, dx, dy, age_gap in candidates:
             if index in assigned_detections or track_id in assigned_tracks:
                 continue
             assigned_detections.add(index)
             assigned_tracks.add(track_id)
-            assignments[index] = (track_id, dx, dy)
+            assignments[index] = (track_id, dx, dy, age_gap)
 
         output = []
         for index, (detection, box, cx, cy) in enumerate(normalized):
             if index in assignments:
-                track_id, dx, dy = assignments[index]
+                track_id, dx, dy, age_gap = assignments[index]
                 track = self.tracks[track_id]
                 track["hits"] += 1
                 track["last_frame"] = frame_number
@@ -114,7 +114,7 @@ class ScreenSpaceTracker:
                 "relative_region": self._region(cx, cy),
                 "bbox": [round(float(v), 1) for v in (px1, py1, px2, py2)],
                 "motion": self._motion(dx, dy),
-                "screen_velocity_per_frame": [round(dx, 4), round(dy, 4)],
+                "screen_velocity_per_frame": [round(dx / max(1, age_gap), 4), round(dy / max(1, age_gap), 4)],
             })
 
         expired = [
