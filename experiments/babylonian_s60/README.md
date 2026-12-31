@@ -113,3 +113,10 @@ The MCCE adapter now also benchmarks a persistent native bit-plane layout. It st
 The native plane benchmark is compute-only once data is in that layout. Its verification regenerates the scalar inputs, checks every output digit and carry, and requires exact logical-order hashes. End-to-end conversion and multi-operation reuse remain separate follow-up measurements.
 
 Phase 5 hosted measurements: `docs/babylonian/S60_PHASE5_NATIVE_PLANES_RESULTS.md`. In the first fresh allocation, native planes were 6.05–7.12x faster than byte scalar on ARM64, while x86-64 ranged from approximately tied to 10% faster. Repeat allocations and chained-operation tests are required before making this the default.
+
+
+## End-to-end chained pipeline
+
+`bench_pipeline.c` measures byte input conversion, multiple dependent S60 additions while values remain in six-plane storage, and final byte output conversion. It compares 2, 4, 8, 16 and 32 chained stages across the five working-set sizes, with exact intermediate and final correctness checks.
+
+Phase 6 results: `docs/babylonian/S60_PHASE6_PIPELINE_RESULTS.md`. On the tested ARM64 allocation, the end-to-end native path only narrowly crossed break-even at 32 stages (about 1.02–1.04x). On x86-64 it remained slower at every tested stage count. This is why native planes remain an optional ARM-oriented research path rather than a default representation.
