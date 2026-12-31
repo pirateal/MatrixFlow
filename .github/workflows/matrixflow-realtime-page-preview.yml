@@ -8,7 +8,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  issues: write
 concurrency:
   group: matrixflow-realtime-page-preview
   cancel-in-progress: true
@@ -40,8 +39,6 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
       - name: Publish temporary HTTPS preview
-        env:
-          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -60,5 +57,13 @@ jobs:
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/tunnel.log"; exit 1; fi
           echo "MatrixFlow Swarm Deck: $URL/"
           echo "Realtime A/V Lab: $URL/realtime-avatar.html"
-          gh api "repos/$GITHUB_REPOSITORY/issues/578/comments" -f body="## MatrixFlow realtime page is live\n\n**Swarm Deck:** $URL/\n\n**Phone A/V Lab:** $URL/realtime-avatar.html\n\nThis is a temporary HTTPS preview served by an ephemeral GitHub Actions runner and Cloudflare Quick Tunnel. It will stop when the workflow ends (about 30 minutes). The page tests camera/microphone permissions and browser-local WebRTC loopback; it does not yet connect media to a remote MatrixFlow AI worker. No camera or microphone data is uploaded by the page."
-          sleep 1800
+          {
+            echo "## MatrixFlow Realtime Preview"
+            echo ""
+            echo "- [Swarm Deck]($URL/)"
+            echo "- [Phone A/V Lab]($URL/realtime-avatar.html)"
+            echo ""
+            echo "Temporary HTTPS preview on an ephemeral runner; expected lifetime about 30 minutes."
+            echo "The page tests browser-local WebRTC loopback only; it does not stream media to a remote MatrixFlow AI worker."
+          } >> "$GITHUB_STEP_SUMMARY"
+                    sleep 1800
