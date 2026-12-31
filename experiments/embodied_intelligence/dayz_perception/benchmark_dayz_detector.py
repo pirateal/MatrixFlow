@@ -140,7 +140,6 @@ def main() -> int:
 
     try:
         from PIL import Image
-        import numpy as np
         from ultralytics import YOLO
     except ImportError as exc:
         raise SystemExit(
@@ -152,7 +151,7 @@ def main() -> int:
     images = []
     for path in paths:
         with Image.open(path) as image:
-            images.append(np.asarray(image.convert("RGB")))
+            images.append(image.convert("RGB").copy())
 
     model = YOLO(str(weights))
     device = str(args.device)
