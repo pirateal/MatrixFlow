@@ -1,0 +1,32 @@
+name: MatrixFlow Controller Witness Tests
+
+on:
+  push:
+    branches: [matrixflow-persistent-controller-v1]
+    paths:
+      - "experiments/matrix_bbs/controller_witness.py"
+      - "experiments/matrix_bbs/test_controller_witness.py"
+      - ".github/workflows/matrixflow-controller-witness-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  witness-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04]
+        python: ["3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-persistent-controller-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run witness fencing tests
+        working-directory: experiments/matrix_bbs
+        run: python -m unittest -v test_controller_witness.py
