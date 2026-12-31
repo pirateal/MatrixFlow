@@ -104,3 +104,12 @@ do not establish a throughput improvement.
 Hosted Phase 4 results and interpretation: `docs/babylonian/S60_PHASE4_FP4_MCCE_RESULTS.md`.
 
 The six-plane circuit is currently a correctness bridge, not a performance default. MCCE scalar tiling showed an architecture-dependent result: useful on the tested ARM64 allocation, approximately neutral on the tested x86-64 allocation. Repeatability testing remains required.
+
+
+## Native six-plane storage
+
+The MCCE adapter now also benchmarks a persistent native bit-plane layout. It stores A, B and sum as six planes each, plus one carry-in and one carry-out plane. A 64-bit word therefore processes 64 S60 digits without per-tile transposition. The complete input/output working set uses 20 bits per digit (2.5 bytes), half the byte-array reference's 40 bits per digit.
+
+The native plane benchmark is compute-only once data is in that layout. Its verification regenerates the scalar inputs, checks every output digit and carry, and requires exact logical-order hashes. End-to-end conversion and multi-operation reuse remain separate follow-up measurements.
+
+Phase 5 hosted measurements: `docs/babylonian/S60_PHASE5_NATIVE_PLANES_RESULTS.md`. In the first fresh allocation, native planes were 6.05–7.12x faster than byte scalar on ARM64, while x86-64 ranged from approximately tied to 10% faster. Repeat allocations and chained-operation tests are required before making this the default.
