@@ -163,3 +163,24 @@ However, the inspected source does not establish that this 4D weighted lattice i
 4. Add architecture adapters around the actual semantic domains; do not flatten all state into Z16.
 5. Continue CCA source recovery independently.
 6. Treat speed claims as historical measurements with their exact baselines and measurement boundaries attached.
+
+
+## 8. Immutable source provenance
+
+The following source locations were inspected at these branch heads. Use the commit-pinned links so later branch movement cannot silently change the evidence:
+
+- Three-architecture lab branch commit `d84ea6bf56ed6fb3c327ff1e0ff53634bb38b942`:
+  - [README and architecture contract](https://github.com/pirateal/MatrixFlow/blob/d84ea6bf56ed6fb3c327ff1e0ff53634bb38b942/experiments/three_architecture/README.md)
+  - [Native C implementation](https://github.com/pirateal/MatrixFlow/blob/d84ea6bf56ed6fb3c327ff1e0ff53634bb38b942/experiments/three_architecture/native_benchmark.c)
+- Babylonian S60 branch commit `743f3a806893bbf94048dd425f17ffd2d0b7c6ce`:
+  - [Babylonian computing research](https://github.com/pirateal/MatrixFlow/blob/743f3a806893bbf94048dd425f17ffd2d0b7c6ce/docs/babylonian/BABYLONIAN_COMPUTING_RESEARCH.md)
+  - [S60 phase 2 representation plan](https://github.com/pirateal/MatrixFlow/blob/743f3a806893bbf94048dd425f17ffd2d0b7c6ce/docs/babylonian/S60_PHASE2_ARCHITECTURE_PLAN.md)
+- Computational architecture branch commit `8ec363daa8ed5553c4697586bae9be1462fd3ed2`:
+  - [Four-bit algebra definitions and exhaustive result](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/PASS4_FOUR_BIT_ALGEBRAS.md)
+  - [Global 4D mesh](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/PASS13_GLOBAL_4D_MESH.md)
+  - [Weighted 4D mesh](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/PASS14_WEIGHTED_4D_MESH.md)
+  - [Topology/operator separation](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/PASS22_TOPOLOGY_OPERATOR_SEPARATION.md)
+  - [Packed end-to-end ANF implementation](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/fp4_weighted_4d_anf_packed_e2e.cpp)
+  - [LLC residency study](https://github.com/pirateal/MatrixFlow/blob/8ec363daa8ed5553c4697586bae9be1462fd3ed2/experiments/computational_architecture/PASS48_LLC_RESIDENCY.md)
+
+These are preserved as provenance references, not copied wholesale into the current programme branch. The current programme branch now contains the semantic registry, recovered contracts and independent qualification tests. Reuse the existing source implementations through their established branch/workflow until a deliberate integration change is tested.
