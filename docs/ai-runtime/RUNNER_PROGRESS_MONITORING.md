@@ -155,3 +155,20 @@ Expose the same snapshot as JSON for agent clients and a simple terminal dashboa
 - A setup failure before fabric connection is detected from GitHub job/step telemetry.
 - Controller loss causes a higher-generation controller to take over without accepting stale writes.
 - The live status snapshot matches the final job conclusions and uploaded artifacts.
+
+
+## Incident analysis — cancelled distributed llama.cpp run 52938844755
+
+The cancelled run's logs are still available and identify a deterministic workflow/CLI mismatch:
+
+- All four Ubuntu 24.04 runners completed dependency installation, hardware inventory and the llama.cpp RPC build successfully.
+- Workers 02, 03 and 04 each started their local RPC listener successfully and entered the MatrixFlow worker-generation connection loop.
+- Worker 01 then attempted to start the controller, but the current `tun_mux_overlay.py controller` CLI requires both `--tls-cert` and `--tls-key`. The workflow invocation supplied neither.
+- The controller exited immediately with: `tun_mux_overlay.py controller: error: the following arguments are required: --tls-cert, --tls-key`.
+- Because worker 01 was also the controller host in this older workflow, no controller became available. The other three runners remained in their reconnect loop until the whole run was cancelled. No 32B model download or inference benchmark began.
+
+This was not evidence that the four runners lacked enough RAM or that llama.cpp RPC itself failed. The RPC build succeeded on all four; three remote RPC listeners started. The experiment failed at controller startup due to stale workflow arguments.
+
+The monitoring gap made the failure expensive: there was no independent observer that surfaced the controller's fatal CLI error immediately and marked the other three workers as blocked on a missing controller. A monitor should have reported the controller failure within seconds and stopped/replaced the cohort instead of leaving workers waiting.
+
+**Corrective decision:** do not simply rerun this old TUN-overlay workflow as the next inference test. The resource-scaling plan already calls for using the newer authenticated hardware-pool MuxTunnel rather than reviving a parallel overlay. Build the first monitored inference test on that fabric, with a dedicated controller/monitor job separate from compute workers. If the legacy workflow is retained for regression testing, generate an ephemeral TLS certificate/key before controller launch and pass both required arguments, then add a fast controller-startup health gate.
