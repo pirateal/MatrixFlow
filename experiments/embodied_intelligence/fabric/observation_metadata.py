@@ -22,6 +22,10 @@ def sanitize_source_metadata(metadata: Any, max_bytes: int = 12_000) -> dict[str
         return {}
     result: dict[str, Any] = {}
     for key, limit in (
+        ("schema", 64),
+        ("source_kind", 48),
+        ("source_name", 160),
+        ("capture_backend", 48),
         ("ros_topic", 256),
         ("camera_frame_id", 256),
         ("captured_at", 64),
@@ -29,6 +33,17 @@ def sanitize_source_metadata(metadata: Any, max_bytes: int = 12_000) -> dict[str
         value = metadata.get(key)
         if isinstance(value, str):
             result[key] = value[:limit]
+
+    for key in (
+        "display_index", "gpu_device_index", "gpu_output_index",
+        "source_width", "source_height", "encoded_width", "encoded_height",
+    ):
+        value = metadata.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            number = int(value)
+            upper = 16384 if key.endswith("width") or key.endswith("height") else 64
+            if 0 <= number <= upper:
+                result[key] = number
 
     for key in ("stamp_sec", "stamp_nanosec"):
         value = metadata.get(key)
