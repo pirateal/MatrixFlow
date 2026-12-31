@@ -136,14 +136,20 @@ class IntelligenceFabric:
               (SELECT 1 FROM json_each(s.capabilities_json) c WHERE c.value=t.required_capability)))
               AND t.cpu_cores<=? AND t.memory_mb<=? ORDER BY t.priority DESC,t.created ASC LIMIT 32""",
               (worker_id,inv["logical_cpus"],inv["memory_mb"])).fetchall()
+            used=db.execute("""SELECT COALESCE(SUM(cpu_cores),0),COALESCE(SUM(memory_mb),0)
+              FROM tasks WHERE worker_id=? AND status='leased' AND lease_until>?""",
+              (worker_id,now)).fetchone()
+            used_cpu,used_mem=float(used[0]),int(used[1])
+            research_used=db.execute("""SELECT COALESCE(SUM(cpu_cores),0) FROM tasks
+              WHERE worker_id=? AND status='leased' AND owner='research' AND lease_until>?""",
+              (worker_id,now)).fetchone()[0]
             selected=None
             for row in rows:
-                if row["owner"]!="research": selected=row; break
-                running=db.execute("""SELECT COALESCE(SUM(cpu_cores),0) FROM tasks
-                  WHERE worker_id=? AND status='leased' AND owner='research' AND lease_until>?""",
-                  (worker_id,now)).fetchone()[0]
-                if running+row["cpu_cores"]<=max(0.25,inv["logical_cpus"]*self.research_budget_fraction):
-                    selected=row; break
+                if used_cpu+row["cpu_cores"]>float(inv["logical_cpus"]): continue
+                if used_mem+row["memory_mb"]>int(inv["memory_mb"]): continue
+                if row["owner"]=="research" and research_used+row["cpu_cores"]>max(0.25,inv["logical_cpus"]*self.research_budget_fraction):
+                    continue
+                selected=row; break
             if selected is None: return None
             token=secrets.token_urlsafe(24); until=now+lease_seconds
             db.execute("""UPDATE tasks SET status='leased',worker_id=?,lease_token=?,lease_until=?
