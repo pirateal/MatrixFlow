@@ -230,6 +230,93 @@
         "Standardize kernel ABI, cache topology input and reproducible plan records."
       ],
       "confidence": "repository-backed"
+    },
+    {
+      "id": "fp4-2d-toroidal-mesh",
+      "name": "2D toroidal FP4 lattice",
+      "kind": "topology_architecture",
+      "stage": "K2",
+      "state_domain": "four Boolean planes representing 16-state symbols",
+      "algebra": [
+        "GF(16) inverse-affine S-box",
+        "XOR neighbourhood aggregation"
+      ],
+      "topology": "globally connected 2D torus; each node has four orthogonal neighbours and periodic boundaries",
+      "repository_evidence": [
+        "experiments/computational_architecture/PASS10_2D_TOROIDAL_FP4.md",
+        "experiments/computational_architecture/PASS11_GLOBAL_2D_MESH.md"
+      ],
+      "research_questions": [
+        "Retain distinction between independent tiles and globally connected mesh; Pass11 is global.",
+        "Compare bit-sliced kernel against optimized SIMD with identical operator and boundaries."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "fp4-3d-toroidal-mesh",
+      "name": "3D toroidal FP4 lattice",
+      "kind": "topology_architecture",
+      "stage": "K2",
+      "state_domain": "four Boolean planes representing 16-state symbols",
+      "algebra": [
+        "GF(16) inverse-affine S-box",
+        "XOR neighbourhood aggregation"
+      ],
+      "topology": "globally connected 3D torus with six orthogonal neighbours",
+      "repository_evidence": [
+        "experiments/computational_architecture/PASS12_GLOBAL_3D_MESH.md"
+      ],
+      "research_questions": [
+        "Compare to optimized SIMD and measure conversion-inclusive paths."
+      ],
+      "confidence": "repository-backed"
+    },
+    {
+      "id": "fp4-4d-weighted-lattice",
+      "name": "Weighted 4D FP4 lattice",
+      "kind": "computational_architecture",
+      "stage": "K2+",
+      "state_domain": "four Boolean planes representing GF(16) elements",
+      "algebra": [
+        "GF(16) with modulus x^4+x+1",
+        "eight direction-specific GF(16) weighted neighbour terms",
+        "inverse-affine nonlinear S-box"
+      ],
+      "topology": "globally connected 4D torus; tile shape 2x2x4x4; eight orthogonal neighbours",
+      "repository_evidence": [
+        "experiments/computational_architecture/PASS13_GLOBAL_4D_MESH.md",
+        "experiments/computational_architecture/PASS14_WEIGHTED_4D_MESH.md",
+        "experiments/computational_architecture/PASS22_TOPOLOGY_OPERATOR_SEPARATION.md",
+        "experiments/computational_architecture/PASS45_ANF_PACKED_END_TO_END.md",
+        "experiments/computational_architecture/PASS48_LLC_RESIDENCY.md",
+        "experiments/computational_architecture/PASS49_PERSISTENT_WORKER_PARALLEL_LATTICE.md"
+      ],
+      "research_questions": [
+        "Separate kernel-only resident timings from pack/compute/unpack end-to-end timings.",
+        "Retain scalar oracle, exact-state comparison and explicit GF16 polynomial.",
+        "Extend independent optimized-SIMD comparison and second-runner reproducibility."
+      ],
+      "confidence": "strongly repository-backed"
+    },
+    {
+      "id": "event-driven-4d-delta-lattice",
+      "name": "Event-driven sparse 4D delta propagation",
+      "kind": "execution_architecture",
+      "stage": "K2-candidate",
+      "state_domain": "same GF(16) 4D lattice plus dirty-tile frontier",
+      "algebra": [
+        "exact dependency-frontier propagation relative to a shared background trajectory"
+      ],
+      "topology": "inherits 4D torus topology and eight-neighbour tile dependency",
+      "repository_evidence": [
+        "experiments/computational_architecture/PASS23_EVENT_DRIVEN_SPARSE_UPDATE.md",
+        "experiments/computational_architecture/PASS30_COST_AWARE_SPARSE_DENSE_4D.md"
+      ],
+      "research_questions": [
+        "Count background trajectory work separately from perturbed delta work.",
+        "Benchmark complete end-to-end cost including background, frontier and overlay storage."
+      ],
+      "confidence": "repository-backed"
     }
   ]
 }
