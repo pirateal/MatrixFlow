@@ -78,10 +78,12 @@ DXcam is pinned to stable 0.3.0 for this experiment. The current DXcam documenta
 Before connecting the remote Daisy service, run a local benchmark across every detected GPU/output pair:
 
 ```bat
-run_dxgi_benchmark.bat --duration 10 --warmup 1 --target-fps 60 --poll-hz 240
+run_dxgi_benchmark.bat --duration 10 --warmup 1 --target-fps 60 --poll-hz 240 --label foreground
+run_dxgi_benchmark.bat --duration 10 --warmup 1 --target-fps 60 --poll-hz 240 --label background
+run_dxgi_benchmark.bat --duration 10 --warmup 1 --target-fps 60 --poll-hz 240 --label minimized
 ```
 
-Use `run_dxgi_benchmark.bat --list` to print only the adapter/output inventory. The benchmark records fresh-frame rate, no-new-frame polls, capture-call p50/p95, frame-interval p50/p95, black-frame count and output dimensions. It writes JSON and CSV reports under `Documents\MatrixFlowSessions\dxgi_benchmark_YYYYMMDD_HHMMSS`. A result with zero fresh frames means that GPU/output pair did not deliver new frames during the test; it is not a valid live capture path.
+Use `run_dxgi_benchmark.bat --list` to print only the adapter/output inventory. The benchmark records fresh-frame rate, no-new-frame polls, capture-call p50/p95, frame-interval p50/p95, black-frame count and output dimensions. Use the three labels above to compare DayZ foreground, restored-but-unfocused on display 2, and taskbar-minimised behavior. It writes JSON and CSV reports under `Documents\MatrixFlowSessions\dxgi_benchmark_YYYYMMDD_HHMMSS`. A result with zero fresh frames means that GPU/output pair did not deliver new frames during the test; it is not a valid live capture path.
 
 DXcam exposes explicit adapter and output selection, but the target PC must still be tested. A monitor attached to one GPU may behave differently from a display attached to another GPU. Do not infer success from the device list alone.
 
