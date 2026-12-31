@@ -122,6 +122,27 @@ The bridge now sends a welcome and starts the worker's MuxTunnel immediately aft
 
 The existing two-worker bidirectional test is updated to connect worker-01 first, verify that it is welcomed while the roster is incomplete, then connect worker-02 and complete four route streams. This test is included in the worker integration preflight.
 
+## Bridge admission regression and full preflight — 31 December 2026
+
+The incremental-admission fix is now isolated to `PoolBridgeController`:
+
+- Generic `BridgeController` defaults to `incremental_welcome=False`, retaining its original all-peer welcome barrier.
+- `PoolBridgeController` explicitly opts into `incremental_welcome=True`, allowing authenticated worker control sessions to register before the entire 8-node cohort arrives.
+- Direct virtual-port peer routes still wait for `self.ready`, which is set only after the full worker roster authenticates.
+- Added `experiments/network_node/reverse_tcp_bridge_staggered_admission_test.py` to verify first-worker welcome before the second worker connects, followed by successful bidirectional four-stream transfer after the second peer arrives.
+- Restored `reverse_tcp_bridge_test.py` as the unchanged generic all-peer integration test.
+- Added `experiments/hardware_pool/test_bridge_admission.py` to assert the generic default and hardware-pool opt-in independently.
+
+Verified GitHub Actions:
+- Reverse-link regression run [52935269003](https://github.com/pirateal/MatrixFlow/actions/runs/52935269003): **success**. Both generic all-peer and staggered hardware-pool admission tests passed; worker identity tests and Python compilation passed.
+- Full worker preflight run [52935561706](https://github.com/pirateal/MatrixFlow/actions/runs/52935561706): **success**. Pool/transport compilation, native C11 bit-sliced FP4 shared-library build, scheduler/transport/AI unit tests, and both bridge integration tests passed.
+
+Earlier preflight run [52935490836](https://github.com/pirateal/MatrixFlow/actions/runs/52935490836) also passed the complete suite before the explicit bridge-mode constructor tests were added.
+
+The earlier failure [52935103649](https://github.com/pirateal/MatrixFlow/actions/runs/52935103649) used commit `26538d6`, before the generic test was restored. Its failure was a stale test expectation, not a failure of the corrected implementation. Do not use that run as evidence against the current branch state.
+
+**Next live qualification gate:** run the complete eight-worker x86-64/ARM64 pool on the latest passing preflight revision. Require 4 x86 active + 4 ARM standby, identical Qwen3 model digest, native `c-lut2-bitsliced64` on all eight workers, AI lease promotion to ARM64 after dropping an x86 worker, and exact FP4 output digests on both architectures. Do not claim these stricter cross-architecture outcomes until the run's logs and artifacts confirm them.
+
 ## Initial integration observations — 31 December 2026
 
 - The scheduler/worker/transport unit suite passed on the integration branch after correcting the standby test fixture to use a true 1-active/1-standby pool.
