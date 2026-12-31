@@ -29,6 +29,12 @@ on:
       - "experiments/computational_architecture/test_s60_integer_mapping.py"
       - "experiments/computational_architecture/typed_kernel_graph.py"
       - "experiments/computational_architecture/test_typed_kernel_graph.py"
+      - "experiments/computational_architecture/remote_s60_graph.py"
+      - "experiments/computational_architecture/test_remote_s60_graph_network.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/secure_tls_stream.py"
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/virtual_port_map.py"
       - "experiments/computational_architecture/weighted_4d_portable.cpp"
       - "experiments/computational_architecture/test_weighted_4d_historical_differential.cpp"
       - "docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json"
@@ -79,6 +85,10 @@ jobs:
         run: python -m unittest discover -s experiments/computational_architecture -p "test_s60_integer_mapping.py" -v
       - name: Verify typed kernel graph composition and explicit domain edges
         run: python -m unittest discover -s experiments/computational_architecture -p "test_typed_kernel_graph.py" -v
+      - name: Exchange serialized typed graph and intermediate results over authenticated Mux
+        env:
+          PYTHONPATH: experiments/computational_architecture:experiments/network_node
+        run: python -m unittest discover -s experiments/computational_architecture -p "test_remote_s60_graph_network.py" -v
       - name: Build and execute portable weighted 4D C++ kernel
         run: |
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread experiments/computational_architecture/weighted_4d_portable.cpp -o /tmp/weighted_4d_portable
