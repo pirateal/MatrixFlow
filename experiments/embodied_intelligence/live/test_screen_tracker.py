@@ -38,6 +38,16 @@ class ScreenSpaceTrackerTests(unittest.TestCase):
         ], 640, 480)[0]["track_id"]
         self.assertNotEqual(first, next_id)
 
+    def test_resets_when_client_frame_sequence_restarts(self):
+        tracker = ScreenSpaceTracker()
+        first = tracker.update(25, [
+            {"label": "person", "confidence": 0.9, "xyxy": [100, 100, 160, 220]}
+        ], 640, 480)[0]["track_id"]
+        restarted = tracker.update(1, [
+            {"label": "person", "confidence": 0.9, "xyxy": [100, 100, 160, 220]}
+        ], 640, 480)[0]["track_id"]
+        self.assertNotEqual(first, restarted)
+
 
 if __name__ == "__main__":
     unittest.main()
