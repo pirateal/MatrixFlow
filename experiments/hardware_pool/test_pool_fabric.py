@@ -1,9 +1,42 @@
 import tempfile, threading, unittest
 from pathlib import Path
 from pool_manager import HardwarePool
-from pool_fabric import rpc_loop, send_rpc, recv_rpc
+from pool_fabric import rpc_loop, send_rpc, recv_rpc, heartbeat_pump
 
 class PoolFabricRpcTests(unittest.TestCase):
+    def test_heartbeat_pump_runs_independently_and_updates_role(self):
+        stop=threading.Event()
+        lock=threading.Lock()
+        state={"role":"standby"}
+        errors=[]
+        calls=[]
+        def fake_rpc(sock,op):
+            calls.append(op)
+            return {"role":"active"}
+        thread=threading.Thread(target=heartbeat_pump,
+            args=(None,0.005,stop,state,lock,errors,fake_rpc),daemon=True)
+        thread.start()
+        __import__("time").sleep(0.03)
+        stop.set()
+        thread.join(timeout=1)
+        self.assertFalse(thread.is_alive())
+        self.assertGreaterEqual(len(calls),2)
+        self.assertTrue(all(op=="heartbeat" for op in calls))
+        self.assertEqual(state["role"],"active")
+        self.assertEqual(errors,[])
+
+    def test_heartbeat_failure_is_reported_to_worker_loop(self):
+        stop=threading.Event()
+        errors=[]
+        def broken_rpc(sock,op):
+            raise ConnectionError("test disconnect")
+        thread=threading.Thread(target=heartbeat_pump,
+            args=(None,0.001,stop,{},threading.Lock(),errors,broken_rpc),daemon=True)
+        thread.start()
+        thread.join(timeout=1)
+        self.assertTrue(stop.is_set())
+        self.assertIsInstance(errors[0],ConnectionError)
+
     def test_authenticated_source_identity_registers_and_claims(self):
         with tempfile.TemporaryDirectory() as directory:
             manager=HardwarePool(Path(directory)/"pool.db",active_capacity=1,standby_capacity=0)
