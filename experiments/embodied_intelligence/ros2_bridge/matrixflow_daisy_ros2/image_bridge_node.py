@@ -13,6 +13,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image as ImageMessage
 from std_msgs.msg import String
+from vision_msgs.msg import Detection2DArray
 
 from .protocol import build_agent_frame, camera_info_to_dict
 from .relay_client import MatrixFlowRelayClient
@@ -41,10 +42,7 @@ class DaisyImageBridge(Node):
         self.last_frame_time = 0.0
         self.camera_info = None
         self.events = self.create_publisher(String, "~/events", 20)
-        self.detections = self.create_publisher(
-            __import__("vision_msgs.msg", fromlist=["Detection2DArray"]).Detection2DArray,
-            "~/detections", 10,
-        )
+        self.detections = self.create_publisher(Detection2DArray, "~/detections", 10)
 
         if not endpoint:
             self.relay = None
