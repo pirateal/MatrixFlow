@@ -291,3 +291,24 @@ contract, not yet a cross-kernel operation. No conversion between GF(16) and
 S60 has been asserted. The next step is to define and test explicit adapter
 mappings (including loss/inverse semantics) only where a real workload needs
 them, then add a local kernel registry/dispatcher before networking.
+
+
+## Local registry/dispatcher for two native kernels
+
+A local `KernelRegistry` now registers versioned descriptors and explicit
+executor functions, validates invocations, dispatches by kernel ID and checks
+result identity/version. The same registry runs the weighted 4D GF(16) kernel
+and unsigned Babylonian S60 positional addition without normalizing their
+mathematics into one data type.
+
+Both adapters and registry dispatch passed on x86-64 and ARM64 in
+[run 52934154679](https://github.com/pirateal/MatrixFlow/actions/runs/52934154679).
+The path is now descriptor → invocation → wire envelope → registry → native
+adapter → result. This is local dispatch only; remote execution and network
+binding remain unimplemented.
+
+The next stage is to define explicit, workload-driven adapters between kernels
+where meaningful, record whether each mapping is bijective/lossy and prove
+round trips where an inverse is claimed. After that, build the local execution
+service boundary and bind it to the already-established MatrixFlow worker
+network rather than creating a new transport.
