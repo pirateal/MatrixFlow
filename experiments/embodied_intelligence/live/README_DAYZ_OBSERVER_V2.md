@@ -22,32 +22,14 @@ The package contains only the client files. It does not require a Git checkout, 
 
 1. From the same workflow run, wait until the coordinator reports that both the vision and spatial modules are ready.
 2. Download its `mf-ei-bootstrap` artifact and open `endpoint.txt`.
-3. Paste the complete private `wss://` URL into the client.
+3. Paste the complete temporary `wss://` session URL into the client.
 4. Select the DayZ window and press **START OBSERVATION**.
 
-The endpoint URL is not a credential. The agent key is a separate 256-bit secret. Do not put that key in a GitHub issue, workflow artifact, screenshot, or chat.
+The session URL is a temporary bearer credential. Keep it private.
 
-## One-time agent-key setup
+## Single-user test authentication
 
-Generate a random key on your Windows PC in Command Prompt:
-
-```powershell
-$bytes = New-Object byte[] 32
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$rng.GetBytes($bytes)
-$key = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
-Set-Clipboard $key
-Write-Host "A random 256-bit key was generated and copied to the clipboard."
-```
-
-Then:
-
-1. Open the repository's **Settings → Secrets and variables → Actions**.
-2. Create a repository secret named `MF_EI_AGENT_TOKEN`.
-3. Paste the generated key as its value and save it.
-4. Paste the same key into the **Private agent key** field in the Windows console.
-
-Keep your local copy private. The workflow fails closed if this secret is missing or shorter than 32 characters. The coordinator uses it only for the agent role; vision and spatial workers authenticate with GitHub OIDC tokens scoped to this exact workflow run and role. The endpoint artifact contains no agent key.
+For this one-person test, no repository secret or separate key is required. The coordinator generates a random 256-bit session path and publishes it in the private `mf-ei-bootstrap` workflow artifact. The complete `wss://` URL is the temporary bearer credential: keep it private, do not post it in chat/issues/screenshots, and cancel the workflow when finished. It expires when the temporary runner stops. Vision and spatial workers still authenticate using run-scoped GitHub OIDC identities.
 
 ## Client v2 features
 
