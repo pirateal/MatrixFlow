@@ -12,7 +12,7 @@ import os
 from http.server import ThreadingHTTPServer
 
 from bbs import BBS, Handler
-from controller_fencing import ControllerLeaseGuard
+from controller_fencing import ControllerLeaseGuard, ControllerLeaseRenewer
 from witness_client import WitnessClient
 
 
@@ -44,8 +44,9 @@ def main():
     client = WitnessClient(args.witness_url, args.witness_secret)
     app = BBS(args.db)
     app.controller_guard = ControllerLeaseGuard(client, args.controller_id, args.epoch, args.lease_token)
-    # Fail before opening the API listener if this controller does not own the lease.
-    app.controller_guard.require()
+    # Renew continuously; the request gate still validates each mutation.
+    renewer = ControllerLeaseRenewer(app.controller_guard)
+    renewer.start()
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True
@@ -59,6 +60,7 @@ def main():
         pass
     finally:
         http.server_close()
+        renewer.stop()
 
 
 if __name__ == "__main__":
