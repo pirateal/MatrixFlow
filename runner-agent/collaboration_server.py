@@ -187,7 +187,7 @@ class CoordinatorState:
         with self.lock:
             secret = self.sessions.get(agent)
             record = self.agents.get(agent)
-            if secret is None or record is None or self.mission != "RUNNING":
+            if secret is None or record is None:
                 return False
             expected = _request_mac(secret, method, path, timestamp, nonce, body)
             if not hmac.compare_digest(expected, signature):
@@ -199,15 +199,18 @@ class CoordinatorState:
             if nonce in used:
                 return False
             used[nonce] = now
-            record["last_heartbeat"] = now
+            if self.mission == "RUNNING":
+                record["last_heartbeat"] = now
             return True
 
     def heartbeat(self, agent: str) -> dict:
         with self.lock:
             record = self.agents[agent]
+            if self.mission != "RUNNING":
+                return {"accepted": False, "state": record["state"], "mission": self.mission, "epoch": self.epoch}
             record["last_heartbeat"] = time.time()
             record["heartbeat_count"] += 1
-            return {"accepted": True, "state": record["state"], "epoch": self.epoch}
+            return {"accepted": True, "state": record["state"], "mission": self.mission, "epoch": self.epoch}
 
     def set_state(self, agent: str, target: str, detail: str = "", waiting_for=None) -> dict:
         target = target.upper()
@@ -297,6 +300,7 @@ class CoordinatorState:
                 "failed": failed,
                 "agents": agents,
                 "remaining_seconds": max(0, int(self.deadline - now)),
+                "events": self.events[-100:],
             }
 
     def supervise_once(self, now=None) -> None:
