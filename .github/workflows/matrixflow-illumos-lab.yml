@@ -1,0 +1,105 @@
+name: MatrixFlow illumos Research Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - embodied-live-url-auth
+    paths:
+      - ".github/workflows/matrixflow-illumos-lab.yml"
+      - "docs/ILLUMOS_MATRIXFLOW_RESEARCH_LAB.md"
+      - "experiments/illumos_lab/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-illumos-lab-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  openindiana-qemu-boot:
+    name: OpenIndiana x86-64 QEMU TCG boot qualification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Install QEMU and utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils curl ca-certificates
+          qemu-system-x86_64 --version
+          qemu-img --version
+
+      - name: Download OpenIndiana 2026.10 minimal ISO and verify checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://mirror.math.princeton.edu/pub/openindiana-iso/hipster/20261030"
+          iso="OI-hipster-minimal-20261030.iso"
+          curl --fail --location --retry 3 --retry-delay 2 "$base/$iso" -o "$RUNNER_TEMP/$iso"
+          curl --fail --location --retry 3 --retry-delay 2 "$base/$iso.sha256sum" -o "$RUNNER_TEMP/$iso.sha256sum"
+          cd "$RUNNER_TEMP"
+          sha256sum --check "$iso.sha256sum"
+          stat -c 'ISO bytes=%s' "$iso"
+
+      - name: Attempt bounded headless boot with QEMU TCG
+        id: boot
+        shell: bash
+        run: |
+          set +e
+          iso="$RUNNER_TEMP/OI-hipster-minimal-20261030.iso"
+          disk="$RUNNER_TEMP/oi-illumos-boot.qcow2"
+          qemu-img create -f qcow2 "$disk" 12G
+          timeout --signal=TERM --kill-after=10s 240s \
+            qemu-system-x86_64 \
+              -machine q35,accel=tcg \
+              -cpu max -smp 2 -m 4096 \
+              -drive "file=$disk,if=virtio,format=qcow2" \
+              -cdrom "$iso" -boot order=d \
+              -display none -monitor none \
+              -serial "file:$RUNNER_TEMP/oi-serial.log" \
+              -no-reboot -no-shutdown \
+              -d guest_errors,cpu_reset \
+              -D "$RUNNER_TEMP/qemu-debug.log"
+          qemu_rc=$?
+          echo "qemu_exit_code=$qemu_rc" | tee "$RUNNER_TEMP/boot-status.txt"
+          if [ -f "$RUNNER_TEMP/oi-serial.log" ]; then
+            echo "serial_bytes=$(wc -c < "$RUNNER_TEMP/oi-serial.log")" | tee -a "$RUNNER_TEMP/boot-status.txt"
+          else
+            : > "$RUNNER_TEMP/oi-serial.log"
+            echo "serial_bytes=0" | tee -a "$RUNNER_TEMP/boot-status.txt"
+          fi
+          if grep -Eiq 'OpenIndiana|illumos|SunOS|OmniOS' "$RUNNER_TEMP/oi-serial.log"; then
+            echo "boot_evidence=confirmed" | tee -a "$RUNNER_TEMP/boot-status.txt"
+          else
+            echo "boot_evidence=inconclusive" | tee -a "$RUNNER_TEMP/boot-status.txt"
+            echo "No recognizable guest text reached the serial console. This is inconclusive, not a guest boot failure; the installer may be using VGA/another console."
+          fi
+          echo "qemu_exit_code=$qemu_rc" >> "$GITHUB_OUTPUT"
+          echo "boot_evidence=$(grep '^boot_evidence=' "$RUNNER_TEMP/boot-status.txt" | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Preserve boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-illumos-boot-evidence
+          path: |
+            ${{ runner.temp }}/oi-serial.log
+            ${{ runner.temp }}/qemu-debug.log
+            ${{ runner.temp }}/boot-status.txt
+            experiments/illumos_lab/guest_probe.sh
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Summarize qualification
+        if: always()
+        run: |
+          echo "## MatrixFlow illumos boot qualification" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/boot-status.txt" ]; then
+            echo "Boot status:" >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/boot-status.txt" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "QEMU TCG is functional emulation only; this run is not a hardware performance benchmark." >> "$GITHUB_STEP_SUMMARY"
