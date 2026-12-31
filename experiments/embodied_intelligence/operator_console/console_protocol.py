@@ -29,7 +29,11 @@ def module_rows(status: dict) -> list[dict]:
         state = "READY" if ready else "CONNECTED" if connected else "OFFLINE"
         rows.append({
             "role": str(role),
-            "model": str(info.get("model") or "not reported"),
+            "model": (
+                f"{info.get('model') or 'not reported'} "
+                f"(primary {int(info.get('primary_ready', 0))} / standby {int(info.get('standby_ready', 0))})"
+                if "primary_ready" in info else str(info.get("model") or "not reported")
+            ),
             "state": state,
             "last_seen": info.get("last_seen"),
             "capabilities": ", ".join(
