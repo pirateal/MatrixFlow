@@ -207,11 +207,11 @@ jobs:
           # GGML_ASSERT(*cur_backend_id != -1) crash seen on some hosted VMs.
           # This is a correctness-first fallback; benchmark performance later.
           export GGML_CPU_DISABLE_FUSION=1
-          # Force the generic AVX2 CPU runtime instead of host-specific
-          # Sapphire Rapids/Zen backends, which have behaved inconsistently.
-          export OLLAMA_LLM_LIBRARY=cpu_avx2
-          # The trace shows the assertion occurs inside common_fit_params;
-          # skip llama.cpp's automatic device-memory fitting on CPU-only VMs.
+          # Use Ollama's most-compatible baseline CPU library. The AVX2
+          # override still hit the same BailingMoE3 fused-HC scheduler assert.
+          export OLLAMA_LLM_LIBRARY=cpu
+          # Keep auto-fit disabled as a diagnostic precaution; current traces
+          # show the failure occurs later in resolve_fused_ops/graph scheduling.
           export LLAMA_ARG_FIT=off
           export OLLAMA_DEBUG=1
           export OLLAMA_CONTEXT_LENGTH=4096
@@ -234,6 +234,8 @@ jobs:
           }
           echo "Ollama version:" | tee agent-output/runtime-diagnostics.txt
           ollama --version | tee -a agent-output/runtime-diagnostics.txt
+          echo "Selected Ollama LLM library: $OLLAMA_LLM_LIBRARY" | tee -a agent-output/runtime-diagnostics.txt
+          echo "LLAMA_ARG_FIT: $LLAMA_ARG_FIT" | tee -a agent-output/runtime-diagnostics.txt
           echo "CPU model/features:" | tee -a agent-output/runtime-diagnostics.txt
           lscpu | grep -E 'Model name|Architecture|CPU\(s\)|Flags' | tee -a agent-output/runtime-diagnostics.txt || true
           start_ollama
