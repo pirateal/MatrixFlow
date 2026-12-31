@@ -6,7 +6,7 @@ on:
     paths:
       - "experiments/unified_hub/**"
       - "experiments/ai_swarm/**"
-      - "docs/swarm/two-agent-voice.html"
+      - "docs/swarm/**"
       - "docs/UNIFIED_OPERATIONS_HUB.md"
       - ".github/workflows/matrixflow-unified-hub-preview.yml"
   workflow_dispatch:
@@ -44,7 +44,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
-          for path in (Path("experiments/unified_hub/index.html"), Path("docs/swarm/two-agent-voice.html")):
+          for path in (Path("experiments/unified_hub/index.html"), Path("docs/swarm/index.html"), Path("docs/swarm/realtime-avatar.html"), Path("docs/swarm/two-agent-voice.html")):
               html = path.read_text()
               scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
               assert len(scripts) == 1, f"{path}: expected one inline script"
@@ -53,6 +53,8 @@ jobs:
               print(f"validated {path} -> {out}")
           PY
           node --check /tmp/unified_hub-index.js
+          node --check /tmp/swarm-index.js
+          node --check /tmp/swarm-realtime-avatar.js
           node --check /tmp/swarm-two-agent-voice.js
 
       - name: Install Ollama and tunnel runtime
