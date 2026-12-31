@@ -24,6 +24,8 @@ class MatrixFlowRelayClient:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.dropped_frames = 0
+        self._inflight: asyncio.Semaphore | None = None
+        self._pending_frame_ids: set[str] = set()
 
     def _event(self, event: dict) -> None:
         try:
@@ -83,7 +85,25 @@ class MatrixFlowRelayClient:
                 frame = await asyncio.to_thread(self._frames.get, True, 0.5)
             except queue.Empty:
                 continue
-            await websocket.send(json.dumps(frame, separators=(",", ":"), allow_nan=False))
+            if self._inflight is None:
+                raise RuntimeError("Frame gate has not been initialized.")
+            try:
+                await asyncio.wait_for(self._inflight.acquire(), timeout=60.0)
+            except asyncio.TimeoutError as exc:
+                self._event({
+                    "type": "bridge_status", "state": "FRAME_RESPONSE_TIMEOUT",
+                    "dropped_frames": self.dropped_frames,
+                })
+                raise RuntimeError("No MatrixFlow scene response arrived within 60 seconds.") from exc
+            frame_key = str(frame.get("frame_id"))
+            self._pending_frame_ids.add(frame_key)
+            try:
+                await websocket.send(json.dumps(frame, separators=(",", ":"), allow_nan=False))
+            except Exception:
+                if frame_key in self._pending_frame_ids:
+                    self._pending_frame_ids.remove(frame_key)
+                    self._inflight.release()
+                raise
 
     async def _receiver(self, websocket) -> None:
         async for raw in websocket:
@@ -93,6 +113,14 @@ class MatrixFlowRelayClient:
                 self._event({"type": "bridge_protocol_warning", "reason": "malformed_json"})
                 continue
             if isinstance(message, dict):
+                kind = message.get("type")
+                payload = message.get("payload") if isinstance(message.get("payload"), dict) else {}
+                frame_id = payload.get("frame_id") if kind == "scene_result" else message.get("frame_id")
+                if frame_id is not None and kind in {"scene_result", "delivery_error"}:
+                    frame_key = str(frame_id)
+                    if frame_key in self._pending_frame_ids and self._inflight is not None:
+                        self._pending_frame_ids.remove(frame_key)
+                        self._inflight.release()
                 self._event(message)
 
     async def _session(self, websocket) -> None:
@@ -107,6 +135,8 @@ class MatrixFlowRelayClient:
         if reply.get("type") != "registered" or reply.get("role") != "agent":
             raise RuntimeError("MatrixFlow relay did not accept the ROS 2 agent handshake.")
         await websocket.send(json.dumps({"type": "status_request", "protocol": 1}))
+        self._inflight = asyncio.Semaphore(1)
+        self._pending_frame_ids.clear()
         self._event({"type": "bridge_status", "state": "CONNECTED"})
         sender = asyncio.create_task(self._sender(websocket))
         receiver = asyncio.create_task(self._receiver(websocket))
