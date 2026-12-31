@@ -71,3 +71,24 @@ python -m pip install -r requirements-dxgi.txt
 ```
 
 DXcam is pinned to stable 0.3.0 for this experiment. The current DXcam documentation shows device/output selection and a BGRA capture path; actual two-card compatibility and performance still need testing on the target Windows hardware. DXGI captures a monitor output, not a minimised game's internal render surface. When DayZ stops presenting new frames, the observer skips stale frames and reports that no new frame arrived.
+
+
+## Benchmark the two-GPU arrangement
+
+Before connecting the remote Daisy service, run a local benchmark across every detected GPU/output pair:
+
+```bat
+run_dxgi_benchmark.bat --duration 10 --warmup 1 --target-fps 60 --poll-hz 240
+```
+
+Use `run_dxgi_benchmark.bat --list` to print only the adapter/output inventory. The benchmark records fresh-frame rate, no-new-frame polls, capture-call p50/p95, frame-interval p50/p95, black-frame count and output dimensions. It writes JSON and CSV reports under `Documents\MatrixFlowSessions\dxgi_benchmark_YYYYMMDD_HHMMSS`. A result with zero fresh frames means that GPU/output pair did not deliver new frames during the test; it is not a valid live capture path.
+
+DXcam exposes explicit adapter and output selection, but the target PC must still be tested. A monitor attached to one GPU may behave differently from a display attached to another GPU. Do not infer success from the device list alone.
+
+## DayZ background rendering test
+
+In DayZ's in-game options, locate **Update in Background** and set it to **Graphics only**. First test by leaving DayZ restored in borderless-windowed mode on display 2 and moving focus to applications on display 1. Then test minimising DayZ separately while the benchmark/preview watches for newly presented frames.
+
+The Bohemia Interactive feedback record documents the background-update modes (none, graphics only, graphics and sound) and the related `pauseMode` setting. The important distinction for Daisy is whether fresh graphics frames continue, not whether audio continues. The `-noPause` launch option has historically interacted with this setting, so the first test should use the in-game setting without adding launch flags. If minimising produces zero new frames, restore DayZ to the dedicated monitor; capture software cannot reconstruct frames the game has stopped rendering.
+
+Reference: https://feedback.bistudio.com/T165543
