@@ -62,8 +62,35 @@ jobs:
           name: mf-ei-bootstrap
           path: /tmp/mf-ei-bootstrap/endpoint.txt
           retention-days: 1
-      - name: Keep relay alive for workers and Windows observer
-        run: sleep 1500
+      - name: Wait until all remote modules are genuinely ready
+        run: |
+          set -euo pipefail
+          echo "Waiting for vision model and spatial worker readiness..."
+          READY=0
+          for i in $(seq 1 600); do
+            if curl -fsS http://127.0.0.1:8766/health >/tmp/mf-ei-health.json 2>/dev/null; then
+              cat /tmp/mf-ei-health.json
+              READY=1
+              break
+            fi
+            if [ "$((i % 15))" -eq 0 ]; then
+              echo "Still waiting for modules: $(cat /tmp/mf-ei-health.json 2>/dev/null || echo booting)"
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::Required vision and spatial modules did not become ready."
+            cat /tmp/mf-ei-health.json 2>/dev/null || true
+            exit 1
+          fi
+          echo "CONDUCTOR: All required modules are booted and working."
+          {
+            echo "## MatrixFlow module readiness"
+            echo
+            echo "Vision model and spatial worker both registered as ready."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep relay alive for Windows observer
+        run: sleep 900
       - name: Stop relay and tunnel
         if: always()
         run: |
@@ -93,6 +120,7 @@ jobs:
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
           export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
           export MF_EI_ROLE=vision
+          export MF_EI_CONNECT_ATTEMPTS=120
           python experiments/embodied_intelligence/live/worker_path.py
       - name: Stop vision worker
         if: always()
@@ -121,6 +149,7 @@ jobs:
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
           export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
           export MF_EI_ROLE=spatial
+          export MF_EI_CONNECT_ATTEMPTS=120
           python experiments/embodied_intelligence/live/worker_path.py
       - name: Stop spatial worker
         if: always()
