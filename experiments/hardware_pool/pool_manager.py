@@ -201,8 +201,9 @@ class HardwarePool:
             self._event(db,"task_leased",worker_id,chosen["task_id"],{"lease_until":until},now)
             db.commit()
             return {"task_id":chosen["task_id"],"capability":chosen["capability"],
-              "payload":json.loads(chosen["payload_json"]),"lease_token":token,
-              "lease_until":until,"attempt":chosen["attempts"]+1}
+              "payload":json.loads(chosen["payload_json"]),
+              "requirements":json.loads(chosen["requirements_json"]),
+              "lease_token":token,"lease_until":until,"attempt":chosen["attempts"]+1}
 
     def complete(self,worker_id: str,task_id: str,lease_token: str,result: dict,now: float|None=None):
         now=now or time.time()
