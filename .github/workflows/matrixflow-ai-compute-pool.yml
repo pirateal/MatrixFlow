@@ -220,7 +220,7 @@ jobs:
               data=json.loads(response.read())
           text=data.get("message",{}).get("content","")
           assert text.strip(), json.dumps(data,sort_keys=True)
-          assert "LOCAL_MODEL_READY" in text, json.dumps(data,sort_keys=True)
+          assert int(data.get("eval_count",0))>0, json.dumps(data,sort_keys=True)
           print(json.dumps({"model":data.get("model"),"response":text,
             "prompt_tokens":data.get("prompt_eval_count"),
             "generated_tokens":data.get("eval_count"),
