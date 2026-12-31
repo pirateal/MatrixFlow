@@ -82,7 +82,8 @@ class PoolManagerTests(unittest.TestCase):
         self.assertEqual(self.pool.fail("a","retry",second["lease_token"],"bad",now=105)["status"],"failed")
     def test_ai_chat_lease_recovers_only_on_promoted_model_worker(self):
         pool=HardwarePool(Path(self.tmp.name)/"ai-pool.db",active_capacity=1,
-          standby_capacity=1,heartbeat_timeout=10,lease_seconds=5)
+          standby_capacity=1,heartbeat_timeout=10,lease_seconds=5,
+          preferred_active_architecture="x86_64")
         pool.register("ai-primary",inv("x86_64"),["ai.chat","system.inspect"],now=100)
         pool.register("ai-standby",inv("aarch64"),["ai.chat","system.inspect"],now=100)
         requirements={"initial_worker_id":"ai-primary","recovery_only_promoted":True,
