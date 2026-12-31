@@ -25,6 +25,8 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "index.html"
+REPO_ROOT = ROOT.parents[1]
+VOICE_WEB = REPO_ROOT / "docs" / "swarm" / "two-agent-voice.html"
 DB_PATH = Path(os.environ.get("MF_HUB_DB", str(ROOT / "matrixflow-hub.sqlite3")))
 SESSION_PATH = os.environ.get("MF_HUB_SESSION_PATH", "").strip("/")
 MAX_BODY = 64 * 1024
@@ -161,6 +163,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store")
             self.end_headers(); return self.wfile.write(b)
+        if p in ("/voice","/voice.html"):
+            if not VOICE_WEB.exists(): return self.send_json(503,{"error":"voice page not installed"})
+            b=VOICE_WEB.read_bytes(); self.send_response(200)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store")
+            self.end_headers(); return self.wfile.write(b)
+        if p=="/api/voice/health":
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8766/api/health",timeout=3) as r: return self.send_json(r.status,json.loads(r.read()))
+            except Exception as exc: return self.send_json(503,{"ok":False,"error":type(exc).__name__})
         if p=="/api/status": return self.send_json(200,snapshot())
         if p=="/api/programs": return self.send_json(200,{"programs":PROGRAMS})
         if p=="/api/agents":
@@ -203,6 +215,14 @@ class Handler(BaseHTTPRequestHandler):
         if p is None: return self.send_json(404,{"error":"not found"})
         try: data=self.body()
         except Exception as exc: return self.send_json(400,{"error":str(exc)})
+        if p=="/api/duo/run":
+            try:
+                req=urllib.request.Request("http://127.0.0.1:8766/api/duo/run",data=json_bytes(data),headers={"Content-Type":"application/json"})
+                with urllib.request.urlopen(req,timeout=240) as r: return self.send_json(r.status,json.loads(r.read()))
+            except urllib.error.HTTPError as exc:
+                try: return self.send_json(exc.code,json.loads(exc.read()))
+                except Exception: return self.send_json(exc.code,{"error":"voice gateway returned an error"})
+            except Exception as exc: return self.send_json(503,{"error":"voice gateway unavailable","detail":type(exc).__name__})
         now=time.time()
         try:
             with DB_LOCK,connect() as db:
