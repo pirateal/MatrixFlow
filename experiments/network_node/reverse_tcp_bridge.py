@@ -621,7 +621,8 @@ class BridgeController:
     def __init__(self, workers, repo, run_id, branch, head_sha,
                  certfile, keyfile, source_workers=None, routes=None,
                  expected_reports=1, auth_validator=None,
-                 bind="127.0.0.1", port=8765, virtual_ports=None):
+                 bind="127.0.0.1", port=8765, virtual_ports=None,
+                 incremental_welcome=False):
         self.repo = repo
         self.run_id = str(run_id)
         self.branch = branch
@@ -630,6 +631,7 @@ class BridgeController:
             raise ValueError("controller TLS certificate and private key are required")
         self.certfile, self.keyfile = certfile, keyfile
         self.auth_validator = auth_validator or verify_worker_github_token
+        self.incremental_welcome = bool(incremental_welcome)
         self.workers = tuple(workers)
         if len(self.workers) < 2 or len(set(self.workers)) != len(self.workers):
             raise ValueError("at least two distinct workers are required")
@@ -716,19 +718,29 @@ class BridgeController:
                 if node_id in self.pending:
                     raise PermissionError("duplicate worker identity")
                 self.pending[node_id] = ws
-                # Welcome each authenticated worker immediately. The old
-                # all-workers barrier here made early x86 nodes wait for the
-                # slowest ARM model pull and exceed their welcome timeout.
-                # Pool scheduling still waits for self.ready in the controller;
-                # this only separates transport admission from cohort readiness.
-                send_frame(ws, {"type": "welcome", "worker": node_id})
-                self.muxes[node_id] = MuxTunnel(
-                    ws,
-                    on_open=lambda meta, source=node_id: self.route_open(source, meta),
-                    stream_id_start=1,
-                )
                 print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
+                if self.incremental_welcome:
+                    # The hardware pool uses incremental transport admission
+                    # so a fast x86 cohort can register before slower ARM model
+                    # pulls finish. Task dispatch still waits for self.ready.
+                    send_frame(ws, {"type": "welcome", "worker": node_id})
+                    self.muxes[node_id] = MuxTunnel(
+                        ws,
+                        on_open=lambda meta, source=node_id: self.route_open(source, meta),
+                        stream_id_start=1,
+                    )
                 if len(self.pending) == len(self.workers) and not self.ready.is_set():
+                    if not self.incremental_welcome:
+                        # Preserve the generic bridge's original all-peer
+                        # welcome barrier unless a pool subclass opts in.
+                        for worker in self.workers:
+                            send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
+                        for worker in self.workers:
+                            self.muxes[worker] = MuxTunnel(
+                                self.pending[worker],
+                                on_open=lambda meta, source=worker: self.route_open(source, meta),
+                                stream_id_start=1,
+                            )
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
             if self.ready.wait(180):
