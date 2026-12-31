@@ -356,6 +356,7 @@ static int s60_run_profile(size_t n, const TilePlan *plan) {
            "\"flat_scalar_ns_per_digit\":%.4f,\"l1_blocked_scalar_ns_per_digit\":%.4f,"
            "\"l1_blocked_bitplane_ns_per_digit\":%.4f,"
            "\"lattice_bitplane_ns_per_digit\":%.4f,"
+           "\"native_plane_ns_per_digit\":%.4f,"
            "\"flat_over_blocked\":%.5f,\"flat_over_bitplane\":%.5f,"
            "\"correctness\":\"passed\",\"sum_hash\":\"%016" PRIx64 "\","
            "\"carry_hash\":\"%016" PRIx64 "\"}\n",
