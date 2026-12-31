@@ -302,10 +302,14 @@ def cmd_guard(args: argparse.Namespace) -> None:
             now = time.monotonic()
             if now >= next_heartbeat:
                 try:
-                    request("POST", "/heartbeat", {}, retries=1)
+                    heartbeat = request("POST", "/heartbeat", {}, retries=1)
+                    if not heartbeat.get("accepted") or heartbeat.get("mission") != "RUNNING":
+                        _terminate(child)
+                        raise SystemExit("coordinator fenced this generation: " + str(heartbeat.get("mission")))
                     status = request("GET", "/status", retries=1)
                     if status.get("mission") != "RUNNING":
-                        raise CoordinatorUnavailable("coordinator fenced this generation: " + str(status.get("abort_reason", status.get("mission"))))
+                        _terminate(child)
+                        raise SystemExit("coordinator fenced this generation: " + str(status.get("abort_reason", status.get("mission"))))
                     consecutive_failures = 0
                 except Exception as exc:
                     consecutive_failures += 1
