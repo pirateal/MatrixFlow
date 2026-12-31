@@ -41,6 +41,8 @@ class GatewayTests(unittest.TestCase):
         cls.tempdir=tempfile.TemporaryDirectory()
         cls.gateway.fabric=demo_gateway.IntelligenceFabric(Path(cls.tempdir.name)/"fabric.db")
         cls.gateway.worker_id="demo-preview-worker"
+        cls.gateway.inference_lock=threading.BoundedSemaphore(1)
+        cls.gateway.generation_profile="fast"
         cls.gateway.fabric.register_worker(cls.gateway.worker_id,
             {"architecture":"x86_64","logical_cpus":4,"memory_mb":8192},
             [{"service_id":"fake-qwen","service_type":"llm",
