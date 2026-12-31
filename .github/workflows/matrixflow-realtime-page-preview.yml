@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 experiments/ai_swarm/demo_gateway.py --static-dir docs/swarm --port 8080 --model qwen2.5:1.5b > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          python3 experiments/ai_swarm/demo_gateway.py --static-dir docs/swarm --port 8080 --model qwen2.5:1.5b --db "$RUNNER_TEMP/matrixflow-demo.db" > "$RUNNER_TEMP/gateway.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/gateway.pid"
           HEALTH=""
           for attempt in $(seq 1 60); do
@@ -67,7 +67,8 @@ jobs:
           echo "$HEALTH" | grep -q '"status":"ready"'
           curl -fsS http://127.0.0.1:8080/api/agents
           GATEWAY_REPLY="$(curl -fsS http://127.0.0.1:8080/api/chat -H 'Content-Type: application/json' -d '{"agent":"architect","message":"Reply with exactly MATRIXFLOW_GATEWAY_READY"}')"
-          python -c 'import json,sys; d=json.loads(sys.argv[1]); t=d.get("response",""); assert t.strip(), "empty gateway response"; print("GATEWAY_CHAT_TEST=passed"); print("GATEWAY_CHAT_SAMPLE="+t[:120])' "$GATEWAY_REPLY"
+          python -c 'import json,sys; d=json.loads(sys.argv[1]); t=d.get("response",""); assert t.strip(), "empty gateway response"; assert d.get("task_status")=="completed" and d.get("worker_id")=="demo-preview-worker"; print("GATEWAY_CHAT_TEST=passed"); print("MATRIXFLOW_TASK_BROKER_TEST=passed"); print("GATEWAY_CHAT_SAMPLE="+t[:120])' "$GATEWAY_REPLY"
+          curl -fsS http://127.0.0.1:8080/api/fabric/status
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
           "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$RUNNER_TEMP/tunnel.log" 2>&1 &
