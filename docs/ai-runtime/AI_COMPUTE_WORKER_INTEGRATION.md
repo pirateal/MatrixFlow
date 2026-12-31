@@ -122,6 +122,27 @@ The bridge now sends a welcome and starts the worker's MuxTunnel immediately aft
 
 The existing two-worker bidirectional test is updated to connect worker-01 first, verify that it is welcomed while the roster is incomplete, then connect worker-02 and complete four route streams. This test is included in the worker integration preflight.
 
+## Strict eight-worker qualification — complete success — 31 December 2026
+
+Run [52937075828](https://github.com/pirateal/MatrixFlow/actions/runs/52937075828) completed successfully. All ten jobs passed: the preflight, controller, and all eight workers.
+
+Verified from the controller and individual worker logs:
+
+- Four x86-64 workers registered as active: `pool-worker-1` through `pool-worker-4`.
+- Four ARM64 workers registered as standby: `pool-worker-5` through `pool-worker-8`.
+- All eight reported `ai.chat`, `fp4.vector_add`, and `system.inspect` capabilities.
+- All eight reported the same Qwen3 0.6B model digest: `7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435`.
+- All eight built and loaded the native C `c-lut2-bitsliced64` FP4 engine on their own architecture.
+- The controller deliberately dropped x86-64 `pool-worker-1` after it claimed the AI task.
+- ARM64 `pool-worker-8` was promoted and completed the AI task on attempt 2. Qwen3 returned `MATRIXFLOW_AI_READY`, generating 5 tokens at 83.81 tokens/s.
+- Native FP4 vector addition completed on ARM64 worker 8, 257 cells, SHA-256 `b068a3dc1d5688f1672694c116dc74698631c1c353312f1774dc2bca8fcb5171`.
+- Native FP4 vector addition completed on x86-64 worker 3, 257 cells, SHA-256 `f7233313f356f23774e8eba4b94191fbd894aef7a3b943144d07e94922560f24`.
+- The controller emitted `MATRIXFLOW_AI_COMPUTE_POOL_PASS`; the final pool state was 4/4 active online and 3/4 standby online because one ARM standby had been promoted.
+
+The dropped x86 worker completed its intentional fault-injection exit cleanly using MatrixFlow's SHUTDOWN/ACK exchange. Its job passed; no interpreter-abort or daemon-thread finalization failure occurred.
+
+This closes the initial end-to-end qualification gate: distributed CPU-only inference, architecture-specific native FP4 execution, authenticated worker registration, deterministic 4+4 placement, and x86-to-ARM task recovery have all passed in one eight-runner workflow.
+
 ## Deterministic architecture admission correction — 31 December 2026
 
 The second full run [52936226874](https://github.com/pirateal/MatrixFlow/actions/runs/52936226874) verified that the multiplexer shutdown fix worked: all eight worker jobs completed successfully, including the deliberately dropped x86 worker. The controller then correctly rejected the pool because ARM workers had registered early enough to take some active slots:
