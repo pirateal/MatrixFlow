@@ -192,7 +192,7 @@ int main(void){
             double sm=median(scalar),nm=median(native);
             printf("{\"record\":\"pipeline\",\"bytes_per_array\":%zu,\"stages\":%u,"
                    "\"scalar_ns_per_digit\":%.4f,\"native_end_to_end_ns_per_digit\":%.4f,"
-                   "\"scalar_over_native\":%.5f,\"correctness\":\"passed\"}\\n",
+                   "\"scalar_over_native\":%.5f,\"correctness\":\"passed\"}\n",
                    n,count,sm*1e9/n,nm*1e9/n,sm/nm);
         }
         free_all(&p);
