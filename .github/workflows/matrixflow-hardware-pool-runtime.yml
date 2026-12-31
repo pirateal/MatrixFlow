@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   worker-runtime:
-    name: "Worker qualification / \${{ matrix.arch }}"
+    name: "Worker qualification / ${{ matrix.arch }}"
     strategy:
       fail-fast: false
       matrix:
@@ -23,7 +23,7 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: matrixflow-hardware-pool-\${{ matrix.arch }}
+          name: matrixflow-hardware-pool-${{ matrix.arch }}
           path: hardware-pool-output/
           if-no-files-found: error
           retention-days: 30
