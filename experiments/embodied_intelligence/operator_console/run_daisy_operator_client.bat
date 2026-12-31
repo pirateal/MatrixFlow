@@ -22,6 +22,8 @@ echo Installing Daisy client dependencies...
 if errorlevel 1 goto :setup_error
 "%PYTHON%" -m pip install --disable-pip-version-check -r requirements.txt >> "%LOGFILE%" 2>&1
 if errorlevel 1 goto :setup_error
+"%PYTHON%" -m pip install --disable-pip-version-check -r requirements-dxgi.txt >> "%LOGFILE%" 2>&1
+if errorlevel 1 goto :setup_error
 
 echo Starting Daisy Operator Client...
 set "PYTHONFAULTHANDLER=1"
