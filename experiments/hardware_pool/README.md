@@ -109,3 +109,9 @@ actually been promoted from warm standby. The eight-node test now requires the
 abandoned task to complete on that promoted worker, not merely on any surviving
 active worker. Workers also treat the controller's end-of-run stream closure as
 normal shutdown rather than reporting a broken-pipe failure.
+
+
+The failover recovery assertion now requires the abandoned FP4 task to be
+executed by the worker whose `promoted_at` records a standby-to-active
+transition. A controller-initiated Mux shutdown is treated as a normal worker
+exit after the control stream closes.
