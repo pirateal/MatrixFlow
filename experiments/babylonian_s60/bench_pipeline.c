@@ -148,8 +148,15 @@ static double native_pipeline(Pipeline *p) {
 }
 static int verify(Pipeline *p) {
     for(size_t i=0;i<p->n;++i) {
-        if(p->s1[i]!=(unsigned)((p->a[i]+p->b[i]+p->ci[i])%60u)) return 0;
-        if(p->c1[i]!=(unsigned)((p->a[i]+p->b[i]+p->ci[i])/60u)) return 0;
+        unsigned x=(unsigned)p->a[i]+p->b[i]+p->ci[i];
+        if(p->s1[i]!=x%60u||p->c1[i]!=x/60u) return 0;
+        size_t w=i/LANES; unsigned lane=(unsigned)(i%LANES);
+        uint8_t native_s1=0;
+        for(unsigned bit=0;bit<6;++bit)
+            native_s1|=(uint8_t)(((p->ps1.p[bit][w]>>lane)&1u)<<bit);
+        if(native_s1!=p->s1[i]||((p->pc1[w]>>lane)&1u)!=p->c1[i]) return 0;
+        unsigned y=(unsigned)p->s1[i]+p->c[i]+p->c1[i];
+        if(p->s2[i]!=y%60u||p->c2[i]!=y/60u) return 0;
         if(p->native_s2[i]!=p->s2[i]||p->native_c2[i]!=p->c2[i]) return 0;
     }
     return 1;
