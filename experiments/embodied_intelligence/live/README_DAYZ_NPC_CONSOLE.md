@@ -54,8 +54,8 @@ Do not clone the whole repository on Windows. The repository contains unrelated 
 
 Use the Windows-safe v2 client package instead:
 
-1. Open **Actions → MatrixFlow DayZ Observer Client Package** on branch `embodied-live-url-auth`.
-2. Download the `MatrixFlow-DayZ-Observer-v2` artifact from a successful run.
+1. Open **Actions → MatrixFlow Embodied Intelligence Live Browser Trial** on branch `embodied-live-url-auth`.
+2. Run the workflow and download the `MatrixFlow-DayZ-Observer-v2` artifact from that run.
 3. Extract the ZIP to your Desktop.
 4. Run `run_dayz_npc_console_v2.bat`.
 
