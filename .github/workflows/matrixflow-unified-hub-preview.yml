@@ -93,6 +93,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          trap 'echo "=== hub log ==="; tail -n 100 "$RUNNER_TEMP/unified-hub.log" 2>/dev/null || true; echo "=== agent gateway log ==="; tail -n 100 "$RUNNER_TEMP/agent-gateway.log" 2>/dev/null || true; echo "=== agent A log ==="; tail -n 100 "$RUNNER_TEMP/agent-a.log" 2>/dev/null || true; echo "=== agent B log ==="; tail -n 100 "$RUNNER_TEMP/agent-b.log" 2>/dev/null || true' ERR
           SESSION_PATH="$(openssl rand -hex 32)"
           echo "::add-mask::$SESSION_PATH"
           echo "MF_HUB_SESSION_PATH=$SESSION_PATH" >> "$GITHUB_ENV"
@@ -122,9 +123,15 @@ jobs:
             curl -fsS "$LOCAL/api/status" >/dev/null 2>&1 && break
             sleep 1
           done
-          curl -fsS "$LOCAL/api/status" | jq -e '.ok == true and (.services[] | select(.id=="ollama") | .status=="online")' >/dev/null
-          curl -fsS "$LOCAL/voice" | grep -q "Two agents"
-          curl -fsS "$LOCAL/api/voice/health" | jq -e '.ok == true' >/dev/null
+          curl -fsS "$LOCAL/api/status" -o "$RUNNER_TEMP/hub-status.json"
+          jq -e '.ok == true and ([.services[] | select(.id=="ollama" and .status=="online")] | length==1)' "$RUNNER_TEMP/hub-status.json" >/dev/null
+          echo "HUB_STATUS_PASS"
+          curl -fsS "$LOCAL/voice" -o "$RUNNER_TEMP/voice-page.html"
+          grep -q "Two agents" "$RUNNER_TEMP/voice-page.html"
+          echo "VOICE_PAGE_PASS"
+          curl -fsS "$LOCAL/api/voice/health" -o "$RUNNER_TEMP/voice-health.json"
+          jq -e '.ok == true' "$RUNNER_TEMP/voice-health.json" >/dev/null
+          echo "VOICE_GATEWAY_PASS"
           nohup python3 experiments/unified_hub/agent_worker.py --hub "$LOCAL" --model qwen2.5:1.5b --agent-id agent-a-qwen --name "Agent A · Coordinator" --role coordinator --program coordinator --capabilities general engineering research operations --review-after > "$RUNNER_TEMP/agent-a.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/agent-a.pid"
           nohup python3 experiments/unified_hub/agent_worker.py --hub "$LOCAL" --model tinyllama:1.1b --agent-id agent-b-verifier --name "Agent B · Verifier" --role verifier --program verifier --capabilities verification > "$RUNNER_TEMP/agent-b.log" 2>&1 &
@@ -174,9 +181,12 @@ jobs:
           done
           test "$READY" -eq 1
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/voice/health" | jq -e '.ok == true' >/dev/null
-          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/voice" | grep -q "Two agents"
-          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/swarm" | grep -q "Swarm Deck"
-          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/realtime-avatar" | grep -q "Live AI"
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/voice" -o /tmp/mf-public-voice.html
+          grep -q "Two agents" /tmp/mf-public-voice.html
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/swarm" -o /tmp/mf-public-swarm.html
+          grep -q "Swarm Deck" /tmp/mf-public-swarm.html
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/realtime-avatar" -o /tmp/mf-public-avatar.html
+          grep -q "Live AI" /tmp/mf-public-avatar.html
           PUBLIC_RESULT="$(curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Reply with a brief greeting and have the second agent verify it."}')"
           echo "$PUBLIC_RESULT" | jq -e '.agent_a.response | length > 0' >/dev/null
           echo "$PUBLIC_RESULT" | jq -e '.agent_b.response | length > 0' >/dev/null
