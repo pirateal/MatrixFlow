@@ -26,7 +26,7 @@ class ResourceViewTests(unittest.TestCase):
             worker(f"x86-{i}", "x86_64", "active" if i < 2 else "standby")
             for i in range(4)
         ] + [
-            worker(f"arm-{i}", "aarch64", "active" if i < 4 else "standby")
+            worker(f"arm-{i}", "aarch64", "active" if i < 2 else "standby")
             for i in range(4)
         ]
         snapshot = {"pool": {"active_capacity": 4, "standby_capacity": 4},
