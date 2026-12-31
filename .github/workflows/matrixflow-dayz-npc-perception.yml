@@ -42,8 +42,8 @@ jobs:
             experiments/embodied_intelligence/fabric/test_observation_metadata.py \
             experiments/embodied_intelligence/dayz_perception/test_vision_model.py \
             experiments/embodied_intelligence/dayz_perception/train_yolo_detector.py \
-            experiments/embodied_intelligence/dayz_perception/evaluate_yolo_detector.py \\
-            experiments/embodied_intelligence/dayz_perception/benchmark_dayz_detector.py \\
+            experiments/embodied_intelligence/dayz_perception/evaluate_yolo_detector.py \
+            experiments/embodied_intelligence/dayz_perception/benchmark_dayz_detector.py \
             experiments/embodied_intelligence/dayz_perception/test_detector_benchmark.py
       - name: Test annotation and dataset export
         run: |
