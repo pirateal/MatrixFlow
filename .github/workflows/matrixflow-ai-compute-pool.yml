@@ -136,7 +136,7 @@ jobs:
           retention-days: 30
 
   workers:
-    name: "AI compute node ${{ matrix.node_id }} (${{ matrix.arch }})"
+    name: "workers (${{ matrix.node_id }}, ${{ matrix.arch }})"
     needs: preflight
     if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ai-compute-pool]') }}
     runs-on: ${{ matrix.runner }}
