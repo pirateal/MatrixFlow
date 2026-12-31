@@ -18,6 +18,7 @@ on:
       - matrixflow-distributed-agent-fabric-v1
     paths:
       - ".github/workflows/matrixflow-agent-fabric-live.yml"
+      - "experiments/embodied_intelligence/operator_console/**"
 
 permissions:
   contents: read
@@ -45,6 +46,8 @@ jobs:
             experiments/embodied_intelligence/live/screen_tracker.py \
             experiments/embodied_intelligence/live/test_screen_tracker.py \
             experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
+            experiments/embodied_intelligence/operator_console/obs_capture.py \
+            experiments/embodied_intelligence/operator_console/test_obs_capture.py \
             experiments/embodied_intelligence/operator_console/console_protocol.py
       - name: Test event protocol, routing, tracker and console helpers
         run: |
@@ -57,13 +60,14 @@ jobs:
           cd ../operator_console
           python -m pip install -r requirements.txt
           python -m unittest discover -s tests -p 'test_*.py' -v
+          python -m unittest -v test_obs_capture.py
       - name: Build updated Windows console package
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
           zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip" \
-            matrixflow_operator_console.py console_protocol.py requirements.txt \
-            run_operator_console.bat README.md
+            matrixflow_operator_console.py console_protocol.py obs_capture.py requirements.txt \
+            run_operator_console.bat README.md OBS_CAPTURE_SETUP.md
           unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip"
       - uses: actions/upload-artifact@v4
         with:
