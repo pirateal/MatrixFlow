@@ -1,0 +1,266 @@
+name: MatrixFlow Multi-Architecture Kernel Programme — Wave 2
+
+on:
+  push:
+    branches:
+      - matrixflow-multi-architecture-kernel-v1
+    paths:
+      - ".github/workflows/matrixflow-multi-architecture-kernel-wave2.yml"
+      - "docs/architecture/MULTI_ARCHITECTURE_KERNEL_PROGRAMME.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-kernel-wave2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  six-axis-nonlinear-lattice:
+    name: "Six-axis + event-driven nonlinear lattice / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-multi-architecture-kernel-v1
+          path: programme
+          sparse-checkout: docs/architecture
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-multi-architecture-kernel-v1
+          path: source
+          sparse-checkout: experiments/moe_expert_v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU reference dependencies
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6 torch
+      - name: Verify native runner and run six-axis CP kernel tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cd source/experiments/moe_expert_v1
+          python -m unittest -v test_six_axis_braid.py
+          python -m py_compile six_axis_braid.py test_six_axis_braid.py
+      - name: Run event-driven nonlinear hyperlattice tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd source/experiments/moe_expert_v1
+          python -m unittest -v test_clockless_hyperlattice.py
+          python -m py_compile clockless_hyperlattice.py test_clockless_hyperlattice.py
+      - name: Upload kernel qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-wave2-six-axis-${{ matrix.profile }}
+          path: |
+            source/experiments/moe_expert_v1/SIX_AXIS_CPU_REPORT.md
+            source/experiments/moe_expert_v1/ADAPTIVE_SIX_AXIS_CPU_REPORT.md
+          if-no-files-found: warn
+          retention-days: 21
+
+  holographic-associative-memory:
+    name: "4D holographic associative memory / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-holographic-memory-lab-v1
+          path: source
+          sparse-checkout: |
+            experiments/holographic_memory
+            experiments/runner_probe
+      - name: Install compression and RTL tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev iverilog
+      - name: Inventory runner and cache topology
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 source/experiments/runner_probe/probe.py > evidence/runner-inventory.json
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+      - name: Compile and execute holographic memory kernel
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror source/experiments/holographic_memory/matrixflow_holo_memory.c -lz -o holo-memory
+          ./holo-memory --max-records 512 --page-bytes 4096 --repeats 3 > evidence/holo-report.json
+          python3 source/experiments/holographic_memory/validate_report.py evidence/holo-report.json
+      - name: Verify FP4-LUT combinational read-head
+        run: |
+          set -euo pipefail
+          iverilog -g2012 -s tb_matrixflow_holo_read_head -o evidence/holo-read-head.vvp source/experiments/holographic_memory/matrixflow_holo_read_head.sv
+          vvp evidence/holo-read-head.vvp | tee evidence/holo-read-head-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave2-holo-memory-${{ matrix.profile }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 21
+
+  computational-wave-optics:
+    name: "Computational wave-optics kernel / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-computational-wave-optics-v1
+          path: source
+          sparse-checkout: |
+            experiments/computational_wave_optics
+            experiments/multiplane_diffractive_network
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Run deterministic wave propagation and optical operator tests
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python source/experiments/computational_wave_optics/test_computational_wave_optics.py
+          python source/experiments/multiplane_diffractive_network/test_multiplane_diffractive_network.py
+      - name: Execute wave and multi-plane kernels
+        run: |
+          set -euo pipefail
+          python source/experiments/computational_wave_optics/computational_wave_optics.py --output-dir wave-results
+          python source/experiments/multiplane_diffractive_network/multiplane_diffractive_network.py --output-dir multiplane-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave2-wave-optics-${{ matrix.profile }}
+          path: |
+            wave-results/
+            multiplane-results/
+          if-no-files-found: warn
+          retention-days: 21
+
+  reversible-multidimensional-storage:
+    name: "Reversible FP4 lattice and integer wavelet / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-reversible-multidimensional-storage-v1
+          path: source
+          sparse-checkout: experiments/reversible_storage
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner and exact reversible transform kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cd source/experiments/reversible_storage
+          python test_fp4_state_lattice_codec.py
+          python test_reversible_wavelet.py
+          python -m py_compile fp4_state_lattice_codec.py reversible_wavelet.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave2-reversible-storage-${{ matrix.profile }}
+          path: source/experiments/reversible_storage/
+          if-no-files-found: warn
+          retention-days: 21
+
+  virtual-volume-holographic-channel:
+    name: "Virtual volume-holographic channel / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-volume-holographic-storage-lab-v1
+          path: source
+          sparse-checkout: experiments/volume_holographic_storage
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Run virtual volume, address, ECC and exact-recovery tests
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          python source/experiments/volume_holographic_storage/test_volume_holographic.py
+          python source/experiments/volume_holographic_storage/test_spatial_holographic_channel.py
+      - name: Validate RTL page controller
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+          iverilog -g2012 -o "$RUNNER_TEMP/mf-holo-rtl" source/experiments/volume_holographic_storage/mf_holo_read_head.sv source/experiments/volume_holographic_storage/tb_mf_holo_read_head.sv
+          vvp "$RUNNER_TEMP/mf-holo-rtl"
+      - name: Run virtual channel and spatial impairment workloads
+        run: |
+          set -euo pipefail
+          mkdir -p holo-results
+          python source/experiments/volume_holographic_storage/virtual_holographic_channel.py --output-dir holo-results --label "${{ matrix.profile }}" --depth 64
+          python source/experiments/volume_holographic_storage/validate_report.py "holo-results/holo-report-${{ matrix.profile }}.json"
+          python source/experiments/volume_holographic_storage/spatial_holographic_channel.py --output-dir holo-results --label "${{ matrix.profile }}" --depth 64
+          python source/experiments/volume_holographic_storage/validate_spatial_report.py "holo-results/holo-spatial-report-${{ matrix.profile }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave2-volume-holo-${{ matrix.profile }}
+          path: holo-results/
+          if-no-files-found: warn
+          retention-days: 21
