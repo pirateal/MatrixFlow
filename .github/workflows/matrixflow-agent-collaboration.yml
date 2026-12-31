@@ -215,6 +215,23 @@ jobs:
           export LLAMA_ARG_FIT=off
           export OLLAMA_DEBUG=1
           export OLLAMA_CONTEXT_LENGTH=4096
+          # Intel AMX backends can place tensors in AMX buffers that are not
+          # compatible with some graph operations, triggering
+          # GGML_ASSERT(*cur_backend_id != -1) in llama.cpp's scheduler.
+          # On AMX hosts, disable only the Sapphire Rapids backend shared
+          # object so Ollama falls back to its next available CPU backend.
+          if grep -qw amx_tile /proc/cpuinfo; then
+            AMX_BACKEND=/usr/local/lib/ollama/libggml-cpu-sapphirerapids.so
+            if [ -f "$AMX_BACKEND" ]; then
+              sudo mv "$AMX_BACKEND" "$AMX_BACKEND.matrixflow-disabled"
+              echo "Disabled AMX Sapphire Rapids backend for this CPU-only job." | tee -a agent-output/runtime-diagnostics.txt
+            else
+              echo "AMX CPU detected; Sapphire Rapids backend shared object not present." | tee -a agent-output/runtime-diagnostics.txt
+            fi
+          else
+            echo "No Intel AMX tile feature detected." | tee -a agent-output/runtime-diagnostics.txt
+          fi
+          find /usr/local/lib/ollama -maxdepth 1 -type f -name 'libggml-cpu-*.so' -printf '%f\\n' | sort | tee -a agent-output/runtime-diagnostics.txt
           start_ollama() {
             ollama serve >>agent-output/ollama-server.log 2>&1 &
             OLLAMA_PID=$!
