@@ -459,7 +459,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.agent_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         agents_layout.addWidget(self.agent_table)
         self.agent_note = QLabel(
-            "The current relay exposes vision and spatial worker readiness. Scene-understanding, reasoning and feedback rows will appear when those services register."
+            "Vision and spatial are the current processing workers. Scene, reasoning and feedback are recognised as optional registry roles but remain unimplemented until model services and task routes are deployed."
         )
         self.agent_note.setWordWrap(True)
         self.agent_note.setStyleSheet("color: #aab9c8;")
