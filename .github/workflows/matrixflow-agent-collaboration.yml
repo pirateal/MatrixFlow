@@ -340,38 +340,44 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import json, pathlib, secrets
-          root = pathlib.Path("agent-output/tool-smoke")
-          root.mkdir(parents=True, exist_ok=True)
-          token = secrets.token_hex(16)
-          (root / "INPUT.txt").write_text(f"token={token}\na=17\nb=19\n")
-          (root / "verify.py").write_text("""import json, pathlib
-          values = dict(line.split("=", 1) for line in pathlib.Path("INPUT.txt").read_text().splitlines())
-          actual = json.loads(pathlib.Path("answer.json").read_text())
+          mkdir -p agent-output/tool-smoke
+          SMOKE_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+          export MF_SMOKE_EXPECTED_TOKEN="$SMOKE_TOKEN"
+          printf 'token=%s\na=17\nb=19\n' "$SMOKE_TOKEN" > agent-output/tool-smoke/INPUT.txt
+          cat > agent-output/tool-smoke/verify.py <<'PY'
+          import json, pathlib
+          values = dict(line.split("=", 1) for line in pathlib.Path("tool-smoke/INPUT.txt").read_text().splitlines())
+          actual = json.loads(pathlib.Path("tool-smoke/answer.json").read_text())
           expected = {"token": values["token"], "product": int(values["a"]) * int(values["b"])}
           assert actual == expected, (expected, actual)
           print("MF_OPEN_CODE_TOOL_SMOKE_PASS")
-          """)
           PY
           PROMPT="Use the read tool to read tool-smoke/INPUT.txt. Use the write tool to create tool-smoke/answer.json with exactly two keys: token copied from the file and product equal to a multiplied by b. Then use the shell tool to execute python3 tool-smoke/verify.py. Do not print JSON as a substitute for writing the file."
           cd agent-output
           opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > tool-smoke-opencode.jsonl 2>&1
           cd ..
           python3 - <<'PY'
-          import json, pathlib
+          import json, os, pathlib
           events = [json.loads(line) for line in pathlib.Path("agent-output/tool-smoke-opencode.jsonl").read_text().splitlines() if line.strip()]
           uses = [e.get("part", {}) for e in events if e.get("type") == "tool_use"]
-          names = {p.get("tool") for p in uses}
-          assert {"read", "write", "shell"}.issubset(names), f"real tools not all called; observed {sorted(names)}"
-          for part in uses:
-              state = part.get("state", {})
-              assert state.get("status") == "completed", f"tool did not complete: {part.get('tool')}"
-          shell_outputs = [str(p.get("state", {}).get("output", "")) for p in uses if p.get("tool") == "shell"]
-          assert any("MF_OPEN_CODE_TOOL_SMOKE_PASS" in output for output in shell_outputs), shell_outputs
-          print("Verified actual OpenCode tool events:", sorted(names))
+          completed = [p for p in uses if p.get("state", {}).get("status") == "completed"]
+          read_ok = any(p.get("tool") == "read" and p.get("state", {}).get("input", {}).get("path") == "tool-smoke/INPUT.txt" for p in completed)
+          write_ok = any(p.get("tool") == "write" and p.get("state", {}).get("input", {}).get("path") == "tool-smoke/answer.json" for p in completed)
+          shell_events = [p for p in completed if p.get("tool") == "shell" and "python3 tool-smoke/verify.py" in p.get("state", {}).get("input", {}).get("command", "")]
+          shell_ok = any(p.get("state", {}).get("metadata", {}).get("metadata", {}).get("exit") == 0 for p in shell_events)
+          assert read_ok and write_ok and shell_ok, {
+              "read": read_ok, "write": write_ok, "shell": shell_ok,
+              "observed": [(p.get("tool"), p.get("state", {}).get("input")) for p in uses],
+          }
+          expected_token = os.environ["MF_SMOKE_EXPECTED_TOKEN"]
+          input_values = dict(line.split("=", 1) for line in pathlib.Path("agent-output/tool-smoke/INPUT.txt").read_text().splitlines())
+          answer = json.loads(pathlib.Path("agent-output/tool-smoke/answer.json").read_text())
+          expected = {"token": expected_token, "product": 323}
+          assert input_values == {"token": expected_token, "a": "17", "b": "19"}, input_values
+          assert answer == expected, {"expected": expected, "actual": answer}
+          print("Verified actual OpenCode read/write/shell events and independently checked answer.json.")
+          print("MF_OPEN_CODE_TOOL_SMOKE_PASS")
           PY
-          python3 agent-output/tool-smoke/verify.py
       - name: Verify coordinator authentication
         shell: bash
         run: |
