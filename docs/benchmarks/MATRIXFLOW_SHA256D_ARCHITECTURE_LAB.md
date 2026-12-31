@@ -67,3 +67,24 @@ On x86-64, the native build's best variant was 2.66x faster than the same varian
 On ARM64, `-march=native` did not help this implementation: the best generic and native results were effectively tied, and the native build was slightly slower for the best corresponding ripple variant.
 
 This is the most promising result in the experiment so far. It suggests the bit-plane kernel is highly sensitive to compiler target features and vectorisation on x86. It does **not** establish a universal MatrixFlow speedup: the gain is architecture-specific, the x86 implementation still trails OpenSSL by about 1.30x, and the best arithmetic variant differs between builds. The earlier 16,384-candidate native result should be treated as preliminary and not used as the headline performance figure.
+
+## SHA schedule arithmetic simplification and allocation removal
+
+Two additional implementation changes were tested.
+
+First, inspection of the SHA-256 message schedule found that the four-operand recurrence had been expressed as a five-operand addition with a fifth operand equal to zero. This caused the implementation to perform an unnecessary addition in every expanded schedule word. It was replaced with a dedicated four-operand path. The carry-save path compresses four operands to two before its final addition.
+
+Second, the timed kernel was changed to return a fixed-size 64-digest array instead of allocating a heap-backed vector for every batch. The timed path no longer appends each batch into a second result vector. Every output byte is consumed into a checksum so the compiler cannot discard digest extraction. Correctness is separately checked byte-for-byte for every nonce against OpenSSL.
+
+[Workflow run #52956218343](https://github.com/pirateal/MatrixFlow/actions/runs/52956218343) passed on both architectures with all variants exact and the genesis vector passing.
+
+| Architecture / build | Best MatrixFlow variant | MatrixFlow hashes/s | OpenSSL hashes/s |
+|---|---|---:|---:|
+| x86-64 generic | ripple + serial + midstate | 441,644 | 1,685,478 |
+| x86-64 native | ripple + carry-save + midstate | 1,536,205 | 1,716,119 |
+| ARM64 generic | ripple + carry-save + midstate | 451,869 | 1,129,284 |
+| ARM64 native | ripple + serial + midstate | 425,411 | 1,129,590 |
+
+The native x86-64 result reaches approximately 89.5% of OpenSSL's throughput in this run, a meaningful improvement over the earlier native tournament. Generic x86 performance also improved, but remains substantially behind OpenSSL. ARM64 remains around 40% of OpenSSL and did not benefit from `-march=native`.
+
+The results point to a useful distinction: removing unnecessary arithmetic from the algorithm's representation produced a better result than adding a theoretically shallower carry network. The next priority is to inspect generated assembly and vectorisation reports, then test a genuinely architecture-specific lane layout and multi-batch interleaving. Do not generalise the x86 result to ARM or other processors.
