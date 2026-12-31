@@ -1,0 +1,344 @@
+name: MatrixFlow Research Factory
+
+on:
+  workflow_dispatch:
+    inputs:
+      random_cases:
+        description: Random vectors per width, per worker
+        required: true
+        default: "25000"
+        type: string
+  push:
+    branches:
+      - mf-von-neumann-architecture
+    paths:
+      - "experiments/von_neumann/**"
+      - "von_neumann/reference/**"
+      - "von_neumann/rtl/**"
+      - ".github/workflows/matrixflow-research-factory.yml"
+
+concurrency:
+  group: matrixflow-research-factory-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  adder-sweep:
+    name: Adder sweep / seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        seed: [20261225, 20261226, 20261227, 20261228]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run independent correctness and timing sweep
+        env:
+          RANDOM_CASES: ${{ inputs.random_cases || '25000' }}
+          SEED: ${{ matrix.seed }}
+        run: |
+          mkdir -p research-results
+          python experiments/von_neumann/adder_topology_benchmark.py \
+            --random-cases "$RANDOM_CASES" --seed "$SEED" \
+            > "research-results/adder-seed-$SEED.json"
+          python -m json.tool "research-results/adder-seed-$SEED.json" > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: adder-seed-${{ matrix.seed }}
+          path: research-results/adder-seed-${{ matrix.seed }}.json
+          if-no-files-found: error
+          retention-days: 14
+
+  reference-validation:
+    name: Python golden-model validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile reference implementation
+        run: python -m compileall -q von_neumann/reference
+      - name: Run all golden-model tests
+        run: python -m unittest discover -s von_neumann/reference -v
+
+  report-validation:
+    name: Research report parser validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test mapping report parsers and Pareto ranking
+        run: |
+          python -m unittest discover -s experiments/von_neumann \
+            -p 'test_controller_mapping_report.py' -v
+          python -m unittest discover -s experiments/von_neumann \
+            -p 'test_full_cpu_mapping_report.py' -v
+
+  aggregate:
+    name: Aggregate research results
+    runs-on: ubuntu-latest
+    needs: [adder-sweep, reference-validation, report-validation]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: adder-seed-*
+          path: research-results
+          merge-multiple: true
+      - name: Build cross-seed summary
+        run: |
+          python - <<'PY'
+          import glob, json, statistics
+          from collections import defaultdict
+          files = sorted(glob.glob("research-results/adder-seed-*.json"))
+          if len(files) != 4:
+              raise SystemExit(f"Expected 4 seed reports, found {len(files)}")
+          grouped = defaultdict(list)
+          seeds = []
+          for path in files:
+              with open(path, encoding="utf-8") as stream:
+                  report = json.load(stream)
+              seeds.append(report["seed"])
+              for row in report["results"]:
+                  if row["status"] != "PASS":
+                      raise SystemExit(f"Non-PASS result in {path}: {row}")
+                  grouped[(row["width"], row["algorithm"])].append(
+                      row["vectors_per_second"])
+          lines = [
+              "# MatrixFlow Research Factory summary",
+              "",
+              f"- Independent seeds: {', '.join(map(str, seeds))}",
+              f"- Configurations measured: {len(grouped)}",
+              "- All worker reports passed functional equivalence.",
+              "- Throughput is a Python-model measurement, not synthesized hardware PPA.",
+              "",
+              "| Width | Algorithm | Mean vectors/s | Min | Max |",
+              "|---:|---|---:|---:|---:|",
+          ]
+          for (width, algorithm), values in sorted(grouped.items()):
+              lines.append(
+                  f"| {width} | {algorithm} | {statistics.mean(values):,.0f} "
+                  f"| {min(values):,} | {max(values):,} |")
+          with open("research-results/FACTORY-SUMMARY.md", "w", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-research-factory-summary
+          path: research-results/
+          if-no-files-found: error
+          retention-days: 30
+
+  rtl-smoke-matrix:
+    name: RTL smoke / ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - case: integrated-cpu16
+            kind: integrated
+          - case: fetch-fusion-wait-0
+            kind: fusion
+            wait_cycles: 0
+          - case: fetch-fusion-wait-1
+            kind: fusion
+            wait_cycles: 1
+          - case: fetch-fusion-wait-3
+            kind: fusion
+            wait_cycles: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog and Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Verify integrated CPU or fetch-fusion differential behavior
+        env:
+          CASE_KIND: ${{ matrix.kind }}
+          WAIT_CYCLES: ${{ matrix.wait_cycles || 0 }}
+        run: |
+          set -euo pipefail
+          common_sources=(
+            von_neumann/rtl/von_neumann_shared_memory256x16.v
+            von_neumann/rtl/von_neumann_memory_arbiter.v
+            von_neumann/rtl/von_neumann_cpu_bus_controller.v
+            von_neumann/rtl/von_neumann_cpu16_register_file.v
+            von_neumann/rtl/cla4_cell.v
+            von_neumann/rtl/brent_kung_prefix_adder.v
+            von_neumann/rtl/von_neumann_cpu16_alu.v
+            von_neumann/rtl/von_neumann_cpu16_execution_unit.v
+            von_neumann/rtl/von_neumann_cpu16.v
+          )
+          if [ "$CASE_KIND" = integrated ]; then
+            iverilog -g2012 -Wall -s tb_von_neumann_cpu16 \
+              -o /tmp/mf_factory_cpu16_tb \
+              "${common_sources[@]}" \
+              von_neumann/rtl/tb_von_neumann_cpu16.v
+            vvp /tmp/mf_factory_cpu16_tb
+          else
+            iverilog -g2012 -Wall \
+              -Ptb_von_neumann_cpu16_fetch_fusion_random.MEMORY_WAIT_CYCLES="$WAIT_CYCLES" \
+              -s tb_von_neumann_cpu16_fetch_fusion_random \
+              -o "/tmp/mf_factory_fusion_${WAIT_CYCLES}_tb" \
+              "${common_sources[@]}" \
+              von_neumann/rtl/tb_von_neumann_cpu16_fetch_fusion_random.v
+            vvp "/tmp/mf_factory_fusion_${WAIT_CYCLES}_tb"
+          fi
+      - name: Synthesize integrated CPU structure
+        if: matrix.kind == 'integrated'
+        run: |
+          yosys -p "read_verilog von_neumann/rtl/von_neumann_shared_memory256x16.v von_neumann/rtl/von_neumann_memory_arbiter.v von_neumann/rtl/von_neumann_cpu_bus_controller.v von_neumann/rtl/von_neumann_cpu16_register_file.v von_neumann/rtl/cla4_cell.v von_neumann/rtl/brent_kung_prefix_adder.v von_neumann/rtl/von_neumann_cpu16_alu.v von_neumann/rtl/von_neumann_cpu16_execution_unit.v von_neumann/rtl/von_neumann_cpu16.v; hierarchy -top von_neumann_cpu16; proc; flatten; opt; memory; stat" \
+            | tee /tmp/matrixflow-cpu16-synthesis.log
+
+  cpu-regression-matrix:
+    name: CPU regression / ${{ matrix.case }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - case: alu-layout-equivalence
+            tb: tb_von_neumann_cpu16_alu
+          - case: call-return-stack
+            tb: tb_von_neumann_cpu16_call_return
+          - case: extended-instruction-set
+            tb: tb_von_neumann_cpu16_extended_isa
+          - case: indirect-memory-wait-0
+            tb: tb_von_neumann_cpu16_indirect_memory
+            wait_cycles: 0
+          - case: indirect-memory-wait-2
+            tb: tb_von_neumann_cpu16_indirect_memory
+            wait_cycles: 2
+          - case: shared-memory-arbiter
+            tb: tb_von_neumann_memory_arbiter
+            kind: arbiter
+          - case: register-file-layouts
+            tb: tb_von_neumann_cpu16_register_file
+            kind: register-file
+          - case: shared-memory-integrity
+            tb: tb_von_neumann_shared_memory256x16
+            kind: shared-memory
+          - case: bus-controller-waits
+            tb: tb_von_neumann_cpu_bus_controller
+            kind: bus-controller
+          - case: self-modifying-code-wait-0
+            tb: tb_von_neumann_cpu16_self_modifying_code
+            kind: cpu
+            wait_cycles: 0
+          - case: self-modifying-code-wait-2
+            tb: tb_von_neumann_cpu16_self_modifying_code
+            kind: cpu
+            wait_cycles: 2
+          - case: stack-boundaries-wait-0
+            tb: tb_von_neumann_cpu16_stack_bounds
+            kind: cpu
+            wait_cycles: 0
+          - case: stack-boundaries-wait-2
+            tb: tb_von_neumann_cpu16_stack_bounds
+            kind: cpu
+            wait_cycles: 2
+          - case: fetch-fusion-architectural-equivalence
+            tb: tb_von_neumann_cpu16_fetch_fusion
+            kind: cpu
+          - case: wordhot-fused-layout
+            tb: tb_von_neumann_cpu16
+            tb_file: tb_von_neumann_cpu16_wordhot_fused
+            kind: cpu
+          - case: bus-controller-fetch-fusion
+            tb: tb_von_neumann_cpu_bus_controller_fetch_fusion
+            kind: cpu
+          - case: bus-controller-auto-layout
+            tb: tb_von_neumann_cpu_bus_controller_auto_layout
+            kind: cpu
+          - case: exclusive-arbiter-layout-equivalence
+            tb: tb_von_neumann_exclusive_arbiter_layouts
+            kind: arbiter
+          - case: alu-selector-matrix
+            tb: tb_von_neumann_cpu16_alu_select_compare
+            kind: alu-select
+          - case: automatic-register-file-layout
+            tb: tb_von_neumann_cpu16_auto_rf_layout
+            kind: cpu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+      - name: Compile and execute regression test
+        env:
+          TB: ${{ matrix.tb }}
+          TB_FILE: ${{ matrix.tb_file || matrix.tb }}
+          WAIT_CYCLES: ${{ matrix.wait_cycles || 0 }}
+          TEST_KIND: ${{ matrix.kind || 'cpu' }}
+        run: |
+          set -euo pipefail
+          case "$TEST_KIND" in
+            register-file)
+              sources=(von_neumann/rtl/von_neumann_cpu16_register_file.v)
+              ;;
+            shared-memory)
+              sources=(von_neumann/rtl/von_neumann_shared_memory256x16.v)
+              ;;
+            arbiter)
+              sources=(
+                von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_memory_arbiter.v
+              )
+              ;;
+            alu-select)
+              sources=(
+                von_neumann/rtl/cla4_cell.v
+                von_neumann/rtl/brent_kung_prefix_adder.v
+                von_neumann/rtl/von_neumann_cpu16_alu_select_compare.v
+              )
+              ;;
+            bus-controller)
+              sources=(
+                von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_memory_arbiter.v
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v
+              )
+              ;;
+            *)
+              sources=(
+                von_neumann/rtl/von_neumann_shared_memory256x16.v
+                von_neumann/rtl/von_neumann_memory_arbiter.v
+                von_neumann/rtl/von_neumann_cpu_bus_controller.v
+                von_neumann/rtl/von_neumann_cpu16_register_file.v
+                von_neumann/rtl/cla4_cell.v
+                von_neumann/rtl/brent_kung_prefix_adder.v
+                von_neumann/rtl/von_neumann_cpu16_alu.v
+                von_neumann/rtl/von_neumann_cpu16_execution_unit.v
+                von_neumann/rtl/von_neumann_cpu16.v
+              )
+              ;;
+          esac
+          parameter_args=()
+          case "$TB" in
+            tb_von_neumann_cpu16_call_return|tb_von_neumann_cpu16_indirect_memory|tb_von_neumann_cpu16_self_modifying_code|tb_von_neumann_cpu16_stack_bounds)
+              parameter_args+=("-P$TB.MEMORY_WAIT_CYCLES=$WAIT_CYCLES")
+              ;;
+          esac
+          iverilog -g2012 -Wall -s "$TB" "${parameter_args[@]}" \
+            -o "/tmp/$TB" "${sources[@]}" "von_neumann/rtl/$TB_FILE.v"
+          vvp "/tmp/$TB"
