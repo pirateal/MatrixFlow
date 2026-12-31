@@ -141,3 +141,27 @@ registration, heartbeats, task claiming, FP4 execution, lease recovery and
 warm-standby promotion. It does not qualify persistent state across hosted
 runner replacement: the controller's SQLite database still resides on the
 ephemeral controller runner.
+
+
+## Controller restart state tests — 2026-12-31
+
+Added `experiments/hardware_pool/test_controller_restart.py` to exercise
+replacement-controller semantics against the SQLite state store:
+
+- A completed task remains completed, with its exact result and attempt count,
+  after a new `HardwarePool` instance opens the same database file.
+- A task leased by a worker that goes silent is recovered when the replacement
+  manager evaluates the persisted state.
+- A still-connected warm standby is promoted, and it can claim the recovered
+  task using a fresh lease token. The stale token is not reused.
+
+Cross-architecture CI run
+[52909971278](https://github.com/pirateal/MatrixFlow/actions/runs/52909971278)
+passed local preflight and both Ubuntu x86-64 and ARM64 test jobs.
+
+**Scope boundary:** this validates SQLite-backed process replacement on a
+shared database file. It is not yet a full remote controller takeover. The
+next step is to checkpoint and transfer the database through a same-workflow
+artifact, launch a generation-2 controller, and make all workers discover and
+re-authenticate to the new generation. GitHub Actions artifacts are test
+handoff only, not production-grade durable storage.
