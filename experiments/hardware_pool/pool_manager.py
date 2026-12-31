@@ -209,6 +209,14 @@ class HardwarePool:
         if not isinstance(result,dict) or len(_json(result).encode())>65536: raise ValueError("result must be an object up to 64 KiB")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE"); self._promote(db,now)
+            current=db.execute("SELECT status,worker_id,result_json FROM tasks WHERE task_id=?",
+                               (task_id,)).fetchone()
+            if current and current["status"]=="completed":
+                if current["worker_id"]==worker_id and current["result_json"]==_json(result):
+                    db.commit()
+                    return self.task(task_id)
+                db.rollback()
+                raise PermissionError("conflicting duplicate task completion")
             cur=db.execute("""UPDATE tasks SET status='completed',result_json=?,completed_at=?,updated_at=?,
               lease_token=NULL,lease_until=NULL WHERE task_id=? AND worker_id=? AND lease_token=?
               AND status='leased' AND lease_until>=?""",
