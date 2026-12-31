@@ -10,6 +10,7 @@ on:
       - "experiments/computational_architecture/test_weighted_4d_semantics.py"
       - "experiments/computational_architecture/weighted_4d_reference.py"
       - "experiments/computational_architecture/test_weighted_4d_reference.py"
+      - "experiments/computational_architecture/weighted_4d_kernel_descriptor.json"
       - "experiments/computational_architecture/weighted_4d_portable.cpp"
       - "experiments/computational_architecture/test_weighted_4d_historical_differential.cpp"
       - "docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json"
