@@ -1,0 +1,83 @@
+name: MatrixFlow AI Swarm — Eight Service Qualification
+on:
+  push:
+    branches: [matrixflow-ai-swarm-workstation-v2]
+    paths:
+      - "experiments/ai_swarm/**"
+      - "docs/swarm/**"
+      - ".github/workflows/matrixflow-ai-service-qualification.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-ai-service-qualification
+  cancel-in-progress: true
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-ai-swarm-workstation-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test service profiles
+        run: |
+          python -m py_compile experiments/ai_swarm/*.py
+          python -m unittest experiments.ai_swarm.test_service_qualifier -v
+  qualify:
+    needs: preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker: ai-worker-1
+            runner: ubuntu-24.04
+            profile: llm-qwen
+          - worker: ai-worker-2
+            runner: ubuntu-24.04
+            profile: llm-gemma
+          - worker: ai-worker-3
+            runner: ubuntu-24.04
+            profile: llm-code
+          - worker: ai-worker-4
+            runner: ubuntu-24.04
+            profile: stt
+          - worker: ai-worker-5
+            runner: ubuntu-24.04-arm
+            profile: tts
+          - worker: ai-worker-6
+            runner: ubuntu-24.04-arm
+            profile: vision
+          - worker: ai-worker-7
+            runner: ubuntu-24.04-arm
+            profile: image
+          - worker: ai-worker-8
+            runner: ubuntu-24.04-arm
+            profile: agent
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-ai-swarm-workstation-v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Qualify the assigned AI service
+        env:
+          MATRIXFLOW_KEEP_SERVICE: "1"
+        run: |
+          python experiments/ai_swarm/service_qualifier.py \
+            --worker "${{ matrix.worker }}" --profile "${{ matrix.profile }}" \
+            --report "$RUNNER_TEMP/service-report.json"
+      - name: Upload service qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-ai-${{ matrix.worker }}-report
+          path: ${{ runner.temp }}/service-report.json
+          if-no-files-found: ignore
+          retention-days: 7
