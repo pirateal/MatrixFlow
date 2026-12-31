@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small, default-deny MatrixFlow worker runtime for Linux x86-64 and ARM64."""
 from __future__ import annotations
-import argparse, hashlib, ipaddress, json, os, platform, shutil, socket, time
+import argparse, ctypes, hashlib, ipaddress, json, os, platform, shutil, socket, time
 import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from typing import Any
@@ -130,6 +130,28 @@ class WorkerRuntime:
         self.inventory=hardware_inventory()
         self.inventory["worker_id"]=self.worker_id
         self.capabilities=["system.inspect","fp4.vector_add"]
+        self.fp4_library=None
+        self.fp4_kernel=None
+        self.fp4_kernel_load_error=None
+        fp4_library_path=os.environ.get("MATRIXFLOW_FP4_LIBRARY","").strip()
+        if fp4_library_path:
+            try:
+                self.fp4_library=ctypes.CDLL(fp4_library_path)
+                self.fp4_kernel=self.fp4_library.matrixflow_fp4_add_mod16
+                byte_pointer=ctypes.POINTER(ctypes.c_uint8)
+                self.fp4_kernel.argtypes=[byte_pointer,byte_pointer,byte_pointer,ctypes.c_size_t]
+                self.fp4_kernel.restype=ctypes.c_int
+            except (OSError,AttributeError,TypeError) as exc:
+                self.fp4_kernel=None
+                self.fp4_library=None
+                self.fp4_kernel_load_error=(type(exc).__name__+": "+str(exc))[:512]
+        self.inventory["fp4_logic"]={
+            "engine":"c-lut2-bitsliced64" if self.fp4_kernel else "python-reference",
+            "compiled_kernel_available":self.fp4_kernel is not None,
+            "library_path":fp4_library_path or None,
+            "load_error":self.fp4_kernel_load_error,
+            "lane_width":64 if self.fp4_kernel else None,
+        }
         self.ollama_url=_local_ollama_url()
         self.ollama_model=os.environ.get("MATRIXFLOW_OLLAMA_MODEL","").strip()
         self.ollama_model_digest=None
@@ -160,6 +182,20 @@ class WorkerRuntime:
     def heartbeat(self) -> dict[str,Any]:
         return {"worker_id":self.worker_id,"status":self.status,
           "capabilities":list(self.capabilities),"timestamp":time.time()}
+
+    def _execute_fp4_vector_add(self,left: list[int],right: list[int]) -> tuple[list[int],str]:
+        if self.fp4_kernel is None:
+            return [(a+b)&15 for a,b in zip(left,right)],"python-reference"
+        count=len(left)
+        if count==0:
+            return [],"c-lut2-bitsliced64"
+        a_buf=(ctypes.c_uint8*count)(*left)
+        b_buf=(ctypes.c_uint8*count)(*right)
+        out_buf=(ctypes.c_uint8*count)()
+        status=self.fp4_kernel(a_buf,b_buf,out_buf,count)
+        if status!=0:
+            raise RuntimeError("compiled MatrixFlow FP4 kernel returned status "+str(status))
+        return list(out_buf),"c-lut2-bitsliced64"
 
     def _execute_ai_chat(self,payload: dict) -> dict:
         if not self.ollama_available or not self.ollama_url or not self.ollama_model:
@@ -216,12 +252,13 @@ class WorkerRuntime:
                     raise ValueError("FP4 vectors must have equal lengths up to 65536")
                 if any(type(x) is not int or not 0<=x<=15 for x in left+right):
                     raise ValueError("FP4 cells must be integers in 0..15")
-                values=[(a+b)&15 for a,b in zip(left,right)]
+                values,engine=self._execute_fp4_vector_add(left,right)
                 packed=bytes((values[i]<<4)|(values[i+1] if i+1<len(values) else 0)
                              for i in range(0,len(values),2))
                 output={"cells":len(values),"values":values,"packed_hex":packed.hex(),
                   "sha256":hashlib.sha256(packed).hexdigest(),
-                  "carry_count":sum(a+b>15 for a,b in zip(left,right))}
+                  "carry_count":sum(a+b>15 for a,b in zip(left,right)),
+                  "engine":engine}
             return {"task_id":task["task_id"],"worker_id":self.worker_id,"status":"success",
                     "output":output,"started_at":started,"finished_at":time.time()}
         except Exception as exc:
