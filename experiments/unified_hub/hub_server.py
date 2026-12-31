@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "index.html"
 REPO_ROOT = ROOT.parents[1]
 VOICE_WEB = REPO_ROOT / "docs" / "swarm" / "two-agent-voice.html"
+SWARM_WEB = REPO_ROOT / "docs" / "swarm" / "index.html"
+AVATAR_WEB = REPO_ROOT / "docs" / "swarm" / "realtime-avatar.html"
 DB_PATH = Path(os.environ.get("MF_HUB_DB", str(ROOT / "matrixflow-hub.sqlite3")))
 SESSION_PATH = os.environ.get("MF_HUB_SESSION_PATH", "").strip("/")
 MAX_BODY = 64 * 1024
@@ -164,12 +166,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store")
             self.end_headers(); return self.wfile.write(b)
-        if p in ("/voice","/voice.html"):
-            if not VOICE_WEB.exists(): return self.send_json(503,{"error":"voice page not installed"})
-            b=VOICE_WEB.read_bytes(); self.send_response(200)
+        if p in ("/voice","/voice.html","/swarm","/realtime-avatar"):
+            page = VOICE_WEB if p in ("/voice","/voice.html") else (SWARM_WEB if p=="/swarm" else AVATAR_WEB)
+            if not page.exists(): return self.send_json(503,{"error":"page not installed"})
+            b=page.read_bytes(); self.send_response(200)
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store")
             self.end_headers(); return self.wfile.write(b)
+        if p in ("/api/health","/api/tools","/api/system/status","/api/fabric/status"):
+            try:
+                with urllib.request.urlopen("http://127.0.0.1:8766"+p,timeout=5) as r: return self.send_json(r.status,json.loads(r.read()))
+            except urllib.error.HTTPError as exc:
+                try: return self.send_json(exc.code,json.loads(exc.read()))
+                except Exception: return self.send_json(exc.code,{"error":"agent gateway returned an error"})
+            except Exception as exc: return self.send_json(503,{"ok":False,"error":type(exc).__name__})
         if p=="/api/voice/health":
             try:
                 with urllib.request.urlopen("http://127.0.0.1:8766/api/health",timeout=3) as r: return self.send_json(r.status,json.loads(r.read()))
@@ -216,9 +226,9 @@ class Handler(BaseHTTPRequestHandler):
         if p is None: return self.send_json(404,{"error":"not found"})
         try: data=self.body()
         except Exception as exc: return self.send_json(400,{"error":str(exc)})
-        if p=="/api/duo/run":
+        if p in ("/api/duo/run","/api/agent/run","/api/tools/run"):
             try:
-                req=urllib.request.Request("http://127.0.0.1:8766/api/duo/run",data=json_bytes(data),headers={"Content-Type":"application/json"})
+                req=urllib.request.Request("http://127.0.0.1:8766"+p,data=json_bytes(data),headers={"Content-Type":"application/json"})
                 with urllib.request.urlopen(req,timeout=240) as r: return self.send_json(r.status,json.loads(r.read()))
             except urllib.error.HTTPError as exc:
                 try: return self.send_json(exc.code,json.loads(exc.read()))
