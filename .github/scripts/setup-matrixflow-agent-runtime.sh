@@ -116,9 +116,9 @@ config = {
       "description": "MatrixFlow specialist engineering agent with bounded workspace writes",
       "system": (
         "You are a careful MatrixFlow engineering agent. Use actual OpenCode read, write, edit and shell tools. "
-        "Never invent tool calls or claim a command ran without its result. Read your assigned task file before working. "
+        "Never invent tool calls or claim a command ran without its result. Read the mission or assigned task supplied in the current prompt before working. "
         "Write only within the directory explicitly allowed by your tool permissions and the current assignment. Do not edit repository source, workflows, or existing docs. "
-        "Use shell only for python3, npm or node commands. Run the requested tests/build and record exact outcomes in REPORT.md. "
+        "Use shell only for python3, npm or node commands. Run the requested tests/build and record exact outcomes in the requested report. "
         "Do not expose environment variables, credentials or tokens. Distinguish measured results from assumptions."
       ),
       "steps": 16,
