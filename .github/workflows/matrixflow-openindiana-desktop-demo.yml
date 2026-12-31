@@ -80,22 +80,36 @@ jobs:
             -device e1000,netdev=net0 \
             > qemu.log 2>&1 &
           echo $! > qemu.pid
-          echo "QEMU started; waiting up to 15 minutes for a usable VNC desktop."
-          ready=0
+          echo "QEMU started; waiting up to 15 minutes for the MATE panel, not merely the VNC server."
+          vnc_ready=0
+          desktop_ready=0
           for i in $(seq 1 90); do
-            if timeout 20 "$HOME/.local/bin/vncdotool" -s 127.0.0.1::5901 capture desktop-initial.png > vnc-capture.log 2>&1; then
-              ready=1
-              break
+            if timeout 20 "$HOME/.local/bin/vncdotool" -s 127.0.0.1::5901 capture desktop-latest.png > vnc-capture.log 2>&1; then
+              vnc_ready=1
+              tesseract desktop-latest.png stdout 2>/dev/null > desktop-latest-ocr.txt || true
+              if grep -Eqi 'Applications.*Places|Places.*System|Applications.*System' desktop-latest-ocr.txt; then
+                desktop_ready=1
+                cp desktop-latest.png desktop-mate.png
+                cp desktop-latest-ocr.txt desktop-mate-ocr.txt
+                break
+              fi
             fi
             sleep 10
           done
-          if [ "$ready" -ne 1 ]; then
+          if [ "$vnc_ready" -ne 1 ]; then
             echo "VNC framebuffer did not become available."
             cat vnc-capture.log || true
             exit 1
           fi
+          cp desktop-latest.png desktop-initial.png
+          cp desktop-latest-ocr.txt desktop-initial-ocr.txt || true
           file desktop-initial.png
-          tesseract desktop-initial.png stdout 2>/dev/null | tee desktop-initial-ocr.txt || true
+          if [ "$desktop_ready" -eq 1 ]; then
+            echo "GUI_DESKTOP_EVIDENCE=PASS" >> "$GITHUB_ENV"
+          else
+            echo "GUI_DESKTOP_EVIDENCE=NOT_CONFIRMED" >> "$GITHUB_ENV"
+            echo "VNC responded, but the MATE panel was not positively identified within the time limit."
+          fi
 
       - name: Attempt Firefox guest-to-host browser check
         shell: bash
@@ -103,6 +117,10 @@ jobs:
         run: |
           cd evidence
           VNC="$HOME/.local/bin/vncdotool"
+          if [ "${GUI_DESKTOP_EVIDENCE:-NOT_CONFIRMED}" != "PASS" ]; then
+            echo "Browser test skipped because the MATE desktop was not confirmed." | tee browser-result.txt
+            exit 0
+          fi
           "$VNC" -s 127.0.0.1::5901 key alt-f2 || true
           sleep 2
           "$VNC" -s 127.0.0.1::5901 type "firefox http://10.0.2.2:8080/" || true
@@ -126,6 +144,7 @@ jobs:
             echo
             echo "- ISO SHA-256: ${ISO_SHA256:-not recorded}"
             echo "- QEMU TCG: attempted"
+            echo "- MATE desktop evidence: ${GUI_DESKTOP_EVIDENCE:-NOT_CONFIRMED}"
             if [ -f evidence/desktop-initial.png ]; then echo "- VNC screenshot: captured"; else echo "- VNC screenshot: not captured"; fi
             if [ -f evidence/desktop-firefox.png ]; then echo "- Firefox screenshot: captured"; else echo "- Firefox screenshot: not captured"; fi
             if [ -f evidence/browser-result.txt ]; then cat evidence/browser-result.txt; else echo "- Browser result: not confirmed"; fi
