@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define S60_LANES 64u
 #define S60_PLANES 6u
 
 struct S60Engine {
