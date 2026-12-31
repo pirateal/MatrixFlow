@@ -1,0 +1,53 @@
+name: MatrixFlow Daisy ROS 2 Bridge
+
+on:
+  push:
+    branches:
+      - matrixflow-daisy-capture-engine-v1
+    paths:
+      - "experiments/embodied_intelligence/ros2_bridge/**"
+      - ".github/workflows/matrixflow-daisy-ros2-bridge.yml"
+  pull_request:
+    branches:
+      - matrixflow-daisy-obs-capture-v1
+    paths:
+      - "experiments/embodied_intelligence/ros2_bridge/**"
+      - ".github/workflows/matrixflow-daisy-ros2-bridge.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-jazzy:
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ROS package dependencies
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions python3-pil python3-websockets \
+            ros-jazzy-cv-bridge ros-jazzy-sensor-msgs ros-jazzy-std-msgs
+      - name: Build ament_python package
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/ros/jazzy/setup.bash
+          mkdir -p "$GITHUB_WORKSPACE/ros2_ws/src/matrixflow_daisy_ros2"
+          cp -a experiments/embodied_intelligence/ros2_bridge/. \
+            "$GITHUB_WORKSPACE/ros2_ws/src/matrixflow_daisy_ros2/"
+          cd "$GITHUB_WORKSPACE/ros2_ws"
+          colcon build --packages-select matrixflow_daisy_ros2
+          source install/setup.bash
+          ros2 pkg executables matrixflow_daisy_ros2
+      - name: Test transport envelope and camera metadata helpers
+        run: |
+          set -euo pipefail
+          PYTHONPATH=experiments/embodied_intelligence/ros2_bridge \
+            python3 -m unittest discover \
+            -s experiments/embodied_intelligence/ros2_bridge/test -v
