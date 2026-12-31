@@ -257,10 +257,10 @@ static int s60_run_profile(size_t n, const TilePlan *plan) {
              s60_hash(lattice.co, &lattice) == expected_co;
     if (!ok) { s60_free(&flat); s60_free(&lattice); return 0; }
 
-    double a = s60_median(flat_samples, reps);
-    double b = s60_median(blocked_samples, reps);
-    double c = s60_median(plane_samples, reps);
-    double d = s60_median(lattice_samples, reps);
+    double a = median(flat_samples, reps);
+    double b = median(blocked_samples, reps);
+    double c = median(plane_samples, reps);
+    double d = median(lattice_samples, reps);
     printf("{\"record\":\"mcce_s60\",\"bytes_per_array\":%zu,"
            "\"l1_tile_bytes\":%zu,\"l2_tile_bytes\":%zu,\"l3_tile_bytes\":%zu,"
            "\"flat_scalar_ns_per_digit\":%.4f,\"l1_blocked_scalar_ns_per_digit\":%.4f,"
