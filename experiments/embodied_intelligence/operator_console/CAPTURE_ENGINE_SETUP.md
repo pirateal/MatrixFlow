@@ -51,3 +51,23 @@ py -3 -m unittest discover -s tests -p "test_*.py" -v
 ## Safety and scope
 
 The capture engine reads desktop pixels only. It does not inject keyboard/mouse input, read process memory, modify game files, interfere with anti-cheat or send commands to the game. It uses the existing MatrixFlow authenticated WebSocket path when remote observation is enabled; the local preview tool itself has no network client.
+
+
+## Explicit GPU/output capture (DXGI)
+
+For a workstation with more than one graphics card, the console now has an optional **DXGI capture (select GPU + output)** mode. It uses DXcam's DirectX Desktop Duplication backend and asks DXcam to enumerate graphics devices and their outputs. The user selects the exact GPU/output pair; this is more precise than assuming "Display 2" maps to a particular adapter.
+
+1. Open the capture package and run `run_dxgi_preview.bat`.
+2. Click **Discover GPUs**.
+3. Identify the RTX 3060 and RX 570 entries by their reported device names.
+4. Select the output that corresponds to the monitor physically connected to the graphics card you intend to use for DayZ.
+5. Start the local preview. This does not require OBS, MatrixFlow networking or a remote server.
+6. Optionally record frames locally. The archive uses the same SHA-256 manifest and can be replayed or annotated later.
+
+The Daisy operator console uses the same inventory and GPU/output selector. To enable that mode in the full client, install the optional dependency inside its own virtual environment:
+
+```bat
+python -m pip install -r requirements-dxgi.txt
+```
+
+DXcam is pinned to stable 0.3.0 for this experiment. The current DXcam documentation shows device/output selection and a BGRA capture path; actual two-card compatibility and performance still need testing on the target Windows hardware. DXGI captures a monitor output, not a minimised game's internal render surface. When DayZ stops presenting new frames, the observer skips stale frames and reports that no new frame arrived.
