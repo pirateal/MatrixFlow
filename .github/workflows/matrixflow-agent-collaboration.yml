@@ -66,15 +66,23 @@ jobs:
           set -euo pipefail
           TOKEN="$(cat bootstrap/token)"
           for i in $(seq 1 210); do
-            N="$(curl -fsS http://127.0.0.1:8765/status -H "Authorization: Bearer $TOKEN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["completed"])')"
-            echo "Independent agents completed: $N of 4"
-            [ "$N" -ge 4 ] && break
+            STATUS="$(curl -fsS http://127.0.0.1:8765/status -H "Authorization: Bearer $TOKEN")"
+            echo "$STATUS" | tee coordinator-results-status.json
+            python3 -c 'import json,sys; d=json.load(sys.stdin); print("Agents accounted for:",d["accounted"],"of 4; completed:",d["completed"],"failed:",len(d["failed"]))' <<<"$STATUS"
+            ACCOUNTED="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["accounted"])' <<<"$STATUS")"
+            [ "$ACCOUNTED" -ge 4 ] && break
             sleep 10
           done
           mkdir -p coordinator-results
-          cp -a shared-workspace/. coordinator-results/
-          test "$(find coordinator-results -type f | wc -l)" -ge 5
+          cp -a shared-workspace/. coordinator-results/ 2>/dev/null || true
+          cp coordinator-results-status.json coordinator-results/status.json
           curl -fsS http://127.0.0.1:8765/messages -H "Authorization: Bearer $TOKEN" > coordinator-results/message-log.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open("coordinator-results/status.json"))
+          print("Final agent status:", json.dumps(d, indent=2))
+          assert d["completed"] == 4 and not d["failed"], "Not all four agents completed successfully"
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -254,6 +262,17 @@ jobs:
           opencode run --model ollama/matrixflow-agent --auto --format json "$PROMPT" > agent-output/opencode.jsonl 2>&1
           grep -Eiq 'tool|bash|curl' agent-output/opencode.jsonl
           printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nollama=installed-and-inference-verified\nharness=OpenCode\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
+      - name: Report agent failure to coordinator
+        if: failure()
+        shell: bash
+        run: |
+          if [ -s bootstrap/endpoint ] && [ -s bootstrap/token ]; then
+            ENDPOINT="$(cat bootstrap/endpoint)"
+            TOKEN="$(cat bootstrap/token)"
+            curl -fsS --max-time 10 "$ENDPOINT/fail" -H "Authorization: Bearer $TOKEN" \
+              -H 'Content-Type: application/json' \
+              -d '{"agent":"${{ matrix.agent }}","reason":"runner job failed; inspect agent artifact logs"}' || true
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
