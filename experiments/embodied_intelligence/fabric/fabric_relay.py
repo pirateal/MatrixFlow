@@ -27,6 +27,8 @@ WORKFLOW_REF = os.environ["GITHUB_WORKFLOW_REF"]
 RUN_ID = str(os.environ["GITHUB_RUN_ID"])
 REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "pirateal/MatrixFlow")
 SESSION_PATH = "/" + os.environ["MF_FABRIC_PATH"].strip("/")
+STOP_TOKEN = os.environ.get("MF_FABRIC_STOP_TOKEN", "test-only-stop-token")
+STOP_EVENT = asyncio.Event()
 OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 OIDC_JWKS_URL = OIDC_ISSUER + "/.well-known/jwks"
 OIDC_JWKS = None
@@ -233,10 +235,28 @@ async def send_agent(session_id: str, message: dict) -> bool:
 async def health_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     try:
         request = await asyncio.wait_for(reader.readline(), timeout=2)
+        headers = []
         while True:
             line = await asyncio.wait_for(reader.readline(), timeout=2)
             if line in (b"\r\n", b"\n", b""):
                 break
+            headers.append(line.decode("latin1").strip().casefold())
+        if request.startswith(b"POST /shutdown "):
+            expected = ("x-mf-fabric-stop: " + STOP_TOKEN).casefold()
+            if expected not in headers:
+                writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                await writer.drain()
+                return
+            for role in ROLES:
+                for tier in TIERS:
+                    for peer in list(CLIENTS[role][tier].values()):
+                        await send_ws(peer["ws"], {"type": "server_shutdown"})
+            for agent_peer in list(CLIENTS.get("agent", {}).values()):
+                await send_ws(agent_peer, {"type": "server_shutdown"})
+            STOP_EVENT.set()
+            writer.write(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            return
         roles = status_message()["modules"]
         primary_ready = all(roles[r]["primary_ready"] > 0 for r in ROLES)
         standby_ready = all(roles[r]["standby_ready"] > 0 for r in ROLES)
@@ -702,7 +722,7 @@ async def main() -> None:
         ):
             print("MF_AGENT_FABRIC_READY port=8765 health=8766 protocol=2 oidc=session-path", flush=True)
             async with health:
-                await asyncio.Future()
+                await STOP_EVENT.wait()
     finally:
         watchdog_task.cancel()
         await asyncio.gather(watchdog_task, return_exceptions=True)
