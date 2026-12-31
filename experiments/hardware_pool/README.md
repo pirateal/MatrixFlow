@@ -96,3 +96,9 @@ See `docs/hardware/MATRIXFLOW_EIGHT_WORKER_AUTONOMOUS_POOL.md` for the protocol,
 security boundaries, hosted qualification, and remaining controller-failover
 work. Hosted-runner storage is ephemeral; this is not yet persistent state
 across runner replacement.
+
+
+Eight-worker remote failover qualification is now enabled for this branch. The
+dedicated workflow starts the four x86-64 and four ARM64 worker cohort and
+injects one active-worker loss after task claim. Do not call this qualified
+until the controller prints `MATRIXFLOW_EIGHT_WORKER_FAILOVER_PASS`.
