@@ -45,7 +45,7 @@ Each worker inventories its local Ollama model digest. The controller requires a
 
 The pool manager now returns task requirements with each lease. This allows the worker to apply test-only lease controls without inserting orchestration metadata into an AI prompt.
 
-The scheduler continues to use the existing capability, active/standby, initial-worker affinity, lease-token and promotion rules.
+The scheduler continues to use the existing capability, active/standby, initial-worker affinity, lease-token and promotion rules. The AI qualification also checks that all workers have the same non-empty model digest before accepting the AI task.
 
 ### Existing network and persistence
 
@@ -65,12 +65,14 @@ Workflow: `.github/workflows/matrixflow-ai-compute-pool.yml`
 
 The workflow provisions eight independent hosted workers:
 
-| Workers | Architecture | Pool role on admission |
+| Workers | Architecture | Intended pool role |
 |---|---|---|
 | pool-worker-1 through pool-worker-4 | Ubuntu x86-64 | Four active |
 | pool-worker-5 through pool-worker-8 | Ubuntu ARM64 | Four warm standbys |
 
-Each runner installs Ollama and downloads `qwen3:0.6b` (the small Q4_K_M model profile, approximately 523 MB in the Ollama library). It first proves that the local API can generate a required readiness token, then registers with the MatrixFlow controller.
+The workflow stages admission: ARM workers wait 60 seconds after model preparation so the x86 workers can fill the active slots first. The controller verifies the resulting 4+4 architecture composition rather than assuming runner start order.
+
+Each runner installs Ollama 0.40.26 and downloads `qwen3:0.6b` (the Q4_K_M model profile, approximately 522 MB on the runner). Its local preflight verifies that Ollama returns non-empty generated content and a positive generation-token count; the controller's later AI task uses a separate exact verifier token.
 
 The controller then:
 
@@ -80,7 +82,7 @@ The controller then:
 4. Deliberately disconnects that worker after it claims the task, leaving its lease incomplete.
 5. Detects the missed heartbeat, promotes an ARM64 standby and requeues the abandoned lease.
 6. Requires the promoted ARM worker to run the AI task and return a verifier token.
-7. Submits a second FP4 vector operation and verifies its packed-result SHA-256 digest.
+7. Submits a second FP4 vector operation through the compiled C11 64-lane LUT2 kernel and verifies its packed-result SHA-256 digest and reported engine.
 8. Records which worker ran each task, retry count, model revision, token metrics, pool state and FP4 digest.
 
 This tests mixed-architecture model availability and real task recovery. It does not claim that ARM and x86 inference have equal performance.
@@ -95,6 +97,14 @@ The separately qualified agent reference remains:
 
 That combination achieved 31.87 generated tokens/s on a four-vCPU x86 runner, passed a native function-call check and an independently verified OpenCode read/write/shell task, and successfully restored the same OpenCode session on a replacement runner. It is the advanced agent candidate; this branch first makes model inference an authenticated, schedulable MatrixFlow worker service.
 
+## Initial integration observations — 31 December 2026
+
+- The scheduler/worker/transport unit suite passed on the integration branch after correcting the standby test fixture to use a true 1-active/1-standby pool.
+- A full eight-runner cohort successfully installed Ollama, downloaded the 522 MB `qwen3:0.6b` model and passed its local inference preflight on all four x86-64 and all four ARM64 workers.
+- That cohort did **not** complete pool registration: the controller failed to extract the Quick Tunnel hostname because the shell regex had an over-escaped dot. The hostname regex has been corrected to the existing hardware-pool workflow's pattern. The older workers were still waiting for rendezvous when this note was updated, so the overall integration was not yet a pass.
+- The new native FP4 kernel was independently compiled with `-Wall -Wextra -Werror` and checked against scalar modulo-16 addition for lengths 0, 1, 2, 63, 64, 65, 127, 128, 129, 257, 4,096 and 65,536, plus null-pointer and invalid-value guards. This local test passed. The integration workflow repeats the build on hosted x86-64 and ARM64 runners.
+- The next full-run gate verifies the corrected rendezvous, x86 active/ARM standby composition, a dropped x86 AI lease recovered by a promoted ARM worker, then a compiled FP4 operation.
+
 ## Current evidence and next gates
 
 Earlier independently verified components:
@@ -105,15 +115,18 @@ Earlier independently verified components:
 
 This branch adds unit coverage for:
 
-- Ollama capability discovery and model digest.
+- Ollama capability discovery and exact model digest.
 - AI request bounds and loopback-only endpoint policy.
 - AI chat result and timing extraction.
 - Capability-aware AI task leasing and promoted-standby recovery.
-- Retention of the existing FP4 worker capability.
+- Portable compiled C FP4 LUT2 kernel execution at 64-lane boundaries.
+- Retention of the existing Python FP4 fallback when the native library is absent.
+
+The worker's `MATRIXFLOW_FP4_LIBRARY` environment variable selects the shared library. Inventory reports whether `c-lut2-bitsliced64` was loaded or the Python reference is active. The controller refuses the qualification unless every worker loaded the native kernel, then verifies the returned FP4 result identifies that engine.
 
 The next promotion gates are:
 
-1. Pass the eight-runner AI chat + ARM failover + FP4 integration workflow.
+1. Pass the eight-runner AI chat + x86-to-ARM64 failover + compiled FP4 integration workflow.
 2. Add a model profile for the proven Ling/OpenCode agent, starting with x86 active/standby placement.
 3. Move session export/import into MatrixFlow's durable, authenticated state-transfer path.
 4. Add queue-level admission limits, model memory/context budgets and per-model worker concurrency.
