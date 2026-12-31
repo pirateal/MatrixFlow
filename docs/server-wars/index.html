@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#061018">
+<title>MatrixFlow · Server Wars</title>
+<style>
+:root{color-scheme:dark;--bg:#061018;--panel:#0b1c27;--line:#1e5360;--cyan:#54e8e0;--muted:#8eacb6;--ink:#e7fbfa;--green:#75f0b1;--red:#ff7189}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0}canvas{display:block}
+.top{position:fixed;z-index:2;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none}
+.brand,.hud,.panel{background:#071923dd;border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(12px);box-shadow:0 8px 30px #0006}
+.brand{padding:10px 14px;letter-spacing:.12em;font-weight:850}.brand small{display:block;color:var(--muted);font-weight:500;letter-spacing:0;font-size:11px}
+.hud{padding:9px 12px;display:flex;gap:16px;flex-wrap:wrap}.metric b{display:block;font-size:18px;color:var(--cyan)}.metric span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.1em}
+.panel{position:fixed;z-index:2;right:12px;top:94px;width:min(290px,calc(100vw - 24px));padding:12px;max-height:calc(100vh - 116px);overflow:auto}
+.panel h2{font-size:12px;letter-spacing:.12em;color:var(--cyan);margin:0 0 9px}
+.faction{padding:8px 0;border-bottom:1px solid #173a46}.faction:last-child{border:0}.frow{display:flex;justify-content:space-between;gap:8px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}.sub{font-size:10px;color:var(--muted);margin:3px 0 0 17px}
+.bar{height:4px;background:#17313c;border-radius:5px;margin-top:5px;overflow:hidden}.bar i{display:block;height:100%}
+.controls{position:fixed;z-index:2;left:12px;bottom:12px;display:flex;gap:7px;flex-wrap:wrap}
+button{background:#0b2b37;color:var(--ink);border:1px solid #286474;border-radius:9px;padding:9px 12px;font-weight:650;cursor:pointer}button:hover{background:#124453}
+.status{position:fixed;z-index:2;left:12px;top:92px;max-width:min(430px,calc(100vw - 330px));padding:8px 11px;border-radius:9px;background:#071923cc;border:1px solid #1e5360;color:var(--muted);font-size:11px}
+.legend{position:fixed;z-index:2;left:12px;bottom:62px;color:#9ebac2;font-size:10px;text-shadow:0 1px 4px #000}
+#toast{position:fixed;z-index:3;left:50%;top:48%;transform:translate(-50%,-50%);padding:16px 22px;background:#061820ed;border:1px solid var(--cyan);border-radius:14px;font-size:20px;font-weight:800;display:none;text-align:center}
+@media(max-width:700px){.top{flex-direction:column}.hud{gap:10px}.panel{top:auto;bottom:58px;right:8px;width:190px;max-height:42vh}.status{top:128px;max-width:calc(100vw - 220px)}.legend{bottom:12px;max-width:calc(100vw - 220px)}.brand{font-size:12px}}
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div class="top"><div class="brand">◈ MATRIXFLOW / SERVER WARS<small>Eight autonomous factions · 3D hardware arena</small></div>
+<div class="hud"><div class="metric"><b id="clock">00:00</b><span>Battle time</span></div><div class="metric"><b id="alive">8 / 8</b><span>Factions alive</span></div><div class="metric"><b id="units">0</b><span>Combat units</span></div><div class="metric"><b id="workers">SIM</b><span>Server link</span></div></div></div>
+<div class="status" id="status">Local simulation active. Connect a MatrixFlow Swarm Deck status endpoint to annotate factions with live worker inventory.</div>
+<aside class="panel"><h2>SERVER COMMANDERS</h2><div id="roster"></div><p style="font-size:10px;color:var(--muted);margin:10px 0 0">AI tactics are prototype heuristics. No remote worker command channel is enabled in this version.</p></aside>
+<div class="legend">DRAG: orbit · WHEEL: zoom · RIGHT-DRAG: pan · Crystals: energy · Bases: command cores</div>
+<div class="controls"><button id="pause">Ⅱ Pause</button><button id="reset">↻ New battle</button><button id="speed">Speed 1×</button><button id="link">Link worker status</button></div>
+<div id="toast"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+const $=id=>document.getElementById(id);
+const factions=[
+ {name:'XEON / RED',arch:'Intel Xeon · Heavy',color:0xff526b,tactic:'Fortress',x:-34,z:-34,unit:'heavy'},
+ {name:'XEON / BLUE',arch:'Intel Xeon · Tactical',color:0x4b9dff,tactic:'Pressure',x:0,z:-39,unit:'heavy'},
+ {name:'EPYC / GREEN',arch:'AMD EPYC · Industrial',color:0x5be39a,tactic:'Expansion',x:34,z:-34,unit:'builder'},
+ {name:'EPYC / GOLD',arch:'AMD EPYC · Balanced',color:0xffc857,tactic:'Balanced',x:39,z:0,unit:'builder'},
+ {name:'ARM / VIOLET',arch:'ARM64 · Agile',color:0xb18aff,tactic:'Raider',x:34,z:34,unit:'scout'},
+ {name:'ARM / CYAN',arch:'ARM64 · Scout',color:0x4de5df,tactic:'Recon',x:0,z:39,unit:'scout'},
+ {name:'GPU / WHITE',arch:'GPU · Swarm',color:0xeaf5ff,tactic:'Swarm',x:-34,z:34,unit:'drone'},
+ {name:'GPU / MAGENTA',arch:'GPU · Experimental',color:0xff72df,tactic:'Rush',x:-39,z:0,unit:'drone'}
+];
+let scene,camera,renderer,controls,clock,teams,resources,units,shots,paused=false,speed=1,elapsed=0,lastAI=0,workerSnapshot=null;
+const arena=94;
+function material(color,roughness=.65,metalness=.15){return new THREE.MeshStandardMaterial({color,roughness,metalness,emissive:color,emissiveIntensity:.12})}
+function init(){
+ scene=new THREE.Scene();scene.background=new THREE.Color(0x061018);scene.fog=new THREE.FogExp2(0x061018,.008);
+ camera=new THREE.PerspectiveCamera(52,innerWidth/innerHeight,.1,400);camera.position.set(82,86,104);
+ renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;$('view').appendChild(renderer.domElement);
+ controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,0,0);controls.enableDamping=true;controls.maxPolarAngle=Math.PI*.47;controls.minDistance=24;controls.maxDistance=190;
+ scene.add(new THREE.HemisphereLight(0x83d9dc,0x15212d,2));
+ const sun=new THREE.DirectionalLight(0xb4fff0,2.2);sun.position.set(-35,75,40);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);scene.add(sun);
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(arena*2,arena*2,1,1),material(0x0b2027,.95));ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+ const grid=new THREE.GridHelper(arena*2,48,0x1a7776,0x16404a);grid.position.y=.04;scene.add(grid);
+ // Hexagonal crystalline outcrops frame the battlefield.
+ for(let i=0;i<36;i++){const a=i/36*Math.PI*2,r=61+(i%3)*2;const h=2+(i*7%11);const m=new THREE.Mesh(new THREE.CylinderGeometry(.6,.95,h,6),material(i%2?0x146e70:0x17485b,.35,.55));m.position.set(Math.cos(a)*r,h/2,Math.sin(a)*r);m.rotation.y=a;scene.add(m)}
+ addResources();resetBattle();window.addEventListener('resize',resize);animate();
+}
+function addResources(){resources=[];for(let i=0;i<48;i++){const a=i*2.399,r=9+(i%7)*5,x=Math.cos(a)*r,z=Math.sin(a)*r;const mesh=new THREE.Mesh(new THREE.OctahedronGeometry(.75+(i%3)*.18),new THREE.MeshStandardMaterial({color:0x45e7dc,emissive:0x0b9d99,emissiveIntensity:1.4,metalness:.7,roughness:.2}));mesh.position.set(x,.9,z);mesh.castShadow=true;scene.add(mesh);resources.push({x,z,mesh,amount:100})}}
+function makeBase(t){const group=new THREE.Group();const core=new THREE.Mesh(new THREE.OctahedronGeometry(3.3,1),material(t.color,.3,.65));core.position.y=4;core.castShadow=true;group.add(core);const ring=new THREE.Mesh(new THREE.TorusGeometry(5,.25,8,48),new THREE.MeshBasicMaterial({color:t.color}));ring.rotation.x=Math.PI/2;ring.position.y=.3;group.add(ring);const tower=new THREE.Mesh(new THREE.CylinderGeometry(1.2,2,3,6),material(0x183b48));tower.position.y=1.5;group.add(tower);group.position.set(t.x,0,t.z);scene.add(group);t.baseMesh=group;t.hp=1000;t.resources=240;t.units=[]}
+function makeUnit(t,type){const g=new THREE.Group();let geo;if(type==='heavy')geo=new THREE.BoxGeometry(2.8,1.2,3.8);else if(type==='scout')geo=new THREE.ConeGeometry(1.05,2.8,5);else if(type==='drone')geo=new THREE.OctahedronGeometry(1.25);else geo=new THREE.BoxGeometry(2,1.5,2.5);
+ const body=new THREE.Mesh(geo,material(t.color,.4,.55));body.position.y=1;body.castShadow=true;g.add(body);const glow=new THREE.Mesh(new THREE.SphereGeometry(.32,8,8),new THREE.MeshBasicMaterial({color:t.color}));glow.position.y=2;g.add(glow);g.position.set(t.x+(Math.random()-.5)*5,0,t.z+(Math.random()-.5)*5);scene.add(g);
+ const u={mesh:g,team:t,type,hp:type==='heavy'?150:type==='builder'?110:75,max:type==='heavy'?150:type==='builder'?110:75,range:type==='heavy'?12:type==='builder'?8:9,damage:type==='heavy'?18:type==='builder'?8:11,speed:type==='scout'?8:type==='drone'?7:4.5,cool:Math.random(),alive:true};units.push(u);t.units.push(u)}
+function resetBattle(){if(!scene)return;for(const t of teams||[]){if(t.baseMesh)scene.remove(t.baseMesh)}for(const u of units||[])scene.remove(u.mesh);for(const s of shots||[])scene.remove(s.mesh);teams=factions.map(f=>({...f}));units=[];shots=[];elapsed=0;lastAI=0;paused=false;teams.forEach(t=>{makeBase(t);for(let i=0;i<3;i++)makeUnit(t,t.unit)});$('pause').textContent='Ⅱ Pause';$('toast').style.display='none';renderRoster();hud()}
+function nearestEnemy(u){let best=null,dist=1e9;for(const t of teams){if(t===u.team||t.hp<=0)continue;const d=Math.hypot(t.x-u.mesh.position.x,t.z-u.mesh.position.z);if(d<dist){best=t;dist=d}}return best?{target:best,d:dist}:null}
+function aiStep(dt){for(const t of teams){if(t.hp<=0)continue;const alive=t.units.filter(u=>u.alive);const rate=t.tactic==='Swarm'?1.3:t.tactic==='Expansion'?1.05:1;if(t.resources>95&&alive.length<34&&Math.random()<.8*rate){const types=t.tactic==='Swarm'?['drone','drone','scout']:t.tactic==='Raider'?['scout','scout','heavy']:t.tactic==='Fortress'?['heavy','heavy','builder']:['builder','scout','heavy'];makeUnit(t,types[Math.floor(Math.random()*types.length)]);t.resources-=65}
+ for(const u of alive){const e=nearestEnemy(u);if(!e)continue;const p=u.mesh.position,tx=e.target.x,tz=e.target.z,dx=tx-p.x,dz=tz-p.z,d=Math.hypot(dx,dz);u.cool-=dt;if(d>u.range*.72){const step=Math.min(d-u.range*.65,u.speed*dt);p.x+=dx/d*step;p.z+=dz/d*step;u.mesh.rotation.y=Math.atan2(dx,dz)}else if(u.cool<=0){u.cool=u.type==='heavy'?1.25:.85;const m=new THREE.Mesh(new THREE.SphereGeometry(.28,8,8),new THREE.MeshBasicMaterial({color:u.team.color}));m.position.copy(p).y+=1.2;scene.add(m);shots.push({mesh:m,team:u.team,target:e.target,damage:u.damage,life:1.5})}}
+ }}
+function update(dt){elapsed+=dt;for(const r of resources){r.mesh.rotation.y+=dt*.5;r.mesh.position.y=.9+Math.sin(elapsed*2+r.x)*.16}
+ if(elapsed-lastAI>1.1){aiStep(Math.min(elapsed-lastAI,1.5));lastAI=elapsed}
+ for(let i=shots.length-1;i>=0;i--){const s=shots[i],target=s.target;if(target.hp<=0){scene.remove(s.mesh);shots.splice(i,1);continue}const dest=new THREE.Vector3(target.x,2,target.z),dir=dest.sub(s.mesh.position),d=dir.length();if(d<2.5){target.hp-=s.damage;scene.remove(s.mesh);shots.splice(i,1);if(target.hp<=0){target.hp=0;scene.remove(target.baseMesh);for(const u of target.units){u.alive=false;scene.remove(u.mesh)}}}else{s.mesh.position.add(dir.normalize().multiplyScalar(Math.min(32*dt,d)));s.life-=dt;if(s.life<=0){scene.remove(s.mesh);shots.splice(i,1)}}}
+ for(const u of units){if(!u.alive)continue;u.hp=Math.min(u.max,u.hp+dt*.12)}
+ if(teams.filter(t=>t.hp>0).length<=1){paused=true;const winner=teams.find(t=>t.hp>0);$('toast').textContent=winner?winner.name+' WINS':'DRAW';$('toast').style.display='block'}
+}
+function renderRoster(){ $('roster').innerHTML=teams.map(t=>'<div class="faction"><div class="frow"><span><i class="dot" style="background:#'+t.color.toString(16).padStart(6,'0')+'"></i><b>'+t.name+'</b></span><b>'+Math.ceil(t.hp/10)+'%</b></div><div class="sub">'+t.arch+' · '+t.tactic+' · '+t.units.filter(u=>u.alive).length+' units</div><div class="bar"><i style="width:'+t.hp/10+'%;background:#'+t.color.toString(16).padStart(6,'0')+'"></i></div></div>').join('')}
+function hud(){$('clock').textContent=String(Math.floor(elapsed/60)).padStart(2,'0')+':'+String(Math.floor(elapsed%60)).padStart(2,'0');$('alive').textContent=teams.filter(t=>t.hp>0).length+' / 8';$('units').textContent=units.filter(u=>u.alive).length;renderRoster()}
+function resize(){camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)}
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.05)*speed;if(!paused)update(dt);controls.update();renderer.render(scene,camera);if(Math.floor(elapsed)%2===0)hud()}
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'▶ Resume':'Ⅱ Pause'};
+$('reset').onclick=()=>resetBattle();$('speed').onclick=()=>{speed=speed===1?2:speed===2?4:1;$('speed').textContent='Speed '+speed+'×'};
+$('link').onclick=async()=>{const url=prompt('Swarm Deck status URL (for example https://your-controller/api/v1/status):');if(!url)return;try{const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);workerSnapshot=await r.json();const ws=workerSnapshot.workers||[];$('workers').textContent=ws.filter(w=>w.status==='online').length+' ONLINE';$('status').textContent='Read-only worker inventory linked: '+ws.length+' registered · '+ws.filter(w=>w.status==='online').length+' online. Faction AI remains local in this prototype; no remote orders are sent.';for(let i=0;i<Math.min(8,ws.length);i++){teams[i].arch=(ws[i].architecture||teams[i].arch)+' · '+((ws[i].inventory||{}).cpu||{}).model||''}renderRoster()}catch(e){$('status').textContent='Worker status link failed: '+e.message+' (check URL, CORS and controller availability)'}};
+clock=new THREE.Clock();init();
+</script>
+</body></html>
