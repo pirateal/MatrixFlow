@@ -180,3 +180,17 @@ The reference machine was extended to cover independent-lane vector ADD4, input 
 
 The latest general multi-architecture documentation qualification also passed:
 - Run `52930109766`: https://github.com/pirateal/MatrixFlow/actions/runs/52930109766
+
+
+## Weighted 4D lattice source audit
+
+A source-level and mathematical audit is now recorded in [WEIGHTED_4D_SOURCE_AND_MATHEMATICAL_AUDIT.md](WEIGHTED_4D_SOURCE_AND_MATHEMATICAL_AUDIT.md). The audit recovers the Pass14 core, Pass16 AVX2 byte path, Pass45 conversion-inclusive harness and Pass36 packing dependency. It formalizes the GF(16) update rule, 2×2×4×4 tile layout, periodic 4D topology, coefficient-residue reduction and S-box implementation lineage.
+
+Important engineering gates from the audit:
+- Exhaustively compare all 16 S-box inputs across scalar, inverse-based bit-sliced, direct ANF and shared ANF forms.
+- Add a programme-owned independent global-coordinate oracle and boundary-heavy tests.
+- Add a portable non-AVX2 implementation and qualify it on x86-64 and ARM64.
+- Preserve serial deterministic semantics before introducing tile-parallel execution and per-step barriers.
+- Keep the 4D lattice distinct from CCA until an authoritative formal specification establishes a connection.
+
+The historical Pass45 11–12× ratios remain descriptive runner-specific results. They are not architecture acceptance gates and do not establish physical cache residency.
