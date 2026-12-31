@@ -167,6 +167,7 @@ def main() -> int:
     parser.add_argument("--target-fps", type=int, default=60, help="DXcam capture-loop target (1-120).")
     parser.add_argument("--poll-hz", type=int, default=240, help="Maximum client poll frequency (1-1000).")
     parser.add_argument("--max-width", type=int, default=1280, help="Maximum returned image width.")
+    parser.add_argument("--label", default="unspecified", help="Optional operator label, e.g. foreground, background, minimized.")
     parser.add_argument("--output-dir", type=Path, help="Report directory; defaults to Documents/MatrixFlowSessions.")
     args = parser.parse_args()
 
@@ -216,6 +217,7 @@ def main() -> int:
                 "output_label": label,
                 "error": f"{type(exc).__name__}: {exc}",
             }
+        result["capture_state_label"] = str(args.label)[:64]
         results.append(result)
         print(json.dumps(result, ensure_ascii=False))
 
@@ -232,6 +234,7 @@ def main() -> int:
         "duration_per_output_seconds": args.duration,
         "warmup_seconds": args.warmup,
         "max_width": args.max_width,
+        "capture_state_label": str(args.label)[:64],
     }
     json_path, csv_path = write_report(results, output_dir, metadata)
     print(f"\nReports saved:\n  {json_path}\n  {csv_path}")
