@@ -91,6 +91,7 @@ class AIComputeWorkerTests(unittest.TestCase):
         sent=FakeOllamaHandler.calls[-1]
         self.assertEqual(sent["model"],MODEL)
         self.assertFalse(sent["stream"])
+        self.assertFalse(sent["think"])
         self.assertEqual(sent["options"]["temperature"],0)
         self.assertEqual(sent["options"]["num_predict"],24)
 
