@@ -88,13 +88,15 @@ jobs:
           rows=[json.loads(x) for x in open("s60-results/engine-benchmark.ndjson")]
           assert rows[0]["record"] == "s60_engine_benchmark_header"
           data=[x for x in rows if x.get("record") == "s60_engine_benchmark"]
-          assert len(data) == 12, len(data)
+          assert len(data) == 16, len(data)
+          assert sum(x["selection"] == "forced" for x in data) == 12
+          assert sum(x["selection"] == "automatic" for x in data) == 4
           assert {x["kernel"] for x in data} == {"flat","cache_tiled","six_plane"}
           assert {x["stages"] for x in data} == {8,128}
           assert {x["bytes_per_array"] for x in data} == {262144,1048576}
           assert all(x["correctness"] == "passed" for x in data)
           assert rows[-1]["record"] == "s60_engine_benchmark_completion"
-          print("Validated 12 forced-kernel timing records; every result passed exact-output checks")
+          print("Validated 12 forced-kernel and 4 automatic-dispatch timing records; all exact-output checks passed")
           PY
       - name: Exhaustive and exact arithmetic tests
         run: python -m unittest discover -s experiments/babylonian_s60 -v
