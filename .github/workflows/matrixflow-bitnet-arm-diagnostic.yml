@@ -1,0 +1,100 @@
+name: MatrixFlow BitNet ARM64 build diagnostic
+
+on:
+  push:
+    branches:
+      - matrixflow-ai-acceleration-research-v1
+    paths:
+      - ".github/workflows/matrixflow-bitnet-arm-diagnostic.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bitnet-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/checkout@v4
+        with:
+          repository: microsoft/BitNet
+          ref: main
+          path: BitNet
+          submodules: recursive
+      - name: Install compiler and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake ninja-build git-lfs
+          git lfs install
+          clang-18 --version
+          clang++-18 --version
+          cmake --version
+          mkdir -p results
+          { date -u; uname -a; lscpu; free -h; df -h; } | tee results/hardware.txt
+          git -C BitNet rev-parse HEAD | tee results/bitnet-revision.txt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install BitNet Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r BitNet/requirements.txt
+          python -m pip install --upgrade "huggingface_hub[cli]"
+      - name: Download the official 2.4B BitNet model
+        run: |
+          hf download microsoft/BitNet-b1.58-2B-4T-gguf \
+            --local-dir BitNet/models/BitNet-b1.58-2B-4T
+          find BitNet/models/BitNet-b1.58-2B-4T -maxdepth 1 -type f -printf '%f %s bytes\n' \
+            | tee results/model-files.txt
+      - name: Build BitNet I2_S kernels (retain failure for diagnosis)
+        id: build
+        continue-on-error: true
+        env:
+          CC: clang-18
+          CXX: clang++-18
+          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: |
+          cd BitNet
+          python -u setup_env.py -md models/BitNet-b1.58-2B-4T -q i2_s \
+            2>&1 | tee ../results/setup-env.log
+      - name: Capture compiler and CMake diagnostics
+        if: always()
+        run: |
+          set +e
+          cp BitNet/logs/compile.log results/bitnet-compile.log 2>/dev/null
+          cp BitNet/logs/setup.log results/bitnet-setup.log 2>/dev/null
+          find BitNet/build -name CMakeError.log -o -name CMakeOutput.log \
+            | while read f; do cp "$f" "results/$(basename "$(dirname "$f")")-$(basename "$f")"; done
+          find results -maxdepth 1 -type f -printf '%f %s bytes\n' | sort
+          for f in results/bitnet-compile.log results/setup-env.log; do
+            if [ -f "$f" ]; then tail -n 160 "$f"; fi
+          done
+      - name: Run BitNet smoke test if build succeeded
+        if: steps.build.outcome == 'success'
+        run: |
+          cd BitNet
+          python run_inference.py \
+            -m models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf \
+            -p "Explain CPU cache locality in one paragraph." -n 96 -t 4 -c 2048 -cnv \
+            2>&1 | tee ../results/bitnet-inference.log
+          python utils/e2e_benchmark.py \
+            -m models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf \
+            -p 256 -n 128 -t 4 \
+            2>&1 | tee ../results/bitnet-e2e-benchmark.log
+      - name: Upload ARM64 build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-bitnet-arm64-diagnostics-${{ github.run_id }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Require a successful inference-capable build
+        if: always()
+        run: |
+          test -s BitNet/models/BitNet-b1.58-2B-4T/ggml-model-i2_s.gguf
+          test -s BitNet/build/bin/main || test -s BitNet/build/bin/llama-cli
