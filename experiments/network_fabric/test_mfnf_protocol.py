@@ -7,7 +7,7 @@ import asyncio
 
 from mfnf_protocol import (
     ACK, DATA, HEADER, MAX_PAYLOAD, Frame, ProtocolError, decode_frame, encode_frame,
-    issue_worker_ticket, verify_worker_ticket, read_frame, write_frame,
+    issue_worker_ticket, verify_worker_ticket, read_frame, write_frame, SequenceGuard,
 )
 
 KEY = b"k" * 32
@@ -40,6 +40,22 @@ class FrameTests(unittest.TestCase):
             encode_frame(Frame(99, 0, b""), KEY)
         with self.assertRaises(ProtocolError):
             encode_frame(Frame(DATA, -1, b""), KEY)
+
+
+class SequenceGuardTests(unittest.TestCase):
+    def test_accepts_monotonic_sequences(self):
+        guard = SequenceGuard()
+        for sequence in (0, 1, 7, 0xFFFFFFFF):
+            guard.accept(sequence)
+        self.assertEqual(guard.highest, 0xFFFFFFFF)
+
+    def test_rejects_duplicate_regression_and_invalid_types(self):
+        guard = SequenceGuard()
+        guard.accept(4)
+        for sequence in (4, 3, -1, 0x100000000, True, 4.0):
+            with self.assertRaises(ProtocolError):
+                guard.accept(sequence)
+        self.assertEqual(guard.highest, 4)
 
 
 class TicketTests(unittest.TestCase):
