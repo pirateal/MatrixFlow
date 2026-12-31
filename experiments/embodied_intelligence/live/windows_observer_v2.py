@@ -141,7 +141,7 @@ async def observe(args):
                         shot = sct.grab(region)
                         image = Image.frombytes("RGB", shot.size, shot.rgb)
                         original_size = image.size
-                        image.thumbnail((args.max_width, int(args.max_width * 9 / 16)))
+                        image.thumbnail((args.max_width, args.max_width))
                         buf = io.BytesIO()
                         image.save(buf, format="JPEG", quality=args.quality, optimize=True)
                         frame_id += 1
