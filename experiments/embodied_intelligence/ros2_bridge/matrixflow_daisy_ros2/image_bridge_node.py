@@ -102,6 +102,8 @@ class DaisyImageBridge(Node):
                 jpeg_bytes=output.getvalue(),
                 goal=self.goal,
                 camera_frame_id=message.header.frame_id,
+                source_width=original_width,
+                source_height=original_height,
                 stamp_sec=int(stamp.sec),
                 stamp_nanosec=int(stamp.nanosec),
                 camera_info=scale_camera_info(self.camera_info, image.width, image.height),
