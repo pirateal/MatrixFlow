@@ -116,7 +116,7 @@ jobs:
           assert bridge[-1]["record"] == "completion"
           pipeline=[json.loads(line) for line in open("s60-results/pipeline.ndjson")]
           assert pipeline[0]["record"] == "pipeline_header"
-          assert sum(x.get("record") == "pipeline" for x in pipeline) == 25
+          assert sum(x.get("record") == "pipeline" for x in pipeline) == 35
           assert all(x.get("correctness") == "passed" for x in pipeline
                      if x.get("record") == "pipeline")
           assert pipeline[-1]["record"] == "pipeline_completion"
