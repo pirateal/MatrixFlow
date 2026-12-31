@@ -271,3 +271,23 @@ scheduler. The next architecture milestone is a second mathematically
 different kernel descriptor/adapter and exactness-aware adapter tests; after
 that, the envelope can be bound to existing MatrixFlow authenticated
 bidirectional networking.
+
+
+## Second native kernel adapter: Babylonian S60
+
+The common invocation and wire contract now has a second native kernel:
+exact unsigned base-60 positional addition. Its descriptor and adapter are
+separate from the GF(16) weighted 4D lattice and retain base-60 digit validity,
+most-significant-first order and carry semantics. The implementation is
+traceable to the existing S60 source branch at pinned commit
+`743f3a806893bbf94048dd425f17ffd2d0b7c6ce`.
+
+The adapter's carry fixture `[59,59] + [0,1] = [1,0,0]`, reserved digit
+rejection and canonical wire round trip passed on x86-64 and ARM64 in
+[run 52933974365](https://github.com/pirateal/MatrixFlow/actions/runs/52933974365).
+
+This is a second independently executable kernel under the same outer
+contract, not yet a cross-kernel operation. No conversion between GF(16) and
+S60 has been asserted. The next step is to define and test explicit adapter
+mappings (including loss/inverse semantics) only where a real workload needs
+them, then add a local kernel registry/dispatcher before networking.
