@@ -4,6 +4,7 @@ on:
     branches: [matrixflow-clocked-multidimensional-fabric-v1]
     paths:
       - "experiments/emulator_overlay/matrixflow_clocked_multidimensional_fabric.c"
+      - "experiments/emulator_overlay/matrixflow_fp4_sequential_cells.c"
       - ".github/workflows/matrixflow-clocked-multidimensional-fabric.yml"
   workflow_dispatch:
  # Fabric verification uses a packed-state differential oracle.
@@ -27,6 +28,8 @@ jobs:
         run: |
           cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_clocked_multidimensional_fabric.c -o results/fabric
           ./results/fabric | tee results/fabric.jsonl
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_fp4_sequential_cells.c -o results/sequential
+          ./results/sequential | tee results/sequential.json
           python3 - <<'PY'
           import json
           rows=[json.loads(x) for x in open("results/fabric.jsonl") if x.strip()]
@@ -34,7 +37,10 @@ jobs:
           assert [x["dimensions"] for x in profiles]==[1,2,3,6], profiles
           assert all(x["exact_match"] for x in profiles), profiles
           assert rows[-1]["status"]=="PASS"
-          print("PASS: exact scalar differential verification in 1D/2D/3D/6D.")
+          seq=json.load(open("results/sequential.json"))
+          assert seq["status"]=="PASS" and seq["lut_truth_tables"]==16
+          assert seq["register_lanes"]==64 and seq["counter_cycles"]==257
+          print("PASS: 1D/2D/3D/6D fabric plus all 16 LUTs, 64-lane counter, shift register and LFSR.")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
