@@ -238,35 +238,54 @@ def run_controller(args):
             if marker not in response:
                 raise AssertionError("AI model did not return the required verifier token: "+response[:500])
 
-            fp4_payload=task_vectors(211)
-            manager.submit("pool-fp4-after-ai-recovery","fp4.vector_add",fp4_payload,max_attempts=3)
+            fp4_arm_payload=task_vectors(211)
+            fp4_x86_payload=task_vectors(223)
+            manager.submit("pool-fp4-arm-after-ai-recovery","fp4.vector_add",fp4_arm_payload,
+                requirements={"architecture":"aarch64"},max_attempts=3)
+            manager.submit("pool-fp4-x86-after-ai-recovery","fp4.vector_add",fp4_x86_payload,
+                requirements={"architecture":"x86_64"},max_attempts=3)
             deadline=time.monotonic()+args.failover_timeout
             while time.monotonic()<deadline:
-                fp4_task=manager.task("pool-fp4-after-ai-recovery")
-                if fp4_task["status"] in ("completed","failed"):
+                fp4_arm_task=manager.task("pool-fp4-arm-after-ai-recovery")
+                fp4_x86_task=manager.task("pool-fp4-x86-after-ai-recovery")
+                if all(t["status"] in ("completed","failed") for t in (fp4_arm_task,fp4_x86_task)):
                     break
                 time.sleep(.3)
-            fp4_task=manager.task("pool-fp4-after-ai-recovery")
-            if fp4_task["status"]!="completed" or fp4_task["result"]["output"]["sha256"]!=fp4_payload["expected_sha256"]:
-                raise AssertionError("FP4 logic task failed after AI inference task")
-            fp4_output=fp4_task["result"]["output"]
-            if fp4_output.get("engine")!="c-lut2-bitsliced64":
-                raise AssertionError("FP4 task did not execute through MatrixFlow's compiled 64-lane LUT2 kernel")
+            fp4_arm_task=manager.task("pool-fp4-arm-after-ai-recovery")
+            fp4_x86_task=manager.task("pool-fp4-x86-after-ai-recovery")
+            for task,payload,expected_arch in (
+                (fp4_arm_task,fp4_arm_payload,"aarch64"),
+                (fp4_x86_task,fp4_x86_payload,"x86_64"),
+            ):
+                if task["status"]!="completed" or task["result"]["output"]["sha256"]!=payload["expected_sha256"]:
+                    raise AssertionError(f"FP4 logic task failed on {expected_arch}: {task['error']}")
+                if task["result"]["output"].get("engine")!="c-lut2-bitsliced64":
+                    raise AssertionError(f"FP4 task on {expected_arch} did not use the compiled 64-lane LUT2 kernel")
+                if by_id[task["worker_id"]]["architecture"]!=expected_arch:
+                    raise AssertionError(f"FP4 task expected {expected_arch}, executed by {by_id[task['worker_id']]['architecture']}")
 
+            fp4_arm_output=fp4_arm_task["result"]["output"]
+            fp4_x86_output=fp4_x86_task["result"]["output"]
             final=manager.snapshot()
             print("MATRIXFLOW_AI_COMPUTE_POOL_PASS",json.dumps({
                 "pool":final["pool"],
                 "ai_task":{"task_id":ai_task["task_id"],"attempts":ai_task["attempts"],
                     "initial_worker":drop_worker,"executed_by":ai_task["worker_id"],
                     "initial_worker_architecture":by_id[drop_worker]["architecture"],
+                    "recovered_architecture":recovered_arch,
                     "model":ai_output.get("model"),"model_digest":common_model_digest,
                     "generated_tokens":ai_output.get("generated_tokens"),
                     "tokens_per_second":ai_output.get("tokens_per_second"),
                     "response_sha256":ai_output.get("response_sha256"),
                     "verifier_token":marker},
-                "fp4_task":{"task_id":fp4_task["task_id"],"executed_by":fp4_task["worker_id"],
-                    "cells":fp4_output["cells"],"engine":fp4_output["engine"],
-                    "sha256":fp4_output["sha256"]},
+                "fp4_arm_task":{"task_id":fp4_arm_task["task_id"],"executed_by":fp4_arm_task["worker_id"],
+                    "architecture":by_id[fp4_arm_task["worker_id"]]["architecture"],
+                    "cells":fp4_arm_output["cells"],"engine":fp4_arm_output["engine"],
+                    "sha256":fp4_arm_output["sha256"]},
+                "fp4_x86_task":{"task_id":fp4_x86_task["task_id"],"executed_by":fp4_x86_task["worker_id"],
+                    "architecture":by_id[fp4_x86_task["worker_id"]]["architecture"],
+                    "cells":fp4_x86_output["cells"],"engine":fp4_x86_output["engine"],
+                    "sha256":fp4_x86_output["sha256"]},
                 "dropped_worker":drop_worker,
                 "promoted_workers":[w["worker_id"] for w in promoted]},
                 sort_keys=True),flush=True)
