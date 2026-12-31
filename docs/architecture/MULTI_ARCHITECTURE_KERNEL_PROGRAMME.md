@@ -21,32 +21,51 @@ Every architecture must eventually provide:
 
 A kernel may be correct and useful even when it is slower. Performance is recorded as a characteristic, not used to erase an architecture's distinct benefits.
 
-## Workstreams
+## Architecture and engine workstreams
 
 | Workstream | Existing starting point | Kernel-stage work |
 |---|---|---|
 | MatrixFlow FP4 logic | FP4 fabric, truth-table descriptors, composed circuits and native SIMD kernels | Stabilise native state/operation API, circuit composition, exact semantics and cross-ISA verification |
 | Babylonian S60 | `experiments/babylonian_s60/`, including exact arithmetic, six-plane bridge and native execution-engine experiments | Consolidate the native S60 kernel API, arithmetic/matrix workloads, six-plane semantics and FP4 adapter |
 | MCCE | `experiments/cache_compute/` on `matrixflow-cache-expansion-fp4-fabric-v2` | Make cache planning/execution a reusable execution service for other kernels; preserve A/B/C/D comparison |
-| 4D lattice | MCCE strategy D and multidimensional experiments | Formalise coordinate mapping, traversal, neighbourhoods, layout invariants and executable workloads |
-| 6D lattice | Multidimensional fabric experiments | Define dimension/stride/address semantics and native operations before optimisation |
-| CCA / crystalline computation | Existing CCA and holographic research experiments | Recover the precise state model and transformation rules; turn validated operations into composable kernels |
-| Hexadecimal matrix | Existing hexadecimal representation experiments | Define native digit/state semantics, matrix operations and adapter rules |
-| Matrix Cylinder | Existing cylinder experiments | Define wrap/boundary semantics, neighbourhood operations and composition |
-| Nonlinear matrix | Existing nonlinear transformation experiments | Define state transitions, determinism, composition and reference workloads |
+| 4D lattice | MCCE strategy D; 4D holographic address/memory experiments | Formalise coordinate mapping, traversal, neighbourhoods, layout invariants and executable workloads |
+| Six-axis / 6D lattice | `experiments/moe_expert_v1/six_axis_braid.py`, CP decomposition and six-axis contraction | Separate native six-axis tensor semantics from model-specific compression; compose projection and stateful operations |
+| Event-driven nonlinear lattice | `experiments/moe_expert_v1/clockless_hyperlattice.py` and tests | Formalise event scheduling, topology, convergence, state transitions and composition; this is a discrete software scheduler model, not transistor-level asynchronous hardware |
+| Holographic associative memory | `experiments/holographic_memory/` | Qualify 4D address generation, associative trace recall, exact-tag verification, lossless payload tier and LUT read head |
+| Computational wave optics | `experiments/computational_wave_optics/` and multi-plane diffractive network | Qualify complex-field propagation, phase operators, interference/reconstruction and composed optical transforms; retain scalar-model limits |
+| Reversible multidimensional storage | `experiments/reversible_storage/` | Qualify exact FP4-symbol lattice transforms, nibble packing, integer 5/3 wavelets and encode/decode composition |
+| Virtual volume-holographic channel | `experiments/volume_holographic_storage/` | Qualify coherent page multiplexing, address selection, ECC, calibration, spatial channel and exact recovery |
+| CCA / crystalline computation | CCA research is referenced in project history; its precise current source entry point has not yet been located in the inspected branch trees | Recover the authoritative state model, algebra and transformation rules before implementing a new kernel |
+| Hexadecimal matrix | No authoritative implementation/test entry point identified in the inspected branch trees | Recover digit semantics, matrix operations, overflow and conversion rules before coding |
+| Matrix Cylinder | No authoritative implementation/test entry point identified in the inspected branch trees | Recover topology, boundary/wrap semantics and native operations before coding |
 
-The list deliberately distinguishes computational architectures from execution services and data layouts. MCCE is shared infrastructure; 4D/6D layouts may become independent kernels only where they have native operations and semantics beyond storage order.
+The list deliberately distinguishes computational architectures from execution services, storage/channel experiments and data layouts. MCCE is shared infrastructure. A representation or layout becomes an independent kernel only when it has native operations and semantics beyond storage order.
 
-## Parallel runner qualification: first wave
+## Parallel runner qualification: wave 1
 
-The first automated wave runs four independent GitHub-hosted jobs in parallel:
+Workflow: `.github/workflows/matrixflow-multi-architecture-kernel.yml`.
 
-- Babylonian S60 on Ubuntu x86-64 and Ubuntu ARM64.
-- FP4 + MCCE (including its 4D lattice strategy) on Ubuntu x86-64 and Ubuntu ARM64.
+Run 52926147924 passed all five jobs:
+- Babylonian S60 x86-64.
+- Babylonian S60 ARM64.
+- FP4 + MCCE + 4D lattice x86-64.
+- FP4 + MCCE + 4D lattice ARM64.
+- Combined evidence-presence verification.
 
-The workflow checks out each workstream's existing experimental branch into its own job. It does not copy or merge source between branches. Each job runs the source branch's existing correctness gates and uploads machine-readable evidence. The integration branch remains isolated from `main`.
+The source implementations were checked out from their existing experiment branches; no source was copied into or merged with `main`.
 
-This first wave is a qualification baseline, not a declaration that all listed architectures are already at kernel stage. Later waves add the CCA, hexadecimal, cylinder, nonlinear and 6D streams after their actual source/test entry points are identified.
+## Parallel runner qualification: wave 2
+
+Workflow: `.github/workflows/matrixflow-multi-architecture-kernel-wave2.yml`.
+
+Ten independent x86-64/ARM64 runner jobs are launched across five existing workstreams:
+- Six-axis CP tensor and event-driven nonlinear hyperlattice.
+- 4D holographic associative memory and FP4-LUT read head.
+- Computational wave optics and multi-plane diffractive network.
+- Reversible FP4 lattice storage and integer wavelet.
+- Virtual volume-holographic channel, ECC and spatial channel.
+
+These jobs reuse the source branches that already contain the experiments. Their results must be reported separately; successful tests qualify the existing implementation, not every conceptual architecture in the programme.
 
 ## Development sequence
 
@@ -65,4 +84,5 @@ No speed threshold is required at any gate. Correctness, semantics and completen
 - Do not claim an FPGA implementation or physical clock-cycle elimination; CPU execution reproduces programmable circuit models and cache-local execution.
 - Do not silently translate an architecture into binary integer arithmetic and call that its native kernel.
 - Keep numerical correctness, conversion loss, overflow, rounding and boundary behaviour explicit.
+- Distinguish virtual/sampled holographic models from physical optical systems.
 - Reuse the existing MatrixFlow networking and runner infrastructure for later distributed kernel tests; do not invent a second network fabric.
