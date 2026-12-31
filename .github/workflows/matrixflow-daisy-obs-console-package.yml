@@ -56,6 +56,7 @@ jobs:
             matrixflow_operator_console.py console_protocol.py obs_capture.py display_capture.py \
             capture_preview.py frame_recorder.py replay_observations.py \
             dxgi_capture.py dxgi_capture_preview.py test_dxgi_capture.py \
+            dxgi_benchmark.py test_dxgi_benchmark.py run_dxgi_benchmark.bat \\
             test_display_capture.py test_frame_recorder.py requirements.txt requirements-dxgi.txt \
             run_operator_console.bat run_operator_console_dxgi.bat \
             run_capture_preview.bat run_replay.bat run_dxgi_preview.bat \
