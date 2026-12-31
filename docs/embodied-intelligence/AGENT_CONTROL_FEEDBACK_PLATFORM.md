@@ -14,6 +14,8 @@ The `experiments/embodied_intelligence/live/` implementation already provides:
 - A coordinator WebSocket relay with a random per-session bearer path.
 - GitHub Actions OIDC identity checks for the vision and spatial workers.
 - A CPU YOLOv8n detector and a temporal screen-space tracker.
+- Operator-supplied observation goals carried with frames through the vision and spatial stages.
+- Optional authenticated registry slots for scene-understanding, reasoning and feedback workers; only vision and spatial are currently deployed.
 - Frame lifecycle messages, bounded in-flight frames, backpressure, stage timeouts and health reporting.
 
 The previous workflow had a concrete lifecycle defect: after readiness it unconditionally slept for only 900 seconds, then killed the relay and Cloudflare tunnel. Workers could still be running and reconnecting when the endpoint disappeared. The platform workflow now accepts a requested session duration (1–330 minutes), keeps the relay alive for that duration after readiness, and gives the coordinator and worker jobs compatible timeouts. A new dispatch no longer cancels an active session in the same concurrency group.
@@ -30,7 +32,7 @@ The previous workflow had a concrete lifecycle defect: after readiness it uncond
 | Feedback/evaluation | Python metrics + event store | Compare proposal with subsequent observation | Outcome, prediction error, confidence calibration |
 | Operator console | Existing MatrixFlow Swarm Deck / observer UI | Human approval, inspect telemetry and intervene | Auditable operator decisions |
 
-Runners are independently replaceable. The coordinator must not assume every role is connected at startup. A worker advertises its role, protocol version, model/runtime, capabilities and readiness; the router dispatches only to a compatible healthy worker.
+Runners are independently replaceable. The coordinator must not assume every role is connected at startup. A worker advertises its role, protocol version, model/runtime, capabilities and readiness; the router dispatches only to a compatible healthy worker. The current relay accepts optional `scene`, `reasoning` and `feedback` identities for discovery, but these roles do not yet have an inference/task route.
 
 ## Control and feedback loop
 
