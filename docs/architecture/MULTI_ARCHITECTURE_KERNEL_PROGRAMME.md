@@ -168,3 +168,15 @@ The event-driven sparse work must be interpreted carefully: the background traje
 The semantic registry has been expanded to include the global 2D/3D toroidal meshes, weighted 4D lattice and event-driven 4D delta execution.
 
 Source recovery record: `docs/architecture/ARCHITECTURE_SOURCE_RECOVERY.md`.
+
+
+### Semantic qualification follow-up
+
+The reference machine was extended to cover independent-lane vector ADD4, input gathering before destination writes, and conditional branch taken/not-taken semantics. The expanded x86-64 and ARM64 qualification passed:
+
+- Run `52930096243`: https://github.com/pirateal/MatrixFlow/actions/runs/52930096243
+- Both architecture jobs passed the registry check and complete exhaustive test suite.
+- The suite covers all byte values through every register and RAM address, all 65,536 ADD4 input pairs, vector-lane memory semantics, branch conditions and canonical cross-layout packet round trips.
+
+The latest general multi-architecture documentation qualification also passed:
+- Run `52930109766`: https://github.com/pirateal/MatrixFlow/actions/runs/52930109766
