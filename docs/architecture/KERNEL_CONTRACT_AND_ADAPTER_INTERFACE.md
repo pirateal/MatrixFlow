@@ -102,3 +102,30 @@ Before the interface is treated as stable:
 4. add a second, mathematically distinct kernel without changing the generic envelope;
 5. test adapter exactness/loss declarations;
 6. only then bind invocations to the existing MatrixFlow network.
+
+
+## 9. First executable contract implementation
+
+The proposed outer contract now has a small Python implementation:
+
+- `experiments/computational_architecture/kernel_contract.py` defines the
+  versioned invocation/result records and descriptor/invocation validation.
+- `experiments/computational_architecture/weighted_4d_adapter.py` is the
+  first native adapter. It accepts canonical one-byte-per-GF(16)-symbol
+  buffers, validates kernel and contract versions, invokes the independent
+  weighted 4D reference, and returns a typed result envelope.
+- `experiments/computational_architecture/weighted_4d_kernel_descriptor.json`
+  is the machine-readable descriptor for this kernel.
+
+The adapter is deliberately local and transport-neutral. It does not yet
+connect to a remote worker or network stream. Its x86-64 and ARM64 CI tests
+passed in
+[run 52933487089](https://github.com/pirateal/MatrixFlow/actions/runs/52933487089),
+including descriptor validation, a complete side-2 invocation whose output
+matches the golden SHA-256 fixture, and rejection of unsupported contract and
+kernel semantic versions.
+
+This is the first implementation slice, not yet a stable public ABI. The next
+steps are to add a canonical wire encoding for invocation/result envelopes,
+a second mathematically distinct kernel adapter, and cross-adapter tests before
+binding it to the existing MatrixFlow networking fabric.
