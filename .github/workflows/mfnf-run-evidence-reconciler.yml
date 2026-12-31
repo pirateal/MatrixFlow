@@ -1,0 +1,25 @@
+name: MFNF Run Evidence Reconciler
+on:
+  push:
+    branches: [mfnf-run-evidence-reconciler-v1]
+    paths:
+      - "experiments/network_node/mfnf_run_evidence.py"
+      - "experiments/network_node/test_mfnf_run_evidence.py"
+      - ".github/workflows/mfnf-run-evidence-reconciler.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile reconciler
+        run: python -m py_compile experiments/network_node/mfnf_run_evidence.py experiments/network_node/test_mfnf_run_evidence.py
+      - name: Run evidence regression suite
+        working-directory: experiments/network_node
+        run: python -m unittest -v test_mfnf_run_evidence.py
