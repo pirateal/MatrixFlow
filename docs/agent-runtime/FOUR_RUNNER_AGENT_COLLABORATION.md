@@ -75,8 +75,9 @@ Expected artifacts:
 
 - GitHub-hosted runners are ephemeral. Local model weights are downloaded independently on each runner; this is not shared RAM or shared model memory.
 - Shared project files move through the authenticated coordinator API, not a shared POSIX filesystem.
-- The Cloudflare Quick Tunnel is temporary and is not a stable production ingress.
-- The bootstrap artifact contains a bearer token. It is restricted to the repository's workflow artifact access, has one-day retention, and must not be made public or printed in logs.
+- This first collaboration prototype uses a temporary Cloudflare Quick Tunnel with an application bearer token. It does **not** yet use MatrixFlow's qualified inner TLS 1.3, certificate pinning, MuxTunnel, worker admission, or route-policy stack. Cloudflare terminates the outer tunnel TLS and can observe this prototype's bearer token and application traffic. Use only this synthetic task and no private source, credentials, or sensitive data.
+- The bootstrap artifact contains a bearer token. It is restricted to repository workflow artifact access, has one-day retention, and must not be made public or printed in logs.
+- This is a temporary reachability bridge, not a replacement for MatrixFlow's existing authenticated internal runner network. The production-grade follow-up must integrate the existing controller-routed TLS/Mux fabric and keep Cloudflare only as an optional outer reachability edge.
 - This test uses a narrow project workspace and a temporary coordinator. It does not yet prove durable queue semantics, controller failover, peer-to-peer routing, or safe unattended production code changes.
 - The OpenCode agent is given shell access in an ephemeral runner. Do not add deployment credentials or production secrets to this experiment.
 
