@@ -34,20 +34,16 @@ jobs:
           assert "realtime-avatar.html" in deck
           PY
           node --check /tmp/realtime.js
-      - name: Install Cloudflare Quick Tunnel
-        run: |
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
-          chmod +x "$RUNNER_TEMP/cloudflared"
-      - name: Publish temporary HTTPS preview
+      - name: Start HTTPS preview
         shell: bash
         run: |
           set -euo pipefail
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
           python3 -m http.server 8080 --bind 127.0.0.1 --directory docs/swarm > "$RUNNER_TEMP/http.log" 2>&1 &
-          HTTP_PID=$!
+          echo $! > "$RUNNER_TEMP/http.pid"
           "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate > "$RUNNER_TEMP/tunnel.log" 2>&1 &
-          TUNNEL_PID=$!
-          cleanup() { kill "$HTTP_PID" "$TUNNEL_PID" 2>/dev/null || true; }
-          trap cleanup EXIT
+          echo $! > "$RUNNER_TEMP/tunnel.pid"
           URL=""
           for attempt in $(seq 1 90); do
             URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/tunnel.log" | head -n 1 || true)"
@@ -55,7 +51,7 @@ jobs:
             sleep 1
           done
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/tunnel.log"; exit 1; fi
-          printf "SWARM_DECK=%s/\\nAV_LAB=%s/realtime-avatar.html\\n" "$URL" "$URL" > "$RUNNER_TEMP/live-preview.txt"
+          printf "SWARM_DECK=%s/\nAV_LAB=%s/realtime-avatar.html\n" "$URL" "$URL" > "$RUNNER_TEMP/live-preview.txt"
           echo "MatrixFlow Swarm Deck: $URL/"
           echo "Realtime A/V Lab: $URL/realtime-avatar.html"
           {
@@ -65,6 +61,19 @@ jobs:
             echo "- [Phone A/V Lab]($URL/realtime-avatar.html)"
             echo ""
             echo "Temporary HTTPS preview on an ephemeral runner; expected lifetime about 30 minutes."
-            echo "The page tests browser-local WebRTC loopback only; it does not stream media to a remote MatrixFlow AI worker."
+            echo "This page tests browser-local WebRTC loopback only; it does not stream media to a remote MatrixFlow AI worker."
           } >> "$GITHUB_STEP_SUMMARY"
-                    sleep 1800
+      - name: Publish preview URL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-live-preview-url
+          path: ${{ runner.temp }}/live-preview.txt
+          retention-days: 1
+      - name: Keep temporary preview online
+        run: sleep 1800
+      - name: Stop preview processes
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP/http.pid" "$RUNNER_TEMP/tunnel.pid"; do
+            if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
+          done
