@@ -75,6 +75,21 @@ class Machine:
         self.layout.write_reg(d,((hi&15)<<4)|(lo&15))
         self.layout.write_reg(fd,(lo>>4)|((hi>>4)<<1))
     def xor(self,d,a,b): self.layout.write_reg(d,self.layout.read_reg(a)^self.layout.read_reg(b))
+    def vadd4(self,dst_sum,dst_flags,src_a,src_b,length):
+        if not 0 <= length <= 256: raise ValueError("vector length must be in [0, 256]")
+        # Match the historical machine: gather both input vectors before stores.
+        left=[self.layout.read_mem(src_a+i) for i in range(length)]
+        right=[self.layout.read_mem(src_b+i) for i in range(length)]
+        sums=[]; flags=[]
+        for a,b in zip(left,right):
+            lo,hi=(a&15)+(b&15),(a>>4)+(b>>4)
+            sums.append(((hi&15)<<4)|(lo&15))
+            flags.append((lo>>4)|((hi>>4)<<1))
+        for i,(value,flag) in enumerate(zip(sums,flags)):
+            self.layout.write_mem(dst_sum+i,value)
+            self.layout.write_mem(dst_flags+i,flag)
+    def branch_if_nonzero(self,reg,target):
+        return target if self.layout.read_reg(reg)!=0 else None
     def compare_equal(self,d,a,b): self.layout.write_reg(d,int(self.layout.read_reg(a)==self.layout.read_reg(b)))
     def canonical_packet(self):
         return bytes(self.layout.read_reg(i) for i in range(8))+bytes(self.layout.read_mem(i) for i in range(256))
