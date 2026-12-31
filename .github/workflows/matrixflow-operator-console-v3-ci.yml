@@ -1,0 +1,38 @@
+name: MatrixFlow Operator Console v3 CI
+
+on:
+  push:
+    branches:
+      - matrixflow-embodied-agent-platform-v1
+      - embodied-live-url-auth
+    paths:
+      - 'experiments/embodied_intelligence/operator_console/**'
+      - '.github/workflows/matrixflow-operator-console-v3-ci.yml'
+  pull_request:
+    branches:
+      - embodied-live-url-auth
+    paths:
+      - 'experiments/embodied_intelligence/operator_console/**'
+      - '.github/workflows/matrixflow-operator-console-v3-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  protocol-and-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile operator console and tests
+        run: |
+          python -m py_compile \
+            experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
+            experiments/embodied_intelligence/operator_console/console_protocol.py \
+            experiments/embodied_intelligence/operator_console/tests/test_console_protocol.py
+      - name: Run protocol tests
+        working-directory: experiments/embodied_intelligence/operator_console
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
