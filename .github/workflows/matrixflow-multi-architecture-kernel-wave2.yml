@@ -264,3 +264,54 @@ jobs:
           path: holo-results/
           if-no-files-found: warn
           retention-days: 21
+
+  four-bit-algebra-torus-and-nonlinear-feedback:
+    name: "4-bit algebra + toroidal FP4 + nonlinear feedback / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: mf-computational-architecture
+          path: source
+          sparse-checkout: experiments/computational_architecture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner and exhaustively test 4-bit algebra definitions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cd source/experiments/computational_architecture
+          python -m unittest -v test_four_bit_algebras.py
+      - name: Test nonlinear feedback fixed point and accounting
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd source/experiments/computational_architecture
+          python -m unittest -v test_nonlinear_feedback_lattice.py
+      - name: Compile and verify 8x8 toroidal FP4 lattice
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd source/experiments/computational_architecture
+          python test_fp4_2d_torus.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave2-algebra-torus-nonlinear-${{ matrix.profile }}
+          path: source/experiments/computational_architecture/PASS*.md
+          if-no-files-found: warn
+          retention-days: 21
