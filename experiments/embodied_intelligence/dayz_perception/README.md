@@ -113,3 +113,24 @@ MF_FABRIC_VISION_MODEL_NAME=dayz-npc-v1
 Those variables must be set on the vision worker only. The generic worker reads the checkpoint through `fabric/vision_model.py`; no frame transport or planner changes are required. The current GitHub Actions worker deployment does not yet automatically transfer locally trained checkpoints between sessions, so do not assume that setting is already provisioned on hosted workers.
 
 A useful model is not established by training loss alone. Collect multiple game sessions, different maps/weather/lighting, diverse player/NPC distances, partial occlusion and negative/background frames. Keep whole sessions or contiguous capture groups out of training when evaluating generalisation.
+
+
+## Benchmark a trained detector on the validation images
+
+After training and evaluating a checkpoint, compare inference speed separately from detection quality. This benchmark loads only an existing local checkpoint and held-out images; it never downloads weights or starts training.
+
+CPU-first example:
+
+```bat
+benchmark_dayz_detector.bat "C:\path\to\best.pt" "C:\path\to\new_yolo_dataset" --device cpu --iterations 100 --warmup 10
+```
+
+On a compatible NVIDIA CUDA installation, explicitly select GPU 0:
+
+```bat
+benchmark_dayz_detector.bat "C:\path\to\best.pt" "C:\path\to\new_yolo_dataset" --device 0 --iterations 100 --warmup 10
+```
+
+The report includes mean, p50 and p95 inference latency, images/second, detections per inference, and counts by class. JSON and CSV are saved under `Documents\MatrixFlowSessions`. This measures local image-to-detection inference only; it does not include the MatrixFlow network, spatial worker or reasoning latency. Compare it with the remote pipeline metrics separately.
+
+The RTX 3060 can be selected through a compatible PyTorch CUDA installation. The RX 570 is AMD and must not be treated as a CUDA device; it remains a separate capture-output candidate unless a supported AMD compute runtime is deliberately configured. CPU is always the default and is the comparison baseline.
