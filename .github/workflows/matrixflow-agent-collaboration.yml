@@ -7,9 +7,6 @@ on:
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: matrixflow-agent-collaboration-v1
-  cancel-in-progress: false
 jobs:
   coordinator:
     runs-on: ubuntu-24.04
