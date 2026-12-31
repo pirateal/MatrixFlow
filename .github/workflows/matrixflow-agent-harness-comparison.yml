@@ -44,12 +44,30 @@ jobs:
             harness: claude-code
           - model: maternion/ling-3.0-tiny:8b
             harness: deepseek-harness
+          - model: qwen2.5-coder:7b
+            harness: opencode
+          - model: qwen2.5-coder:7b
+            harness: claude-code
+          - model: qwen2.5-coder:7b
+            harness: deepseek-harness
+          - model: deepseek-coder:6.7b
+            harness: opencode
+          - model: deepseek-coder:6.7b
+            harness: claude-code
+          - model: deepseek-coder:6.7b
+            harness: deepseek-harness
+          - model: codegemma:7b
+            harness: opencode
+          - model: codegemma:7b
+            harness: claude-code
+          - model: codegemma:7b
+            harness: deepseek-harness
 
     env:
       MODEL: ${{ matrix.model }}
       HARNESS: ${{ matrix.harness }}
       OLLAMA_HOST: http://127.0.0.1:11434
-      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_CONTEXT_LENGTH: "16384"
       OLLAMA_NUM_PARALLEL: "1"
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_KEEP_ALIVE: "30m"
@@ -87,7 +105,7 @@ jobs:
           sudo mkdir -p /etc/systemd/system/ollama.service.d
           sudo tee /etc/systemd/system/ollama.service.d/matrixflow-harness.conf >/dev/null <<'EOF'
           [Service]
-          Environment="OLLAMA_CONTEXT_LENGTH=8192"
+          Environment="OLLAMA_CONTEXT_LENGTH=16384"
           Environment="OLLAMA_NUM_PARALLEL=1"
           Environment="OLLAMA_MAX_LOADED_MODELS=1"
           Environment="OLLAMA_KEEP_ALIVE=30m"
@@ -180,7 +198,7 @@ jobs:
             "provider":{"ollama":{"npm":"@ai-sdk/openai-compatible","name":"Ollama",
               "options":{"baseURL":"http://127.0.0.1:11434/v1"},
               "models":{"$MODEL":{"name":"$MODEL","tool_call":true,
-                "limit":{"context":8192,"output":2048}}}}},
+                "limit":{"context":16384,"output":2048}}}}},
             "tools":{"bash":true,"read":true,"write":true,"edit":true,
               "glob":false,"grep":false,"task":false,"todowrite":false,"webfetch":false,"skill":false},
             "permission":{"*":"deny","read":"allow","edit":"allow",
@@ -215,6 +233,9 @@ jobs:
         timeout-minutes: 20
         run: |
           set -euo pipefail
+          export NPM_CONFIG_PREFIX="$HOME/.local"
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$HOME/.local/bin"
           ollama launch dsh --model "$MODEL" --yes --config | tee results/dsh-config.log
           dsh --version | tee results/harness-version.txt
           cd agent-workspace
@@ -241,6 +262,11 @@ jobs:
           echo "$RC" > ../results/verification-exit-code.txt
           if [ "$RC" -eq 0 ]; then echo "HARNESS_TASK_PASS=true" >> ../results/summary.env
           else echo "HARNESS_TASK_PASS=false" >> ../results/summary.env; fi
+          if python3 -c 'import json; d=json.load(open("../results/direct-benchmark.json")); raise SystemExit(0 if d.get("native_tool_call",{}).get("passed") else 1)'; then
+            echo "NATIVE_TOOL_CALL_PASS=true" >> ../results/summary.env
+          else
+            echo "NATIVE_TOOL_CALL_PASS=false" >> ../results/summary.env
+          fi
           cd ..
           python3 - <<'PY'
           import json, os
@@ -274,3 +300,14 @@ jobs:
           path: results/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Enforce qualification result
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ ! -f results/summary.env ]; then
+            echo "No qualification summary was produced."
+            exit 1
+          fi
+          grep -q '^HARNESS_TASK_PASS=true$' results/summary.env
+          grep -q '^NATIVE_TOOL_CALL_PASS=true$' results/summary.env
