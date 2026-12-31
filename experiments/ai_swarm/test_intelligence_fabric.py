@@ -22,7 +22,7 @@ class IntelligenceFabricTests(unittest.TestCase):
   self.assertEqual(self.fabric.claim("worker-1")["task_id"],"user-1")
  def test_lease_is_worker_and_token_bound(self):
   self.fabric.register_worker("worker-1",self.inventory,self.services)
-  self.fabric.register_worker("worker-2",self.inventory,self.services)
+  self.fabric.register_worker("worker-2",self.inventory,[dict(self.services[0],service_id="worker-2:llm")])
   self.fabric.submit("t1","test",{},"research",1.0,128,"user"); task=self.fabric.claim("worker-1")
   with self.assertRaises(PermissionError): self.fabric.complete("worker-2","t1",task["lease_token"],{})
   with self.assertRaises(PermissionError): self.fabric.complete("worker-1","t1","wrong",{})
