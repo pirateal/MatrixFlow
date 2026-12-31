@@ -110,9 +110,9 @@ static void planes_kernel(S60Engine *e,const uint8_t *a,const uint8_t *b,
                           size_t n,size_t stages) {
     transpose_inputs(e,a,b,c,ci,n);
     uint64_t *carry_in=e->pco0,*carry_out=e->pco1;
-    uint64_t *cur[S60_PLANES],*next[S60_PLANES],*spare[S60_PLANES];
+    uint64_t *cur[S60_PLANES],*next[S60_PLANES];
     for(unsigned bit=0;bit<6;++bit) {
-        cur[bit]=e->ps0[bit];next[bit]=e->ps1[bit];spare[bit]=e->ps0[bit];
+        cur[bit]=e->ps0[bit];next[bit]=e->ps1[bit];
     }
     for(size_t w=0;w<e->plane_words;++w) {
         uint64_t av[6],bv[6],ov[6],co;
@@ -130,7 +130,7 @@ static void planes_kernel(S60Engine *e,const uint8_t *a,const uint8_t *b,
             carry_out[w]=co;
         }
         for(unsigned bit=0;bit<6;++bit) {
-            uint64_t *t=cur[bit];cur[bit]=next[bit];next[bit]=spare[bit];spare[bit]=t;
+            uint64_t *t=cur[bit];cur[bit]=next[bit];next[bit]=t;
         }
         uint64_t *ct=carry_in;carry_in=carry_out;carry_out=ct;
     }
