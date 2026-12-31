@@ -132,13 +132,16 @@ class WorkerRuntime:
         self.capabilities=["system.inspect","fp4.vector_add"]
         self.ollama_url=_local_ollama_url()
         self.ollama_model=os.environ.get("MATRIXFLOW_OLLAMA_MODEL","").strip()
+        self.ollama_model_digest=None
         self.ollama_available=False
         if self.ollama_url and self.ollama_model:
             try:
                 tags=_ollama_json(self.ollama_url,"/api/tags",timeout=2.0)
                 models=tags.get("models",[])
-                known={str(item.get("name","")) for item in models if isinstance(item,dict)}
-                if self.ollama_model in known:
+                selected=next((item for item in models
+                    if isinstance(item,dict) and str(item.get("name",""))==self.ollama_model),None)
+                if selected:
+                    self.ollama_model_digest=str(selected.get("digest") or "") or None
                     self.ollama_available=True
                     self.capabilities.append("ai.chat")
             except (OSError,ValueError,RuntimeError,urllib.error.URLError):
@@ -146,6 +149,7 @@ class WorkerRuntime:
         self.inventory["ai_inference"]={
             "provider":"ollama" if self.ollama_url and self.ollama_model else None,
             "model":self.ollama_model or None,
+            "model_digest":self.ollama_model_digest,
             "available":self.ollama_available,
             "endpoint":"loopback" if self.ollama_url else None,
             "capability":"ai.chat" if self.ollama_available else None,
