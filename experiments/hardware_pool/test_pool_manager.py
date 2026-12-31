@@ -24,6 +24,7 @@ class PoolManagerTests(unittest.TestCase):
         self.pool.submit("t1","fp4.vector_add",{"x":1},now=101)
         self.assertIsNone(self.pool.claim("c",now=102))
         lease=self.pool.claim("a",now=102)
+        self.pool.heartbeat("c",now=112)
         self.assertEqual(lease["task_id"],"t1")
         self.assertEqual(self.pool.complete("a","t1",lease["lease_token"],{"ok":True},now=103)["status"],"completed")
     def test_requirements_select_matching_worker(self):
@@ -34,7 +35,6 @@ class PoolManagerTests(unittest.TestCase):
         self.assertEqual(self.pool.claim("arm",now=102)["task_id"],"arm-task")
     def test_stale_lease_recovered_and_standby_promoted(self):
         self.add("a"); self.add("b"); self.add("c")
-        self.pool.heartbeat("c",now=112)
         self.pool.submit("t1","fp4.vector_add",{},now=101)
         lease=self.pool.claim("a",now=102)
         snap=self.pool.snapshot(now=113)
