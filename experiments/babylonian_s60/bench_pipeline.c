@@ -119,7 +119,7 @@ static int check_first_stage(Pipeline *p){
 }
 static void native_compute(Pipeline *p,unsigned stages){
     for(size_t w=0;w<p->words;++w){
-        uint64_t a[6],b[6],c[6],out[6],carry;
+        uint64_t a[6],b[6],out[6],carry;
         for(unsigned bit=0;bit<6;++bit){a[bit]=p->pa.p[bit][w];b[bit]=p->pb.p[bit][w];}
         add64(a,b,p->pci[w],out,&carry);
         for(unsigned bit=0;bit<6;++bit)p->ps1.p[bit][w]=out[bit];
