@@ -102,3 +102,10 @@ Eight-worker remote failover qualification is now enabled for this branch. The
 dedicated workflow starts the four x86-64 and four ARM64 worker cohort and
 injects one active-worker loss after task claim. Do not call this qualified
 until the controller prints `MATRIXFLOW_EIGHT_WORKER_FAILOVER_PASS`.
+
+
+Failover refinement: recovery tasks can be constrained to a worker that has
+actually been promoted from warm standby. The eight-node test now requires the
+abandoned task to complete on that promoted worker, not merely on any surviving
+active worker. Workers also treat the controller's end-of-run stream closure as
+normal shutdown rather than reporting a broken-pipe failure.
