@@ -110,7 +110,7 @@ class TypedKernelGraphTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             validate_graph(cyclic, self.kernels, self.mappings)
-        with self.assertRaisesRegex(ValueError, "missing external input"):
+        with self.assertRaisesRegex(ValueError, "external input set mismatch"):
             execute_graph(graph, self.kernels, self.mappings, {"left": bytes((1,))})
 
     def test_mapping_domain_must_match_direction(self):
