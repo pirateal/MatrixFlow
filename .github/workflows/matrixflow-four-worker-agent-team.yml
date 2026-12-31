@@ -64,13 +64,21 @@ jobs:
           In plan.md explain the decomposition, dependencies (none between workers), artifact handoff and central verification gates. Do not claim that any worker has run or passed. Do not modify source, workflows, tests or existing docs. Use only the write tool for dispatch files. Use the read tool to inspect the repository. Do not invent tool calls."
           timeout --signal=TERM 15m opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > agent-run/controller-opencode.jsonl 2>&1
           python3 - <<'PY'
-          import pathlib
+          import json, pathlib
+          events = [json.loads(line) for line in pathlib.Path("agent-run/controller-opencode.jsonl").read_text().splitlines() if line.strip()]
+          completed = [
+              event.get("part", {}) for event in events
+              if event.get("type") == "tool_use"
+              and event.get("part", {}).get("state", {}).get("status") == "completed"
+          ]
+          names = {part.get("tool") for part in completed}
+          assert "read" in names and "write" in names, f"controller did not use real read/write tools: {sorted(names)}"
           required = [pathlib.Path("dispatch") / name for name in (
               "plan.md", "worker-01.md", "worker-02.md", "worker-03.md", "worker-04.md"
           )]
           for path in required:
               assert path.is_file() and path.stat().st_size >= 250, f"missing or undersized controller output: {path}"
-          print("CONTROLLER_DELEGATION_PASS")
+          print("CONTROLLER_DELEGATION_AND_TOOL_PASS", sorted(names))
           for path in required:
               print(path, path.stat().st_size, "bytes")
           PY
@@ -235,8 +243,40 @@ jobs:
               records["02"]["tests"] = {"npm_ci": install_result, "vite_build": build_result}
               if install_result["exit_code"] or build_result["exit_code"] or not (target / "dist" / "index.html").is_file():
                   all_ok = False
+              shutil.rmtree(target / "node_modules", ignore_errors=True)
+          hostnames = {}
+          inference_ok = {}
+          opencode_ok = {}
+          for agent in ("01", "02", "03", "04"):
+              artifact_root = root / f"matrixflow-agent-worker-{agent}"
+              runner_file = artifact_root / "agent-run" / "runner.txt"
+              smoke_file = artifact_root / "agent-run" / "model-smoke.json"
+              opencode_file = artifact_root / "agent-run" / "opencode.jsonl"
+              if runner_file.is_file():
+                  hostnames[agent] = runner_file.read_text(errors="replace").splitlines()[0].strip()
+              if smoke_file.is_file():
+                  try:
+                      inference_ok[agent] = "MATRIXFLOW_MODEL_READY" in json.loads(smoke_file.read_text()).get("response", "")
+                  except Exception:
+                      inference_ok[agent] = False
+              if opencode_file.is_file():
+                  try:
+                      events = [json.loads(line) for line in opencode_file.read_text().splitlines() if line.strip()]
+                      tools = {event.get("part", {}).get("tool") for event in events if event.get("type") == "tool_use" and event.get("part", {}).get("state", {}).get("status") == "completed"}
+                      opencode_ok[agent] = {"read", "write", "shell"}.issubset(tools)
+                  except Exception:
+                      opencode_ok[agent] = False
+          distinct_hosts = len(set(hostnames.values())) == 4 and len(hostnames) == 4
+          if not distinct_hosts or set(inference_ok) != {"01", "02", "03", "04"} or not all(inference_ok.values()):
+              all_ok = False
+          if set(opencode_ok) != {"01", "02", "03", "04"} or not all(opencode_ok.values()):
+              all_ok = False
           summary = {
               "expected_workers": 4,
+              "distinct_worker_runner_hosts": distinct_hosts,
+              "worker_hostnames": hostnames,
+              "model_inference_pass_by_worker": inference_ok,
+              "opencode_read_write_shell_pass_by_worker": opencode_ok,
               "workers_with_complete_deliverables": sum(not row["missing_files"] for row in records.values()),
               "workers": records,
               "all_required_checks_passed": all_ok,
