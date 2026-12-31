@@ -27,8 +27,9 @@ jobs:
           openssl version
       - name: Build generic and architecture-native variants
         run: |
-          g++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants_generic
-          g++ -O3 -march=native -mtune=native -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants_native
+          g++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations -fopt-info-vec-optimized=vectorization-generic.txt -fopt-info-vec-missed=vectorization-missed-generic.txt experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants_generic
+          g++ -O3 -march=native -mtune=native -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations -fopt-info-vec-optimized=vectorization-native.txt -fopt-info-vec-missed=vectorization-missed-native.txt experiments/real_workloads/bitcoin_sha256d_variants.cpp -lcrypto -o sha256d_variants_native
+          objdump -d -C sha256d_variants_native | grep -E 'vpxor|vpand|vpor|vpsrl|vpsll|eor|and|orr' | head -n 120 > native-vector-instructions.txt || true
       - name: Run generic and architecture-native tournament
         run: |
           set -o pipefail
@@ -39,5 +40,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sha256d-architecture-lab-${{ matrix.arch }}
-          path: sha256d-variants-${{ matrix.arch }}.txt
+          path: |
+            sha256d-variants-${{ matrix.arch }}.txt
+            vectorization-*.txt
+            native-vector-instructions.txt
           if-no-files-found: error
