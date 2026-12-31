@@ -30,6 +30,8 @@ def test_graceful_shutdown():
     finally:
         local.close()
         remote.close()
+    assert not local._threads, "local multiplexer left background threads running"
+    assert not remote._threads, "remote multiplexer left background threads running"
 
 
 test_graceful_shutdown()
