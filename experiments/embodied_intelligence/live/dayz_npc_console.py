@@ -31,37 +31,32 @@ class DayZNpcConsole(QMainWindow):
         title.setStyleSheet("font-size: 20px; font-weight: 700;")
         layout.addWidget(title)
         layout.addWidget(QLabel(
-            "Connect this PC to the temporary GitHub-runner relay. "
+            "Paste the one-time WebSocket URL from the GitHub Actions run. "
             "Remote workers analyse screenshots; game input stays local."
         ))
 
         connection = QGroupBox("1. Runner connection")
         c = QGridLayout(connection)
-        c.addWidget(QLabel("Temporary Cloudflare hostname:"), 0, 0)
+        c.addWidget(QLabel("WebSocket address:"), 0, 0)
         self.url = QLineEdit()
-        self.url.setPlaceholderText("wss://....trycloudflare.com")
+        self.url.setPlaceholderText("wss://....trycloudflare.com/<temporary-session-path>")
         c.addWidget(self.url, 0, 1, 1, 3)
-        c.addWidget(QLabel("Private session token:"), 1, 0)
-        self.token = QLineEdit()
-        self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token.setPlaceholderText("MF_EI_ACCESS_TOKEN (kept local; never share)")
-        c.addWidget(self.token, 1, 1, 1, 3)
-        c.addWidget(QLabel("Game window:"), 2, 0)
+        c.addWidget(QLabel("Game window:"), 1, 0)
         self.window_box = QComboBox()
-        c.addWidget(self.window_box, 2, 1, 1, 2)
+        c.addWidget(self.window_box, 1, 1, 1, 2)
         self.refresh_button = QPushButton("Refresh windows")
         self.refresh_button.clicked.connect(self.refresh_windows)
-        c.addWidget(self.refresh_button, 2, 3)
+        c.addWidget(self.refresh_button, 1, 3)
         self.connect_button = QPushButton("Connect + observe")
         self.connect_button.clicked.connect(self.start_observer)
-        c.addWidget(self.connect_button, 3, 1)
+        c.addWidget(self.connect_button, 2, 1)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_observer)
-        c.addWidget(self.stop_button, 3, 2)
+        c.addWidget(self.stop_button, 2, 2)
         self.status = QLabel("Status: not connected")
         self.status.setStyleSheet("font-weight: 600;")
-        c.addWidget(self.status, 3, 3)
+        c.addWidget(self.status, 2, 3)
         layout.addWidget(connection)
 
         controls = QGroupBox("2. Local character movement test")
@@ -107,9 +102,10 @@ class DayZNpcConsole(QMainWindow):
         layout.addWidget(output_group, 1)
 
         footer = QLabel(
-            "The session token is entered locally and masked in this field. Do not paste it into GitHub issues, logs or artifacts. Safety: start in a safe/offline test area. No memory reading, "
-            "game modification, anti-cheat bypass or remote shell is used. "
-            "The token is a private credential. Keep it secret."
+            "The WebSocket address contains a temporary access key. Keep it private "
+            "and do not post it in issues or screenshots. It expires when the runner "
+            "stops. Start in a safe/offline test area. No memory reading, game "
+            "modification, anti-cheat bypass or remote shell is used."
         )
         footer.setWordWrap(True)
         footer.setStyleSheet("color: #9a6b24;")
@@ -140,19 +136,14 @@ class DayZNpcConsole(QMainWindow):
             self.log.appendPlainText(f"Window enumeration failed: {exc}")
 
     def start_observer(self):
-        hostname = self.url.text().strip().rstrip("/")
-        token = self.token.text().strip().strip("/")
+        endpoint = self.url.text().strip()
         title = self.window_box.currentData()
-        if hostname.startswith("https://"):
-            endpoint = "wss://" + hostname[len("https://"):]
-        elif hostname.startswith("wss://"):
-            endpoint = hostname
-        else:
-            endpoint = ""
-        if not endpoint.startswith("wss://") or not token or not title:
+        if endpoint.startswith("https://"):
+            endpoint = "wss://" + endpoint[len("https://"):]
+        if not endpoint.startswith("wss://") or "/" not in endpoint[len("wss://"):].strip("/"):
             QMessageBox.warning(
                 self, "Connection details needed",
-                "Paste the temporary WSS hostname from the workflow, enter your private token, and select the game window."
+                "Paste the complete WebSocket address from endpoint.txt, including its session path, and select the game window."
             )
             return
         if not OBSERVER.exists():
@@ -166,7 +157,7 @@ class DayZNpcConsole(QMainWindow):
         self.log.appendPlainText(f"Starting observer for: {title}")
         self.process.start(
             sys.executable,
-            [str(OBSERVER), "--url", endpoint, "--token", token,
+            [str(OBSERVER), "--url", endpoint,
              "--window-title", title, "--interval", "2.0"]
         )
         if not self.process.waitForStarted(5000):
