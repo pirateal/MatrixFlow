@@ -21,7 +21,6 @@ FRAME_TIMEOUT = 60.0
 STARTED_AT = time.time()
 METRICS = {"frames_received": 0, "frames_completed": 0, "frames_failed": 0}
 SESSION_PATH = "/" + os.environ["MF_EI_PATH"].strip("/")
-AGENT_TOKEN = os.environ["MF_EI_AGENT_TOKEN"]
 RUN_ID = str(os.environ["GITHUB_RUN_ID"])
 WORKFLOW_REF = os.environ.get(
     "GITHUB_WORKFLOW_REF",
@@ -84,8 +83,8 @@ def verify_worker_identity(token, role):
 
 def authenticate_hello(hello, role):
     if role == "agent":
-        supplied = hello.get("auth_token", "")
-        return isinstance(supplied, str) and hmac.compare_digest(supplied, AGENT_TOKEN)
+        # The random 256-bit session path is the temporary bearer credential.
+        return True
     return verify_worker_identity(hello.get("identity_token"), role)
 
 
@@ -318,8 +317,6 @@ async def handler(ws):
 
 
 async def main():
-    if len(AGENT_TOKEN) < 32:
-        raise RuntimeError("MF_EI_AGENT_TOKEN must be at least 32 characters; add it as a repository Actions secret.")
     health = await asyncio.start_server(health_handler, "127.0.0.1", 8766)
     watchdog_task = asyncio.create_task(watchdog())
     try:
@@ -328,7 +325,7 @@ async def main():
             max_queue=8, ping_interval=20, ping_timeout=20, close_timeout=5,
             compression=None,
         ):
-            print("MF_EI_RELAY_READY port=8765 health=8766 protocol=1 auth=agent-secret+worker-oidc", flush=True)
+            print("MF_EI_RELAY_READY port=8765 health=8766 protocol=1 auth=random-session-path+worker-oidc", flush=True)
             async with health:
                 await asyncio.Future()
     finally:
