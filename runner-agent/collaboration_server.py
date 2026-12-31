@@ -74,8 +74,11 @@ def _verify_oidc(token: str) -> dict:
     return claims
 
 
-def _verify_active_agent_job(agent: str) -> dict:
-    """Require the matching matrix job to be active in the current Actions run."""
+def _verify_active_agent_job(agent: str, claims: dict) -> dict:
+    """Bind the OIDC token's current-job check_run_id to the matching active job."""
+    claimed_check_run_id = str(claims.get("check_run_id", ""))
+    if not claimed_check_run_id.isdigit():
+        raise PermissionError("OIDC assertion is missing the current job check_run_id")
     url = f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{RUN_ID}/jobs?per_page=100"
     req = urllib.request.Request(
         url,
@@ -94,10 +97,12 @@ def _verify_active_agent_job(agent: str) -> dict:
     prefix = f"agents ({agent},"
     matches = [
         job for job in payload.get("jobs", [])
-        if str(job.get("name", "")).startswith(prefix) and job.get("status") == "in_progress"
+        if str(job.get("name", "")).startswith(prefix)
+        and job.get("status") == "in_progress"
+        and str(job.get("id", "")) == claimed_check_run_id
     ]
     if len(matches) != 1:
-        raise PermissionError("no unique active GitHub Actions job matches this agent identity")
+        raise PermissionError("OIDC current-job identity does not match the active GitHub matrix job")
     return {"job_id": matches[0].get("id"), "job_name": matches[0].get("name")}
 
 
@@ -415,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
                 if agent not in EXPECTED:
                     return self.reply(403, {"error": "agent is not in the run roster"})
                 claims = _verify_oidc(str(body.get("oidc_token", "")))
-                job = _verify_active_agent_job(agent)
+                job = _verify_active_agent_job(agent, claims)
                 session_text = STATE.register(agent, claims, job)
                 return self.reply(200, {
                     "agent": agent,
