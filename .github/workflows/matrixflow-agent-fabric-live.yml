@@ -17,6 +17,7 @@ on:
     branches:
       - matrixflow-distributed-agent-fabric-v1
       - matrixflow-daisy-obs-capture-v1
+      - matrixflow-daisy-capture-engine-v1
     paths:
       - ".github/workflows/matrixflow-agent-fabric-live.yml"
       - "experiments/embodied_intelligence/operator_console/**"
