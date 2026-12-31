@@ -9,7 +9,7 @@ on:
       - ".github/workflows/matrixflow-dayz-npc-perception.yml"
 
 concurrency:
-  group: daisy-npc-perception-\${{ github.ref }}
+  group: daisy-npc-perception-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -49,5 +49,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: MatrixFlow-DayZ-NPC-Perception-Lab
-          path: \${{ runner.temp }}/MatrixFlow-DayZ-NPC-Perception-Lab.zip
+          path: ${{ runner.temp }}/MatrixFlow-DayZ-NPC-Perception-Lab.zip
           retention-days: 7
