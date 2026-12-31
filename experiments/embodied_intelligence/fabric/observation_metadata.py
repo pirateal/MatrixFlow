@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+
+def _bounded_number_list(value: Any, limit: int) -> list[float] | None:
+    if not isinstance(value, (list, tuple)) or len(value) > limit:
+        return None
+    try:
+        result = [float(item) for item in value]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(-1.0e9 <= item <= 1.0e9 for item in result):
+        return None
+    return result
+
+
+def sanitize_source_metadata(metadata: Any, max_bytes: int = 12_000) -> dict[str, Any]:
+    """Whitelist and bound ROS camera provenance before relaying it through workers."""
+    if not isinstance(metadata, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for key, limit in (
+        ("ros_topic", 256),
+        ("camera_frame_id", 256),
+        ("captured_at", 64),
+    ):
+        value = metadata.get(key)
+        if isinstance(value, str):
+            result[key] = value[:limit]
+
+    for key in ("stamp_sec", "stamp_nanosec"):
+        value = metadata.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            number = int(value)
+            if 0 <= number <= 10**12:
+                result[key] = number
+
+    camera = metadata.get("camera_info")
+    if isinstance(camera, dict):
+        clean: dict[str, Any] = {}
+        for key in ("width", "height", "binning_x", "binning_y"):
+            value = camera.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                number = int(value)
+                if 0 <= number <= 16384:
+                    clean[key] = number
+        for key in ("distortion_model", "frame_id"):
+            value = camera.get(key)
+            if isinstance(value, str):
+                clean[key] = value[:128]
+        for key, limit in (("d", 64), ("k", 9), ("r", 9), ("p", 12)):
+            values = _bounded_number_list(camera.get(key), limit)
+            if values is not None:
+                clean[key] = values
+        if clean:
+            result["camera_info"] = clean
+
+    encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(encoded.encode("utf-8")) > max(256, int(max_bytes)):
+        result.pop("camera_info", None)
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if len(encoded.encode("utf-8")) > max(256, int(max_bytes)):
+        return {}
+    return result
