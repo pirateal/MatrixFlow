@@ -122,6 +122,37 @@ The bridge now sends a welcome and starts the worker's MuxTunnel immediately aft
 
 The existing two-worker bidirectional test is updated to connect worker-01 first, verify that it is welcomed while the roster is incomplete, then connect worker-02 and complete four route streams. This test is included in the worker integration preflight.
 
+## First complete cross-architecture failover result — 31 December 2026
+
+Eight-worker run [52935653416](https://github.com/pirateal/MatrixFlow/actions/runs/52935653416) reached the controller's strict qualification result:
+
+- All eight workers authenticated; four x86-64 active and four ARM64 standby were registered.
+- All eight passed local Qwen3 0.6B inference with identical model digest `7df6b6e09427a769808717c0a93cadc4ae99ed4eb8bf5ca557c90846becea435`.
+- All eight compiled and loaded the native `c-lut2-bitsliced64` FP4 kernel.
+- The AI task was first claimed by x86-64 `pool-worker-1`, intentionally abandoned, then completed on ARM64 `pool-worker-5` on attempt 2.
+- Qwen3 returned verifier token `MATRIXFLOW_AI_READY`; generated 5 tokens at 83.14 tokens/s.
+- A 257-cell FP4 vector-add task completed on ARM64 worker 5 with SHA-256 `b068a3dc1d5688f1672694c116dc74698631c1c353312f1774dc2bca8fcb5171`.
+- A separate 257-cell FP4 vector-add task completed on x86-64 worker 3 with SHA-256 `f7233313f356f23774e8eba4b94191fbd894aef7a3b943144d07e94922560f24`.
+- Controller emitted `MATRIXFLOW_AI_COMPUTE_POOL_PASS`; the 4 active + 3 remaining online standby snapshot was expected after one standby was promoted.
+
+**Qualification nuance:** the controller's end-to-end AI failover and both native FP4 tasks passed, and seven worker jobs passed. The overall GitHub Actions run was nevertheless marked failed because the intentionally dropped x86 worker process hit a Python daemon-thread shutdown race while exiting. Do not report the whole workflow as green.
+
+## Multiplexer shutdown correction
+
+The dropped worker exposed a lifecycle issue: `MuxTunnel.close()` closed the socket but did not join its daemon reader, heartbeat, dispatch, and stream-pump threads. One pump could still print while the Python interpreter was finalizing, producing `_enter_buffered_busy` and exit code 134.
+
+The correction tracks all multiplexer background threads, wakes stream pumps during close, joins the tracked threads within a bounded shutdown window, and makes the pool worker use the existing SHUTDOWN/ACK protocol on its intentional lease-drop path.
+
+The isolated regression [52936316737](https://github.com/pirateal/MatrixFlow/actions/runs/52936316737) passed after this change, including:
+- graceful SHUTDOWN/ACK and no remaining tracked multiplexer threads;
+- unexpected disconnect callback;
+- four concurrent data streams;
+- generic all-peer bridge admission;
+- incremental hardware-pool admission;
+- current and previous worker identity validation.
+
+A second complete eight-worker run [52936226874](https://github.com/pirateal/MatrixFlow/actions/runs/52936226874) was launched on the corrected shutdown implementation. Its final worker and controller results must be checked before marking the full workflow green.
+
 ## Bridge admission regression and full preflight — 31 December 2026
 
 The incremental-admission fix is now isolated to `PoolBridgeController`:
