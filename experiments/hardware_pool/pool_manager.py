@@ -183,6 +183,7 @@ class HardwarePool:
                 # Initial worker affinity applies only to the first lease. After
                 # failure, any compatible active worker may recover the task.
                 if row["attempts"]==0 and req.get("initial_worker_id") and req["initial_worker_id"]!=worker_id: continue
+                if row["attempts"]>0 and req.get("recovery_only_promoted") and worker["promoted_at"] is None: continue
                 if req.get("architecture") and req["architecture"]!=worker["architecture"]: continue
                 min_l3=int(req.get("min_l3_cache_bytes",0))
                 caches=inventory.get("cpu",{}).get("cache",[])
