@@ -105,13 +105,14 @@ class DayZNpcConsoleV2(QMainWindow):
 
         entities = QGroupBox("Latest detected entities")
         eg = QVBoxLayout(entities)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["Class", "Confidence", "Region", "Screen centre", "Bounding box"])
+        self.table = QTableWidget(0, 6)
+        self.table.setHorizontalHeaderLabels(["Track ID", "Class", "Confidence", "Region", "Screen centre", "Motion"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         eg.addWidget(self.table)
         layout.addWidget(entities, 1)
@@ -253,11 +254,12 @@ class DayZNpcConsoleV2(QMainWindow):
             self.table.insertRow(row)
             center = obj.get("screen_center", [])
             values = [
+                str(obj.get("track_id", obj.get("object_id", "—"))),
                 str(obj.get("class", "unknown")),
                 f"{float(obj.get('confidence', 0)):.3f}",
                 str(obj.get("relative_region", "—")),
                 ", ".join(str(v) for v in center),
-                str(obj.get("bbox", [])),
+                f"{obj.get('motion', '—')} · age {obj.get('track_age_frames', 1)}",
             ]
             for col, value in enumerate(values):
                 self.table.setItem(row, col, QTableWidgetItem(value))
