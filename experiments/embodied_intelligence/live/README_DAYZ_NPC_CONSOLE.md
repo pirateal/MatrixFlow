@@ -47,3 +47,26 @@ The complete WebSocket address is a bearer access link: anyone who obtains it ca
 - Runner 0 waits for both ready signals before marking the run operational and holding the relay open for the Windows observer.
 - The Windows observer receives the module readiness snapshot and live updates. Its companion script speaks status using Windows SAPI; no additional Python TTS package is required.
 - The spoken conductor reports coordination of observation only. It does not take control of DayZ movement; all game input remains local and manually initiated.
+
+## Windows client update (Command Prompt)
+
+Use the updated branch so the GUI and observer helper match the protocol-1 relay:
+
+```bat
+git clone --branch embodied-live-url-auth https://github.com/pirateal/MatrixFlow.git MatrixFlow-observer
+cd /d MatrixFlow-observer\experiments\embodied_intelligence\live
+run_dayz_npc_console.bat
+```
+
+For an existing checkout of this branch:
+
+```bat
+cd /d C:\path\to\MatrixFlow
+git fetch origin
+git checkout embodied-live-url-auth
+git pull --ff-only origin embodied-live-url-auth
+cd /d experiments\embodied_intelligence\live
+run_dayz_npc_console.bat
+```
+
+The updated client prints explicit CONNECTING, HANDSHAKE, RELAY_CONNECTED, per-module readiness, frame delivery and frame result events. It retries failed sessions automatically. The relay returns a frame acknowledgement and a frame-correlated scene result; the GUI status changes only when it receives the corresponding event. Workers also reconnect after a dropped WebSocket session while keeping the loaded model in memory.
