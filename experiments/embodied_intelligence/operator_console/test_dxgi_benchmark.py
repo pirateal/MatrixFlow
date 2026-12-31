@@ -50,7 +50,7 @@ class DxgiBenchmarkTests(unittest.TestCase):
     def test_writes_json_and_csv(self):
         with tempfile.TemporaryDirectory() as folder:
             results = [{
-                "status": "ok", "device_index": 1, "output_index": 0,
+                "status": "ok", "capture_state_label": "minimized", "device_index": 1, "output_index": 0,
                 "fresh_fps": 59.8, "output_label": "RX 570 / monitor",
             }]
             json_path, csv_path = write_report(results, Path(folder), {"python": "3.11"})
@@ -60,6 +60,7 @@ class DxgiBenchmarkTests(unittest.TestCase):
             with csv_path.open(encoding="utf-8", newline="") as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(rows[0]["device_index"], "1")
+            self.assertEqual(rows[0]["capture_state_label"], "minimized")
 
 
 if __name__ == "__main__":
