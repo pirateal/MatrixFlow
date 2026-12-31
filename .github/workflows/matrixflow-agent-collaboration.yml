@@ -21,13 +21,16 @@ jobs:
         shell: bash
         run: |
           mkdir -p shared-workspace
+          TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$TOKEN"
+          echo "MATRIXFLOW_SWARM_TOKEN=$TOKEN" >> "$GITHUB_ENV"
           cat > shared-workspace/PROJECT_BRIEF.md <<'EOF'
           # Collaborative project: MatrixFlow shared task ledger
           Build a small, auditable Python prototype for a distributed task ledger.
           Required: task records with IDs, owner, state, description and result; safe state transitions; JSON persistence; a simple CLI; and tests.
           Each agent owns a separate deliverable. Read other agents' messages/files before finalizing. Use the shared coordinator to exchange design decisions and files. Do not modify the checked-out repository; work only through the shared-file API and your runner workspace. Agent 01: architecture and data model. Agent 02: implementation. Agent 03: tests and edge cases. Agent 04: independent review and integration notes.
           EOF
-          python3 runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
+          MATRIXFLOW_SWARM_TOKEN="$TOKEN" python3 runner-agent/collaboration_server.py > /tmp/mf-coordinator.log 2>&1 &
           echo $! > /tmp/mf-coordinator.pid
       - name: Start free Cloudflare Quick Tunnel
         id: tunnel
@@ -35,8 +38,6 @@ jobs:
         run: |
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           chmod +x /tmp/cloudflared
-          TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$TOKEN"
           /tmp/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > /tmp/cloudflared.log 2>&1 &
           for i in $(seq 1 90); do
             URL="$(grep -o 'https://[-a-z0-9]*\.trycloudflare\.com' /tmp/cloudflared.log | head -1 || true)"
@@ -127,7 +128,7 @@ jobs:
         run: |
           mkdir -p agent-output
           curl -fsS "$MF_ENDPOINT/health" -H "Authorization: Bearer $MF_TOKEN"
-          PROMPT="You are MatrixFlow agent $AGENT_ID. Your assigned role is: $FOCUS. You are one of four independent Ubuntu machines, each running its own local Ollama Ling 8B model and OpenCode. Collaborate through the shared HTTP coordinator at $MF_ENDPOINT. Use bash and curl as your tools. Auth header: Authorization: Bearer $MF_TOKEN. First GET /files/PROJECT_BRIEF.md and GET /messages. Send design updates with POST /messages JSON {agent,text}. Share files with POST /files JSON {path,content}; read shared files with GET /files/PATH. Coordinate with the other agents: read their messages and artifacts, build on them, and send at least two useful messages. Your work must be saved under your own directory: agent-$AGENT_ID/. For each file POST /files with a relative path and full content. Agent 01 defines architecture/schema; agent 02 implements Python ledger and CLI based on shared architecture; agent 03 writes unittest tests based on shared implementation and identifies edge cases; agent 04 reviews all shared files, identifies defects, and posts integration/review notes. Do not claim tests ran unless you actually run them locally. Before finishing, GET /messages and relevant files, then POST a final summary message. Keep work focused and concise."
+          PROMPT="You are MatrixFlow agent $AGENT_ID. Your assigned role is: $FOCUS. You are one of four independent Ubuntu machines, each running its own local Ollama Ling 8B model and OpenCode. Collaborate through the shared HTTP coordinator at $MF_ENDPOINT. Use bash and curl as your tools. Auth header: Authorization: Bearer $MF_TOKEN. First GET /files/PROJECT_BRIEF.md and GET /messages. Send design updates with POST /messages JSON {agent,text}. Share files with POST /files JSON {path,content}; read shared files with GET /files/PATH. Coordinate with the other agents: read their messages and artifacts, build on them, and send at least two useful messages. Your work must be saved under your own directory: agent-$AGENT_ID/. For each file POST /files with a relative path and full content. Agent 01 defines architecture/schema; agent 02 implements Python ledger and CLI based on shared architecture; agent 03 writes unittest tests based on shared implementation and identifies edge cases; agent 04 reviews all shared files, identifies defects, and posts integration/review notes. Do not claim tests ran unless you actually run them locally. Before finishing, GET /messages and relevant files, then POST a final summary message. Finally POST /complete with JSON {agent: "$AGENT_ID"}. Keep work focused and concise."
           set +e
           opencode run --model ollama/matrixflow-agent --auto --format json "$PROMPT" > "agent-output/opencode.jsonl" 2>&1
           CODE=$?
