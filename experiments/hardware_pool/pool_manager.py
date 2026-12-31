@@ -109,9 +109,9 @@ class HardwarePool:
                 online_active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
                 if role=="active" and online_active>=self.active_capacity:
                     role="standby"
-                db.execute("""UPDATE workers SET status='online',architecture=?,capabilities_json=?,
+                db.execute("""UPDATE workers SET status='online',role=?,architecture=?,capabilities_json=?,
                   inventory_json=?,last_seen=? WHERE worker_id=?""",
-                  (arch,_json(sorted(set(capabilities))),_json(inventory),now,worker_id))
+                  (role,arch,_json(sorted(set(capabilities))),_json(inventory),now,worker_id))
                 event="worker_reconnected"
             else:
                 active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
