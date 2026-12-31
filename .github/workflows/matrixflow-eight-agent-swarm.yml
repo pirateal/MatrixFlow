@@ -1,6 +1,11 @@
 name: MatrixFlow Eight-Agent Swarm
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-eight-agent-swarm-v1
+    paths:
+      - .github/workflows/matrixflow-eight-agent-swarm.yml
 permissions:
   contents: read
 concurrency:
@@ -25,6 +30,14 @@ jobs:
           - {agent: "08", focus: "independent architecture review", paths: "README.md docs/ src/ experiments/"}
     steps:
       - uses: actions/checkout@v4
+      - name: Install OpenCode (runner-local, no sudo)
+        shell: bash
+        run: |
+          install_root="$RUNNER_TEMP/matrixflow-opencode"
+          mkdir -p "$install_root"
+          npm install --prefix "$install_root" --no-audit --no-fund opencode-ai
+          echo "$install_root/node_modules/.bin" >> "$GITHUB_PATH"
+          "$install_root/node_modules/.bin/opencode" --version
       - name: Install Ollama and model
         shell: bash
         run: |
@@ -38,7 +51,6 @@ jobs:
         shell: bash
         run: |
           ollama cp maternion/ling-3.0-tiny:8b matrixflow-agent
-          npm install --global opencode-ai
           mkdir -p .opencode
           cat > .opencode/opencode.json <<'JSON'
           {
