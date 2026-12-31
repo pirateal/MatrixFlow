@@ -5,6 +5,8 @@ on:
     paths:
       - "docs/swarm/**"
       - "experiments/ai_swarm/demo_gateway.py"
+      - "experiments/ai_swarm/intelligence_fabric.py"
+      - "experiments/ai_swarm/test_demo_gateway.py"
       - ".github/workflows/matrixflow-realtime-page-preview.yml"
   workflow_dispatch:
 permissions:
@@ -15,7 +17,7 @@ concurrency:
 jobs:
   publish-preview:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +38,7 @@ jobs:
           assert "realtime-avatar.html" in deck and "/api/health" in deck
           PY
           node --check /tmp/realtime.js
+          python3 -m unittest experiments.ai_swarm.test_demo_gateway -v
       - name: Install and start local model runtime
         shell: bash
         run: |
@@ -102,7 +105,7 @@ jobs:
           path: ${{ runner.temp }}/live-preview.txt
           retention-days: 1
       - name: Keep temporary model and preview online
-        run: sleep 1800
+        run: sleep 3600
       - name: Stop preview processes
         if: always()
         run: |
