@@ -33,9 +33,9 @@ jobs:
         run: |
           set -o pipefail
           echo '=== GENERIC BUILD ===' | tee sha256d-variants-${{ matrix.arch }}.txt
-          ./sha256d_variants_generic 16384 | tee -a sha256d-variants-${{ matrix.arch }}.txt
+          ./sha256d_variants_generic 131072 | tee -a sha256d-variants-${{ matrix.arch }}.txt
           echo '=== ARCHITECTURE-NATIVE BUILD ===' | tee -a sha256d-variants-${{ matrix.arch }}.txt
-          ./sha256d_variants_native 16384 | tee -a sha256d-variants-${{ matrix.arch }}.txt
+          ./sha256d_variants_native 131072 | tee -a sha256d-variants-${{ matrix.arch }}.txt
       - uses: actions/upload-artifact@v4
         with:
           name: sha256d-architecture-lab-${{ matrix.arch }}
