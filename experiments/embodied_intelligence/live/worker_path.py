@@ -126,6 +126,11 @@ async def session(model):
             "type": "ready", "protocol": 1, "role": ROLE,
             "model": "yolov8n-cpu" if ROLE == "vision" else "screen-space-spatial-v2",
             "client": "matrixflow-worker-v2", "status": "ready",
+            "capabilities": (
+                ["coco-object-detection", "bounding-boxes", "cpu-inference"]
+                if ROLE == "vision"
+                else ["screen-space-tracking", "track-id-association", "motion-estimation"]
+            ),
         }))
         print(f"WORKER_READY role={ROLE} protocol=1 auth=github-oidc", flush=True)
         while True:
