@@ -28,7 +28,7 @@ jobs:
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py
       - name: Run hardware pool unit tests
         env:
-          PYTHONPATH: experiments/hardware_pool
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
         run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
       - name: Run two-worker remote FP4 task integration locally
         env:
