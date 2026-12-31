@@ -117,8 +117,8 @@ static double median(double x[REPS]) {
     return x[REPS/2];
 }
 int main(void) {
-    const size_t sizes[]={256u<<10,1u<<20,4u<<20,16u<<20,64u<<20};
-    const size_t tiles[]={256u,1024u,4096u,16384u,65536u};
+    const size_t sizes[]={256u<<10,1u<<20,4u<<20,16u<<20};
+    const size_t tiles[]={1024u,4096u,16384u};
     const unsigned stages[]={2u,8u,32u};
     puts("{\"record\":\"x86_cache_header\",\"method\":\"full-array versus cache-tiled stage execution\",\"conversion_included\":true}");
     for(size_t si=0;si<sizeof(sizes)/sizeof(sizes[0]);++si) {
