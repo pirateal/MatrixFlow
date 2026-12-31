@@ -133,7 +133,7 @@ class TypedKernelGraphTests(unittest.TestCase):
         trace = {}
         result = execute_graph(
             decoded, self.kernels, self.mappings,
-            {"left": bytes((59, 59)), "right": bytes((0, 1))},
+            {"left": bytes((59, 59)), "right": bytes((1,))},
             trace=trace,
         )
         self.assertEqual(result["result"], bytes((1, 0, 0)))
