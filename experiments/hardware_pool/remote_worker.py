@@ -9,7 +9,7 @@ from tcp_mux import MuxTunnel
 from virtual_port_map import VirtualPortRegistry
 
 SERVICE="fp4-worker"  # Single allowlisted remote execution service; loopback only.
-VPORT=19392
+VPORT=19392  # Registered only in the controller virtual-port policy.
 MAX_TASK_FRAME=65536
 WORKERS=("pool-worker-a","pool-worker-b")
 
