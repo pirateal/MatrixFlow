@@ -46,7 +46,7 @@ jobs:
         run: python -m unittest discover -s experiments/computational_architecture -p "test_weighted_4d_reference.py" -v
       - name: Build and execute portable weighted 4D C++ kernel
         run: |
-          c++ -std=c++17 -O2 -Wall -Wextra -Werror experiments/computational_architecture/weighted_4d_portable.cpp -o /tmp/weighted_4d_portable
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread experiments/computational_architecture/weighted_4d_portable.cpp -o /tmp/weighted_4d_portable
           /tmp/weighted_4d_portable
       - name: Record platform metadata
         run: python -c "import json,platform,sys; print(json.dumps({'schema':'matrixflow-semantic-qualification-v1','architecture':platform.machine(),'platform':platform.platform(),'python':sys.version,'status':'passed'},sort_keys=True))"
