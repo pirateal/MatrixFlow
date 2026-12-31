@@ -21,7 +21,7 @@ jobs:
   s60:
     name: S60 / ${{ matrix.profile }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -74,12 +74,15 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_s60.c -o s60-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_carry_tables.c -o s60-carry-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_packed6.c -o s60-packed6-bench
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_fp4_bridge.c -o s60-fp4-bridge-bench
       - name: Run cache working-set sweep
         run: ./s60-bench | tee s60-results/benchmark.json
       - name: Run carry lookup versus arithmetic benchmark
         run: ./s60-carry-bench | tee s60-results/carry-tables.ndjson
       - name: Run packed-six versus byte-digit benchmark
         run: ./s60-packed6-bench | tee s60-results/packed-six.ndjson
+      - name: Run six-plane FP4 bridge benchmark
+        run: ./s60-fp4-bridge-bench | tee s60-results/fp4-bridge.ndjson
       - name: Validate benchmark report
         run: |
           python - <<'PY'
@@ -97,7 +100,13 @@ jobs:
           assert sum(x.get("record") == "validation" for x in packed) == 5
           assert sum(x.get("record") == "comparison" for x in packed) == 5
           assert packed[-1]["record"] == "completion"
-          print("S60 arithmetic, carry-table and packed-six reports validated")
+          bridge=[json.loads(line) for line in open("s60-results/fp4-bridge.ndjson")]
+          assert bridge[0]["record"] == "benchmark"
+          assert len([x for x in bridge if x.get("record") == "comparison"]) == 5
+          assert all(x.get("correctness") == "passed" for x in bridge
+                     if x.get("record") == "comparison")
+          assert bridge[-1]["record"] == "completion"
+          print("S60 arithmetic, carry-table, packed-six and FP4 bridge reports validated")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
