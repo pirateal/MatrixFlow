@@ -43,6 +43,19 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertTrue(any("Cohort complete" in line for line in output))
 
+    def test_monitor_cancels_run_immediately_on_failure(self):
+        payload = {"jobs": [
+            job("Authenticated AI compute pool controller", "completed", "failure"),
+        ]}
+        calls = []
+        rc = monitor("owner/repo", 123, "token", expected=9, interval=0,
+                     cancel_on_failure=True,
+                     cancel=lambda url, token: calls.append((url, token)),
+                     fetch=lambda url, token: payload, sleep=lambda n: None,
+                     emit=lambda *a, **k: None)
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls, [("https://api.github.com/repos/owner/repo/actions/runs/123/cancel", "token")])
+
     def test_monitor_returns_failure_when_any_job_fails(self):
         payload = {"jobs": [
             job("Authenticated AI compute pool controller", "completed", "success"),
