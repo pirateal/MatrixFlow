@@ -44,7 +44,7 @@ jobs:
             done
           done
       - name: Build MatrixFlow circuit and SHA256d engines
-        if: steps.probe.outputs.target_match == 'true'
+        if: always() && steps.probe.outcome == 'success'
         run: |
           set -euo pipefail
           g++ -std=c++20 -O3 -march=native -mtune=native -Wall -Wextra -Wpedantic -pthread \
@@ -52,12 +52,12 @@ jobs:
           g++ -std=c++17 -O3 -march=native -mtune=native -DNDEBUG -Wno-deprecated-declarations \
             experiments/real_workloads/bitcoin_sha256d_cache_resident.cpp -lcrypto -o sha256d-cache
       - name: Verify the actual MatrixFlow circuit
-        if: steps.probe.outputs.target_match == 'true'
+        if: always() && steps.probe.outcome == 'success'
         run: |
           set -euo pipefail
           ./matrixflow-circuit --self-test | tee circuit-selftest.log
       - name: Execute MatrixFlow circuit across cache working sets
-        if: steps.probe.outputs.target_match == 'true'
+        if: always() && steps.probe.outcome == 'success'
         env:
           WORKER_ID: ${{ matrix.id }}
         run: |
@@ -66,7 +66,7 @@ jobs:
           echo "pinned_cpu=$CPU"
           taskset -c "$CPU" ./matrixflow-circuit --full --output "circuit-cache-$WORKER_ID.json" | tee "circuit-cache-$WORKER_ID.log"
       - name: Execute SHA256d on the same acquired host
-        if: steps.probe.outputs.target_match == 'true'
+        if: always() && steps.probe.outcome == 'success'
         env:
           WORKER_ID: ${{ matrix.id }}
         run: |
