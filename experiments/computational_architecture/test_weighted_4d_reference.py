@@ -6,6 +6,7 @@ from weighted_4d_reference import (
 )
 
 class Weighted4DReferenceTests(unittest.TestCase):
+    # Golden fixture locks global-coordinate wrapping and recurrence ordering.
     def test_field_table_is_closed_and_matches_scalar_multiply(self):
         for a in range(16):
             for b in range(16):
