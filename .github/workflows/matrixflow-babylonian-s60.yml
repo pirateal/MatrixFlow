@@ -73,10 +73,13 @@ jobs:
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_s60.c -o s60-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_carry_tables.c -o s60-carry-bench
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_packed6.c -o s60-packed6-bench
       - name: Run cache working-set sweep
         run: ./s60-bench | tee s60-results/benchmark.json
       - name: Run carry lookup versus arithmetic benchmark
         run: ./s60-carry-bench | tee s60-results/carry-tables.ndjson
+      - name: Run packed-six versus byte-digit benchmark
+        run: ./s60-packed6-bench | tee s60-results/packed-six.ndjson
       - name: Validate benchmark report
         run: |
           python - <<'PY'
@@ -89,7 +92,12 @@ jobs:
           assert sum(x.get("record") == "validation" for x in records) == 5
           assert sum(x.get("record") == "comparison" for x in records) == 5
           assert records[-1]["record"] == "completion"
-          print("S60 arithmetic and carry-table reports validated")
+          packed=[json.loads(line) for line in open("s60-results/packed-six.ndjson")]
+          assert packed[0]["record"] == "benchmark"
+          assert sum(x.get("record") == "validation" for x in packed) == 5
+          assert sum(x.get("record") == "comparison" for x in packed) == 5
+          assert packed[-1]["record"] == "completion"
+          print("S60 arithmetic, carry-table and packed-six reports validated")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
