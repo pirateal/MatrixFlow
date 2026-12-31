@@ -1,0 +1,298 @@
+name: MatrixFlow Distributed Agent Fabric Live Server
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_minutes:
+        description: "Live session duration (1–330 minutes)"
+        required: false
+        default: "90"
+        type: string
+      reasoning_model:
+        description: "Ollama model for the reasoning worker"
+        required: false
+        default: "qwen3.5:4b"
+        type: string
+  push:
+    branches:
+      - matrixflow-distributed-agent-fabric-v1
+    paths:
+      - ".github/workflows/matrixflow-agent-fabric-live.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-agent-fabric-live
+  cancel-in-progress: false
+
+jobs:
+  validate-and-package-console:
+    name: Validate fabric and package the Windows operator console
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile fabric, observer and client
+        run: |
+          set -euo pipefail
+          python -m compileall -q experiments/embodied_intelligence/fabric
+          python -m py_compile \
+            experiments/embodied_intelligence/live/screen_tracker.py \
+            experiments/embodied_intelligence/live/test_screen_tracker.py \
+            experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
+            experiments/embodied_intelligence/operator_console/console_protocol.py
+      - name: Test event protocol, routing, tracker and console helpers
+        run: |
+          set -euo pipefail
+          cd experiments/embodied_intelligence/fabric
+          python -m pip install 'websockets==12.0'
+          python -m unittest -v
+          cd ../live
+          python -m unittest -v test_screen_tracker.py
+          cd ../operator_console
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Build updated Windows console package
+        run: |
+          set -euo pipefail
+          cd experiments/embodied_intelligence/operator_console
+          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip" \
+            matrixflow_operator_console.py console_protocol.py requirements.txt \
+            run_operator_console.bat README.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-Agent-Operator-Console-v3
+          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3.zip
+          retention-days: 7
+
+  coordinator:
+    name: Control plane — authenticated WebSocket relay and SQLite memory
+    needs: validate-and-package-console
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install relay and tunnel dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install 'websockets==12.0' 'PyJWT[crypto]'
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start authenticated Agent Fabric relay and private tunnel
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          SESSION_MINUTES="${{ github.event.inputs.session_minutes || '90' }}"
+          case "$SESSION_MINUTES" in *[!0-9]*|'') echo "::error::session_minutes must be an integer"; exit 1;; esac
+          if [ "$SESSION_MINUTES" -lt 1 ] || [ "$SESSION_MINUTES" -gt 330 ]; then
+            echo "::error::session_minutes must be between 1 and 330"; exit 1
+          fi
+          mkdir -p /tmp/mf-agent-fabric /tmp/mf-agent-fabric-bootstrap
+          chmod 700 /tmp/mf-agent-fabric /tmp/mf-agent-fabric-bootstrap
+          MF_FABRIC_PATH="$(openssl rand -hex 32)"
+          MF_FABRIC_STOP_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$MF_FABRIC_PATH"
+          echo "::add-mask::$MF_FABRIC_STOP_TOKEN"
+          printf '%s' "$MF_FABRIC_STOP_TOKEN" > /tmp/mf-agent-fabric/stop.token
+          chmod 600 /tmp/mf-agent-fabric/stop.token
+          export MF_FABRIC_PATH MF_FABRIC_STOP_TOKEN
+          export MF_FABRIC_DB=/tmp/mf-agent-fabric/state.sqlite3
+          nohup env MF_FABRIC_PATH="$MF_FABRIC_PATH" MF_FABRIC_STOP_TOKEN="$MF_FABRIC_STOP_TOKEN" \
+            MF_FABRIC_DB="$MF_FABRIC_DB" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            python experiments/embodied_intelligence/fabric/fabric_relay.py \
+            >/tmp/mf-agent-fabric/relay.log 2>&1 &
+          echo $! > /tmp/mf-agent-fabric/relay.pid
+          READY=0
+          for i in $(seq 1 30); do
+            if grep -q MF_AGENT_FABRIC_READY /tmp/mf-agent-fabric/relay.log; then READY=1; break; fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then cat /tmp/mf-agent-fabric/relay.log; exit 1; fi
+
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 \
+            >/tmp/mf-agent-fabric/cloudflared.log 2>&1 &
+          echo $! > /tmp/mf-agent-fabric/cloudflared.pid
+          URL=""
+          for i in $(seq 1 60); do
+            URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-agent-fabric/cloudflared.log | head -n1 || true)"
+            test -n "$URL" && break
+            sleep 2
+          done
+          test -n "$URL"
+          WSS_HOST="${URL/https:/wss:}"
+          printf '%s/%s\n' "$WSS_HOST" "$MF_FABRIC_PATH" > /tmp/mf-agent-fabric-bootstrap/endpoint.txt
+          printf '%s\n' "$SESSION_MINUTES" > /tmp/mf-agent-fabric/session_minutes.txt
+          {
+            echo "## MatrixFlow Distributed Agent Fabric"
+            echo
+            echo "Authenticated WebSocket relay started. Download the private `mf-agent-fabric-bootstrap` artifact and use the endpoint in `endpoint.txt`."
+            echo
+            echo "The endpoint is a temporary bearer credential. Do not paste it in issues, commits or public logs."
+            echo
+            echo "Primary services: vision, spatial, reasoning, planner. Four warm standby replicas are also expected."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-agent-fabric-bootstrap
+          path: /tmp/mf-agent-fabric-bootstrap/endpoint.txt
+          retention-days: 1
+      - name: Wait until four primary services and four standby replicas are ready
+        run: |
+          set -euo pipefail
+          READY=0
+          for i in $(seq 1 900); do
+            if curl -fsS http://127.0.0.1:8766/health >/tmp/mf-agent-fabric/health.json 2>/dev/null; then
+              cat /tmp/mf-agent-fabric/health.json
+              READY=1
+              break
+            fi
+            if [ "$((i % 15))" -eq 0 ]; then
+              echo "Waiting for all eight services..."
+              cat /tmp/mf-agent-fabric/health.json 2>/dev/null || true
+              tail -n 8 /tmp/mf-agent-fabric/relay.log || true
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::Primary and standby worker groups did not all become ready."
+            cat /tmp/mf-agent-fabric/health.json 2>/dev/null || true
+            tail -n 100 /tmp/mf-agent-fabric/relay.log || true
+            exit 1
+          fi
+          {
+            echo "## Worker readiness"
+            echo
+            echo "All four primary services and four warm standby replicas are registered."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the control plane available for the requested session
+        run: |
+          set -euo pipefail
+          SESSION_MINUTES="$(cat /tmp/mf-agent-fabric/session_minutes.txt)"
+          echo "All services are ready. Holding the WebSocket endpoint for $SESSION_MINUTES minutes."
+          sleep "$((SESSION_MINUTES * 60))"
+      - name: Drain workers and stop the relay cleanly
+        if: always()
+        run: |
+          set +e
+          if [ -f /tmp/mf-agent-fabric/stop.token ]; then
+            STOP_TOKEN="$(cat /tmp/mf-agent-fabric/stop.token)"
+            curl -sS -X POST http://127.0.0.1:8766/shutdown \
+              -H "X-MF-Fabric-Stop: $STOP_TOKEN" >/dev/null
+          fi
+          if [ -f /tmp/mf-agent-fabric/cloudflared.pid ]; then kill "$(cat /tmp/mf-agent-fabric/cloudflared.pid)" 2>/dev/null || true; fi
+          if [ -f /tmp/mf-agent-fabric/relay.pid ]; then kill "$(cat /tmp/mf-agent-fabric/relay.pid)" 2>/dev/null || true; fi
+      - name: Checkpoint and archive session memory
+        if: always()
+        run: |
+          set +e
+          if [ -f /tmp/mf-agent-fabric/state.sqlite3 ]; then
+            python -c "import sqlite3; c=sqlite3.connect('/tmp/mf-agent-fabric/state.sqlite3'); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()"
+            mkdir -p /tmp/mf-agent-fabric-state
+            cp /tmp/mf-agent-fabric/state.sqlite3 /tmp/mf-agent-fabric-state/state.sqlite3
+            cp /tmp/mf-agent-fabric/health.json /tmp/mf-agent-fabric-state/health.json 2>/dev/null || true
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-agent-fabric-session-state
+          path: /tmp/mf-agent-fabric-state/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  workers:
+    name: ${{ matrix.role }} — ${{ matrix.tier }}
+    needs: validate-and-package-console
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - { role: vision, tier: primary }
+          - { role: spatial, tier: primary }
+          - { role: reasoning, tier: primary }
+          - { role: planner, tier: primary }
+          - { role: vision, tier: standby }
+          - { role: spatial, tier: standby }
+          - { role: reasoning, tier: standby }
+          - { role: planner, tier: standby }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install worker runtime
+        run: python -m pip install 'websockets==12.0' pillow
+      - name: Install CPU-only vision model
+        if: matrix.role == 'vision'
+        run: |
+          set -euo pipefail
+          python -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            'torch==2.5.1+cpu' 'torchvision==0.20.1+cpu' 'ultralytics==8.3.0'
+          python -c "import torch; assert not torch.cuda.is_available(); print('CPU-only vision runtime ready')"
+      - name: Install and warm the local reasoning model
+        if: matrix.role == 'reasoning'
+        env:
+          REASONING_MODEL: ${{ github.event.inputs.reasoning_model || 'qwen3.5:4b' }}
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          nohup ollama serve >/tmp/ollama-fabric.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+            echo "::warning::Ollama did not start; reasoning worker will use its deterministic fallback."
+          elif ! ollama pull "$REASONING_MODEL"; then
+            echo "::warning::Could not pull $REASONING_MODEL; reasoning worker will use its deterministic fallback."
+          fi
+      - name: Wait for the private bootstrap artifact and connect using OIDC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+          FABRIC_ROLE: ${{ matrix.role }}
+          FABRIC_TIER: ${{ matrix.tier }}
+          REASONING_MODEL: ${{ github.event.inputs.reasoning_model || 'qwen3.5:4b' }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-agent-fabric-bootstrap
+          DOWNLOADED=0
+          for i in $(seq 1 180); do
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" \
+              --name mf-agent-fabric-bootstrap --dir /tmp/mf-agent-fabric-bootstrap >/dev/null 2>&1; then
+              DOWNLOADED=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$DOWNLOADED" -ne 1 ]; then
+            echo "::error::Could not download the private fabric endpoint artifact."
+            exit 1
+          fi
+          test -s /tmp/mf-agent-fabric-bootstrap/endpoint.txt
+          export MF_FABRIC_URL="$(cat /tmp/mf-agent-fabric-bootstrap/endpoint.txt)"
+          export MF_FABRIC_ROLE="$FABRIC_ROLE"
+          export MF_FABRIC_TIER="$FABRIC_TIER"
+          export MF_FABRIC_REASONING_MODEL="$REASONING_MODEL"
+          export MF_FABRIC_WORKER_ID="$FABRIC_ROLE-$FABRIC_TIER-$GITHUB_RUN_ID-$GITHUB_JOB"
+          python experiments/embodied_intelligence/fabric/fabric_worker.py
