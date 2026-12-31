@@ -138,7 +138,7 @@ class TypedKernelGraphTests(unittest.TestCase):
         )
         self.assertEqual(result["result"], bytes((1, 0, 0)))
         self.assertEqual(trace["add.sum"], bytes((1, 0, 0)))
-        self.assertEqual(trace["decode.value"], bytes((60 * 60,)))
+        self.assertEqual(trace["decode.value"], bytes((14, 16)))
         self.assertEqual(trace["reencode.value"], bytes((1, 0, 0)))
 
     def test_graph_wire_rejects_noncanonical_or_unknown_schema(self):
