@@ -1,0 +1,76 @@
+# Daisy Build Status — 1 January 2027
+
+## Branch and review
+
+- Feature branch: `matrixflow-daisy-capture-engine-v1`
+- Draft PR: #580 — [Daisy Capture Engine v1: multi-GPU capture, replay, NPC lab and ROS 2 bridge](https://github.com/pirateal/MatrixFlow/pull/580)
+- PR base: `matrixflow-daisy-obs-capture-v1`
+- `main` has not been changed or merged.
+- The PR remains a draft while the new WebSocket integration test and user's Windows hardware checks are completed.
+
+## Completed implementation areas
+
+### Windows capture
+- MSS physical display enumeration and dedicated display capture.
+- Optional DXcam 0.3.0 / DXGI backend with explicit graphics-device and monitor-output enumeration and selection.
+- Dedicated local DXGI preview app that needs no OBS, WSS endpoint or Agent Fabric server.
+- Integrated operator-console modes for visible-window capture, MSS dedicated display, DXGI selected GPU/output, and OBS Game Capture.
+- Optional one-click launchers for basic capture and DXGI-enabled operator console.
+- Black-frame and unchanged-frame warnings. DXGI observer mode uses fresh-frame-only reads and does not intentionally forward stale frames.
+
+### Local observation archive
+- Opt-in JPEG frame recording to a local folder.
+- Append-only JSONL manifest with timestamps, source, dimensions, frame health and SHA-256.
+- Atomic frame writes, path checks and a default 2 GiB recording limit.
+- Replay UI with frame navigation and checksum verification.
+
+### DayZ NPC perception lab
+- Manual frame annotation classes: player, infected, survivor_npc, animal, vehicle, item, structure, other.
+- Normalized bounding boxes and explicit negative frames.
+- YOLO-format exporter with contiguous temporal groups kept together in train/validation splits.
+- Optional explicit training and validation CLIs; training does not start automatically.
+- Pluggable local detector checkpoint selection in Agent Fabric vision workers.
+- Ultralytics is optional; review `LICENSING.md` before installing/training or distributing weights.
+
+### ROS 2
+- ROS 2 Jazzy ament_python package for `sensor_msgs/Image` and optional `CameraInfo`.
+- Existing MatrixFlow Agent Fabric v1 WSS handshake and frame envelope are reused; no new relay or transport is introduced.
+- WSS endpoint is read from process environment, not printed in logs or exposed as a ROS parameter.
+- Two-frame latest-value queue and one-in-flight frame response gate.
+- Camera topic, optical frame ID, source timestamp and whitelisted CameraInfo metadata are carried through the vision and spatial workers to the scene event.
+- Publishes complete worker/scene events on `~/events` and standard `vision_msgs/Detection2DArray` on `~/detections`.
+- Detection boxes are image pixel coordinates; no 3D/world pose is inferred and no actuator command is published.
+
+## Latest verified CI
+
+| Component | Run | Result | What it validates |
+|---|---|---|---|
+| Windows capture package | [#52982094087](https://github.com/pirateal/MatrixFlow/actions/runs/52982094087) | Success | Compile, capture/display/DXGI/archive tests and ZIP artifact |
+| DayZ NPC Perception Lab | [#52981705933](https://github.com/pirateal/MatrixFlow/actions/runs/52981705933) | Success | Annotation/export tests, checkpoint-selection tests, metadata sanitizer tests and lab artifact |
+| ROS 2 Jazzy bridge | [#52982319991](https://github.com/pirateal/MatrixFlow/actions/runs/52982319991) | Success | colcon build, ROS node import, v1 protocol, CameraInfo and Detection2D mapping tests |
+| ROS 2 relay round-trip | [#52982480837](https://github.com/pirateal/MatrixFlow/actions/runs/52982480837) | Running when documented | Fake local WebSocket server tests agent handshake, bounded frame queue, frame send, matching scene result and clean stop |
+
+These CI runs execute on Ubuntu/ROS Jazzy. They do not validate the user's Windows GPU driver routing, actual DayZ capture, physical ROS camera or a trained NPC model.
+
+## Available Windows artifacts
+
+- `MatrixFlow-Agent-Operator-Console-v3-Capture` from run #52982094087.
+- `MatrixFlow-DayZ-NPC-Perception-Lab` from run #52981705933.
+
+Artifacts are temporary GitHub Actions attachments. Download them from their respective run pages while they are still retained.
+
+## Known limits and next validation
+
+1. Test the DXGI preview on the user's actual dual-GPU Windows desktop. Confirm which GPU/output pair corresponds to the DayZ monitor.
+2. Keep DayZ borderless on the dedicated second display while testing. Minimising a game may stop rendering; no capture API can create frames the game no longer presents.
+3. Measure FPS, CPU use, capture latency and frame freshness for RTX/RX GPU-output combinations.
+4. Validate the new relay round-trip test and add any further reconnect fixes it exposes.
+5. Test the ROS bridge with a real camera or simulator topic; optionally record with rosbag2/MCAP.
+6. Collect representative DayZ sessions, annotate diverse examples, and train/evaluate a detector. No DayZ-specific model has been trained or deployed yet.
+7. Evaluate simulator-native adapters (MuJoCo/Gazebo/Unity) and then ROS navigation/manipulation interfaces. Keep robot emergency stops and immediate safety control local.
+
+## Operating recommendation
+
+First use `run_dxgi_preview.bat` from the capture artifact to discover GPUs and outputs, then select the output driving the DayZ monitor. The tool is local-only and does not need a MatrixFlow endpoint. Keep DayZ visible in borderless mode on that display while the operator works on the primary monitor. Once local pixels are confirmed, use the full console and existing Agent Fabric endpoint.
+
+Do not place a temporary WSS endpoint or credential in this document, source control, logs, screenshots or issues.
