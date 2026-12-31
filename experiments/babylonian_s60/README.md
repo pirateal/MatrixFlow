@@ -148,4 +148,18 @@ Both jobs record CPU/cache topology and upload raw NDJSON plus runner metadata. 
 - Portable flat binary fallback for unknown architectures and workloads outside those measured regions.
 
 The policy is deliberately conservative and is not yet a universal runtime executor: it returns a candidate plan, and the caller must verify the selected kernel is available. Its boundary tests run on both hosted architectures in the shared workflow. See `test_dispatch.c`.
+ 
+## Reusable architecture-selected execution engine
+
+The experimental C engine is now exposed through `s60_engine.h` / `s60_engine.c`:
+
+- `s60_engine_create(max_digits)` allocates reusable byte scratch and persistent six-plane scratch once.
+- `s60_engine_execute(...)` applies the shared workload planner and invokes the selected flat-binary, cache-tiled binary, or persistent six-plane chain kernel.
+- `s60_engine_destroy(...)` releases the reusable workspace.
+- The return value identifies the kernel actually executed. ARM64 plane selection falls back to flat binary when the active digit count is not a multiple of 64.
+- Each call requires the workload's `working_set_bytes` to equal the active digit count. Input digit arrays must contain values 0..59 and carry-in values 0..1.
+
+The current kernels preserve the S60 stage contract: first stage is `a+b+carry_in`; subsequent stages are `previous_sum+c+previous_carry`. Every stage emits a normalized digit 0..59 and carry 0..1. The engine is a reusable C research API, not yet wired into a general MatrixFlow runtime service.
+
+`test_engine.c` validates selected-kernel identity and exact outputs for flat, tiled, and plane execution, includes an irregular-length fallback, and exhaustively tests all 60×60 digit pairs with both carry-in values through the plane kernel. The hosted workflow compiles and runs these tests on x86-64 and ARM64.
 
