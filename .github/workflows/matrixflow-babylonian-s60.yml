@@ -1,0 +1,84 @@
+name: MatrixFlow Babylonian S60 Computing
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-babylonian-s60-v1
+    paths:
+      - "experiments/babylonian_s60/**"
+      - "docs/babylonian/**"
+      - ".github/workflows/matrixflow-babylonian-s60.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-babylonian-s60-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  s60:
+    name: S60 / ${{ matrix.profile }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/babylonian_s60
+            experiments/runner_probe
+            docs/babylonian
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record runner and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p s60-results
+          python - <<'PY' > s60-results/runner.json
+          import json, os, platform, subprocess
+          caches=[]
+          root="/sys/devices/system/cpu/cpu0/cache"
+          if os.path.isdir(root):
+              for name in sorted(os.listdir(root)):
+                  p=os.path.join(root,name)
+                  try:
+                      caches.append({k:open(os.path.join(p,k)).read().strip()
+                                     for k in ("level","type","size","coherency_line_size",
+                                               "ways_of_associativity","number_of_sets")})
+                  except OSError:
+                      pass
+          cpu=subprocess.run(["bash","-lc","lscpu"],capture_output=True,text=True).stdout
+          print(json.dumps({"architecture":platform.machine(),"platform":platform.platform(),
+                            "processor":platform.processor(),"cache":caches,"lscpu":cpu},
+                           indent=2,sort_keys=True))
+          PY
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+      - name: Exhaustive and exact arithmetic tests
+        run: python -m unittest discover -s experiments/babylonian_s60 -v
+      - name: Compile native benchmark
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_s60.c -o s60-bench
+      - name: Run cache working-set sweep
+        run: ./s60-bench | tee s60-results/benchmark.json
+      - name: Validate benchmark report
+        run: python -c "import json; r=json.load(open('s60-results/benchmark.json')); assert len(r['results']) == 5; assert all(x['correctness']=='passed' for x in r['results']); print('S60 benchmark report validated')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-babylonian-s60-${{ matrix.profile }}
+          path: s60-results/
+          if-no-files-found: warn
+          retention-days: 30
