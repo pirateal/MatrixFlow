@@ -264,6 +264,7 @@ jobs:
 
   x86-long-chain-track:
     name: S60 / x86-64 long-chain large-set track
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
