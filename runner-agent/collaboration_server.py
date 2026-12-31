@@ -43,8 +43,13 @@ class Handler(BaseHTTPRequestHandler):
   if self.path=="/complete":
    agent=str(body.get("agent",""))[:40]
    if not agent: return self.reply(400,{"error":"agent required"})
-   with LOCK: COMPLETED.add(agent)
+   with LOCK: COMPLETED.add(agent); FAILED.pop(agent,None)
    return self.reply(200,{"completed":len(COMPLETED),"agent":agent})
+  if self.path=="/fail":
+   agent=str(body.get("agent",""))[:40]; reason=str(body.get("reason","unspecified"))[:1000]
+   if not agent: return self.reply(400,{"error":"agent required"})
+   with LOCK: FAILED[agent]=reason
+   return self.reply(200,{"failed":len(FAILED),"agent":agent})
   return self.reply(404,{"error":"not found"})
  def log_message(self,*_): pass
 ThreadingHTTPServer(("0.0.0.0",8765),Handler).serve_forever()
