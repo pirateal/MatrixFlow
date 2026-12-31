@@ -182,3 +182,27 @@ This demonstrates that the common envelope can carry two different native
 domains without translating one into the other's algebra. It is not yet a
 cross-kernel computation: no adapter between GF(16) and S60 has been declared,
 and no lossy or lossless conversion is implied.
+
+
+## 12. Local registry and two-kernel dispatch
+
+`experiments/computational_architecture/kernel_registry.py` now provides an
+explicit local registry. It accepts only registered descriptors and executor
+functions, rejects duplicate or unknown kernel IDs, validates invocation
+versions, and checks that result identity/version fields match the request.
+It does not dynamically load arbitrary plugins.
+
+The registry test registers both the GF(16) weighted 4D kernel and the
+unsigned S60 addition kernel, dispatches a decoded wire invocation to the
+weighted 4D adapter, dispatches an S60 carry workload without changing its
+digit domain, and checks duplicate/unknown-kernel rejection. Both x86-64 and
+ARM64 passed in
+[run 52934154679](https://github.com/pirateal/MatrixFlow/actions/runs/52934154679).
+
+The current architecture-neutral path is therefore:
+
+`descriptor → invocation → canonical wire envelope → local registry → native adapter → result → canonical wire envelope`.
+
+It remains a local execution path. Authentication, remote scheduling, routing,
+reconnect/failover and durable task delivery are not implemented here; those
+must reuse the established MatrixFlow networking and worker infrastructure.
