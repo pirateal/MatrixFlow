@@ -26,6 +26,15 @@ class Weighted4DReferenceTests(unittest.TestCase):
         digest = hashlib.sha256(bytes(result)).hexdigest()
         self.assertEqual(digest, "e655d17e4b3afa6fe6fe75ee229301306f254667a3339c5610330f13eae87bb3")
 
+    def test_side_three_torus_boundary_fixture_is_repeatable(self):
+        # Side three removes the side-two positive/negative tile-neighbour alias.
+        state, inputs = deterministic_fixture(3)
+        first = run_weighted_4d_reference(state, inputs, 3, 1)
+        second = run_weighted_4d_reference(state, inputs, 3, 1)
+        self.assertEqual(first, second)
+        self.assertEqual(len(first), 2 * 3 * 2 * 3 * 4 * 3 * 4 * 3)
+        self.assertTrue(all(0 <= value <= 15 for value in first))
+
     def test_invalid_dimensions_and_symbols_are_rejected(self):
         with self.assertRaises(ValueError):
             run_weighted_4d_reference([], [], 1, 1)
