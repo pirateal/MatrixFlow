@@ -44,7 +44,7 @@ class DayZNpcConsole(QMainWindow):
         c.addWidget(QLabel("Private session token:"), 1, 0)
         self.token = QLineEdit()
         self.token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.token.setPlaceholderText("MF_EI_PATH (kept local; never share)")
+        self.token.setPlaceholderText("MF_EI_ACCESS_TOKEN (kept local; never share)")
         c.addWidget(self.token, 1, 1, 1, 3)
         c.addWidget(QLabel("Game window:"), 2, 0)
         self.window_box = QComboBox()
