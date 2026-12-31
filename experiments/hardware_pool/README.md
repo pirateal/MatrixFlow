@@ -73,3 +73,26 @@ The manager is currently a durable library/CLI, not yet a network daemon.
 Authenticated worker registration, heartbeat, claim and result messages still
 need to be wired into the existing MatrixFlow reverse-link transport. See
 `docs/hardware/MATRIXFLOW_AUTONOMOUS_HARDWARE_POOL.md`.
+
+
+## Eight-worker autonomous pool
+
+`pool_fabric.py` connects the SQLite pool manager to the existing authenticated
+MatrixFlow reverse-link fabric. Workers register hardware inventory and
+capabilities, heartbeat, claim leased tasks, and return results over a single
+bounded control stream. The controller binds RPC identity to the authenticated
+MuxTunnel source worker.
+
+The hosted workflow `.github/workflows/matrixflow-eight-worker-pool.yml`
+starts four Ubuntu x86-64 and four Ubuntu ARM64 workers, then deliberately
+drops one active worker after a task claim. It verifies heartbeat expiry,
+lease recovery, standby promotion, reassignment, and exact FP4 output digests.
+
+Run local protocol and manager tests:
+
+    PYTHONPATH=experiments/hardware_pool:experiments/network_node python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+See `docs/hardware/MATRIXFLOW_EIGHT_WORKER_AUTONOMOUS_POOL.md` for the protocol,
+security boundaries, hosted qualification, and remaining controller-failover
+work. Hosted-runner storage is ephemeral; this is not yet persistent state
+across runner replacement.
