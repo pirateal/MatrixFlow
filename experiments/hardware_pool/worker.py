@@ -171,6 +171,7 @@ class WorkerRuntime:
                 {"role":"user","content":payload["prompt"]},
             ],
             "stream":False,
+            "think":False,
             "keep_alive":"2m",
             "options":{"temperature":0,"num_predict":payload["max_tokens"]},
         }
