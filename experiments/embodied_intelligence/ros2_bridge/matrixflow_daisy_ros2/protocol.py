@@ -98,6 +98,8 @@ def build_agent_frame(
     jpeg_bytes: bytes,
     goal: str = "Observe the camera scene and report notable changes. Do not control the robot.",
     camera_frame_id: str = "",
+    source_width: int | None = None,
+    source_height: int | None = None,
     stamp_sec: int | None = None,
     stamp_nanosec: int | None = None,
     camera_info: dict | None = None,
@@ -109,6 +111,14 @@ def build_agent_frame(
     if frame_id < 1:
         raise ValueError("frame_id must be a positive integer")
     metadata = {
+        "schema": "matrixflow.observation.source.v1",
+        "source_kind": "ros2_camera",
+        "source_name": str(source_topic)[:160],
+        "capture_backend": "ros2-image",
+        "source_width": int(source_width if source_width is not None else width),
+        "source_height": int(source_height if source_height is not None else height),
+        "encoded_width": int(width),
+        "encoded_height": int(height),
         "ros_topic": str(source_topic)[:256],
         "camera_frame_id": str(camera_frame_id)[:256],
         "captured_at": datetime.now(timezone.utc).isoformat(),
