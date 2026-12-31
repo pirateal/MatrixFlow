@@ -133,12 +133,12 @@ static State cached_midstate(){
   }();
   return mid;
 }
-static std::array<std::array<uint8_t,32>,64> bitplane_batch(uint32_t start,bool reuse_midstate){
+static std::array<std::array<uint8_t,32>,64> bitplane_batch(const uint32_t* nonce_values,bool reuse_midstate){
   std::array<std::array<uint8_t,80>,64> headers{};
   const auto prefix=genesis_prefix();
   for(int lane=0;lane<64;lane++){
     std::copy(prefix.begin(),prefix.end(),headers[lane].begin());
-    uint32_t nonce=start+uint32_t(lane);
+    uint32_t nonce=nonce_values[lane];
     headers[lane][76]=uint8_t(nonce);headers[lane][77]=uint8_t(nonce>>8);
     headers[lane][78]=uint8_t(nonce>>16);headers[lane][79]=uint8_t(nonce>>24);
   }
@@ -165,6 +165,11 @@ static std::array<std::array<uint8_t,32>,64> bitplane_batch(uint32_t start,bool 
   std::array<std::array<uint8_t,32>,64> out{};
   for(int lane=0;lane<64;lane++)out[lane]=extract_digest(second_digest,lane);
   return out;
+}
+static std::array<std::array<uint8_t,32>,64> bitplane_batch(uint32_t start,bool reuse_midstate){
+  std::array<uint32_t,64> nonces{};
+  for(uint32_t lane=0;lane<64;lane++)nonces[lane]=start+lane;
+  return bitplane_batch(nonces.data(),reuse_midstate);
 }
 static std::array<uint8_t,32> openssl_hash(uint32_t nonce){
   uint8_t header[80]{};const auto prefix=genesis_prefix();std::copy(prefix.begin(),prefix.end(),header);
