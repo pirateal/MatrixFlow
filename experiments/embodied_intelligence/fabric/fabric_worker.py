@@ -20,6 +20,7 @@ LIVE_DIR = Path(__file__).resolve().parents[1] / "live"
 sys.path.insert(0, str(LIVE_DIR))
 from screen_tracker import ScreenSpaceTracker  # noqa: E402
 from vision_model import vision_model_spec  # noqa: E402
+from observation_metadata import sanitize_source_metadata  # noqa: E402
 
 VISION_WEIGHTS, VISION_MODEL_NAME, VISION_CUSTOM = vision_model_spec()
 
@@ -167,6 +168,7 @@ async def process_vision(ws, msg: dict[str, Any], model) -> None:
             "type": "detections", "payload": {
                 "frame_id": frame_id, "width": image.width, "height": image.height,
                 "detections": detections, "goal": str(msg.get("goal", ""))[:500],
+                "source_metadata": sanitize_source_metadata(msg.get("source_metadata")),
             },
         }))
     except Exception as exc:
@@ -186,6 +188,7 @@ async def process_spatial(ws, msg: dict[str, Any], tracker: ScreenSpaceTracker) 
             "object_count": len(objects), "objects": objects,
             "summary": f"Tracked {len(objects)} visible objects in screen space.",
             "goal": str(payload.get("goal", ""))[:500],
+            "source_metadata": sanitize_source_metadata(payload.get("source_metadata")),
         }
         await ws.send(json.dumps({"type": "scene_result", "payload": scene}))
     except Exception as exc:
