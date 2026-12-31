@@ -1,5 +1,8 @@
 name: MatrixFlow Four-Runner Agent Collaboration
 on:
+  push:
+    branches:
+      - matrixflow-agent-collaboration-v1
   workflow_dispatch:
 permissions:
   contents: read
