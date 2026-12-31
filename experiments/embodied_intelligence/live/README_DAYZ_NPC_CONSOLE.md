@@ -48,25 +48,15 @@ The complete WebSocket address is a bearer access link: anyone who obtains it ca
 - The Windows observer receives the module readiness snapshot and live updates. Its companion script speaks status using Windows SAPI; no additional Python TTS package is required.
 - The spoken conductor reports coordination of observation only. It does not take control of DayZ movement; all game input remains local and manually initiated.
 
-## Windows client update (Command Prompt)
+## Windows client update
 
-Use the updated branch so the GUI and observer helper match the protocol-1 relay:
+Do not clone the whole repository on Windows. The repository contains unrelated filenames with characters that Windows cannot represent.
 
-```bat
-git clone --branch embodied-live-url-auth https://github.com/pirateal/MatrixFlow.git MatrixFlow-observer
-cd /d MatrixFlow-observer\experiments\embodied_intelligence\live
-run_dayz_npc_console.bat
-```
+Use the Windows-safe v2 client package instead:
 
-For an existing checkout of this branch:
+1. Open **Actions → MatrixFlow DayZ Observer Client Package** on branch `embodied-live-url-auth`.
+2. Download the `MatrixFlow-DayZ-Observer-v2` artifact from a successful run.
+3. Extract the ZIP to your Desktop.
+4. Run `run_dayz_npc_console_v2.bat`.
 
-```bat
-cd /d C:\path\to\MatrixFlow
-git fetch origin
-git checkout embodied-live-url-auth
-git pull --ff-only origin embodied-live-url-auth
-cd /d experiments\embodied_intelligence\live
-run_dayz_npc_console.bat
-```
-
-The updated client prints explicit CONNECTING, HANDSHAKE, RELAY_CONNECTED, per-module readiness, frame delivery and frame result events. It retries failed sessions automatically. The relay returns a frame acknowledgement and a frame-correlated scene result; the GUI status changes only when it receives the corresponding event. Workers also reconnect after a dropped WebSocket session while keeping the loaded model in memory.
+The v2 client is read-only and includes explicit relay/worker status, frame and latency metrics, detection tables, configurable capture quality/rate, and automatic reconnect. See `README_DAYZ_OBSERVER_V2.md` for the full setup and server roadmap.
