@@ -144,4 +144,3 @@ config = {
 pathlib.Path(".opencode/opencode.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 PY
 python3 -m json.tool .opencode/opencode.json >/dev/null
-cp "$RUNNER_TEMP/matrixflow-agent-runtime/model-smoke.json" "$RUNNER_TEMP/matrixflow-agent-runtime/model-smoke.json"
