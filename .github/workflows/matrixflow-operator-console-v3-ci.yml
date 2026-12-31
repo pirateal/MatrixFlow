@@ -30,6 +30,9 @@ jobs:
       - name: Compile operator console and tests
         run: |
           python -m py_compile \
+            experiments/embodied_intelligence/live/relay_path.py \
+            experiments/embodied_intelligence/live/worker_path.py \
+            experiments/embodied_intelligence/live/screen_tracker.py \
             experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
             experiments/embodied_intelligence/operator_console/console_protocol.py \
             experiments/embodied_intelligence/operator_console/tests/test_console_protocol.py
