@@ -88,3 +88,21 @@ provide those exact resources.
 The workflow also runs the hardware-pool test suite and collects actual
 inventory independently on Ubuntu x86-64 and ARM64. A green local or
 cross-architecture test does not by itself prove an eight-runner live pool.
+
+## First hosted qualification result — 2026-12-31
+
+Workflow run [52941166760](https://github.com/pirateal/MatrixFlow/actions/runs/52941166760)
+completed successfully.
+
+- The complete hardware-pool and resource-view unit suite passed: 29 tests.
+- Ubuntu 24.04 x86-64 inventory passed: 4 logical CPUs and 16,760,320,000
+  bytes of guest-visible RAM (about 15.61 GiB).
+- Ubuntu 24.04 ARM64 inventory passed: 4 logical CPUs and 16,715,812,864
+  bytes of guest-visible RAM (about 15.57 GiB).
+- Both guests reported four CPU-cache entries in the worker inventory.
+
+This run qualifies the resource read model and confirms inventory collection on
+both target architectures. It ran one x86-64 and one ARM64 runner, not the
+eight-worker fabric. The measured sample therefore does not prove a live
+32-vCPU/approximately-128-GiB swarm; the 8-node arithmetic is only a synthetic
+unit-test fixture until all eight workers register together.
