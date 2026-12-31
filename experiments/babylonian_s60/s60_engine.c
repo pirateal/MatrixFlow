@@ -155,17 +155,17 @@ S60Engine *s60_engine_create(size_t max_digits) {
     if(e->plane_capacity_words) {
         for(unsigned bit=0;bit<6;++bit) {
             e->pa[bit]=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
-            e->pb[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
-            e->pc[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
-            e->ps0[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
-            e->ps1[bit]=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
+            e->pb[bit]=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
+            e->pc[bit]=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
+            e->ps0[bit]=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
+            e->ps1[bit]=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
             if(!e->pa[bit]||!e->pb[bit]||!e->pc[bit]||!e->ps0[bit]||!e->ps1[bit]) {
                 s60_engine_destroy(e);return NULL;
             }
         }
-        e->pci=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
-        e->pco0=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
-        e->pco1=(uint64_t *)calloc(e->plane_words,sizeof(uint64_t));
+        e->pci=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
+        e->pco0=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
+        e->pco1=(uint64_t *)calloc(e->plane_capacity_words,sizeof(uint64_t));
         if(!e->pci||!e->pco0||!e->pco1){s60_engine_destroy(e);return NULL;}
     }
     return e;
