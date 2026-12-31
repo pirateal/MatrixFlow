@@ -1,5 +1,5 @@
 name: MatrixFlow Historical Architecture Semantic Qualification
-# Cross-architecture semantic, typed-graph wire and authenticated Mux qualification.
+# Cross-architecture semantic, typed-graph wire and authenticated Mux qualification; exact input-set assertion aligned.
 
 on:
   push:
