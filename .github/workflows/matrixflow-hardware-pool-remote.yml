@@ -135,7 +135,9 @@ jobs:
       matrix:
         include:
           - node_id: pool-worker-a
+            role: remote
           - node_id: pool-worker-b
+            role: remote
     steps:
       - uses: actions/checkout@v4
         with:
