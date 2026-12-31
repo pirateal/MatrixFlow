@@ -106,3 +106,40 @@ both target architectures. It ran one x86-64 and one ARM64 runner, not the
 eight-worker fabric. The measured sample therefore does not prove a live
 32-vCPU/approximately-128-GiB swarm; the 8-node arithmetic is only a synthetic
 unit-test fixture until all eight workers register together.
+
+## Second milestone: read-only control center
+
+The second milestone adds a standard-library HTTP service and browser dashboard:
+
+- `experiments/hardware_pool/control_center.py` serves the read-only resource
+  API at `/api/v1/resources`, a health endpoint at `/healthz`, and the
+  dashboard at `/`.
+- `experiments/hardware_pool/dashboard.html` refreshes the aggregate worker,
+  CPU, RAM, architecture, active/standby and task-queue view every five seconds.
+- The API reads the existing SQLite pool state. It does not create another
+  worker registry or networking transport.
+- GET-only behavior is enforced; POST, PUT and DELETE are rejected.
+- The default bind is loopback. Remote binds require explicit
+  `MATRIXFLOW_DASHBOARD_ALLOW_REMOTE=1` and a bearer token. For remote access,
+  place it behind an authenticated TLS endpoint or access it through the
+  existing MatrixFlow network fabric; do not expose the development HTTP
+  listener directly to the public internet.
+
+Start on the controller host:
+
+```bash
+PYTHONPATH=experiments/hardware_pool python experiments/hardware_pool/control_center.py \
+  --db /path/to/matrixflow-pool.sqlite3 --host 127.0.0.1 --port 8766
+```
+
+Open `http://127.0.0.1:8766/` on that host. For authenticated private-LAN
+binding only, set a long random `MATRIXFLOW_DASHBOARD_TOKEN`, set
+`MATRIXFLOW_DASHBOARD_ALLOW_REMOTE=1`, and pass an explicit private interface
+address. The bearer token is not a substitute for TLS.
+
+The dashboard is intentionally read-only in this milestone. Task submission,
+worker controls and remote desktop sessions are separate future interfaces
+that must use the existing authenticated MatrixFlow control plane.
+
+Qualification adds HTTP tests for authentication, resource JSON, dashboard
+delivery and disabled mutation methods.
