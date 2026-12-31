@@ -331,3 +331,69 @@ It models all three layouts against one canonical 8-bit state and ISA, with exha
 - Added independent reference models and exhaustive semantic tests.
 - Added a dedicated x86-64/ARM64 semantic qualification workflow.
 - Corrected the distinction between generic Z16 matrix arithmetic and the historical hex-matrix machine representation.
+
+
+## 12. Recovered 4D weighted lattice: formal mathematical model
+
+The deeper source sweep establishes a concrete model that can be written independently of implementation details.
+
+Let the global periodic domain be
+[
+Omega = mathbb{Z}_{L_0}	imesmathbb{Z}_{L_1}	imes
+mathbb{Z}_{L_2}	imesmathbb{Z}_{L_3},
+]
+where each (L_i) is a positive finite extent. Each node state and input is an element of (GF(16)). Let (e_i) be the unit vector for axis (i), and let (w_{i,+}(t), w_{i,-}(t)in GF(16)) be the direction-specific coefficients associated with the tile containing node (v). Then the documented weighted recurrence has the form
+[
+z_t(v)=s_t(v)+x(v)+
+sum_{i=0}^{3}left[
+w_{i,+}(t),s_t(v+e_i)+
+w_{i,-}(t),s_t(v-e_i)
+ight],
+]
+[
+s_{t+1}(v)=operatorname{SBox}(z_t(v)).
+]
+All coordinates are reduced modulo their corresponding (L_i). Addition and multiplication are in the explicitly selected field (GF(16)=GF(2)[x]/(x^4+x+1)). In characteristic two, field addition is XOR at the bit representation level. The nonlinear S-box is a separate map and must be defined by its exact inverse-affine transform/table.
+
+This formalization is a faithful mathematical summary of the documented Pass 13/14 model, not a claim that every other MatrixFlow architecture uses this recurrence. Coefficient generation, S-box affine constants and bit/plane order must be copied from the source implementation before using this as a serialized interchange contract.
+
+### 12.1 Invariants and tests
+
+- **Domain:** every state and coefficient is a GF(16) element represented by four bits.
+- **Topology:** exactly eight neighbours; periodic wrap on all four axes.
+- **Operator:** all directional products use the same documented field polynomial and basis.
+- **Synchronous semantics:** each next-state buffer is computed from the complete prior-state buffer; no in-place update may expose partially updated neighbours.
+- **Determinism:** identical initial state, input, coefficient field and S-box produce identical final state.
+- **Oracle:** a scalar global-coordinate implementation independently computes the same recurrence.
+- **Representation equivalence:** bit-sliced and byte-per-node implementations must match at every full state checkpoint, not merely a lossy checksum.
+
+### 12.2 Topology/operator separation
+
+The Pass 22 design makes topology (neighbour indices) and operator data (directional GF(16) coefficients) separately addressable. This suggests a clean kernel contract:
+[
+	ext{Kernel}(	ext{Topology},	ext{OperatorField},	ext{State},	ext{Input})
+	o 	ext{NextState}.
+]
+A topology may be reused with another compatible operator field, but the operator field's domain, direction order and coefficient basis must match the kernel ABI.
+
+### 12.3 Event-driven execution boundary
+
+Pass 23/30 adds exact dirty-tile propagation relative to a common background trajectory. This is not equivalent to a fully event-driven physical circuit: the background system continues to advance synchronously. Any reported sparse work fraction must be labelled as additional perturbed work and must include the cost of background generation, frontier construction, deduplication, overlay storage and result merge in an end-to-end comparison.
+
+## 13. Additional mathematical references verified
+
+- The cellular automata survey by Kari is directly relevant to finite-state local updates, global maps, reversibility and topology. https://doi.org/10.1016/j.tcs.2004.11.021
+- Plate's HRR work defines circular-convolution binding and noisy reconstruction; the separate cleanup memory is an essential part of the model, not an optional claim of exact retrieval. https://doi.org/10.1109/72.377968
+- Lin et al. describe passive diffractive layers designed collectively and experimentally tested in optical hardware. A MatrixFlow CPU simulation remains a numerical model, not an optical device. https://doi.org/10.1126/science.aat8084
+- Calderbank, Daubechies, Sweldens and Yeo show how lifting steps can construct invertible integer-to-integer wavelet transforms. The precise rounding convention and inverse order are part of the transform definition. https://doi.org/10.1006/acha.1997.0238
+- Aaboe's account and the later study of three millennia of sexagesimal mathematics support the historical radix-60 model. https://doi.org/10.1007/s00407-019-00221-3
+- A finite field of order 16 requires a specified irreducible degree-four polynomial and basis representation; the common (x^4+x+1) representation is one explicit choice. https://mathworld.wolfram.com/FiniteField.html
+
+## 14. Reference machine semantic qualification extension
+
+The independent three-representation reference machine now also covers:
+- independent-lane vector ADD4 reads and writes with input gathering before output stores;
+- conditional branch taken and not-taken behaviour;
+- the full canonical packet round trip.
+
+These extend the earlier exhaustive register/RAM byte round trips and 65,536 ADD4 input-pair checks. The GitHub semantic qualification workflow is rerun on each code change to this reference contract.
