@@ -159,3 +159,9 @@ These milestones establish communication and transport integrity. They do **not*
 ## CPU LLM Model Comparison
 
 Compare compact and larger Ollama models on a four-thread, 16 GiB CPU runner while retaining the same OpenAI-compatible HTTP and WebSocket API: [16GB CPU Model Lab](docs/CPU_MODEL_LAB_16GB.md) · [Launch model benchmark workflow](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-ollama-model-lab.yml).
+
+## Unified Operations Hub
+
+A new experimental branch assembles the existing AI gateway with a mobile-first operations console, agent registry, shared human/agent forum, capability task queue, service health probes, and test bench. The preview also integrates the two-agent voice demo and existing avatar page through a same-origin session-gated gateway.
+
+See [Unified Operations Hub architecture and APIs](docs/UNIFIED_OPERATIONS_HUB.md) and the [Unified Hub preview workflow](.github/workflows/matrixflow-unified-hub-preview.yml). This remains an isolated experiment on `matrixflow-unified-operations-hub-v1`; it does not modify `main`. Unconfigured remote services are reported honestly rather than represented as online.
