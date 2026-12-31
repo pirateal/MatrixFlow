@@ -52,7 +52,6 @@ static void run_exhaustive_plane(S60Engine *e){
         c[i]=0;ci[i]=(uint8_t)((i/3600u)&1u);
     }
     reference(a,b,c,ci,want,wc,n,1u);
-    S60Workload w={S60_ARCH_ARM64,n,1u,64u<<10,1u<<20,128u<<20};
     assert(s60_engine_execute_kernel(e,S60_KERNEL_ARM64_SIX_PLANE_CHAIN,
                                      a,b,c,ci,got,gc,n,1u,0u)==S60_KERNEL_ARM64_SIX_PLANE_CHAIN);
     for(size_t i=0;i<n;++i)assert(got[i]==want[i]&&gc[i]==wc[i]);
