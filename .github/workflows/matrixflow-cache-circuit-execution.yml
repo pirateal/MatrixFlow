@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - matrixflow-cache-circuit-execution-v1
+      - matrixflow-cache-simd-baseline-v1
   workflow_dispatch:
 
 permissions:
@@ -53,6 +54,7 @@ jobs:
             experiments/circuit_replication/matrix_circuit_replication.cpp -o matrixflow-circuit
           g++ -std=c++17 -O3 -march=native -mtune=native -DNDEBUG -Wno-deprecated-declarations \
             experiments/real_workloads/bitcoin_sha256d_cache_resident.cpp -lcrypto -o sha256d-cache
+          g++ -std=c++17 -O3 -mavx2 -Wall -Wextra -Wpedantic experiments/circuit_replication/alu_avx2_baseline.cpp -o alu-avx2-baseline
       - name: Verify the actual MatrixFlow circuit
         if: always() && steps.probe.outcome == 'success'
         run: |
@@ -86,6 +88,12 @@ jobs:
           cat vectorization-missed.txt || true
           echo "=== relevant instructions ==="
           objdump -d -C matrixflow-circuit | grep -E -m 80 'vpxor|vpand|vpor|vpternlog|zmm|ymm' || true
+      - name: Measure conventional scalar and AVX2 ALU baseline
+        if: always() && steps.probe.outcome == 'success'
+        run: |
+          set -euo pipefail
+          CPU=$(awk '/Cpus_allowed_list/ {split($2,a,"[-,]"); print a[1]}' /proc/self/status)
+          taskset -c "$CPU" ./alu-avx2-baseline | tee "alu-avx2-${{ matrix.id }}.log"
       - name: Execute SHA256d on the same acquired host
         if: always() && steps.probe.outcome == 'success'
         env:
@@ -108,5 +116,6 @@ jobs:
             vectorization-optimized.txt
             vectorization-missed.txt
             sha256d-cache-${{ matrix.id }}.log
+            alu-avx2-${{ matrix.id }}.log
           retention-days: 14
           if-no-files-found: warn
