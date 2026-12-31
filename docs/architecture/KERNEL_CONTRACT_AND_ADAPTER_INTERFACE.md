@@ -129,3 +129,25 @@ This is the first implementation slice, not yet a stable public ABI. The next
 steps are to add a canonical wire encoding for invocation/result envelopes,
 a second mathematically distinct kernel adapter, and cross-adapter tests before
 binding it to the existing MatrixFlow networking fabric.
+
+
+## 10. Canonical wire encoding implementation
+
+The first wire representation is implemented in
+`experiments/computational_architecture/kernel_wire.py`:
+
+- UTF-8 JSON envelope with a versioned schema identifier;
+- sorted object keys and compact separators for deterministic encoding;
+- binary input/output payloads encoded as strict standard Base64;
+- exact field-set validation and rejection of unknown wire schema versions;
+- invocation and result round-trip support.
+
+The wire tests verify byte-for-byte deterministic re-encoding, invocation
+round-trip, result round-trip, invalid Base64 rejection and unknown-schema
+rejection. Both x86-64 and ARM64 passed the full invocation, wire, reference,
+portable C++ and historical differential workflow in
+[run 52933649462](https://github.com/pirateal/MatrixFlow/actions/runs/52933649462).
+
+This JSON/Base64 format is an initial canonical application envelope, not a
+claim of bandwidth efficiency. A compact binary encoding can be evaluated
+later while preserving the same semantic contract and fixture behaviour.
