@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - matrixflow-three-architecture-lab
+      - matrixflow-ai-compute-worker-v1
     paths:
       - ".github/workflows/matrixflow-distributed-llama-cpp.yml"
       - "experiments/distributed_llm/**"
