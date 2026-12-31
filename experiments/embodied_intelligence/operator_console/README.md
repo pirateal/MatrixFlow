@@ -82,3 +82,5 @@ See `RECORDING_AND_REPLAY.md` for opt-in local JPEG recording, a SHA-256 manifes
 The optional ROS 2 ament package is in `experiments/embodied_intelligence/ros2_bridge`. It accepts `sensor_msgs/Image` and optional `CameraInfo`, then sends observations over the existing MatrixFlow Agent Fabric protocol. See its README and the separate ROS Jazzy CI workflow. It does not create a replacement networking fabric or send robot actuator commands.
 
 DXGI uses the optional stable DXcam 0.3.0 adapter. Install it only when needed: `python -m pip install -r requirements-dxgi.txt`. `run_dxgi_preview.bat` provides a local-only GPU/output test.
+
+For the integrated Daisy client with the optional DXGI backend preinstalled, run `run_operator_console_dxgi.bat`. The regular `run_operator_console.bat` remains lean and does not install the optional DXcam dependency.
