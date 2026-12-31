@@ -24,4 +24,20 @@ class InitialWorkerAffinityTests(unittest.TestCase):
         self.assertEqual(second["task_id"],"affinity")
         self.assertEqual(second["attempt"],2)
 
+
+    def test_recovered_task_can_be_reserved_for_promoted_standby(self):
+        self.pool.register("worker-c",inv(),["fp4.vector_add"],now=100)
+        self.pool.submit("standby-recovery","fp4.vector_add",{},
+            {"initial_worker_id":"worker-a","recovery_only_promoted":True},now=101)
+        lease=self.pool.claim("worker-a",now=102)
+        self.assertIsNotNone(lease)
+        # Keep standby fresh while the active worker misses its heartbeat.
+        self.pool.heartbeat("worker-c",now=112)
+        self.assertEqual(self.pool.task("standby-recovery")["status"],"queued")
+        self.assertEqual(self.pool.worker("worker-c")["role"],"active")
+        self.assertIsNone(self.pool.claim("worker-b",now=113))
+        replacement=self.pool.claim("worker-c",now=113)
+        self.assertIsNotNone(replacement)
+        self.assertEqual(replacement["attempt"],2)
+
 if __name__=="__main__": unittest.main()
