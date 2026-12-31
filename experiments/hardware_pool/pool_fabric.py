@@ -189,6 +189,13 @@ def run_controller(args):
             missing=[wid for wid in workers if "ai.chat" not in by_id[wid]["capabilities"]]
             if missing:
                 raise RuntimeError("AI inference capability missing on workers: "+", ".join(missing))
+            active_arches={by_id[w["worker_id"]]["architecture"] for w in snap["workers"]
+                           if w["role"]=="active" and w["status"]=="online"}
+            standby_arches={by_id[w["worker_id"]]["architecture"] for w in snap["workers"]
+                            if w["role"]=="standby" and w["status"]=="online"}
+            if active_arches!={"x86_64"} or standby_arches!={"aarch64"}:
+                raise RuntimeError("qualification requires four x86_64 active workers and four aarch64 standby workers; "
+                    f"active={sorted(active_arches)} standby={sorted(standby_arches)}")
             model_digests={str(by_id[wid]["inventory"].get("ai_inference",{}).get("model_digest") or "")
                            for wid in workers}
             if len(model_digests)!=1 or "" in model_digests:
@@ -223,6 +230,9 @@ def run_controller(args):
             promoted_ids={w["worker_id"] for w in promoted}
             if ai_task["attempts"]<2 or ai_task["worker_id"] not in promoted_ids:
                 raise AssertionError("AI chat task was not recovered by a promoted standby")
+            recovered_arch=by_id[ai_task["worker_id"]]["architecture"]
+            if recovered_arch!="aarch64":
+                raise AssertionError("AI chat task was not recovered by an ARM64 standby; got "+recovered_arch)
             ai_output=ai_task["result"]["output"]
             response=ai_output.get("response","")
             if marker not in response:
@@ -248,6 +258,7 @@ def run_controller(args):
                 "pool":final["pool"],
                 "ai_task":{"task_id":ai_task["task_id"],"attempts":ai_task["attempts"],
                     "initial_worker":drop_worker,"executed_by":ai_task["worker_id"],
+                    "initial_worker_architecture":by_id[drop_worker]["architecture"],
                     "model":ai_output.get("model"),"model_digest":common_model_digest,
                     "generated_tokens":ai_output.get("generated_tokens"),
                     "tokens_per_second":ai_output.get("tokens_per_second"),
