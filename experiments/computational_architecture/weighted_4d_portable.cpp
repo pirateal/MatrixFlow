@@ -131,6 +131,6 @@ int main() {
     std::cout << "weighted_4d_portable_v2 fnv1a=" << std::hex << digest << std::dec
               << " nodes=" << serial.size() << " workers=" << workers
               << " serial_parallel_equal=" << (equal ? "true" : "false")
-              << " status=" << (equal && checksum_ok ? "PASS" : "FAIL") << "\\n";
+              << " status=" << (equal && checksum_ok ? "PASS" : "FAIL") << "\n";
     return equal && checksum_ok ? 0 : 1;
 }
