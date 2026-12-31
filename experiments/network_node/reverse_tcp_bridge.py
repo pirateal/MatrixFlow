@@ -716,18 +716,19 @@ class BridgeController:
                 if node_id in self.pending:
                     raise PermissionError("duplicate worker identity")
                 self.pending[node_id] = ws
+                # Welcome each authenticated worker immediately. The old
+                # all-workers barrier here made early x86 nodes wait for the
+                # slowest ARM model pull and exceed their welcome timeout.
+                # Pool scheduling still waits for self.ready in the controller;
+                # this only separates transport admission from cohort readiness.
+                send_frame(ws, {"type": "welcome", "worker": node_id})
+                self.muxes[node_id] = MuxTunnel(
+                    ws,
+                    on_open=lambda meta, source=node_id: self.route_open(source, meta),
+                    stream_id_start=1,
+                )
                 print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
                 if len(self.pending) == len(self.workers) and not self.ready.is_set():
-                    # Deliver the last raw control frame before MuxTunnel
-                    # starts consuming the same TLS byte stream.
-                    for worker in self.workers:
-                        send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
-                    for worker in self.workers:
-                        self.muxes[worker] = MuxTunnel(
-                            self.pending[worker],
-                            on_open=lambda meta, source=worker: self.route_open(source, meta),
-                            stream_id_start=1,
-                        )
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
             if self.ready.wait(180):
@@ -759,6 +760,10 @@ class BridgeController:
     def route_open(self, source, metadata):
         kind = metadata.get("kind")
         if kind == "vport":
+            # Direct worker routes require a complete peer roster, even though
+            # authenticated control streams are admitted independently.
+            if not self.ready.wait(30):
+                raise TimeoutError("peer route opened before the full worker cohort was ready")
             if source not in self.source_workers:
                 raise PermissionError("this worker is not authorized to originate routes")
             target, service = self.virtual_ports.resolve(
