@@ -29,6 +29,9 @@ from PyQt6.QtWidgets import (
 )
 
 from obs_capture import OBSWebSocketCapture
+from display_capture import FrameHealth, capture_display, list_displays
+from observation_source import build_source_metadata
+from dxgi_capture import DxcamCapture, discover_dxgi_outputs
 
 from console_protocol import (
     feedback_record, module_rows, normalize_endpoint, object_row, redact_endpoint,
@@ -125,7 +128,9 @@ class ObserverWorker(QThread):
     def __init__(self, endpoint: str, window_title: str, goal: str, interval: float,
                  quality: int, max_width: int, session_id: str | None = None,
                  capture_mode: str = "window", obs_url: str = "ws://127.0.0.1:4455",
-                 obs_password: str = "", obs_source: str = "DayZ Game Capture"):
+                 obs_password: str = "", obs_source: str = "DayZ Game Capture",
+                 display_index: int = 1, dxgi_device_index: int = 0,
+                 dxgi_output_index: int = 0):
         super().__init__()
         self.endpoint = endpoint
         self.window_title = window_title
@@ -137,6 +142,10 @@ class ObserverWorker(QThread):
         self.obs_url = obs_url
         self.obs_password = obs_password
         self.obs_source = obs_source
+        self.display_index = int(display_index)
+        self.dxgi_device_index = int(dxgi_device_index)
+        self.dxgi_output_index = int(dxgi_output_index)
+        self._frame_health = FrameHealth()
         self._stop_event = threading.Event()
         self._frame_id = 0
         self._attempt = 0
@@ -257,7 +266,7 @@ class ObserverWorker(QThread):
                 return None
         return None
 
-    async def _session(self, ws, screen, obs_capture=None):
+    async def _session(self, ws, screen, obs_capture=None, dxgi_capture=None):
         async def command_sender():
             while not self._stopping():
                 command = await self._outgoing.get()
@@ -265,7 +274,7 @@ class ObserverWorker(QThread):
 
         sender_task = asyncio.create_task(command_sender())
         try:
-            await self._observe_loop(ws, screen, obs_capture)
+            await self._observe_loop(ws, screen, obs_capture, dxgi_capture)
         finally:
             sender_task.cancel()
             await asyncio.gather(sender_task, return_exceptions=True)
@@ -283,9 +292,58 @@ class ObserverWorker(QThread):
             f"average luminance {mean_luminance}/255 ({note})."
         )
 
-    async def _observe_loop(self, ws, screen, obs_capture=None):
+    async def _emit_display_preview(self, screen):
+        image, meta = capture_display(screen, self.display_index, self.max_width)
+        self.preview_ready.emit(encode_jpeg(image, self.quality))
+        health = self._frame_health.inspect(image)
+        self.log_message.emit(
+            f"Local display preview: Display {self.display_index}, "
+            f"{meta['display_size'][0]}x{meta['display_size'][1]}, health={health['state']}, "
+            f"mean luminance={health['mean_luminance']}/255."
+        )
+
+    async def _emit_dxgi_preview(self, dxgi_capture):
+        image = None
+        for _ in range(10):
+            image = dxgi_capture.capture(self.max_width, new_frame_only=False)
+            if image is not None:
+                break
+            await asyncio.sleep(0.1)
+        if image is None:
+            raise RuntimeError("DXGI did not return an initial frame. Check the selected GPU/output and game rendering.")
+        self.preview_ready.emit(encode_jpeg(image, self.quality))
+        health = self._frame_health.inspect(image)
+        output = dxgi_capture.output
+        self.log_message.emit(
+            f"DXGI local preview: GPU {self.dxgi_device_index}/Output {self.dxgi_output_index}, "
+            f"{output.width}x{output.height}, health={health['state']}, "
+            f"mean luminance={health['mean_luminance']}/255."
+        )
+
+    async def _observe_loop(self, ws, screen, obs_capture=None, dxgi_capture=None):
         while not self._stopping():
-            if self.capture_mode == "obs":
+            if self.capture_mode == "dxgi":
+                if dxgi_capture is None or dxgi_capture.camera is None:
+                    raise RuntimeError("DXGI capture adapter is unavailable.")
+                image = dxgi_capture.capture(self.max_width, new_frame_only=True)
+                if image is None:
+                    self.log_message.emit("DXGI has no newly presented frame; waiting instead of forwarding a stale image.")
+                    await self._pause(0.2)
+                    continue
+                output = dxgi_capture.output
+                source_size = (output.width, output.height)
+                source_window = f"DXGI:GPU{self.dxgi_device_index}/Output{self.dxgi_output_index}"
+                health = self._frame_health.inspect(image)
+                if health["state"] != "OK":
+                    self.log_message.emit(f"DXGI frame health warning: {health['state']}.")
+            elif self.capture_mode == "display":
+                image, display_meta = capture_display(screen, self.display_index, self.max_width)
+                source_size = tuple(display_meta['display_size'])
+                source_window = f"Display {self.display_index}"
+                health = self._frame_health.inspect(image)
+                if health['state'] != "OK":
+                    self.log_message.emit(f"Display capture health warning: {health['state']}.")
+            elif self.capture_mode == "obs":
                 if obs_capture is None:
                     raise RuntimeError("OBS capture adapter is unavailable.")
                 image = await obs_capture.capture(self.max_width, self.quality)
@@ -307,6 +365,19 @@ class ObserverWorker(QThread):
                 image.thumbnail((self.max_width, self.max_width), Image.Resampling.LANCZOS)
                 source_size = (int(shot.width), int(shot.height))
                 source_window = str(window.title)[:160]
+            metadata_kwargs = {}
+            if self.capture_mode == "display":
+                metadata_kwargs["display_index"] = self.display_index
+            elif self.capture_mode == "dxgi":
+                metadata_kwargs["gpu_device_index"] = self.dxgi_device_index
+                metadata_kwargs["gpu_output_index"] = self.dxgi_output_index
+            source_metadata = build_source_metadata(
+                capture_mode=self.capture_mode,
+                source_name=source_window,
+                source_size=(int(source_size[0]), int(source_size[1])),
+                encoded_size=(int(image.width), int(image.height)),
+                **metadata_kwargs,
+            )
             frame_bytes = encode_jpeg(image, self.quality)
             self.preview_ready.emit(frame_bytes)
 
@@ -321,6 +392,7 @@ class ObserverWorker(QThread):
                 "trace_id": f"{self.session_id}:{frame_id}",
                 "source_window": source_window[:160],
                 "source_size": [int(source_size[0]), int(source_size[1])],
+                "source_metadata": source_metadata,
                 "goal": self.goal,
                 "image": base64.b64encode(frame_bytes).decode("ascii"),
             }
@@ -336,6 +408,11 @@ class ObserverWorker(QThread):
         self._outgoing = asyncio.Queue(maxsize=64)
         with mss.mss() as screen:
             obs_capture = None
+            dxgi_capture = None
+            if self.capture_mode == "dxgi":
+                dxgi_capture = DxcamCapture(
+                    self.dxgi_device_index, self.dxgi_output_index, target_fps=30,
+                )
             if self.capture_mode == "obs":
                 obs_capture = OBSWebSocketCapture(
                     self.obs_url, self.obs_password, self.obs_source,
@@ -344,6 +421,12 @@ class ObserverWorker(QThread):
                 ws = None
                 try:
                     self._attempt += 1
+                    if self.capture_mode == "display":
+                        # Verify local monitor capture before depending on the remote relay.
+                        await self._emit_display_preview(screen)
+                    if dxgi_capture is not None:
+                        dxgi_capture.open()
+                        await self._emit_dxgi_preview(dxgi_capture)
                     if obs_capture is not None:
                         await obs_capture.connect()
                         # Render a local diagnostic frame before trying the remote relay.
@@ -352,7 +435,7 @@ class ObserverWorker(QThread):
                         await self._emit_obs_preview(obs_capture)
                     ws = await self._connect()
                     self._attempt = 0
-                    await self._session(ws, screen, obs_capture)
+                    await self._session(ws, screen, obs_capture, dxgi_capture)
                     if self._stopping():
                         break
                 except asyncio.CancelledError:
@@ -373,6 +456,8 @@ class ObserverWorker(QThread):
                             pass
                     if obs_capture is not None:
                         await obs_capture.close()
+                    if dxgi_capture is not None:
+                        dxgi_capture.close()
         self.connection_changed.emit("STOPPED", "Observation stopped locally")
 
     def run(self):
@@ -396,7 +481,9 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.event_count = 0
         self.pending_proposals = {}
         self._build_ui()
+        self.on_capture_mode_changed()
         self.refresh_windows()
+        self.refresh_displays()
 
     def _build_ui(self):
         self.setStyleSheet("""
@@ -485,6 +572,8 @@ class MatrixFlowOperatorConsole(QMainWindow):
         form.addWidget(QLabel("Capture source"), 4, 0)
         self.capture_mode = QComboBox()
         self.capture_mode.addItem("Window (desktop pixels)", "window")
+        self.capture_mode.addItem("Dedicated display (MSS)", "display")
+        self.capture_mode.addItem("DXGI capture (select GPU + output)", "dxgi")
         self.capture_mode.addItem("OBS Game Capture (occlusion-resistant)", "obs")
         self.capture_mode.currentIndexChanged.connect(self.on_capture_mode_changed)
         form.addWidget(self.capture_mode, 4, 1)
@@ -499,6 +588,18 @@ class MatrixFlowOperatorConsole(QMainWindow):
         form.addWidget(QLabel("OBS address"), 5, 3)
         self.obs_url = QLineEdit("ws://127.0.0.1:4455")
         form.addWidget(self.obs_url, 5, 4, 1, 2)
+        form.addWidget(QLabel("Display to capture"), 6, 0)
+        self.display_box = QComboBox()
+        form.addWidget(self.display_box, 6, 1, 1, 3)
+        refresh_displays = QPushButton("Refresh displays")
+        refresh_displays.clicked.connect(self.refresh_displays)
+        form.addWidget(refresh_displays, 6, 4)
+        form.addWidget(QLabel("DXGI GPU / output"), 7, 0)
+        self.dxgi_output_box = QComboBox()
+        form.addWidget(self.dxgi_output_box, 7, 1, 1, 3)
+        refresh_dxgi = QPushButton("Discover DXGI GPUs")
+        refresh_dxgi.clicked.connect(self.refresh_dxgi_outputs)
+        form.addWidget(refresh_dxgi, 7, 4)
         outer.addWidget(connection)
 
         metrics = QHBoxLayout()
@@ -647,13 +748,22 @@ class MatrixFlowOperatorConsole(QMainWindow):
         panel.value_label.setText(str(value))
 
     def on_capture_mode_changed(self):
-        use_obs = self.capture_mode.currentData() == "obs"
-        self.window_box.setEnabled(not use_obs)
+        mode = self.capture_mode.currentData()
+        use_obs = mode == "obs"
+        use_display = mode == "display"
+        use_dxgi = mode == "dxgi"
+        self.window_box.setEnabled(mode == "window")
+        self.display_box.setEnabled(use_display)
+        self.dxgi_output_box.setEnabled(use_dxgi)
         self.obs_source.setEnabled(use_obs)
         self.obs_password.setEnabled(use_obs)
         self.obs_url.setEnabled(use_obs)
         if use_obs:
             self.log_message("OBS mode uses the named OBS source; configure Game Capture in OBS first.")
+        elif use_display:
+            self.log_message("MSS display mode captures the selected monitor; keep DayZ on that display in borderless mode.")
+        elif use_dxgi:
+            self.log_message("DXGI mode selects an explicit GPU adapter and output. Install requirements-dxgi.txt and discover outputs.")
 
     def refresh_windows(self):
         selected = self.window_box.currentData() if hasattr(self, "window_box") else None
@@ -672,6 +782,46 @@ class MatrixFlowOperatorConsole(QMainWindow):
                 self.log_message("No visible windows found. Open the target application and refresh.")
         except Exception as exc:
             self.log_message("Window enumeration failed: " + str(exc))
+
+    def refresh_displays(self):
+        selected = self.display_box.currentData() if hasattr(self, "display_box") else None
+        self.display_box.clear()
+        try:
+            for display in list_displays():
+                self.display_box.addItem(display.label, display.index)
+            index = self.display_box.findData(selected)
+            if index >= 0:
+                self.display_box.setCurrentIndex(index)
+            if self.display_box.count() == 0:
+                self.log_message("No physical displays detected by MSS.")
+        except Exception as exc:
+            self.log_message("Display enumeration failed: " + str(exc))
+
+    def refresh_dxgi_outputs(self):
+        selected = self.dxgi_output_box.currentData() if hasattr(self, "dxgi_output_box") else None
+        self.dxgi_output_box.clear()
+        try:
+            inventory = discover_dxgi_outputs()
+            device_names = {device.index: device.name for device in inventory.devices}
+            for output in inventory.outputs:
+                gpu = device_names.get(output.device_index, f"GPU {output.device_index}")
+                label = (
+                    f"{gpu} — Output {output.output_index} "
+                    f"({output.width}x{output.height})"
+                    + (" · primary" if output.primary else "")
+                )
+                self.dxgi_output_box.addItem(
+                    label, (output.device_index, output.output_index),
+                )
+            index = self.dxgi_output_box.findData(selected)
+            if index >= 0:
+                self.dxgi_output_box.setCurrentIndex(index)
+            self.log_message(
+                f"DXGI discovery: {len(inventory.devices)} GPU(s), "
+                f"{len(inventory.outputs)} output(s)."
+            )
+        except Exception as exc:
+            self.log_message("DXGI discovery failed: " + str(exc))
 
     def _start_session_log(self):
         directory = Path.home() / "Documents" / "MatrixFlowSessions"
@@ -703,6 +853,13 @@ class MatrixFlowOperatorConsole(QMainWindow):
         if capture_mode == "window" and not window_title:
             QMessageBox.warning(self, "No window selected", "Select a visible capture window first.")
             return
+        if capture_mode == "display" and self.display_box.currentData() is None:
+            QMessageBox.warning(self, "No display selected", "Refresh displays and select a physical monitor.")
+            return
+        dxgi_target = self.dxgi_output_box.currentData()
+        if capture_mode == "dxgi" and not dxgi_target:
+            QMessageBox.warning(self, "No DXGI output selected", "Install the optional DXcam dependency, then click Discover DXGI GPUs.")
+            return
         if capture_mode == "obs" and not self.obs_source.text().strip():
             QMessageBox.warning(self, "No OBS source", "Enter the exact OBS Game Capture source name.")
             return
@@ -722,6 +879,9 @@ class MatrixFlowOperatorConsole(QMainWindow):
             obs_url=self.obs_url.text().strip(),
             obs_password=self.obs_password.text(),
             obs_source=self.obs_source.text().strip(),
+            display_index=int(self.display_box.currentData() or 1),
+            dxgi_device_index=int(dxgi_target[0]) if dxgi_target else 0,
+            dxgi_output_index=int(dxgi_target[1]) if dxgi_target else 0,
         )
         self.worker.connection_changed.connect(self.on_connection)
         self.worker.worker_status.connect(self.on_worker_status)
@@ -734,7 +894,13 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.stop_button.setEnabled(True)
         self.log_message(
             "Starting read-only OBS Game Capture: " + self.obs_source.text().strip()
-            if capture_mode == "obs" else f"Starting read-only observation of window: {window_title}"
+            if capture_mode == "obs" else (
+                f"Starting MSS display capture: Display {self.display_box.currentData()}"
+                if capture_mode == "display" else (
+                    f"Starting DXGI capture: GPU {dxgi_target[0]} / Output {dxgi_target[1]}"
+                    if capture_mode == "dxgi" else f"Starting read-only observation of window: {window_title}"
+                )
+            )
         )
 
     def stop_observation(self):

@@ -3,10 +3,14 @@ name: MatrixFlow Daisy OBS Console Package
 on:
   push:
     branches:
-      - matrixflow-daisy-obs-capture-v1
+      - matrixflow-daisy-capture-engine-v1
     paths:
       - "experiments/embodied_intelligence/operator_console/**"
       - ".github/workflows/matrixflow-daisy-obs-console-package.yml"
+
+concurrency:
+  group: daisy-console-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -27,24 +31,56 @@ jobs:
             experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
             experiments/embodied_intelligence/operator_console/obs_capture.py \
             experiments/embodied_intelligence/operator_console/test_obs_capture.py \
-            experiments/embodied_intelligence/operator_console/console_protocol.py
+            experiments/embodied_intelligence/operator_console/display_capture.py \
+            experiments/embodied_intelligence/operator_console/capture_preview.py \
+            experiments/embodied_intelligence/operator_console/test_display_capture.py \
+            experiments/embodied_intelligence/operator_console/frame_recorder.py \
+            experiments/embodied_intelligence/operator_console/replay_observations.py \
+            experiments/embodied_intelligence/operator_console/test_frame_recorder.py \
+            experiments/embodied_intelligence/operator_console/dxgi_capture.py \
+            experiments/embodied_intelligence/operator_console/dxgi_capture_preview.py \
+            experiments/embodied_intelligence/operator_console/test_dxgi_capture.py \
+            experiments/embodied_intelligence/operator_console/console_protocol.py \
+            experiments/embodied_intelligence/operator_console/observation_source.py \
+            experiments/embodied_intelligence/operator_console/test_observation_source.py \
+            experiments/embodied_intelligence/operator_console/daisy_operator_client.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
           python -m pip install -r requirements.txt
-          python -m unittest -v test_obs_capture.py
+          python -m unittest -v test_obs_capture.py test_display_capture.py test_frame_recorder.py test_dxgi_capture.py test_dxgi_benchmark.py test_observation_source.py
           python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Package Windows operator console
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
-          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-OBS.zip" \
-            matrixflow_operator_console.py console_protocol.py obs_capture.py requirements.txt \
-            run_operator_console.bat README.md OBS_CAPTURE_SETUP.md
-          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-OBS.zip"
+          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip" \
+            matrixflow_operator_console.py console_protocol.py obs_capture.py display_capture.py \
+            observation_source.py test_observation_source.py \
+            capture_preview.py frame_recorder.py replay_observations.py \
+            dxgi_capture.py dxgi_capture_preview.py test_dxgi_capture.py \
+            dxgi_benchmark.py test_dxgi_benchmark.py run_dxgi_benchmark.bat \
+            test_display_capture.py test_frame_recorder.py requirements.txt requirements-dxgi.txt \
+            run_operator_console.bat run_operator_console_dxgi.bat \
+            run_capture_preview.bat run_replay.bat run_dxgi_preview.bat \
+            README.md OBS_CAPTURE_SETUP.md CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md
+          zip -j "$RUNNER_TEMP/MatrixFlow-Daisy-Operator-Client-v1.zip" \
+            daisy_operator_client.py matrixflow_operator_console.py console_protocol.py \
+            obs_capture.py display_capture.py observation_source.py dxgi_capture.py \
+            frame_recorder.py capture_preview.py replay_observations.py dxgi_capture_preview.py \
+            dxgi_benchmark.py requirements.txt requirements-dxgi.txt \
+            run_daisy_operator_client.bat DAISY_CLIENT_README.md \
+            CAPTURE_ENGINE_SETUP.md RECORDING_AND_REPLAY.md OBS_CAPTURE_SETUP.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Daisy-Operator-Client-v1.zip"
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: MatrixFlow-Agent-Operator-Console-v3-OBS
-          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3-OBS.zip
+          name: MatrixFlow-Daisy-Operator-Client-v1
+          path: ${{ runner.temp }}/MatrixFlow-Daisy-Operator-Client-v1.zip
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-Agent-Operator-Console-v3-Capture
+          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3-Capture.zip
           retention-days: 7

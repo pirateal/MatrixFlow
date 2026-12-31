@@ -1,0 +1,76 @@
+name: MatrixFlow DayZ NPC Perception Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-daisy-capture-engine-v1
+    paths:
+      - "experiments/embodied_intelligence/dayz_perception/**"
+      - "experiments/embodied_intelligence/fabric/vision_model.py"
+      - "experiments/embodied_intelligence/fabric/fabric_worker.py"
+      - "experiments/embodied_intelligence/fabric/observation_metadata.py"
+      - "experiments/embodied_intelligence/fabric/test_observation_metadata.py"
+      - ".github/workflows/matrixflow-dayz-npc-perception.yml"
+
+concurrency:
+  group: daisy-npc-perception-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile annotator and exporter
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/embodied_intelligence/dayz_perception/annotation_store.py \
+            experiments/embodied_intelligence/dayz_perception/npc_annotator.py \
+            experiments/embodied_intelligence/dayz_perception/export_yolo_dataset.py \
+            experiments/embodied_intelligence/dayz_perception/test_annotation_store.py \
+            experiments/embodied_intelligence/fabric/vision_model.py \
+            experiments/embodied_intelligence/fabric/fabric_worker.py \
+            experiments/embodied_intelligence/fabric/observation_metadata.py \
+            experiments/embodied_intelligence/fabric/test_observation_metadata.py \
+            experiments/embodied_intelligence/dayz_perception/test_vision_model.py \
+            experiments/embodied_intelligence/dayz_perception/train_yolo_detector.py \
+            experiments/embodied_intelligence/dayz_perception/evaluate_yolo_detector.py \
+            experiments/embodied_intelligence/dayz_perception/benchmark_dayz_detector.py \
+            experiments/embodied_intelligence/dayz_perception/test_detector_benchmark.py
+      - name: Test annotation and dataset export
+        run: |
+          set -euo pipefail
+          python -m pip install "Pillow>=10"
+          cd experiments/embodied_intelligence/dayz_perception
+          PYTHONPATH=../fabric python -m unittest -v test_annotation_store.py test_vision_model.py
+          cd ../fabric
+          python -m unittest -v test_observation_metadata.py
+          cd ../dayz_perception
+          python train_yolo_detector.py --help >/dev/null
+          python evaluate_yolo_detector.py --help >/dev/null
+          python benchmark_dayz_detector.py --help >/dev/null
+          python -m unittest -v test_detector_benchmark.py
+      - name: Package Windows DayZ NPC Perception Lab
+        run: |
+          set -euo pipefail
+          cd experiments/embodied_intelligence/dayz_perception
+          zip -j "$RUNNER_TEMP/MatrixFlow-DayZ-NPC-Perception-Lab.zip" \
+            npc_annotator.py annotation_store.py export_yolo_dataset.py \
+            requirements.txt requirements-training.txt run_npc_annotator.bat \
+            export_npc_dataset.bat train_dayz_detector.bat evaluate_dayz_detector.bat \
+            train_yolo_detector.py evaluate_yolo_detector.py \
+            README.md LICENSING.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-DayZ-NPC-Perception-Lab.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-DayZ-NPC-Perception-Lab
+          path: ${{ runner.temp }}/MatrixFlow-DayZ-NPC-Perception-Lab.zip
+          retention-days: 7
