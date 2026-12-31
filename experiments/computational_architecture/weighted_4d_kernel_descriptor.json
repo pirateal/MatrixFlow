@@ -1,0 +1,87 @@
+{
+  "contract_version": "1.0",
+  "kernel_id": "matrixflow.weighted-4d-gf16-lattice",
+  "kernel_version": "1.0.0-experimental",
+  "status": "experimental",
+  "state_domain": {
+    "id": "gf16-polynomial-basis",
+    "cardinality": 16,
+    "symbol_bits": 4,
+    "field_polynomial": "x^4 + x + 1",
+    "field_polynomial_hex": "0x13",
+    "addition": "bitwise XOR",
+    "multiplication": "polynomial multiplication modulo x^4 + x + 1"
+  },
+  "topology": {
+    "kind": "four-dimensional periodic torus",
+    "tile_shape": [2, 2, 4, 4],
+    "tile_node_count": 64,
+    "global_dimensions_for_side_s": [ "2*s", "2*s", "4*s", "4*s" ],
+    "boundary": "periodic independently on all four axes",
+    "neighbour_count": 8,
+    "direction_order": [
+      "negative_axis_0", "positive_axis_0",
+      "negative_axis_1", "positive_axis_1",
+      "negative_axis_2", "positive_axis_2",
+      "negative_axis_3", "positive_axis_3"
+    ]
+  },
+  "operator": {
+    "coefficient": "1 + ((3*a + 5*b + 7*c + 11*d + 2*r) mod 15)",
+    "coefficient_coordinates": "global tile coordinates (a,b,c,d)",
+    "coefficient_direction": "r in [0,7], using topology.direction_order",
+    "pre_sbox": "state(v) XOR input(v) XOR XOR_r(gf16_mul(weight(tile,r), state(neighbour_r(v))))",
+    "sbox": "multiplicative inverse in GF(16), with inverse(0)=0; rotate-left 1 bit; XOR 0x9; retain low four bits",
+    "update": "next(v) = sbox(pre_sbox(v))"
+  },
+  "execution_model": {
+    "iteration_semantics": "synchronous",
+    "buffer_model": "immutable current-state and input buffers; disjoint next-state output buffer",
+    "iteration_barrier": "all workers complete and join before the next iteration reads the new state",
+    "parallel_determinism": "output independent of worker count and scheduling",
+    "in_place_update": false
+  },
+  "serialization": {
+    "encoding": "one byte per GF(16) symbol; high nibble must be zero",
+    "coordinate_order": "row-major global coordinates with axis 3 varying fastest",
+    "byte_order": "not applicable to single-byte symbols",
+    "version": "weighted-4d-gf16-flat-v1"
+  },
+  "fixtures": [
+    {
+      "id": "side2-two-step-lcg-v1",
+      "tiles_per_axis": 2,
+      "iterations": 2,
+      "nodes": 1024,
+      "seed": "0x4d463432",
+      "generator": "32-bit LCG: state = state*1664525 + 1013904223 modulo 2^32; consume high byte and mask low four bits, alternating state and input per node",
+      "python_reference_sha256": "e655d17e4b3afa6fe6fe75ee229301306f254667a3339c5610330f13eae87bb3",
+      "portable_cpp_fnv1a64": "ace7a9de38afceac"
+    }
+  ],
+  "implementations": [
+    {
+      "id": "python-global-coordinate-reference",
+      "path": "experiments/computational_architecture/weighted_4d_reference.py",
+      "role": "independent semantic reference",
+      "platforms": ["portable Python 3"]
+    },
+    {
+      "id": "cpp17-flat-serial-parallel",
+      "path": "experiments/computational_architecture/weighted_4d_portable.cpp",
+      "role": "portable flat-array kernel with serial and deterministic parallel execution",
+      "platforms": ["x86-64", "ARM64"]
+    },
+    {
+      "id": "historical-pass14-family",
+      "source_commit": "8ec363daa8ed5553c4697586bae9be1462fd3ed2",
+      "role": "historical scalar, bit-sliced and shared-ANF differential references",
+      "platforms": ["x86-64", "ARM64"]
+    }
+  ],
+  "evidence": {
+    "portable_cross_architecture_run": "52932691959",
+    "historical_differential_cross_architecture_run": "52933001731",
+    "side_three_reference_qualification_run": "52933111921"
+  }
+}
