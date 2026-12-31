@@ -89,14 +89,14 @@ int main(void) {
         add_divmod(a,b,x,n); add_lookup(a,b,y,n);
         if(hash_data(x,bytes)!=hash_data(y,bytes))return 3;
         for(size_t i=0;i<bytes;i++)if(x[i]!=y[i])return 4;
-        printf("{\"record\":\"validation\",\"items\":%zu,\"working_set_bytes_per_operand\":%zu,\"correctness\":\"passed\"}\\n",n,bytes);
+        printf("{\"record\":\"validation\",\"items\":%zu,\"working_set_bytes_per_operand\":%zu,\"correctness\":\"passed\"}\n",n,bytes);
         double div_ns=run_case("divmod",add_divmod,a,b,x,n);
         double lut_ns=run_case("lookup",add_lookup,a,b,y,n);
         printf("{\"record\":\"comparison\",\"comparison\":\"lookup_vs_divmod\",\"divmod_ns_per_item\":%.3f,"
-               "\"lookup_ns_per_item\":%.3f,\"lookup_speedup\":%.4f}\\n",
+               "\"lookup_ns_per_item\":%.3f,\"lookup_speedup\":%.4f}\n",
                div_ns,lut_ns,div_ns/lut_ns);
         free(a);free(b);free(x);free(y);
     }
-    printf("],\"sink\":%" PRIu64 "}\n",sink);
+    printf("{\"record\":\"completion\",\"sink\":%" PRIu64 "}\n",sink);
     return 0;
 }
