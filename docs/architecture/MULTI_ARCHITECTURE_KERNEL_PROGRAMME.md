@@ -207,3 +207,31 @@ The weighted-4D workstream now includes:
 A review found and corrected an initial transcription error in the Pass46 shared ANF test equations. The corrected direct and shared ANF forms match the scalar S-box for all 16 inputs. The exact correction and rationale are documented in the weighted-4D audit.
 
 The completed run 52931533783 passed the earlier exhaustive GF(16)/S-box and three-representation tests on both x86-64 and ARM64. It predates the independent global-coordinate oracle and portable C++ steps; those newest steps remain pending runner confirmation and must not be reported as cross-architecture passed yet.
+
+
+## Weighted 4D kernel: portable differential and parallel milestone
+
+The independent flat Python reference and portable C++17 kernel are now
+qualified on Ubuntu x86-64 and ARM64. The C++ kernel also includes a
+deterministic parallel execution path with disjoint output ownership and a
+join barrier after each iteration. Its serial and four-worker outputs match
+exactly, including the pinned FNV-1a fixture.
+
+A pinned-source differential harness checks the portable C++ result against
+three historical Pass14-family implementations: scalar, bit-sliced and
+shared-ANF/coefficient-table bit-sliced. It passes at both side 2 (1,024
+nodes) and side 3 (5,184 nodes), for two iterations, on both x86-64 and
+ARM64. Side 3 specifically exercises distinct positive and negative
+neighbouring tiles instead of only the side-2 tile-address alias case.
+
+Evidence:
+- [Run 52932691959 — serial/parallel portable C++ equality](https://github.com/pirateal/MatrixFlow/actions/runs/52932691959).
+- [Run 52933001731 — historical scalar/bit-sliced/ANF differential, side 2 and side 3](https://github.com/pirateal/MatrixFlow/actions/runs/52933001731).
+
+The next interface milestone is specified in
+`docs/architecture/KERNEL_CONTRACT_AND_ADAPTER_INTERFACE.md`. It defines a
+shared descriptor/invocation/result envelope while leaving each architecture's
+state domain, algebra, topology and operator native. It deliberately does not
+create a new transport: distributed invocation will bind to the existing
+authenticated MatrixFlow networking fabric after descriptor validation,
+serialization and adapter exactness are implemented.
