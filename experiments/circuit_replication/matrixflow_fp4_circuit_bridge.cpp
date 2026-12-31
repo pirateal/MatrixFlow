@@ -1,3 +1,5 @@
+// Reproducibility rerun: preserve the existing FP4 packed-vs-plane-resident benchmark
+// unchanged so the quick CI profile can remeasure both paths on a fresh hosted runner.
 #include <algorithm>
 #include <array>
 #include <chrono>
