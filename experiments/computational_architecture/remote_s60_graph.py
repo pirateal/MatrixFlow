@@ -340,8 +340,15 @@ def run_local_integration():
                 thread.start()
             if not controller.ready.wait(15):
                 raise TimeoutError("both graph workers did not authenticate")
-            if not controller.result.wait(35):
-                raise TimeoutError("both graph task reports did not arrive")
+            deadline = time.monotonic() + 35
+            while time.monotonic() < deadline and not controller.result.is_set():
+                if errors:
+                    raise AssertionError(errors)
+                time.sleep(0.05)
+            if errors:
+                raise AssertionError(errors)
+            if not controller.result.is_set():
+                raise TimeoutError(f"received {len(controller.result_record)} of 2 graph task reports")
             time.sleep(1.5)
             controller.close()
             for thread in threads:
