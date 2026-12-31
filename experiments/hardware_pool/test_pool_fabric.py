@@ -1,7 +1,7 @@
 import tempfile, threading, unittest
 from pathlib import Path
 from pool_manager import HardwarePool
-from pool_fabric import rpc_loop, send_rpc, recv_rpc, heartbeat_pump
+from pool_fabric import rpc_loop, send_rpc, recv_rpc, heartbeat_pump, PoolBridgeController
 
 class PoolFabricRpcTests(unittest.TestCase):
     def test_heartbeat_pump_runs_independently_and_updates_role(self):
@@ -36,6 +36,25 @@ class PoolFabricRpcTests(unittest.TestCase):
         thread.join(timeout=1)
         self.assertTrue(stop.is_set())
         self.assertIsInstance(errors[0],ConnectionError)
+
+    def test_controller_accepts_separate_authenticated_heartbeat_stream(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager=HardwarePool(Path(directory)/"pool.db",active_capacity=1,standby_capacity=0)
+            manager.register("worker-a",{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
+            controller=object.__new__(PoolBridgeController)
+            controller.workers={"worker-a"}
+            controller.pool_manager=manager
+            controller.registered_event=threading.Event()
+            controller.registration_lock=threading.Lock()
+            stream=controller.route_open("worker-a",{"kind":"pool-heartbeat"})
+            try:
+                send_rpc(stream,{"op":"heartbeat"})
+                response=recv_rpc(stream)
+                self.assertTrue(response["ok"])
+                self.assertEqual(response["data"]["worker_id"],"worker-a")
+                self.assertEqual(response["data"]["status"],"online")
+            finally:
+                stream.close()
 
     def test_authenticated_source_identity_registers_and_claims(self):
         with tempfile.TemporaryDirectory() as directory:
