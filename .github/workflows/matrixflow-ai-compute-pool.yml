@@ -41,6 +41,7 @@ jobs:
           # hardware-pool-only incremental admission mode.
           python experiments/network_node/reverse_tcp_bridge_test.py
           python experiments/network_node/reverse_tcp_bridge_staggered_admission_test.py
+          python experiments/network_node/tcp_mux_test.py
       - name: Build portable MatrixFlow bit-sliced FP4 shared kernel
         run: |
           set -euo pipefail
