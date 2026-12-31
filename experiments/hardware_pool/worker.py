@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Small, default-deny MatrixFlow worker runtime for Linux x86-64 and ARM64."""
 from __future__ import annotations
-import argparse, hashlib, json, os, platform, shutil, socket, time
+import argparse, hashlib, ipaddress, json, os, platform, shutil, socket, time
+import urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -63,38 +64,145 @@ def hardware_inventory() -> dict[str, Any]:
         "GPU tool presence is not proof of usable acceleration.",
         "Interface speed is not measured network throughput."]}
 
+def _local_ollama_url() -> str | None:
+    """Accept only loopback HTTP endpoints; AI task prompts must never become SSRF."""
+    raw=os.environ.get("MATRIXFLOW_OLLAMA_URL","http://127.0.0.1:11434").strip()
+    try:
+        parsed=urllib.parse.urlsplit(raw)
+        host=parsed.hostname or ""
+        loopback=(host.lower()=="localhost" or ipaddress.ip_address(host).is_loopback)
+        if parsed.scheme!="http" or not loopback or parsed.username or parsed.password:
+            return None
+        if parsed.path not in ("","/") or parsed.query or parsed.fragment:
+            return None
+        return f"http://{host}:{parsed.port or 11434}"
+    except (ValueError,TypeError):
+        return None
+
+
+def _ollama_json(base_url: str, path: str, body: dict | None=None, timeout: float=3.0) -> dict:
+    data=None if body is None else json.dumps(body,separators=(",",":")).encode()
+    request=urllib.request.Request(base_url+path,data=data,
+        headers={"Content-Type":"application/json"} if data is not None else {},
+        method="POST" if data is not None else "GET")
+    with urllib.request.urlopen(request,timeout=timeout) as response:
+        if response.status!=200:
+            raise RuntimeError(f"Ollama returned HTTP {response.status}")
+        value=json.loads(response.read(2*1024*1024))
+    if not isinstance(value,dict):
+        raise ValueError("Ollama response must be a JSON object")
+    return value
+
+
 def validate_task(task: Any) -> dict[str, Any]:
     if not isinstance(task,dict): raise ValueError("task must be a JSON object")
     if task.get("protocol_version",1)!=1: raise ValueError("unsupported protocol_version")
     task_id=task.get("task_id")
     if not isinstance(task_id,str) or not task_id or len(task_id)>128: raise ValueError("invalid task_id")
     capability=task.get("capability")
-    if capability not in {"system.inspect","fp4.vector_add"}:
+    if capability not in {"system.inspect","fp4.vector_add","ai.chat"}:
         raise PermissionError("capability is not enabled on this worker")
     payload=task.get("payload",{})
     if not isinstance(payload,dict): raise ValueError("payload must be an object")
     if len(json.dumps(payload,separators=(",",":")).encode())>65536:
         raise ValueError("task payload exceeds 64 KiB")
+    if capability=="ai.chat":
+        if set(payload)-{"prompt","system","max_tokens"}:
+            raise ValueError("ai.chat accepts only prompt, system and max_tokens")
+        prompt=payload.get("prompt")
+        system=payload.get("system","You are a concise MatrixFlow compute worker.")
+        max_tokens=payload.get("max_tokens",96)
+        if not isinstance(prompt,str) or not prompt.strip() or len(prompt.encode())>8192:
+            raise ValueError("ai.chat prompt must contain 1..8192 UTF-8 bytes")
+        if not isinstance(system,str) or len(system.encode())>2048:
+            raise ValueError("ai.chat system message must be at most 2048 UTF-8 bytes")
+        if type(max_tokens) is not int or not 1<=max_tokens<=128:
+            raise ValueError("ai.chat max_tokens must be an integer in 1..128")
+        payload={"prompt":prompt,"system":system,"max_tokens":max_tokens}
     return {"task_id":task_id,"capability":capability,"payload":payload}
 
+
 class WorkerRuntime:
-    """Local worker lifecycle with only read-only inspection and bounded FP4 work."""
+    """Default-deny worker with optional local-only Ollama inference capability."""
     def __init__(self,worker_id: str|None=None):
         self.worker_id=worker_id or os.environ.get("MATRIXFLOW_WORKER_ID") or socket.gethostname()
         if not self.worker_id or len(self.worker_id)>128: raise ValueError("worker_id must contain 1..128 characters")
         self.inventory=hardware_inventory()
         self.inventory["worker_id"]=self.worker_id
         self.capabilities=["system.inspect","fp4.vector_add"]
+        self.ollama_url=_local_ollama_url()
+        self.ollama_model=os.environ.get("MATRIXFLOW_OLLAMA_MODEL","").strip()
+        self.ollama_available=False
+        if self.ollama_url and self.ollama_model:
+            try:
+                tags=_ollama_json(self.ollama_url,"/api/tags",timeout=2.0)
+                models=tags.get("models",[])
+                known={str(item.get("name","")) for item in models if isinstance(item,dict)}
+                if self.ollama_model in known:
+                    self.ollama_available=True
+                    self.capabilities.append("ai.chat")
+            except (OSError,ValueError,RuntimeError,urllib.error.URLError):
+                pass
+        self.inventory["ai_inference"]={
+            "provider":"ollama" if self.ollama_url and self.ollama_model else None,
+            "model":self.ollama_model or None,
+            "available":self.ollama_available,
+            "endpoint":"loopback" if self.ollama_url else None,
+            "capability":"ai.chat" if self.ollama_available else None,
+            "limits":{"prompt_bytes":8192,"system_bytes":2048,"max_tokens":128},
+        }
         self.status="ready"; self.registered_at=time.time()
+
     def heartbeat(self) -> dict[str,Any]:
         return {"worker_id":self.worker_id,"status":self.status,
           "capabilities":list(self.capabilities),"timestamp":time.time()}
+
+    def _execute_ai_chat(self,payload: dict) -> dict:
+        if not self.ollama_available or not self.ollama_url or not self.ollama_model:
+            raise RuntimeError("local Ollama model is not available")
+        body={
+            "model":self.ollama_model,
+            "messages":[
+                {"role":"system","content":payload["system"]},
+                {"role":"user","content":payload["prompt"]},
+            ],
+            "stream":False,
+            "keep_alive":"2m",
+            "options":{"temperature":0,"num_predict":payload["max_tokens"]},
+        }
+        started_ns=time.perf_counter_ns()
+        response=_ollama_json(self.ollama_url,"/api/chat",body,timeout=180.0)
+        wall_ns=time.perf_counter_ns()-started_ns
+        message=response.get("message",{})
+        text=message.get("content") if isinstance(message,dict) else None
+        if not isinstance(text,str) or not text.strip():
+            raise RuntimeError("Ollama returned no assistant text")
+        if len(text.encode())>32768:
+            raise ValueError("Ollama response exceeded 32 KiB")
+        eval_count=int(response.get("eval_count",0) or 0)
+        eval_duration_ns=int(response.get("eval_duration",0) or 0)
+        tokens_per_second=(eval_count/(eval_duration_ns/1e9)
+                           if eval_count>0 and eval_duration_ns>0 else None)
+        return {
+            "provider":"ollama",
+            "model":str(response.get("model",self.ollama_model)),
+            "response":text,
+            "response_sha256":hashlib.sha256(text.encode()).hexdigest(),
+            "prompt_tokens":int(response.get("prompt_eval_count",0) or 0),
+            "generated_tokens":eval_count,
+            "eval_duration_ns":eval_duration_ns,
+            "tokens_per_second":tokens_per_second,
+            "wall_duration_ms":round(wall_ns/1e6,3),
+        }
+
     def execute(self,raw_task: Any) -> dict[str,Any]:
         started=time.time()
         try:
             task=validate_task(raw_task)
             if task["capability"]=="system.inspect":
                 output={"inventory":self.inventory}
+            elif task["capability"]=="ai.chat":
+                output=self._execute_ai_chat(task["payload"])
             else:
                 left=task["payload"].get("a"); right=task["payload"].get("b")
                 if not isinstance(left,list) or not isinstance(right,list):
