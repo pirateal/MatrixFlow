@@ -112,6 +112,18 @@ def local_reasoning(payload: dict[str, Any]) -> dict[str, Any]:
                 "uncertainty": ["Local language model did not return a result."]}
 
 
+def ollama_model_ready() -> bool:
+    if ROLE != "reasoning":
+        return False
+    request = urllib.request.Request(OLLAMA_URL + "/api/tags", method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=4) as response:
+            models = json.loads(response.read(512 * 1024).decode("utf-8")).get("models", [])
+        return any(str(item.get("name", "")).split(":")[0] == MODEL.split(":")[0] for item in models)
+    except Exception:
+        return False
+
+
 def event(event_type: str, payload: dict[str, Any], session_id: str,
           task_id: str, trace_id: str, sequence: int) -> dict[str, Any]:
     return {
@@ -245,13 +257,13 @@ async def process_planner(ws, msg: dict[str, Any]) -> None:
         return
 
     if kind == "operator_feedback":
-        verdict = str(payload.get("outcome", "unclear")).casefold()
-        if "matched" in verdict:
-            FEEDBACK["matched"] += 1
-        elif "incorrect" in verdict:
-            FEEDBACK["incorrect"] += 1
-        else:
-            FEEDBACK["unclear"] += 1
+        # The controller is the durable source of feedback counts. Rebuild this
+        # worker's view from the supplied memory snapshot so failover does not reset it.
+        memory = payload.get("memory") if isinstance(payload.get("memory"), dict) else {}
+        aggregate = memory.get("feedback_counts", {})
+        FEEDBACK["matched"] = sum(int(v) for k, v in aggregate.items() if "matched" in str(k).casefold())
+        FEEDBACK["incorrect"] = sum(int(v) for k, v in aggregate.items() if "incorrect" in str(k).casefold())
+        FEEDBACK["unclear"] = sum(int(v) for k, v in aggregate.items() if "unclear" in str(k).casefold())
         decisive = FEEDBACK["matched"] + FEEDBACK["incorrect"]
         await send_event(ws, "feedback_result", {
             "status": "evaluated", "counts": dict(FEEDBACK),
@@ -301,9 +313,12 @@ async def run() -> None:
         raise RuntimeError("invalid MF_FABRIC_ROLE or MF_FABRIC_TIER")
     model = load_vision_model()
     tracker = ScreenSpaceTracker() if ROLE == "spatial" else None
+    reasoning_has_model = ollama_model_ready() if ROLE == "reasoning" else False
     if ROLE == "reasoning":
-        # Ollama is expected to be available; local_reasoning retains a deterministic fallback.
-        print(f"REASONING_MODEL={MODEL} endpoint={OLLAMA_URL}", flush=True)
+        print(
+            f"REASONING_MODEL={'model:' + MODEL if reasoning_has_model else 'rule-fallback'}",
+            flush=True,
+        )
     while True:
         ws = await connect()
         try:
@@ -311,11 +326,15 @@ async def run() -> None:
                 "type": "ready", "role": ROLE, "tier": TIER,
                 "model": ("yolov8n-cpu" if ROLE == "vision" else
                           "screen-space-tracker-v2" if ROLE == "spatial" else
-                          MODEL if ROLE == "reasoning" else "rule-planner-sandbox-v1"),
+                          MODEL if ROLE == "reasoning" and reasoning_has_model else
+                          "rule-reasoner-fallback" if ROLE == "reasoning" else
+                          "rule-planner-sandbox-v1"),
                 "capabilities": {
                     "vision": ["coco-detection", "cpu-inference", "bounding-boxes"],
                     "spatial": ["track-id-association", "motion-estimation", "overlap-analysis"],
-                    "reasoning": ["scene-summary", "change-analysis", "memory-conditioned-reasoning"],
+                    "reasoning": (["scene-summary", "change-analysis", "memory-conditioned-reasoning", "local-llm"]
+                                  if reasoning_has_model else
+                                  ["scene-summary", "change-analysis", "memory-conditioned-reasoning", "rule-fallback"]),
                     "planner": ["task-planning", "proposal-generation", "approval-gated-sandbox-actions", "feedback-evaluation"],
                 }[ROLE],
             }))
