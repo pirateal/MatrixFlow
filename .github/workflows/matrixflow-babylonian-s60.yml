@@ -39,6 +39,8 @@ jobs:
           sparse-checkout: |
             experiments/babylonian_s60
             experiments/runner_probe
+            experiments/cache_compute
+            experiments/simd
             docs/babylonian
       - uses: actions/setup-python@v5
         with:
@@ -75,6 +77,7 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_carry_tables.c -o s60-carry-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_packed6.c -o s60-packed6-bench
           cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_fp4_bridge.c -o s60-fp4-bridge-bench
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/runner_probe -Iexperiments/simd experiments/runner_probe/matrixflow_cpu_features.c experiments/simd/matrixflow_fp4_kernels.c experiments/babylonian_s60/s60_mcce_adapter.c -o s60-mcce-adapter
       - name: Run cache working-set sweep
         run: ./s60-bench | tee s60-results/benchmark.json
       - name: Run carry lookup versus arithmetic benchmark
@@ -83,6 +86,8 @@ jobs:
         run: ./s60-packed6-bench | tee s60-results/packed-six.ndjson
       - name: Run six-plane FP4 bridge benchmark
         run: ./s60-fp4-bridge-bench | tee s60-results/fp4-bridge.ndjson
+      - name: Run S60 through the existing MCCE cache planner
+        run: ./s60-mcce-adapter | tee s60-results/mcce-s60.ndjson
       - name: Validate benchmark report
         run: |
           python - <<'PY'
@@ -106,7 +111,13 @@ jobs:
           assert all(x.get("correctness") == "passed" for x in bridge
                      if x.get("record") == "comparison")
           assert bridge[-1]["record"] == "completion"
-          print("S60 arithmetic, carry-table, packed-six and FP4 bridge reports validated")
+          mcce=[json.loads(line) for line in open("s60-results/mcce-s60.ndjson")]
+          assert mcce[0]["record"] == "mcce_s60_header"
+          assert sum(x.get("record") == "mcce_s60" for x in mcce) == 5
+          assert all(x.get("correctness") == "passed" for x in mcce
+                     if x.get("record") == "mcce_s60")
+          assert mcce[-1]["record"] == "mcce_s60_completion"
+          print("S60 arithmetic, carry-table, packed-six, FP4 bridge and MCCE reports validated")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
