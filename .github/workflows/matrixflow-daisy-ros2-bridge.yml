@@ -31,7 +31,8 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             python3-colcon-common-extensions python3-pil python3-websockets \
-            ros-jazzy-cv-bridge ros-jazzy-sensor-msgs ros-jazzy-std-msgs
+            ros-jazzy-cv-bridge ros-jazzy-sensor-msgs ros-jazzy-std-msgs \
+            ros-jazzy-vision-msgs ros-jazzy-geometry-msgs
       - name: Build ament_python package
         shell: bash
         run: |
