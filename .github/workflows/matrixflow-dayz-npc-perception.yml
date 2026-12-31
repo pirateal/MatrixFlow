@@ -53,6 +53,7 @@ jobs:
             npc_annotator.py annotation_store.py export_yolo_dataset.py \
             requirements.txt requirements-training.txt run_npc_annotator.bat \
             export_npc_dataset.bat train_dayz_detector.bat evaluate_dayz_detector.bat \
+            train_yolo_detector.py evaluate_yolo_detector.py \
             README.md LICENSING.md
           unzip -l "$RUNNER_TEMP/MatrixFlow-DayZ-NPC-Perception-Lab.zip"
       - uses: actions/upload-artifact@v4
