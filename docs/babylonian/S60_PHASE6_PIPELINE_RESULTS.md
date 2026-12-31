@@ -49,7 +49,7 @@ The separate Phase 5 native-kernel measurements were also repeated on fresh allo
 - ARM64 native-plane arithmetic remained about 5.4–5.6x faster than byte scalar in the repeat.
 - x86-64 did not reproduce a consistent native-plane win.
 
-The extended 64- and 128-stage measurements are recorded in [Phase 7](S60_PHASE7_LONG_CHAIN_RESULTS.md). They show a 1.9–2.2x ARM64 end-to-end gain at those chain lengths, while x86-64 remains slower. The extended run's first attempt passed all per-record correctness checks but had a stale 25-record validator; the corrected 35-record rerun is tracked in workflow 52917532724.
+The extended 64- and 128-stage measurements are recorded in [Phase 7](S60_PHASE7_LONG_CHAIN_RESULTS.md). The successful corrected run shows a 1.34–1.63x ARM64 end-to-end gain at those chain lengths, while x86-64 remains slower. The extended run's first attempt passed all per-record correctness checks but had a stale 25-record validator; the corrected 35-record rerun is tracked in workflow 52917532724.
 
 ## Reproduction
 
