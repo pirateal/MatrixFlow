@@ -4,12 +4,28 @@ import io
 import json
 import os
 import random
+import urllib.parse
+import urllib.request
 
 import websockets
 
 ROLE = os.environ.get("MF_EI_ROLE", "vision")
 URL = os.environ["MF_EI_RELAY"]
 MAX_CONNECT_ATTEMPTS = int(os.environ.get("MF_EI_CONNECT_ATTEMPTS", "120"))
+OIDC_AUDIENCE = "matrixflow-dayz-" + ROLE + "-v1"
+
+
+def get_oidc_token():
+    request_url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]
+    request_token = os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+    separator = "&" if "?" in request_url else "?"
+    url = request_url + separator + urllib.parse.urlencode({"audience": OIDC_AUDIENCE})
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": "Bearer " + request_token, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as response:
+        return json.loads(response.read())["value"]
 
 
 def load_model():
@@ -106,19 +122,20 @@ async def process_message(ws, msg, model):
 async def session(model):
     ws = await connect_with_retry()
     try:
+        identity_token = get_oidc_token()
         await ws.send(json.dumps({
             "type": "hello", "protocol": 1, "role": ROLE,
-            "client": "matrixflow-worker-v2",
+            "client": "matrixflow-worker-v2", "identity_token": identity_token,
         }))
-        registration = json.loads(await asyncio.wait_for(ws.recv(), timeout=12))
+        registration = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
         if registration.get("type") != "registered" or registration.get("role") != ROLE:
-            raise RuntimeError(f"Unexpected relay handshake: {registration}")
+            raise RuntimeError(f"Relay rejected authenticated worker handshake: {registration}")
         await ws.send(json.dumps({
             "type": "ready", "protocol": 1, "role": ROLE,
             "model": "yolov8n-cpu" if ROLE == "vision" else "screen-space-spatial-v2",
             "client": "matrixflow-worker-v2", "status": "ready",
         }))
-        print(f"WORKER_READY role={ROLE} protocol=1", flush=True)
+        print(f"WORKER_READY role={ROLE} protocol=1 auth=github-oidc", flush=True)
         while True:
             raw = await ws.recv()
             await process_message(ws, json.loads(raw), model)
@@ -127,6 +144,8 @@ async def session(model):
 
 
 async def run():
+    if ROLE not in {"vision", "spatial"}:
+        raise RuntimeError("MF_EI_ROLE must be vision or spatial")
     model = load_model()
     while True:
         try:
