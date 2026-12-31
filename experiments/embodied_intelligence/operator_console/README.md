@@ -42,22 +42,22 @@ Alternatively, double-click `run_operator_console.bat`.
 
 ## Start the remote server
 
-The coordinator workflow is `.github/workflows/matrixflow-embodied-live-url-auth.yml`.
+For the distributed AI fabric deployment, use `.github/workflows/matrixflow-agent-fabric-live.yml` on branch `matrixflow-distributed-agent-fabric-v1`. The earlier `matrixflow-embodied-live-url-auth.yml` workflow remains the vision/spatial-only observer.
 
 Using GitHub CLI from Windows CMD:
 
 ```bat
 gh auth login
-gh workflow run matrixflow-embodied-live-url-auth.yml --repo pirateal/MatrixFlow --ref embodied-live-url-auth -f session_minutes=60
+gh workflow run matrixflow-agent-fabric-live.yml --repo pirateal/MatrixFlow --ref matrixflow-distributed-agent-fabric-v1 -f session_minutes=90 -f reasoning_model=qwen3.5:4b
 ```
 
-Then open the workflow run in GitHub Actions and wait for the `mf-ei-bootstrap` and `MatrixFlow-Agent-Operator-Console-v3` artifacts. The first artifact contains the session endpoint; the second contains the Windows client. Do not publish or paste the endpoint into GitHub comments.
+Then open the workflow run and download `mf-agent-fabric-bootstrap` (private WSS endpoint) and `MatrixFlow-Agent-Operator-Console-v3` (updated Windows client). The session database is archived at the end as `mf-agent-fabric-session-state`. Do not publish or paste the endpoint into GitHub comments.
 
 GitHub-hosted runners are temporary. The session ends after the selected duration or if a required runner/job fails.
 
 ## Feedback journal
 
-Each successful scene result is written as one JSON object per line. The **Feedback** tab lets the operator label the latest scene as prediction matched, prediction incorrect or unclear and add a note. These are local annotations for later evaluation. This client does not automatically train a model or send labels to a remote worker.
+Each successful scene result is written as one JSON object per line. The **Feedback** tab lets the operator label the latest scene as prediction matched, prediction incorrect or unclear and add a note. When connected to Agent Fabric, the client submits the label to the controller's SQLite feedback ledger and planner evaluator as well as saving a local copy. These annotations change evaluation statistics; they do not automatically train a model.
 
 ## Current server capabilities and limits
 
@@ -66,8 +66,8 @@ The current v1 relay routes:
 2. Vision detections and objective context to the spatial worker.
 3. Spatial scene results back to the Windows agent.
 
-The relay registry recognises optional authenticated `scene`, `reasoning` and `feedback` roles and reports their advertised capabilities. Those roles are not yet backed by deployed worker jobs or task routes; only vision and spatial are currently implemented and required for a complete scene result.
+The distributed Agent Fabric workflow adds primary and standby worker pairs for `vision`, `spatial`, `reasoning` and `planner`. The controller also provides SQLite short-term memory, proposal state and feedback aggregation. The current server is session-scoped and exports a database checkpoint at the end of the run.
 
-The current workers are a general YOLOv8n detector and a screen-space tracker. They do not provide DayZ-specific NPC classification, true world coordinates, scene-language reasoning, or autonomous action execution. The v3 client has UI support for future worker and agent-proposal events, but no future AI services are claimed as deployed.
+The current workers are a general YOLOv8n detector and a screen-space tracker. They do not provide DayZ-specific NPC classification, true world coordinates, scene-language reasoning, or autonomous action execution. The operator console receives reasoning updates and agent proposals, and can approve or reject the allowlisted sandbox operations. The current planner and tool execution are deterministic/simulated; DayZ-specific reasoning and real environment control are not deployed.
 
 This client is read-only: no keyboard/mouse injection, no game-memory access, no game-file modification and no anti-cheat bypass. Agent proposals, if later provided by the server, are displayed for human review only.
