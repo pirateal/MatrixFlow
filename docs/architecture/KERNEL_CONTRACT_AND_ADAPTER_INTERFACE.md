@@ -287,7 +287,7 @@ with the canonical integer/S60 mapping:
 4. An explicit forward mapping reconstructs canonical S60 digits.
 5. A typed output node returns the reconstructed result.
 
-The graph test checks the carry fixture `[59,59] + [0,1] = [1,0,0]`,
+The graph test checks the carry fixture `[59,59] + [1] = [1,0,0]`,
 zero operands, larger multi-digit operands, exact result reconstruction,
 domain mismatch rejection, mapping direction validation, missing external
 inputs and invalid byte-buffer inputs. The graph is a local composition
