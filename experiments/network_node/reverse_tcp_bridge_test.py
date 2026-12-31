@@ -61,8 +61,18 @@ def main():
             threading.Thread(target=run, args=("worker-02", "worker-01"), daemon=True),
         ]
         try:
-            for thread in threads:
-                thread.start()
+            # Prove that the first authenticated worker receives its welcome
+            # before its peer has connected. Its route open must remain gated
+            # until the complete peer roster is ready.
+            threads[0].start()
+            first_deadline = time.monotonic() + 10
+            while time.monotonic() < first_deadline:
+                if "worker-01" in controller.muxes:
+                    break
+                time.sleep(0.05)
+            assert "worker-01" in controller.muxes, "first worker was not welcomed independently"
+            assert not controller.ready.is_set(), "cohort became ready before the second worker connected"
+            threads[1].start()
             if not controller.ready.wait(20):
                 raise AssertionError("both worker reverse links did not authenticate")
             if not controller.result.wait(40):
