@@ -37,26 +37,31 @@ class DayZNpcConsole(QMainWindow):
 
         connection = QGroupBox("1. Runner connection")
         c = QGridLayout(connection)
-        c.addWidget(QLabel("One-run WSS endpoint:"), 0, 0)
+        c.addWidget(QLabel("Temporary Cloudflare hostname:"), 0, 0)
         self.url = QLineEdit()
-        self.url.setPlaceholderText("wss://....trycloudflare.com/<private-session-path>")
+        self.url.setPlaceholderText("https://....trycloudflare.com")
         c.addWidget(self.url, 0, 1, 1, 3)
-        c.addWidget(QLabel("Game window:"), 1, 0)
+        c.addWidget(QLabel("Private session token:"), 1, 0)
+        self.token = QLineEdit()
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token.setPlaceholderText("MF_EI_PATH (kept local; never share)")
+        c.addWidget(self.token, 1, 1, 1, 3)
+        c.addWidget(QLabel("Game window:"), 2, 0)
         self.window_box = QComboBox()
-        c.addWidget(self.window_box, 1, 1, 1, 2)
+        c.addWidget(self.window_box, 2, 1, 1, 2)
         self.refresh_button = QPushButton("Refresh windows")
         self.refresh_button.clicked.connect(self.refresh_windows)
-        c.addWidget(self.refresh_button, 1, 3)
+        c.addWidget(self.refresh_button, 2, 3)
         self.connect_button = QPushButton("Connect + observe")
         self.connect_button.clicked.connect(self.start_observer)
-        c.addWidget(self.connect_button, 2, 1)
+        c.addWidget(self.connect_button, 3, 1)
         self.stop_button = QPushButton("Stop")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_observer)
-        c.addWidget(self.stop_button, 2, 2)
+        c.addWidget(self.stop_button, 3, 2)
         self.status = QLabel("Status: not connected")
         self.status.setStyleSheet("font-weight: 600;")
-        c.addWidget(self.status, 2, 3)
+        c.addWidget(self.status, 3, 3)
         layout.addWidget(connection)
 
         controls = QGroupBox("2. Local character movement test")
@@ -102,7 +107,7 @@ class DayZNpcConsole(QMainWindow):
         layout.addWidget(output_group, 1)
 
         footer = QLabel(
-            "Safety: start in a safe/offline test area. No memory reading, "
+            "The session token is entered locally and masked in this field. Do not paste it into GitHub issues, logs or artifacts. Safety: start in a safe/offline test area. No memory reading, "
             "game modification, anti-cheat bypass or remote shell is used. "
             "The session URL is a private temporary credential."
         )
@@ -135,12 +140,19 @@ class DayZNpcConsole(QMainWindow):
             self.log.appendPlainText(f"Window enumeration failed: {exc}")
 
     def start_observer(self):
-        endpoint = self.url.text().strip()
+        hostname = self.url.text().strip().rstrip("/")
+        token = self.token.text().strip().strip("/")
         title = self.window_box.currentData()
-        if not endpoint.startswith("wss://") or not title:
+        if hostname.startswith("https://"):
+            endpoint = "wss://" + hostname[len("https://"):] + "/" + token
+        elif hostname.startswith("wss://"):
+            endpoint = hostname + "/" + token
+        else:
+            endpoint = ""
+        if not endpoint.startswith("wss://") or not token or not title:
             QMessageBox.warning(
                 self, "Connection details needed",
-                "Paste the private wss endpoint from endpoint.txt and select the game window."
+                "Paste the temporary hostname from endpoint.txt, enter your private token, and select the game window."
             )
             return
         if not OBSERVER.exists():
