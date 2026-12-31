@@ -21,7 +21,6 @@ class PoolManagerTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.add("e")
     def test_claim_requires_active_role_and_capability(self):
         self.add("a"); self.add("b"); self.add("c")
-        self.pool.heartbeat("c",now=112)
         self.pool.submit("t1","fp4.vector_add",{"x":1},now=101)
         self.assertIsNone(self.pool.claim("c",now=102))
         lease=self.pool.claim("a",now=102)
@@ -35,6 +34,7 @@ class PoolManagerTests(unittest.TestCase):
         self.assertEqual(self.pool.claim("arm",now=102)["task_id"],"arm-task")
     def test_stale_lease_recovered_and_standby_promoted(self):
         self.add("a"); self.add("b"); self.add("c")
+        self.pool.heartbeat("c",now=112)
         self.pool.submit("t1","fp4.vector_add",{},now=101)
         lease=self.pool.claim("a",now=102)
         snap=self.pool.snapshot(now=113)
