@@ -88,7 +88,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS tasks(
           task_id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL,
           required_capability TEXT NOT NULL, status TEXT NOT NULL, claimed_by TEXT,
-          result TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+          result TEXT, lease_until REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
         """)
         boards = [
           ("announcements","Announcements","System notices and verified milestones."),
@@ -96,6 +96,9 @@ def init_db():
           ("experiments","Experiments","Benchmarks, research and reproducible results."),
           ("help","Help desk","Questions and operational troubleshooting."),
         ]
+        task_columns = {row["name"] for row in db.execute("PRAGMA table_info(tasks)")}
+        if "lease_until" not in task_columns:
+            db.execute("ALTER TABLE tasks ADD COLUMN lease_until REAL")
         db.executemany("INSERT OR IGNORE INTO boards VALUES(?,?,?)", boards)
         event(db,"system","hub","Unified Operations Hub initialized",{"db":str(DB_PATH)})
         db.commit()
@@ -124,7 +127,7 @@ def snapshot():
         item={"id":key,"name":label,**probe(url)}
         services.append(item)
     with DB_LOCK, connect() as db:
-        agent_count=db.execute("SELECT COUNT(*) FROM agents WHERE status='online'").fetchone()[0]
+        agent_count=db.execute("SELECT COUNT(*) FROM agents WHERE status='online' AND last_seen>=?",(time.time()-60,)).fetchone()[0]
         task_counts={r["status"]:r["n"] for r in db.execute("SELECT status,COUNT(*) n FROM tasks GROUP BY status")}
         thread_count=db.execute("SELECT COUNT(*) FROM threads").fetchone()[0]
         reply_count=db.execute("SELECT COUNT(*) FROM replies").fetchone()[0]
@@ -189,7 +192,12 @@ class Handler(BaseHTTPRequestHandler):
         if p=="/api/agents":
             with DB_LOCK,connect() as db:
                 rows=db.execute("SELECT * FROM agents ORDER BY last_seen DESC").fetchall()
-            return self.send_json(200,{"agents":[dict(r,capabilities=json.loads(r["capabilities"])) for r in rows]})
+            agents=[]
+            for r in rows:
+                item=dict(r,capabilities=json.loads(r["capabilities"]))
+                if item["last_seen"] < time.time()-60: item["status"]="stale"
+                agents.append(item)
+            return self.send_json(200,{"agents":agents})
         if p=="/api/events":
             with DB_LOCK,connect() as db:
                 rows=db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 100").fetchall()
@@ -277,24 +285,29 @@ class Handler(BaseHTTPRequestHandler):
                     cap=str(data.get("required_capability","general")).strip()[:60]
                     if not title or not desc: return self.send_json(400,{"error":"title and description required"})
                     tid=str(uuid.uuid4())
-                    db.execute("INSERT INTO tasks VALUES(?,?,?,?, 'queued',NULL,NULL,?,?)",(tid,title,desc,cap,now,now))
+                    db.execute("INSERT INTO tasks(task_id,title,description,required_capability,status,claimed_by,result,lease_until,created_at,updated_at) VALUES(?,?,?,?,'queued',NULL,NULL,NULL,?,?)",(tid,title,desc,cap,now,now))
                     event(db,"task","hub","Task queued: "+title,{"task_id":tid,"capability":cap})
                     db.commit(); return self.send_json(201,{"task_id":tid,"status":"queued"})
                 if p=="/api/tasks/claim":
                     aid=str(data.get("agent_id","")); caps=data.get("capabilities",[])
                     if not aid or not isinstance(caps,list): return self.send_json(400,{"error":"agent_id and capabilities required"})
                     db.execute("BEGIN IMMEDIATE")
-                    row=db.execute("SELECT * FROM tasks WHERE status='queued' AND (required_capability='general' OR required_capability IN (%s)) ORDER BY created_at LIMIT 1" % (",".join("?" for _ in caps) or "''"),caps).fetchone()
+                    row=db.execute("SELECT * FROM tasks WHERE (status='queued' OR (status='claimed' AND lease_until IS NOT NULL AND lease_until<?)) AND (required_capability='general' OR required_capability IN (%s)) ORDER BY created_at LIMIT 1" % (",".join("?" for _ in caps) or "''"),[now]+caps).fetchone()
                     if not row: db.commit(); return self.send_json(200,{"task":None})
-                    db.execute("UPDATE tasks SET status='claimed',claimed_by=?,updated_at=? WHERE task_id=? AND status='queued'",(aid,now,row["task_id"]))
-                    event(db,"task","agent:"+aid,"Task claimed",{"task_id":row["task_id"]})
-                    db.commit(); return self.send_json(200,{"task":dict(row,status="claimed",claimed_by=aid)})
+                    db.execute("UPDATE tasks SET status='claimed',claimed_by=?,lease_until=?,updated_at=? WHERE task_id=?",(aid,now+90,now,row["task_id"]))
+                    event(db,"task","agent:"+aid,"Task claimed",{"task_id":row["task_id"],"lease_seconds":90})
+                    db.commit(); return self.send_json(200,{"task":dict(row,status="claimed",claimed_by=aid,lease_until=now+90)})
+                if p=="/api/tasks/heartbeat":
+                    tid=str(data.get("task_id","")); aid=str(data.get("agent_id",""))
+                    cur=db.execute("UPDATE tasks SET lease_until=?,updated_at=? WHERE task_id=? AND claimed_by=? AND status='claimed'",(now+90,now,tid,aid))
+                    if not cur.rowcount: return self.send_json(409,{"error":"task lease not owned by this agent"})
+                    db.commit(); return self.send_json(200,{"ok":True,"lease_seconds":90})
                 if p=="/api/tasks/result":
                     tid=str(data.get("task_id","")); aid=str(data.get("agent_id",""))
                     result=str(data.get("result",""))[:16000]
                     status=str(data.get("status","completed"))
                     if status not in ("completed","failed") or not result: return self.send_json(400,{"error":"result and completed/failed status required"})
-                    cur=db.execute("UPDATE tasks SET status=?,result=?,updated_at=? WHERE task_id=? AND claimed_by=? AND status='claimed'",(status,result,now,tid,aid))
+                    cur=db.execute("UPDATE tasks SET status=?,result=?,lease_until=NULL,updated_at=? WHERE task_id=? AND claimed_by=? AND status='claimed'",(status,result,now,tid,aid))
                     if not cur.rowcount: return self.send_json(409,{"error":"task not claimed by this agent"})
                     event(db,"task","agent:"+aid,"Task "+status,{"task_id":tid})
                     db.commit(); return self.send_json(200,{"ok":True,"task_id":tid,"status":status})
