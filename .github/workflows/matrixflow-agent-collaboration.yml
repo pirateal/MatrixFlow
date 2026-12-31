@@ -150,8 +150,15 @@ jobs:
             "model": "ollama/matrixflow-agent",
             "provider": {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
               "options": {"baseURL": "http://127.0.0.1:11434/v1"},
-              "models": {"matrixflow-agent": {"name": "MatrixFlow Ling 8B", "tool_call": true,
-                "limit": {"context": 16384, "output": 4096}}}},
+              "models": {
+                "matrixflow-agent": {
+                  "name": "MatrixFlow Ling 8B",
+                  "tool_call": true,
+                  "limit": {"context": 16384, "output": 4096}
+                }
+              }
+            }
+          },
             "tools": {"bash": true, "read": true, "write": false, "edit": false,
               "glob": true, "grep": true, "task": false, "todowrite": false,
               "webfetch": false, "skill": false},
