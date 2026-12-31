@@ -2,6 +2,12 @@ name: MatrixFlow Embodied Intelligence Live DayZ Observer (single-user test)
 
 on:
   workflow_dispatch:
+    inputs:
+      session_minutes:
+        description: 'How long to keep the live observer service available (1–330 minutes)'
+        required: false
+        default: '60'
+        type: string
 
 permissions:
   contents: read
@@ -9,7 +15,7 @@ permissions:
 
 concurrency:
   group: matrixflow-embodied-live-url-auth
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   client-package:
@@ -18,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: embodied-live-url-auth
+          ref: ${{ github.ref }}
       - name: Validate client and server Python syntax
         run: |
           python -m py_compile \
@@ -50,7 +56,7 @@ jobs:
   coordinator:
     name: Runner 0 — temporary relay
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - name: Validate Python syntax and protocol files
@@ -65,8 +71,11 @@ jobs:
         env:
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
         run: |
           set -euo pipefail
+          case "$SESSION_MINUTES" in *[!0-9]*|'') echo "::error::session_minutes must be an integer"; exit 1;; esac
+          if [ "$SESSION_MINUTES" -lt 1 ] || [ "$SESSION_MINUTES" -gt 330 ]; then echo "::error::session_minutes must be between 1 and 330"; exit 1; fi
           MF_EI_PATH="$(openssl rand -hex 32)"
           echo "::add-mask::$MF_EI_PATH"
           export MF_EI_PATH GITHUB_RUN_ID GITHUB_WORKFLOW_REF
@@ -129,8 +138,13 @@ jobs:
             echo
             echo "Vision model and spatial worker both registered as ready."
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep relay alive for Windows observer
-        run: sleep 900
+      - name: Keep relay alive for the requested session duration
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          echo "Relay will remain available for ${SESSION_MINUTES} minutes after all workers are ready."
+          sleep "$((SESSION_MINUTES * 60))"
       - name: Stop relay and tunnel
         if: always()
         run: |
@@ -144,7 +158,7 @@ jobs:
       actions: read
       contents: read
       id-token: write
-    timeout-minutes: 25
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
       - name: Install CPU-only vision dependencies
