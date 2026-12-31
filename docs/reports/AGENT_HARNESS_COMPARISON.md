@@ -57,3 +57,39 @@ A model/harness pair qualifies only when:
 4. the harness actually invokes tools, creates the requested file, runs the verifier, and passes independent verification;
 5. session state can be handed to a replacement runner and resumed.
 
+
+
+## Expanded model tournament — 2026-12-31
+
+The initial three-model run is retained as the historical baseline. The follow-up workflow expands the model set to six while keeping the same three harnesses so model differences can be compared without changing the harness dimension.
+
+### Expanded matrix
+
+| Model | Role in comparison |
+|---|---|
+| `maternion/ling-3.0-tiny:8b` | Existing throughput and native tool-call leader |
+| `lfm2.5:8b` | Existing qualified native tool-call baseline |
+| `qwen3.5:4b` | Existing compact model baseline |
+| `qwen2.5-coder:7b` | Dedicated code-specialist candidate |
+| `deepseek-coder:6.7b` | Dedicated code-specialist candidate |
+| `codegemma:7b` | Dedicated code-specialist candidate |
+
+Harnesses remain OpenCode, Claude Code, and DeepSeek Harness. This produces 18 independent jobs, with at most three running concurrently. Each job pulls one model onto an Ubuntu 24.04 hosted runner and records CPU, memory, Ollama version, model metadata, generation speed, native tool-call behavior, session output, and independent task verification.
+
+### Follow-up corrections
+
+- Increased Ollama context from 8K to 16K to avoid repeating the known 11,552-token Claude Code prompt overflow. Actual context availability and memory use must still be recorded.
+- DeepSeek Harness setup now uses a user-local npm prefix under `$HOME/.local`, avoiding the previous attempt to create a global `/usr/local/bin/dsh` symlink without permission.
+- The independent verifier remains authoritative. A job is not a qualification pass unless the exact random-token/product JSON file is present and verified.
+- Added a final job gate: missing task success or native structured tool-call success makes the job fail, even though logs and artifacts are still uploaded. A green workflow/job status can no longer hide a failed qualification.
+- The previous run and its artifacts remain unchanged; this expanded run is a separate follow-up on this comparison branch.
+
+### Next harness dimension
+
+After this 18-job run identifies models that genuinely pass the task, add Aider and Pi as additional harnesses for those finalists. This avoids spending runner time on every model/harness combination before we know which models can reliably issue structured tool calls and complete the task. Aider's official Ollama guidance recommends the `ollama_chat/` model prefix; see https://github.com/Aider-AI/aider/blob/main/aider/website/docs/llms/ollama.md.
+
+### Research references
+
+- Ollama coding-model catalogue: https://ollama.com/search?q=coder
+- Ollama lists Qwen2.5-Coder sizes including 7B, DeepSeek-Coder sizes including 6.7B, and other code-specialist candidates.
+- Aider local Ollama setup: https://github.com/Aider-AI/aider/blob/main/aider/website/docs/llms/ollama.md
