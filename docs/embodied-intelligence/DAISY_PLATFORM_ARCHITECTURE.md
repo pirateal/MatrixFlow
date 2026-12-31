@@ -113,3 +113,13 @@ For physical robots, the local controller and safety system must retain immediat
 ## Branch and merge policy
 
 The capture-engine implementation is developed on `matrixflow-daisy-capture-engine-v1`, based on the existing Daisy OBS capture work. It does not modify `main` and is not merged automatically. CI results and the Windows hardware test must be reviewed before integration.
+
+
+## ROS 2 detection output
+
+The ROS camera adapter publishes the existing Agent Fabric scene result to two ROS topics:
+
+- `~/events` (`std_msgs/msg/String`) preserves the full MatrixFlow event envelope, including scene summary and sanitized camera-source metadata.
+- `~/detections` (`vision_msgs/msg/Detection2DArray`) publishes tracked entities with class ID/name, confidence score, persistent screen-space track ID and image-pixel bounding box.
+
+The Detection2DArray conversion uses the scene's `screen_size` dimensions and the source camera timestamp/frame ID when available. It does not infer depth, 3D pose, map coordinates or robot world position. The 3D pose component required by the ROS vision message uses an identity placeholder; consumers must use the 2D bounding box for geometry until an actual calibrated 3D perception stage is implemented. The ROS bridge has no actuator publisher.
