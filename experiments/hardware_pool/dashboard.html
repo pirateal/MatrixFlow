@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow Control Center</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141d32;--line:#293650;--muted:#9eacc5;--text:#edf3ff;--accent:#75b7ff;--good:#55d6a0;--warn:#f4c46b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,Segoe UI,sans-serif}
+main{max-width:1280px;margin:auto;padding:28px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:22px}
+h1{font-size:23px;margin:0}h2{font-size:16px;margin:0 0 14px}.muted{color:var(--muted)}.status{font-size:12px;color:var(--good)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:17px;margin-bottom:15px}
+.metric{font-size:29px;font-weight:700;letter-spacing:-.5px}.metric-label{font-size:12px;color:var(--muted)}
+.split{display:grid;grid-template-columns:1.4fr 1fr;gap:15px}.worker{display:grid;grid-template-columns:1.5fr .8fr .8fr .8fr;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);align-items:center}
+.worker:last-child{border:0}.pill{display:inline-block;border-radius:99px;padding:3px 8px;font-size:11px;background:#26354c;color:#c8d9f2}
+.online{color:var(--good)}.offline{color:var(--warn)}.bar{height:7px;background:#26354c;border-radius:9px;overflow:hidden;margin-top:8px}.bar span{display:block;height:100%;background:var(--accent)}
+button{background:#203452;color:var(--text);border:1px solid #3b5276;border-radius:8px;padding:8px 12px;cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
+@media(max-width:800px){.grid{grid-template-columns:repeat(2,1fr)}.split{grid-template-columns:1fr}.worker{grid-template-columns:1.2fr .8fr}.worker>*:nth-child(n+3){display:none}}
+</style>
+</head>
+<body><main>
+<header><div><h1>MatrixFlow Control Center</h1><div class="muted">Distributed Linux hardware fabric · live read-only view</div></div><div><span id="connection" class="status">Connecting…</span> &nbsp; <button id="refresh">Refresh</button></div></header>
+<section class="grid">
+<div class="panel"><div class="metric" id="workers">—</div><div class="metric-label">Online workers</div></div>
+<div class="panel"><div class="metric" id="cpus">—</div><div class="metric-label">Online logical CPUs</div></div>
+<div class="panel"><div class="metric" id="ram">—</div><div class="metric-label">Guest-visible RAM capacity</div></div>
+<div class="panel"><div class="metric" id="available">—</div><div class="metric-label">Reported available RAM</div></div>
+</section>
+<section class="split">
+<div class="panel"><h2>Worker inventory</h2><div class="worker muted"><b>Worker</b><b>Status / role</b><b>Architecture</b><b>CPU / RAM</b></div><div id="worker-list" class="muted">Waiting for resource snapshot…</div></div>
+<div>
+<div class="panel"><h2>Pool allocation</h2><div id="pool" class="muted">—</div></div>
+<div class="panel"><h2>Task queue</h2><div id="tasks" class="muted">—</div></div>
+<div class="panel"><h2>Architecture distribution</h2><div id="architectures" class="muted">—</div></div>
+</div></section>
+<section class="panel"><h2>Recent pool events</h2><div id="events" class="muted">—</div></section>
+<div class="muted" style="font-size:11px">CPU and RAM are summed across independent machines. Remote RAM is not local coherent memory. Cache domains remain separate. This dashboard does not submit or execute tasks.</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const fmtBytes=n=>{if(!Number.isFinite(n)||n<=0)return "0 B";const u=["B","KiB","MiB","GiB","TiB"];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i?1:0)+" "+u[i]};
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function render(d){
+ const r=d.resources,w=r.workers,c=r.online_capacity;
+ $("workers").textContent=w.online+" / "+w.registered;
+ $("cpus").textContent=c.logical_cpus;
+ $("ram").textContent=fmtBytes(c.memory_total_bytes);
+ $("available").textContent=fmtBytes(c.memory_available_bytes);
+ $("worker-list").innerHTML=(r.worker_inventory||[]).map(x=>'<div class="worker"><b>'+esc(x.worker_id)+'</b><span class="'+(x.status==="online"?"online":"offline")+'">'+esc(x.status)+' · '+esc(x.role)+'</span><span>'+esc(x.architecture)+'</span><span>'+x.logical_cpus+' CPU · '+fmtBytes(x.memory_total_bytes)+'</span></div>').join("")||"No workers registered";
+ $("pool").innerHTML='<p>Active online: <b>'+w.active_online+'</b> / '+w.active_capacity+'</p><p>Standby online: <b>'+w.standby_online+'</b> / '+w.standby_capacity+'</p><p>Unavailable: <b>'+w.offline_or_unavailable+'</b></p>';
+ $("tasks").innerHTML=Object.entries(d.tasks||{}).map(([k,v])=>'<p>'+esc(k)+': <b>'+v+'</b></p>').join("")||"No tasks recorded";
+ $("architectures").innerHTML=Object.entries(r.architectures||{}).map(([k,v])=>'<p><b>'+esc(k)+'</b> · '+v.workers+' workers · '+v.logical_cpus+' CPUs · '+fmtBytes(v.memory_total_bytes)+'</p>').join("")||"No architecture data";
+ $("events").innerHTML=(d.recent_events||[]).slice(0,12).map(e=>'<p>'+new Date(e.at*1000).toLocaleTimeString()+' · '+esc(e.event)+' · '+esc(e.worker_id||e.task_id||"")+'</p>').join("")||"No events";
+ $("connection").textContent="Connected · "+new Date(d.generated_unix_time*1000).toLocaleTimeString();
+}
+async function refresh(){try{const res=await fetch("/api/v1/resources",{cache:"no-store"});if(!res.ok)throw new Error("HTTP "+res.status);render(await res.json())}catch(e){$("connection").textContent="Disconnected · "+e.message;$("connection").style.color="var(--warn)"}}
+$("refresh").addEventListener("click",refresh);refresh();setInterval(refresh,5000);
+</script></body></html>
