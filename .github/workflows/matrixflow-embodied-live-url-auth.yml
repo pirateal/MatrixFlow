@@ -2,6 +2,9 @@ name: MatrixFlow Embodied Intelligence Live Browser Trial (single URL)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - embodied-live-url-auth
 
 permissions:
   contents: read
