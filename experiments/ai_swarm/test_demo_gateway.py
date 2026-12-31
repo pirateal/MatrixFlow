@@ -87,6 +87,32 @@ class GatewayTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as ctx:
             self.post_json("/api/agent/run",{"agent":"shell","message":"run command"})
         self.assertEqual(ctx.exception.code,400)
+    def test_safe_tool_catalogue_is_available(self):
+        data=self.get_json("/api/tools")
+        names={x["name"] for x in data["tools"]}
+        self.assertTrue({"system_status","list_models","fabric_status","run_self_test","set_runtime_profile"} <= names)
+        self.assertIn("No shell",data["policy"])
+    def test_system_status_reports_runner(self):
+        data=self.get_json("/api/system/status")
+        self.assertEqual(data["worker_id"],"demo-preview-worker")
+        self.assertGreaterEqual(data["logical_cpus"],1)
+        self.assertIn("runtime_profile",data)
+    def test_agent_self_test(self):
+        data=self.post_json("/api/tools/run",{"tool":"run_self_test","arguments":{}})
+        self.assertTrue(data["result"]["fabric_worker_registered"])
+        self.assertTrue(data["result"]["dashboard_files_present"])
+        self.assertEqual(data["result"]["model_runtime"],"ready")
+    def test_agent_can_change_only_bounded_runtime_profile(self):
+        data=self.post_json("/api/tools/run",{"tool":"set_runtime_profile","arguments":{"profile":"balanced"}})
+        self.assertTrue(data["result"]["changed"])
+        self.assertEqual(self.gateway.generation_profile,"balanced")
+        with self.assertRaises(HTTPError) as ctx:
+            self.post_json("/api/tools/run",{"tool":"set_runtime_profile","arguments":{"profile":"unrestricted"}})
+        self.assertEqual(ctx.exception.code,400)
+    def test_arbitrary_tool_name_is_rejected(self):
+        with self.assertRaises(HTTPError) as ctx:
+            self.post_json("/api/tools/run",{"tool":"run_shell","arguments":{"command":"id"}})
+        self.assertEqual(ctx.exception.code,400)
 
 
 if __name__=="__main__": unittest.main(verbosity=2)
