@@ -142,7 +142,7 @@ def write_report(results: list[dict[str, Any]], output_dir: Path, metadata: dict
     }
     json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     columns = [
-        "status", "device_index", "output_index", "output_label", "target_fps",
+        "capture_state_label", "status", "device_index", "output_index", "output_label", "target_fps",
         "fresh_frames", "fresh_fps", "no_new_frame_percent",
         "capture_call_ms_p50", "capture_call_ms_p95",
         "frame_interval_ms_p50", "frame_interval_ms_p95",
