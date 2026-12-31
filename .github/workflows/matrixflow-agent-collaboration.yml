@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
   actions: read
+# Keep only the newest collaboration experiment active; old waiting swarms
+# otherwise occupy hosted runners and starve the coordinator.
+concurrency:
+  group: matrixflow-agent-collaboration-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   coordinator:
     runs-on: ubuntu-24.04
