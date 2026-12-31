@@ -1,0 +1,69 @@
+name: MatrixFlow Hardware Pool Worker Runtime
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hardware-pool-runtime-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - ".github/workflows/matrixflow-hardware-pool-runtime.yml"
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-hardware-pool-runtime-v1
+  cancel-in-progress: false
+jobs:
+  worker-runtime:
+    name: "Worker qualification / \${{ matrix.arch }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record machine inventory
+        run: |
+          mkdir -p hardware-pool-output
+          python3 experiments/hardware_pool/worker.py --inventory-only | tee hardware-pool-output/inventory.json
+          uname -a > hardware-pool-output/uname.txt
+          lscpu > hardware-pool-output/lscpu.txt || true
+          free -b > hardware-pool-output/memory.txt || true
+      - name: Run worker runtime tests
+        env:
+          PYTHONPATH: experiments/hardware_pool
+        run: |
+          python3 -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v 2>&1 | tee hardware-pool-output/tests.log
+      - name: Run two-worker pool dispatch smoke test
+        env:
+          PYTHONPATH: experiments/hardware_pool
+        run: |
+          python3 - <<'PY' | tee hardware-pool-output/pool-smoke.json
+          import json
+          from pool import HardwarePool
+          from worker import WorkerRuntime
+          pool = HardwarePool()
+          pool.register(WorkerRuntime("worker-primary"))
+          pool.register(WorkerRuntime("worker-secondary"))
+          task = {"task_id":"pool-smoke-001","capability":"fp4.vector_add",
+                  "payload":{"a":[0,1,2,15,8],"b":[1,2,3,1,8]}}
+          result = pool.dispatch(task)
+          assert result["status"] == "success", result
+          assert result["output"]["values"] == [1,3,5,0,0], result
+          assert pool.health()["worker_count"] == 2
+          print(json.dumps({"marker":"MATRIXFLOW_HARDWARE_POOL_SMOKE_PASS",
+                            "worker_count":2,"result":result}, indent=2))
+          PY
+          grep -q MATRIXFLOW_HARDWARE_POOL_SMOKE_PASS hardware-pool-output/pool-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-hardware-pool-\${{ matrix.arch }}
+          path: hardware-pool-output/
+          if-no-files-found: error
+          retention-days: 30
