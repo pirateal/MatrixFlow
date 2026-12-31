@@ -36,9 +36,18 @@ jobs:
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py
           python -m py_compile experiments/network_node/tcp_mux.py
           python -m py_compile experiments/network_node/secure_tls_stream.py
+      - name: Build portable MatrixFlow bit-sliced FP4 shared kernel
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
+            experiments/hardware_pool/fp4_kernel.c \
+            -o "$RUNNER_TEMP/libmatrixflow_fp4.so"
+          test -s "$RUNNER_TEMP/libmatrixflow_fp4.so"
+          file "$RUNNER_TEMP/libmatrixflow_fp4.so"
       - name: Run scheduler, transport and local AI worker unit tests
         env:
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
+          MATRIXFLOW_FP4_LIBRARY: ${{ runner.temp }}/libmatrixflow_fp4.so
         run: |
           python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
 
@@ -202,6 +211,14 @@ jobs:
           ollama pull "$MATRIXFLOW_OLLAMA_MODEL"
           ollama show "$MATRIXFLOW_OLLAMA_MODEL" > "$RUNNER_TEMP/qwen3-model-info.txt"
           ollama list
+      - name: Build native MatrixFlow FP4 kernel on this worker architecture
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fPIC -shared \
+            experiments/hardware_pool/fp4_kernel.c \
+            -o "$RUNNER_TEMP/libmatrixflow_fp4.so"
+          test -s "$RUNNER_TEMP/libmatrixflow_fp4.so"
+          file "$RUNNER_TEMP/libmatrixflow_fp4.so"
       - name: Prove local inference capability before pool registration
         run: |
           set -euo pipefail
@@ -227,6 +244,8 @@ jobs:
             "eval_duration_ns":data.get("eval_duration")},sort_keys=True))
           PY
       - name: Record AI-capable hardware inventory
+        env:
+          MATRIXFLOW_FP4_LIBRARY: ${{ runner.temp }}/libmatrixflow_fp4.so
         run: |
           mkdir -p pool-worker-output
           python experiments/hardware_pool/worker.py --worker-id "${{ matrix.node_id }}" --inventory-only \
@@ -237,6 +256,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
+          MATRIXFLOW_FP4_LIBRARY: ${{ runner.temp }}/libmatrixflow_fp4.so
         run: |
           set -euo pipefail
           python experiments/hardware_pool/pool_fabric.py worker \
