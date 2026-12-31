@@ -1,0 +1,269 @@
+name: MatrixFlow Geographic Runner and Tunnel Qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-geographic-runner-discovery-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - "experiments/network_node/**"
+      - ".github/workflows/matrixflow-geographic-runner-discovery.yml"
+      - "docs/geoswitch/**"
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile existing MatrixFlow network and pool fabric
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py experiments/network_node/secure_tls_stream.py
+      - name: Run existing hardware-pool and transport tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Measure controller public IP geography
+        run: |
+          mkdir -p geographic-output
+          python - <<'PY'
+          import json, os, platform, urllib.request
+          from datetime import datetime, timezone
+          result = {
+              "role": "controller",
+              "runner_name": os.getenv("RUNNER_NAME"),
+              "runner_os": os.getenv("RUNNER_OS"),
+              "runner_arch": os.getenv("RUNNER_ARCH"),
+              "observed_at": datetime.now(timezone.utc).isoformat(),
+              "providers": []
+          }
+          for url in ("https://ipinfo.io/json", "https://ipwho.is/"):
+              try:
+                  with urllib.request.urlopen(url, timeout=12) as response:
+                      data = json.load(response)
+                  if url.startswith("https://ipinfo.io"):
+                      result.update({
+                          "public_ip": data.get("ip"),
+                          "city": data.get("city"),
+                          "region": data.get("region"),
+                          "country": data.get("country"),
+                          "country_code": data.get("country"),
+                          "coordinates": data.get("loc"),
+                          "network": data.get("org"),
+                          "timezone": data.get("timezone")
+                      })
+                  else:
+                      result.update({
+                          "public_ip": result.get("public_ip") or data.get("ip"),
+                          "city": result.get("city") or data.get("city"),
+                          "region": result.get("region") or data.get("region"),
+                          "country": result.get("country") or data.get("country"),
+                          "country_code": result.get("country_code") or data.get("country_code"),
+                          "coordinates": result.get("coordinates") or (
+                              f"{data.get('latitude')},{data.get('longitude')}"
+                              if data.get("latitude") is not None else None
+                          ),
+                          "network": result.get("network") or (data.get("connection") or {}).get("isp")
+                      })
+                  result["providers"].append(url)
+                  if result.get("public_ip"):
+                      break
+              except Exception as exc:
+                  result.setdefault("lookup_errors", []).append(f"{url}: {type(exc).__name__}: {exc}")
+          result["geolocation_verified"] = bool(result.get("public_ip") and result.get("country"))
+          with open("geographic-output/location.json", "w") as f:
+              json.dump(result, f, indent=2)
+          print(json.dumps(result, indent=2))
+          PY
+      - name: Install Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Create ephemeral pinned-TLS controller certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller.key" -out "$RUNNER_TEMP/controller.crt" \
+            -subj "/CN=matrixflow-geographic-controller" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller.key"
+      - name: Start public ingress and qualify the existing MatrixFlow MuxTunnel
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --generation 1 --phase initial --checkpoint \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller.crt" \
+            --tls-key "$RUNNER_TEMP/controller.key" \
+            --database "$RUNNER_TEMP/matrixflow-geographic-pool.sqlite3" \
+            --heartbeat-timeout 12 --lease-seconds 30 \
+            --timeout 240 --failover-timeout 100 | tee geographic-output/controller.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-geographic-controller
+          path: geographic-output/
+          if-no-files-found: warn
+          retention-days: 30
+
+  workers:
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: geo-worker-1
+            runner: ubuntu-24.04
+            architecture: x86-64
+          - node_id: geo-worker-2
+            runner: ubuntu-24.04
+            architecture: x86-64
+          - node_id: geo-worker-3
+            runner: ubuntu-24.04
+            architecture: x86-64
+          - node_id: geo-worker-4
+            runner: ubuntu-24.04
+            architecture: x86-64
+          - node_id: geo-worker-5
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+          - node_id: geo-worker-6
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+          - node_id: geo-worker-7
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+          - node_id: geo-worker-8
+            runner: ubuntu-24.04-arm
+            architecture: arm64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Measure worker public IP geography
+        run: |
+          mkdir -p "geographic-output"
+          python - <<'PY'
+          import json, os, urllib.request
+          from datetime import datetime, timezone
+          result = {
+              "role": "worker",
+              "worker_id": os.environ["MATRIX_NODE_ID"],
+              "runner_label": os.environ["MATRIX_RUNNER_LABEL"],
+              "architecture_label": os.environ["MATRIX_ARCH_LABEL"],
+              "runner_name": os.getenv("RUNNER_NAME"),
+              "runner_os": os.getenv("RUNNER_OS"),
+              "runner_arch": os.getenv("RUNNER_ARCH"),
+              "observed_at": datetime.now(timezone.utc).isoformat(),
+              "providers": []
+          }
+          for url in ("https://ipinfo.io/json", "https://ipwho.is/"):
+              try:
+                  with urllib.request.urlopen(url, timeout=12) as response:
+                      data = json.load(response)
+                  if url.startswith("https://ipinfo.io"):
+                      result.update({
+                          "public_ip": data.get("ip"),
+                          "city": data.get("city"),
+                          "region": data.get("region"),
+                          "country": data.get("country"),
+                          "country_code": data.get("country"),
+                          "coordinates": data.get("loc"),
+                          "network": data.get("org"),
+                          "timezone": data.get("timezone")
+                      })
+                  else:
+                      result.update({
+                          "public_ip": result.get("public_ip") or data.get("ip"),
+                          "city": result.get("city") or data.get("city"),
+                          "region": result.get("region") or data.get("region"),
+                          "country": result.get("country") or data.get("country"),
+                          "country_code": result.get("country_code") or data.get("country_code"),
+                          "coordinates": result.get("coordinates") or (
+                              f"{data.get('latitude')},{data.get('longitude')}"
+                              if data.get("latitude") is not None else None
+                          ),
+                          "network": result.get("network") or (data.get("connection") or {}).get("isp")
+                      })
+                  result["providers"].append(url)
+                  if result.get("public_ip"):
+                      break
+              except Exception as exc:
+                  result.setdefault("lookup_errors", []).append(f"{url}: {type(exc).__name__}: {exc}")
+          result["geolocation_verified"] = bool(result.get("public_ip") and result.get("country"))
+          with open("geographic-output/location.json", "w") as f:
+              json.dump(result, f, indent=2)
+          print(json.dumps(result, indent=2))
+          PY
+        env:
+          MATRIX_NODE_ID: ${{ matrix.node_id }}
+          MATRIX_RUNNER_LABEL: ${{ matrix.runner }}
+          MATRIX_ARCH_LABEL: ${{ matrix.architecture }}
+      - name: Record actual hardware inventory
+        run: |
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.node_id }}" --inventory-only > "geographic-output/inventory.json"
+          cat "geographic-output/inventory.json"
+      - name: Join authenticated MatrixFlow fabric and run FP4 work
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.node_id }}" \
+            --enable-fault-injection \
+            --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 1 \
+            2>&1 | tee "geographic-output/worker.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-geographic-${{ matrix.node_id }}
+          path: geographic-output/
+          if-no-files-found: warn
+          retention-days: 30
