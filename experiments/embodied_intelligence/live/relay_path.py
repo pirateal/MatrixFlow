@@ -8,6 +8,7 @@ import websockets
 CLIENTS = {}
 READY = {}
 LOCK = asyncio.Lock()
+SEND_LOCKS = {role: asyncio.Lock() for role in ("agent", "vision", "spatial")}
 EXPECTED_PATH = "/" + os.environ["MF_EI_PATH"].strip("/")
 REQUIRED = {"vision", "spatial"}
 
@@ -26,15 +27,25 @@ def status_message():
     }
 
 
+async def send_to(role, message):
+    async with LOCK:
+        ws = CLIENTS.get(role)
+    if ws is None or ws.closed:
+        return False
+    try:
+        async with SEND_LOCKS[role]:
+            if ws.closed:
+                return False
+            await ws.send(json.dumps(message))
+        return True
+    except websockets.ConnectionClosed:
+        return False
+
+
 async def send_agent_status():
     async with LOCK:
-        agent = CLIENTS.get("agent")
         message = status_message()
-    if agent is not None and not agent.closed:
-        try:
-            await agent.send(json.dumps(message))
-        except websockets.ConnectionClosed:
-            pass
+    await send_to("agent", message)
 
 
 async def health_handler(reader, writer):
@@ -127,15 +138,15 @@ async def handler(ws):
                     vision = CLIENTS.get("vision")
                     vision_ready = bool(READY.get("vision"))
                 if vision is None or vision.closed or not vision_ready:
-                    await ws.send(json.dumps({
+                    await send_to("agent", {
                         "type": "delivery_error", "frame_id": msg.get("frame_id"),
                         "stage": "vision", "reason": "vision_worker_not_ready",
-                    }))
+                    })
                 else:
                     await vision.send(json.dumps(msg))
-                    await ws.send(json.dumps({
+                    await send_to("agent", {
                         "type": "frame_accepted", "frame_id": msg.get("frame_id"),
-                    }))
+                    })
                 continue
 
             if msg.get("type") == "detections" and role == "vision":
@@ -145,16 +156,16 @@ async def handler(ws):
                 if spatial is None or spatial.closed or not spatial_ready:
                     print("RELAY_DROP detections: spatial unavailable", flush=True)
                 else:
-                    await spatial.send(json.dumps({
+                    await send_to("spatial", {
                         "type": "detections", "payload": msg.get("payload", {}),
-                    }))
+                    })
                 continue
 
             if msg.get("type") == "scene_result" and role == "spatial":
                 async with LOCK:
                     agent = CLIENTS.get("agent")
                 if agent is not None and not agent.closed:
-                    await agent.send(json.dumps(msg))
+                    await send_to("agent", msg)
                 continue
 
     except (asyncio.TimeoutError, websockets.ConnectionClosed):
