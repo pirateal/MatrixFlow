@@ -40,10 +40,10 @@ class DayZNpcConsoleV2(QMainWindow):
 
         connection = QGroupBox("Runner session")
         grid = QGridLayout(connection)
-        grid.addWidget(QLabel("Private WebSocket URL"), 0, 0)
+        grid.addWidget(QLabel("Session WebSocket endpoint"), 0, 0)
         self.url = QLineEdit()
         self.url.setEchoMode(QLineEdit.EchoMode.Password)
-        self.url.setPlaceholderText("Paste the complete wss:// address from endpoint.txt")
+        self.url.setPlaceholderText("Paste the session wss:// address from endpoint.txt")
         grid.addWidget(self.url, 0, 1, 1, 3)
         self.show_url = QCheckBox("Show")
         self.show_url.toggled.connect(lambda on: self.url.setEchoMode(
@@ -125,7 +125,7 @@ class DayZNpcConsoleV2(QMainWindow):
         lg.addWidget(self.log)
         layout.addWidget(logs, 1)
 
-        footer = QLabel("Observation only: this client captures the visible game window. It does not send keyboard/mouse input, inspect game memory, modify game files, or bypass anti-cheat. Treat the URL as a temporary password.")
+        footer = QLabel("Observation only: this client captures the visible game window. It does not send keyboard/mouse input, inspect game memory, modify game files, or bypass anti-cheat. Treat the private agent key as a secret; the endpoint URL alone cannot authenticate.")
         footer.setWordWrap(True)
         footer.setStyleSheet("color: #8a6a35;")
         layout.addWidget(footer)
