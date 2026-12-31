@@ -43,8 +43,6 @@ jobs:
             experiments/embodied_intelligence/operator_console/console_protocol.py \
             experiments/embodied_intelligence/operator_console/observation_source.py \
             experiments/embodied_intelligence/operator_console/test_observation_source.py
-            experiments/embodied_intelligence/operator_console/observation_source.py \
-            experiments/embodied_intelligence/operator_console/test_observation_source.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
