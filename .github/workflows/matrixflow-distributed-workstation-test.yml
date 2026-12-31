@@ -33,9 +33,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Run workstation CLI tests
+      - name: Install WebSocket gateway test dependency
+        run: python3 -m pip install "websockets>=12,<16"
+      - name: Run workstation tests
         run: |
-          PYTHONPATH=experiments/hardware_pool python3 -m unittest experiments.hardware_pool.test_workstation_cli -v
+          PYTHONPATH=experiments/hardware_pool python3 -m unittest \
+            experiments.hardware_pool.test_workstation_cli \
+            experiments.hardware_pool.test_workstation_ws -v
+      - name: Verify WebSocket gateway help
+        run: |
+          python3 experiments/hardware_pool/workstation_ws.py --help
       - name: Verify CLI help
         run: |
           python3 experiments/hardware_pool/workstation_cli.py --help
