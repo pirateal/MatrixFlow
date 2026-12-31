@@ -56,6 +56,12 @@ class ControlCenterTests(unittest.TestCase):
             urlopen(request, timeout=3)
         self.assertEqual(caught.exception.code, 405)
 
+    def test_resource_document_does_not_call_mutating_snapshot(self):
+        def forbidden_snapshot(*args, **kwargs):
+            raise AssertionError("dashboard must not invoke mutating pool.snapshot()")
+        self.pool.snapshot = forbidden_snapshot
+        data = resource_document(self.pool)
+        self.assertEqual(data["resources"]["workers"]["online"], 0)
     def test_resource_document_contains_distributed_memory_boundary(self):
         data = resource_document(self.pool)
         self.assertEqual(data["resources"]["resource_model"], "distributed_per_worker")
