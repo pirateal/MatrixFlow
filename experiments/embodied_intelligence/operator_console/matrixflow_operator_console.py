@@ -280,9 +280,9 @@ class ObserverWorker(QThread):
                 source_window = "OBS:" + self.obs_source
             else:
                 matches = [
-                window for window in visible_windows()
-                if self.window_title.casefold() in str(window.title).casefold()
-            ]
+                    window for window in visible_windows()
+                    if self.window_title.casefold() in str(window.title).casefold()
+                ]
                 if not matches:
                     raise RuntimeError("Selected window disappeared or was minimized.")
                 window = max(matches, key=lambda item: int(item.width) * int(item.height))
