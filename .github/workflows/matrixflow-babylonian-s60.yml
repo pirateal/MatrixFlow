@@ -136,3 +136,120 @@ jobs:
           path: s60-results/
           if-no-files-found: warn
           retention-days: 30
+
+
+  x86-cache-track:
+    name: S60 / x86-64 large-cache track
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/babylonian_s60
+      - name: Record x86 CPU and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p x86-cache-results
+          python - <<'PY' > x86-cache-results/runner.json
+          import json, os, platform, subprocess
+          root="/sys/devices/system/cpu/cpu0/cache"
+          caches=[]
+          if os.path.isdir(root):
+              for name in sorted(os.listdir(root)):
+                  p=os.path.join(root,name)
+                  try:
+                      caches.append({k:open(os.path.join(p,k)).read().strip()
+                                     for k in ("level","type","size","coherency_line_size",
+                                               "ways_of_associativity","number_of_sets")})
+                  except OSError: pass
+          print(json.dumps({"architecture":platform.machine(),"processor":platform.processor(),
+                            "cache":caches,
+                            "lscpu":subprocess.run(["lscpu"],capture_output=True,text=True).stdout},
+                           indent=2,sort_keys=True))
+          PY
+          test "$(uname -m)" = x86_64
+      - name: Compile x86 cache-tile benchmark
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror experiments/babylonian_s60/bench_x86_cache_tiles.c -o x86-cache-tiles
+      - name: Run full-array versus cache-tiled sweep
+        run: ./x86-cache-tiles | tee x86-cache-results/cache-tiles.ndjson
+      - name: Validate x86 benchmark
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("x86-cache-results/cache-tiles.ndjson")]
+          assert rows[0]["record"] == "x86_cache_header"
+          data=[x for x in rows if x.get("record") == "x86_cache_tile"]
+          assert len(data) == 75, len(data)
+          assert all(x.get("correctness") == "passed" for x in data)
+          assert rows[-1]["record"] == "x86_cache_completion"
+          print("Validated 75 x86 cache-tile comparisons")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-s60-x86-cache-track
+          path: x86-cache-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  arm-long-chain-track:
+    name: S60 / ARM64 long-chain track
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/babylonian_s60
+      - name: Record ARM CPU and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p arm-long-results
+          python - <<'PY' > arm-long-results/runner.json
+          import json, os, platform, subprocess
+          root="/sys/devices/system/cpu/cpu0/cache"
+          caches=[]
+          if os.path.isdir(root):
+              for name in sorted(os.listdir(root)):
+                  p=os.path.join(root,name)
+                  try:
+                      caches.append({k:open(os.path.join(p,k)).read().strip()
+                                     for k in ("level","type","size","coherency_line_size",
+                                               "ways_of_associativity","number_of_sets")})
+                  except OSError: pass
+          print(json.dumps({"architecture":platform.machine(),"processor":platform.processor(),
+                            "cache":caches,
+                            "lscpu":subprocess.run(["lscpu"],capture_output=True,text=True).stdout},
+                           indent=2,sort_keys=True))
+          PY
+          test "$(uname -m)" = aarch64
+      - name: Compile extended ARM six-plane pipeline
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror -DS60_ARM_LONG_CHAIN experiments/babylonian_s60/bench_pipeline.c -o arm-s60-long-chain
+      - name: Run 128, 256 and 512-stage end-to-end chains
+        run: ./arm-s60-long-chain | tee arm-long-results/long-chain.ndjson
+      - name: Validate ARM long-chain report
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("arm-long-results/long-chain.ndjson")]
+          assert rows[0]["record"] == "pipeline_header"
+          assert rows[0]["profile"] == "arm-long-chain"
+          data=[x for x in rows if x.get("record") == "pipeline"]
+          assert len(data) == 6, len(data)
+          assert {x["stages"] for x in data} == {128,256,512}
+          assert all(x.get("correctness") == "passed" for x in data)
+          assert rows[-1]["record"] == "pipeline_completion"
+          print("Validated six ARM64 long-chain cases")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-s60-arm-long-chain-track
+          path: arm-long-results/
+          if-no-files-found: warn
+          retention-days: 30
