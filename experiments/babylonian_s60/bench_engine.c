@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <dirent.h>
 
 #define REPS 3u
 static uint32_t rng=0x6050C0DEu;
@@ -22,6 +23,31 @@ static void ref(const uint8_t*a,const uint8_t*b,const uint8_t*c,const uint8_t*ci
     memcpy(s,x,n);memcpy(co,cx,n);free(x);free(y);free(cx);free(cy);
 }
 static int cmp(const void*a,const void*b){double x=*(const double*)a,y=*(const double*)b;return (x>y)-(x<y);}
+
+static size_t cache_size(const char *p){
+    char *end=NULL;unsigned long long v=strtoull(p,&end,10);
+    if(end==p)return 0;
+    if(*end=='K'||*end=='k')v*=1024u;
+    else if(*end=='M'||*end=='m')v*=1024u*1024u;
+    return (size_t)v;
+}
+static void read_caches(size_t out[4]){
+    DIR *d=opendir("/sys/devices/system/cpu/cpu0/cache");if(!d)return;
+    struct dirent *ent;
+    while((ent=readdir(d))!=NULL){
+        if(strncmp(ent->d_name,"index",5)!=0)continue;
+        char path[256],buf[64],type[64];int level=0;
+        snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu0/cache/%s/level",ent->d_name);
+        FILE *f=fopen(path,"r");if(!f)continue;if(fgets(buf,sizeof(buf),f))level=atoi(buf);fclose(f);
+        snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu0/cache/%s/type",ent->d_name);
+        f=fopen(path,"r");if(!f)continue;if(!fgets(type,sizeof(type),f)){fclose(f);continue;}fclose(f);
+        if(strstr(type,"Instruction")||level<1||level>3)continue;
+        snprintf(path,sizeof(path),"/sys/devices/system/cpu/cpu0/cache/%s/size",ent->d_name);
+        f=fopen(path,"r");if(!f)continue;if(!fgets(buf,sizeof(buf),f)){fclose(f);continue;}fclose(f);
+        size_t z=cache_size(buf);if(z>out[level])out[level]=z;
+    }
+    closedir(d);
+}
 static const char *kn(S60Kernel k){return k==S60_KERNEL_BINARY_FLAT?"flat":k==S60_KERNEL_BINARY_CACHE_TILED?"cache_tiled":"six_plane";}
 int main(void){
 #if defined(__aarch64__)
@@ -31,6 +57,7 @@ int main(void){
 #else
     const char *arch="unknown";
 #endif
+    size_t cache[4]={0};read_caches(cache);
     const size_t sizes[]={256u<<10,1u<<20};
     const size_t stages[]={8u,128u};
     const S60Kernel kernels[]={S60_KERNEL_BINARY_FLAT,S60_KERNEL_BINARY_CACHE_TILED,S60_KERNEL_ARM64_SIX_PLANE_CHAIN};
@@ -56,9 +83,32 @@ int main(void){
                 }
             }
             qsort(samples,REPS,sizeof(double),cmp);
-            printf("{\"record\":\"s60_engine_benchmark\",\"architecture\":\"%s\",\"bytes_per_array\":%zu,\"stages\":%zu,\"kernel\":\"%s\",\"median_seconds\":%.9f,\"correctness\":\"passed\"}\n",
+            printf("{\"record\":\"s60_engine_benchmark\",\"selection\":\"forced\",\"architecture\":\"%s\",\"bytes_per_array\":%zu,\"stages\":%zu,\"kernel\":\"%s\",\"median_seconds\":%.9f,\"correctness\":\"passed\"}\n",
                    arch,n,st,kn(k),samples[REPS/2]);
+
         }
+        S60Workload workload={
+#if defined(__aarch64__)
+            S60_ARCH_ARM64,
+#elif defined(__x86_64__)
+            S60_ARCH_X86_64,
+#else
+            S60_ARCH_UNKNOWN,
+#endif
+            n,st,cache[1],cache[2],cache[3]
+        };
+        double automatic_samples[REPS];int selected=-1;
+        for(unsigned r=0;r<REPS;++r){
+            double t=now();
+            selected=s60_engine_execute(e,&workload,a,b,c,ci,out,carry,n);
+            automatic_samples[r]=now()-t;
+            if(selected<0||memcmp(out,want,n)||memcmp(carry,wc,n)){
+                fprintf(stderr,"automatic correctness failure: n=%zu stages=%zu\n",n,st);return 4;
+            }
+        }
+        qsort(automatic_samples,REPS,sizeof(double),cmp);
+        printf("{\"record\":\"s60_engine_benchmark\",\"selection\":\"automatic\",\"architecture\":\"%s\",\"bytes_per_array\":%zu,\"stages\":%zu,\"kernel\":\"%s\",\"median_seconds\":%.9f,\"correctness\":\"passed\",\"l1_bytes\":%zu,\"l2_bytes\":%zu,\"l3_bytes\":%zu}\n",
+               arch,n,st,kn((S60Kernel)selected),automatic_samples[REPS/2],cache[1],cache[2],cache[3]);
         s60_engine_destroy(e);free(a);free(b);free(c);free(ci);free(out);free(carry);free(want);free(wc);
     }
     puts("{\"record\":\"s60_engine_benchmark_completion\",\"correctness\":\"passed\"}");
