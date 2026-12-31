@@ -132,6 +132,19 @@ class ObserverWorker(QThread):
         self._stop_event = threading.Event()
         self._frame_id = 0
         self._attempt = 0
+        self.session_id = str(uuid.uuid4())
+        self._loop = None
+        self._outgoing = None
+
+    def send_command(self, message: dict) -> bool:
+        loop, queue = self._loop, self._outgoing
+        if loop is None or queue is None or loop.is_closed():
+            return False
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, dict(message))
+            return True
+        except RuntimeError:
+            return False
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -167,6 +180,7 @@ class ObserverWorker(QThread):
             await ws.send(json.dumps({
                 "type": "hello", "protocol": PROTOCOL_VERSION,
                 "role": "agent", "client": "matrixflow-agent-operator-v3",
+                "session_id": self.session_id,
             }))
             reply = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
             if reply.get("type") != "registered" or reply.get("role") != "agent":
@@ -236,6 +250,19 @@ class ObserverWorker(QThread):
         return None
 
     async def _session(self, ws, screen):
+        async def command_sender():
+            while not self._stopping():
+                command = await self._outgoing.get()
+                await ws.send(json.dumps(command, separators=(",", ":")))
+
+        sender_task = asyncio.create_task(command_sender())
+        try:
+            await self._observe_loop(ws, screen)
+        finally:
+            sender_task.cancel()
+            await asyncio.gather(sender_task, return_exceptions=True)
+
+    async def _observe_loop(self, ws, screen):
         while not self._stopping():
             matches = [
                 window for window in visible_windows()
@@ -260,6 +287,8 @@ class ObserverWorker(QThread):
                 "type": "frame",
                 "protocol": PROTOCOL_VERSION,
                 "frame_id": frame_id,
+                "session_id": self.session_id,
+                "trace_id": f"{self.session_id}:{frame_id}",
                 "source_window": str(window.title)[:160],
                 "source_size": [int(shot.width), int(shot.height)],
                 "goal": self.goal,
@@ -273,6 +302,8 @@ class ObserverWorker(QThread):
                 await self._pause(self.interval)
 
     async def _run_async(self):
+        self._loop = asyncio.get_running_loop()
+        self._outgoing = asyncio.Queue(maxsize=64)
         with mss.mss() as screen:
             while not self._stopping():
                 ws = None
@@ -320,6 +351,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.session_id = str(uuid.uuid4())
         self.session_path: Path | None = None
         self.event_count = 0
+        self.pending_proposals = {}
         self._build_ui()
         self.refresh_windows()
 
@@ -459,7 +491,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.agent_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         agents_layout.addWidget(self.agent_table)
         self.agent_note = QLabel(
-            "Vision and spatial are the current processing workers. Scene, reasoning and feedback are recognised as optional registry roles but remain unimplemented until model services and task routes are deployed."
+            "Fabric roles: vision, spatial, reasoning and planner. Each role reports active-primary and warm-standby availability; memory and feedback evaluation are coordinated by the controller."
         )
         self.agent_note.setWordWrap(True)
         self.agent_note.setStyleSheet("color: #aab9c8;")
@@ -473,8 +505,17 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.proposal_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.proposal_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         decisions_layout.addWidget(self.proposal_table)
+        proposal_controls = QHBoxLayout()
+        self.approve_proposal_button = QPushButton("APPROVE SELECTED — SANDBOX ONLY")
+        self.approve_proposal_button.clicked.connect(lambda: self.decide_selected_proposal("approve"))
+        proposal_controls.addWidget(self.approve_proposal_button)
+        self.reject_proposal_button = QPushButton("REJECT SELECTED")
+        self.reject_proposal_button.clicked.connect(lambda: self.decide_selected_proposal("reject"))
+        proposal_controls.addWidget(self.reject_proposal_button)
+        decisions_layout.addLayout(proposal_controls)
         safety_note = QLabel(
-            "Proposals are displayed for review only. This v3 client has no remote action-execution channel and cannot control game input."
+            "Approval executes only allowlisted simulator tools in the MatrixFlow sandbox. "
+            "It cannot move the game character, inject keyboard/mouse input or control Windows."
         )
         safety_note.setWordWrap(True)
         safety_note.setStyleSheet("color: #e2ad55;")
@@ -599,6 +640,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.worker = ObserverWorker(
             endpoint=endpoint,
             window_title=str(window_title),
+            session_id=self.session_id,
             goal=self.goal.text(),
             interval=float(self.interval.value()),
             quality=int(self.quality.value()),
@@ -713,6 +755,11 @@ class MatrixFlowOperatorConsole(QMainWindow):
         payload = message.get("payload", message)
         if not isinstance(payload, dict):
             payload = {"value": payload}
+        proposal_id = str(payload.get("proposal_id", ""))
+        if kind == "agent_proposal" and proposal_id:
+            self.pending_proposals[proposal_id] = payload
+        elif kind == "action_result" and proposal_id:
+            self.pending_proposals.pop(proposal_id, None)
         row = self.proposal_table.rowCount()
         self.proposal_table.insertRow(row)
         values = [
@@ -722,7 +769,10 @@ class MatrixFlowOperatorConsole(QMainWindow):
             json.dumps(payload, ensure_ascii=False)[:1800],
         ]
         for col, value in enumerate(values):
-            self.proposal_table.setItem(row, col, QTableWidgetItem(value))
+            item = QTableWidgetItem(value)
+            if proposal_id:
+                item.setData(Qt.ItemDataRole.UserRole, proposal_id)
+            self.proposal_table.setItem(row, col, item)
         self.log_message(f"Agent message received: {kind}")
         try:
             self._append_record({
@@ -731,6 +781,27 @@ class MatrixFlowOperatorConsole(QMainWindow):
             })
         except Exception as exc:
             self.log_message("Could not record agent message: " + str(exc))
+
+    def decide_selected_proposal(self, decision: str):
+        row = self.proposal_table.currentRow()
+        item = self.proposal_table.item(row, 0) if row >= 0 else None
+        proposal_id = item.data(Qt.ItemDataRole.UserRole) if item else None
+        proposal = self.pending_proposals.get(str(proposal_id)) if proposal_id else None
+        if not proposal:
+            QMessageBox.information(self, "No pending proposal", "Select a pending agent proposal first.")
+            return
+        if self.worker is None or not self.worker.isRunning():
+            QMessageBox.warning(self, "Not connected", "Connect to the MatrixFlow fabric before approving or rejecting.")
+            return
+        if decision == "approve" and not proposal.get("requires_approval", True):
+            QMessageBox.warning(self, "Invalid proposal", "This proposal does not meet the approval policy.")
+            return
+        command = {"type": "action_approval", "proposal_id": str(proposal_id),
+                   "decision": decision}
+        if self.worker.send_command(command):
+            self.log_message(f"Operator {decision} sent for proposal {proposal_id}.")
+        else:
+            QMessageBox.warning(self, "Command not queued", "The WebSocket command queue is not available.")
 
     def save_feedback(self):
         if not self.latest_scene:
@@ -745,13 +816,18 @@ class MatrixFlowOperatorConsole(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "Feedback not saved", str(exc))
             return
+        remote_sent = bool(self.worker and self.worker.isRunning()
+                           and self.worker.send_command({"type": "operator_feedback", "payload": record}))
         self.feedback_note.clear()
         self.log_message(
-            f"Saved local feedback for frame {record.get('frame_id')}: {record['outcome']}"
+            f"Saved feedback for frame {record.get('frame_id')}: {record['outcome']} "
+            + ("and queued it to the server." if remote_sent else "locally only; server is not connected.")
         )
         QMessageBox.information(
             self, "Feedback saved",
-            "The annotation was saved to the local session log. It has not been sent to a model or remote runner.",
+            "The annotation is safely recorded locally. "
+            + ("It was also queued for the MatrixFlow feedback evaluator." if remote_sent
+               else "It was not sent remotely because the live connection is unavailable."),
         )
 
     def choose_session_log(self):
