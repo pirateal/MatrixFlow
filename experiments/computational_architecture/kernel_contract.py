@@ -61,6 +61,8 @@ def validate_descriptor(descriptor: Mapping) -> None:
 
 def validate_invocation(invocation: KernelInvocation, descriptor: Mapping) -> None:
     validate_descriptor(descriptor)
+    if invocation.contract_version != SUPPORTED_CONTRACT_VERSION:
+        raise ValueError("unsupported kernel contract version")
     if not invocation.invocation_id:
         raise ValueError("invocation_id must be non-empty")
     if invocation.kernel_id != descriptor["kernel_id"]:
