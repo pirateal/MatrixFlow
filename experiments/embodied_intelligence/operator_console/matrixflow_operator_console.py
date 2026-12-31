@@ -453,8 +453,8 @@ class MatrixFlowOperatorConsole(QMainWindow):
 
         self.agents_tab = QWidget()
         agents_layout = QVBoxLayout(self.agents_tab)
-        self.agent_table = QTableWidget(0, 4)
-        self.agent_table.setHorizontalHeaderLabels(["Worker role", "Model / service", "State", "Last heartbeat"])
+        self.agent_table = QTableWidget(0, 5)
+        self.agent_table.setHorizontalHeaderLabels(["Worker role", "Model / service", "State", "Last heartbeat", "Capabilities"])
         self.agent_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.agent_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         agents_layout.addWidget(self.agent_table)
@@ -639,6 +639,7 @@ class MatrixFlowOperatorConsole(QMainWindow):
             values = [
                 data["role"], data["model"], data["state"],
                 str(data.get("last_seen") or "not reported"),
+                data.get("capabilities", "not reported"),
             ]
             for col, value in enumerate(values):
                 self.agent_table.setItem(row, col, QTableWidgetItem(value))
