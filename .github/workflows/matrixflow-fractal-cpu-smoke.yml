@@ -1,0 +1,50 @@
+name: MatrixFlow Fractal CPU Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-fractal-cpu-distributed-engine-v1
+    paths:
+      - ".github/workflows/matrixflow-fractal-cpu-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-fractal-cpu-smoke
+  cancel-in-progress: false
+
+jobs:
+  cpu-smoke:
+    name: Single-runner CPU kernel and image proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OMP_NUM_THREADS: "4"
+      OMP_DYNAMIC: "FALSE"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/fractal_compute
+      - name: Install image dependency
+        run: python -m pip install --disable-pip-version-check Pillow==11.2.1
+      - name: Compile native CPU kernel
+        run: gcc -O3 -std=c11 -fopenmp -fno-fast-math -ffp-contract=off experiments/fractal_compute/mandelbrot_worker.c -o mandelbrot_worker
+      - name: Run four-partition exactness test
+        run: python experiments/fractal_compute/test_engine.py --binary ./mandelbrot_worker
+      - name: Render CPU image and serial reference
+        run: |
+          set -euo pipefail
+          python experiments/fractal_compute/run_worker.py --binary ./mandelbrot_worker --width 1920 --height 1080 --iterations 512 --worker-id 0 --workers 1 --prefix serial
+          python experiments/fractal_compute/run_worker.py --binary ./mandelbrot_worker --width 1920 --height 1080 --iterations 512 --worker-id 0 --workers 1 --prefix worker-0
+      - name: Assemble image and verify exact pixels
+        run: |
+          python experiments/fractal_compute/assemble_and_verify.py --input-dir . --output-dir fractal-results --width 1920 --height 1080 --iterations 512 --workers 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-fractal-cpu-smoke-demo
+          path: fractal-results/*
+          if-no-files-found: error
+          retention-days: 30
