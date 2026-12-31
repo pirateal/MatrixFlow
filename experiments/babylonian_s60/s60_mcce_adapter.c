@@ -274,7 +274,7 @@ int main(void) {
            cache.sysfs_ok ? "true" : "false", cache.l1, cache.l2, cache.l3,
            plan.l1_tile, plan.l2_tile, plan.l3_tile);
     for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i) {
-        if (profiles[i] % 64u != 0u || profiles[i] > (size_t)4096u * 4096u) return 2;
+        if (profiles[i] % 64u != 0u || profiles[i] > (size_t)8192u * 8192u) return 2;
         if (!s60_run_profile(profiles[i], &plan)) {
             fprintf(stderr, "MCCE/S60 correctness failure at %zu bytes\n", profiles[i]);
             return 3;
