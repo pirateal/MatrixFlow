@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 from PyQt6.QtCore import QProcess, QTimer
+from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QGridLayout, QGroupBox,
     QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton,
@@ -166,9 +167,9 @@ class DayZNpcConsole(QMainWindow):
     def read_output(self):
         raw = bytes(self.process.readAllStandardOutput()).decode("utf-8", errors="replace")
         if raw:
-            self.log.moveCursor(self.log.textCursor().MoveOperation.End)
+            self.log.moveCursor(QTextCursor.MoveOperation.End)
             self.log.insertPlainText(raw)
-            self.log.moveCursor(self.log.textCursor().MoveOperation.End)
+            self.log.moveCursor(QTextCursor.MoveOperation.End)
             if "Relay:" in raw and "registered" in raw:
                 self.status.setText("Status: relay connected")
             if '"object_count"' in raw or '"objects"' in raw:
