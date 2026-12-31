@@ -23,7 +23,7 @@ def execute_s60_add_invocation(
     left = invocation.input_payload["left"]
     right = invocation.input_payload["right"]
     if any(digit >= 60 for digit in left) or any(digit >= 60 for digit in right):
-        raise ValueError("S60 digit bytes must be in 0..59")
+        raise ValueError("S60 digits must be in 0..59")
     result = add_digits(left, right)
     return KernelResult(
         invocation_id=invocation.invocation_id,
