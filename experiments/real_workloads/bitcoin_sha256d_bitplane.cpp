@@ -69,14 +69,14 @@ static std::array<uint8_t,32> extract_digest(const State&s,int lane){
     d[w*4]=uint8_t(v>>24);d[w*4+1]=uint8_t(v>>16);d[w*4+2]=uint8_t(v>>8);d[w*4+3]=uint8_t(v);}
   return d;
 }
+static std::array<uint8_t,76> genesis_prefix(){
+  const char* hex="0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d";
+  auto nib=[](char c)->uint8_t{return c>='0'&&c<='9'?uint8_t(c-'0'):uint8_t(c-'a'+10);};
+  std::array<uint8_t,76> out{};for(int i=0;i<76;i++)out[i]=uint8_t((nib(hex[2*i])<<4)|nib(hex[2*i+1]));return out;
+}
 static std::vector<std::array<uint8_t,32>> bitplane_batch(uint32_t start){
   std::array<std::array<uint8_t,80>,64> headers{};
-  const uint8_t prefix[76]={
-    0x01,0x00,0x00,0x00,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0x3b,0xa3,0xed,0xfd,0x7a,0x7b,0x12,0xb2,0x7a,0xc7,0x2c,0x3e,0x67,0x76,0x8f,0x61,
-    0x7f,0xc8,0x1b,0xc3,0x88,0x8a,0x51,0x32,0x3a,0x9f,0xb8,0xaa,0x4b,0x1e,0x5e,0x4a,
-    0x29,0xab,0x5f,0x49,0xff,0xff,0x00,0x1d};
+  const auto prefix=genesis_prefix();
   for(int lane=0;lane<64;lane++){
     std::copy(prefix,prefix+76,headers[lane].begin());
     uint32_t nonce=start+uint32_t(lane);
@@ -108,12 +108,7 @@ static std::vector<std::array<uint8_t,32>> bitplane_batch(uint32_t start){
   return out;
 }
 static std::array<uint8_t,32> openssl_hash(uint32_t nonce){
-  uint8_t header[80]={
-    0x01,0,0,0,
-    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
-    0x3b,0xa3,0xed,0xfd,0x7a,0x7b,0x12,0xb2,0x7a,0xc7,0x2c,0x3e,0x67,0x76,0x8f,0x61,
-    0x7f,0xc8,0x1b,0xc3,0x88,0x8a,0x51,0x32,0x3a,0x9f,0xb8,0xaa,0x4b,0x1e,0x5e,0x4a,
-    0x29,0xab,0x5f,0x49,0xff,0xff,0x00,0x1d,0,0,0,0};
+  uint8_t header[80]{};const auto prefix=genesis_prefix();std::copy(prefix.begin(),prefix.end(),header);
   header[76]=uint8_t(nonce);header[77]=uint8_t(nonce>>8);header[78]=uint8_t(nonce>>16);header[79]=uint8_t(nonce>>24);
   uint8_t first[SHA256_DIGEST_LENGTH];std::array<uint8_t,32> second{};
   SHA256(header,sizeof(header),first);SHA256(first,sizeof(first),second.data());return second;
