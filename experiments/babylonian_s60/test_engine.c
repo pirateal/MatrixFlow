@@ -58,6 +58,16 @@ static void run_exhaustive_plane(S60Engine *e){
     free(a);free(b);free(c);free(ci);free(got);free(gc);free(want);free(wc);
 }
 
+
+static void test_rejections(S60Engine *e){
+    uint8_t a[64]={0},b[64]={0},c[64]={0},ci[64]={0},out[64],co[64];
+    S60Workload mismatch={S60_ARCH_UNKNOWN,63u,1u,0u,0u,0u};
+    assert(s60_engine_execute(e,&mismatch,a,b,c,ci,out,co,64u)==-1);
+    assert(s60_engine_execute_kernel(e,(S60Kernel)99,a,b,c,ci,out,co,64u,1u,0u)==-1);
+    assert(s60_engine_execute_kernel(e,S60_KERNEL_ARM64_SIX_PLANE_CHAIN,
+                                     a,b,c,ci,out,co,63u,1u,0u)==-1);
+}
+
 int main(void){
     S60Engine *e=s60_engine_create(4u<<20);assert(e);
     S60Workload w={S60_ARCH_UNKNOWN,257u,7u,32u<<10,256u<<10,8u<<20};
@@ -71,7 +81,8 @@ int main(void){
     w=(S60Workload){S60_ARCH_ARM64,65535u,128u,64u<<10,1u<<20,128u<<20};
     run_case(e,65535u,w,S60_KERNEL_BINARY_FLAT);
     run_exhaustive_plane(e);
+    test_rejections(e);
     s60_engine_destroy(e);
-    puts("S60 execution engine: six automatic/forced execution cases passed, including exhaustive plane arithmetic");
+    puts("S60 execution engine: six automatic/forced execution cases plus invalid-input rejection passed, including exhaustive plane arithmetic");
     return 0;
 }
