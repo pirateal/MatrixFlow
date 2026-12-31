@@ -39,7 +39,7 @@ class DayZNpcConsole(QMainWindow):
         c = QGridLayout(connection)
         c.addWidget(QLabel("Temporary Cloudflare hostname:"), 0, 0)
         self.url = QLineEdit()
-        self.url.setPlaceholderText("https://....trycloudflare.com")
+        self.url.setPlaceholderText("wss://....trycloudflare.com")
         c.addWidget(self.url, 0, 1, 1, 3)
         c.addWidget(QLabel("Private session token:"), 1, 0)
         self.token = QLineEdit()
@@ -109,7 +109,7 @@ class DayZNpcConsole(QMainWindow):
         footer = QLabel(
             "The session token is entered locally and masked in this field. Do not paste it into GitHub issues, logs or artifacts. Safety: start in a safe/offline test area. No memory reading, "
             "game modification, anti-cheat bypass or remote shell is used. "
-            "The complete WSS endpoint is a private temporary credential. Keep it secret."
+            "The token is a private credential. Keep it secret."
         )
         footer.setWordWrap(True)
         footer.setStyleSheet("color: #9a6b24;")
@@ -144,15 +144,15 @@ class DayZNpcConsole(QMainWindow):
         token = self.token.text().strip().strip("/")
         title = self.window_box.currentData()
         if hostname.startswith("https://"):
-            endpoint = "wss://" + hostname[len("https://"):] + "/" + token
+            endpoint = "wss://" + hostname[len("https://"):]
         elif hostname.startswith("wss://"):
-            endpoint = hostname + "/" + token
+            endpoint = hostname
         else:
             endpoint = ""
         if not endpoint.startswith("wss://") or not token or not title:
             QMessageBox.warning(
                 self, "Connection details needed",
-                "Paste the temporary hostname from endpoint.txt, enter your private token, and select the game window."
+                "Paste the temporary WSS hostname from the workflow, enter your private token, and select the game window."
             )
             return
         if not OBSERVER.exists():
@@ -166,7 +166,8 @@ class DayZNpcConsole(QMainWindow):
         self.log.appendPlainText(f"Starting observer for: {title}")
         self.process.start(
             sys.executable,
-            [str(OBSERVER), "--url", endpoint, "--window-title", title, "--interval", "2.0"]
+            [str(OBSERVER), "--url", endpoint, "--token", token,
+             "--window-title", title, "--interval", "2.0"]
         )
         if not self.process.waitForStarted(5000):
             self.status.setText("Status: failed to start")
