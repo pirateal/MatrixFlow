@@ -176,7 +176,7 @@ jobs:
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/voice/health" | jq -e '.ok == true' >/dev/null
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/voice" | grep -q "Two agents"
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/swarm" | grep -q "Swarm Deck"
-          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/realtime-avatar" | grep -q "Realtime Avatar"
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/realtime-avatar" | grep -q "Live AI"
           PUBLIC_RESULT="$(curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Reply with a brief greeting and have the second agent verify it."}')"
           echo "$PUBLIC_RESULT" | jq -e '.agent_a.response | length > 0' >/dev/null
           echo "$PUBLIC_RESULT" | jq -e '.agent_b.response | length > 0' >/dev/null
