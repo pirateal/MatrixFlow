@@ -6,6 +6,7 @@ on:
       - "experiments/emulator_overlay/matrixflow_clocked_multidimensional_fabric.c"
       - ".github/workflows/matrixflow-clocked-multidimensional-fabric.yml"
   workflow_dispatch:
+ # Fabric verification uses a packed-state differential oracle.
 permissions:
   contents: read
 jobs:
