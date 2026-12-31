@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Small, default-deny MatrixFlow worker runtime for Linux x86-64 and ARM64."""
+from __future__ import annotations
+import argparse, hashlib, json, os, platform, shutil, socket, time
+from pathlib import Path
+from typing import Any
+
+def read(path: Path) -> str:
+    try: return path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError): return ""
+
+def cache_bytes(value: str) -> int:
+    value=value.lower().replace(" ","")
+    try:
+        unit=value[-1]
+        return int(value[:-1]) * (1024 ** {"k":1,"m":2,"g":3}.get(unit,0)) if unit.isalpha() else int(value)
+    except (ValueError, IndexError): return 0
+
+def hardware_inventory() -> dict[str, Any]:
+    """Read guest-visible CPU, cache, memory, storage and network metadata."""
+    caches=[]
+    for entry in sorted(Path("/sys/devices/system/cpu/cpu0/cache").glob("index*")):
+        level=read(entry/"level")
+        caches.append({"level":int(level) if level.isdigit() else None,
+          "type":read(entry/"type") or "unknown","size":read(entry/"size") or "unknown",
+          "size_bytes":cache_bytes(read(entry/"size")),
+          "shared_cpu_list":read(entry/"shared_cpu_list") or None,
+          "coherency_line_size":read(entry/"coherency_line_size") or None})
+    model="unknown"; flags=[]
+    for line in read(Path("/proc/cpuinfo")).splitlines():
+        key,sep,value=line.partition(":")
+        if not sep: continue
+        if key.strip().lower() in {"model name","hardware","processor"} and model=="unknown":
+            model=value.strip()
+        if key.strip().lower() in {"flags","features"}:
+            flags=sorted(set(value.split()))
+            if flags: break
+    memory={}
+    for line in read(Path("/proc/meminfo")).splitlines():
+        key,sep,value=line.partition(":")
+        if sep and key in {"MemTotal","MemAvailable","SwapTotal"}:
+            try: memory[key.lower()+"_bytes"]=int(value.split()[0])*1024
+            except (ValueError,IndexError): pass
+    try:
+        disk=shutil.disk_usage("/")
+        storage={"root_total_bytes":disk.total,"root_free_bytes":disk.free}
+    except OSError: storage={}
+    interfaces=[]
+    for interface in sorted(Path("/sys/class/net").glob("*")):
+        if interface.name!="lo":
+            interfaces.append({"name":interface.name,"state":read(interface/"operstate") or "unknown",
+              "speed_mbps":read(interface/"speed") or None})
+    return {"schema_version":1,"worker_id":os.environ.get("MATRIXFLOW_WORKER_ID") or socket.gethostname(),
+      "hostname":socket.gethostname(),"observed_unix_time":time.time(),
+      "os":{"system":platform.system(),"release":platform.release(),"platform":platform.platform()},
+      "runtime":{"python":platform.python_version(),"implementation":platform.python_implementation()},
+      "cpu":{"model":model,"architecture":platform.machine(),"logical_cpus":os.cpu_count(),
+             "flags":flags,"cache":caches},
+      "memory":memory,"storage":storage,"network_interfaces":interfaces,
+      "accelerators":{"nvidia_smi_available":shutil.which("nvidia-smi") is not None},
+      "limitations":["Guest-visible inventory may differ from bare-metal hardware.",
+        "Cache inventory reads CPU 0 and is not a complete NUMA topology map.",
+        "GPU tool presence is not proof of usable acceleration.",
+        "Interface speed is not measured network throughput."]}
+
+def validate_task(task: Any) -> dict[str, Any]:
+    if not isinstance(task,dict): raise ValueError("task must be a JSON object")
+    if task.get("protocol_version",1)!=1: raise ValueError("unsupported protocol_version")
+    task_id=task.get("task_id")
+    if not isinstance(task_id,str) or not task_id or len(task_id)>128: raise ValueError("invalid task_id")
+    capability=task.get("capability")
+    if capability not in {"system.inspect","fp4.vector_add"}:
+        raise PermissionError("capability is not enabled on this worker")
+    payload=task.get("payload",{})
+    if not isinstance(payload,dict): raise ValueError("payload must be an object")
+    if len(json.dumps(payload,separators=(",",":")).encode())>65536:
+        raise ValueError("task payload exceeds 64 KiB")
+    return {"task_id":task_id,"capability":capability,"payload":payload}
+
+class WorkerRuntime:
+    """Local worker lifecycle with only read-only inspection and bounded FP4 work."""
+    def __init__(self,worker_id: str|None=None):
+        self.worker_id=worker_id or os.environ.get("MATRIXFLOW_WORKER_ID") or socket.gethostname()
+        if not self.worker_id or len(self.worker_id)>128: raise ValueError("worker_id must contain 1..128 characters")
+        self.inventory=hardware_inventory()
+        self.inventory["worker_id"]=self.worker_id
+        self.capabilities=["system.inspect","fp4.vector_add"]
+        self.status="ready"; self.registered_at=time.time()
+    def heartbeat(self) -> dict[str,Any]:
+        return {"worker_id":self.worker_id,"status":self.status,
+          "capabilities":list(self.capabilities),"timestamp":time.time()}
+    def execute(self,raw_task: Any) -> dict[str,Any]:
+        started=time.time()
+        try:
+            task=validate_task(raw_task)
+            if task["capability"]=="system.inspect":
+                output={"inventory":self.inventory}
+            else:
+                left=task["payload"].get("a"); right=task["payload"].get("b")
+                if not isinstance(left,list) or not isinstance(right,list):
+                    raise ValueError("a and b must be arrays")
+                if len(left)!=len(right) or len(left)>65536:
+                    raise ValueError("FP4 vectors must have equal lengths up to 65536")
+                if any(type(x) is not int or not 0<=x<=15 for x in left+right):
+                    raise ValueError("FP4 cells must be integers in 0..15")
+                values=[(a+b)&15 for a,b in zip(left,right)]
+                packed=bytes((values[i]<<4)|(values[i+1] if i+1<len(values) else 0)
+                             for i in range(0,len(values),2))
+                output={"cells":len(values),"values":values,"packed_hex":packed.hex(),
+                  "sha256":hashlib.sha256(packed).hexdigest(),
+                  "carry_count":sum(a+b>15 for a,b in zip(left,right))}
+            return {"task_id":task["task_id"],"worker_id":self.worker_id,"status":"success",
+                    "output":output,"started_at":started,"finished_at":time.time()}
+        except Exception as exc:
+            task_id=raw_task.get("task_id","invalid-task") if isinstance(raw_task,dict) else "invalid-task"
+            return {"task_id":task_id,"worker_id":self.worker_id,"status":"failed",
+              "error":(type(exc).__name__+": "+str(exc))[:2048],
+              "started_at":started,"finished_at":time.time()}
+
+def main() -> int:
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--worker-id"); parser.add_argument("--inventory-only",action="store_true")
+    args=parser.parse_args(); worker=WorkerRuntime(args.worker_id)
+    if args.inventory_only: print(json.dumps(worker.inventory,indent=2,sort_keys=True))
+    else: print(json.dumps({"worker":worker.heartbeat(),"inventory":worker.inventory},indent=2,sort_keys=True))
+    return 0
+if __name__=="__main__": raise SystemExit(main())
