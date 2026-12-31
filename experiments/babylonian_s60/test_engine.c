@@ -45,7 +45,7 @@ int main(void){
     w=(S60Workload){S60_ARCH_X86_64,4u<<20,2u,48u<<10,1u<<20,32u<<20};
     run_case(e,4u<<20,w,S60_KERNEL_BINARY_CACHE_TILED);
     w=(S60Workload){S60_ARCH_ARM64,1u<<20,256u,64u<<10,1u<<20,128u<<20};
-    run_case(e,1u<<20,1u<<20,w,S60_KERNEL_ARM64_SIX_PLANE_CHAIN);
+    run_case(e,1u<<20,w,S60_KERNEL_ARM64_SIX_PLANE_CHAIN);
     w=(S60Workload){S60_ARCH_ARM64,65535u,128u,64u<<10,1u<<20,128u<<20};
     run_case(e,65535u,w,S60_KERNEL_BINARY_FLAT);
     s60_engine_destroy(e);
