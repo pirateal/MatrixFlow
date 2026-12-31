@@ -19,7 +19,13 @@ the advertised body; `write_frame` drains the stream to apply backpressure.
 The stream helpers are transport-neutral and do not configure TLS.
 
 Worker tickets are HMAC-authenticated, bound to a workflow run and allowlisted
-worker ID, and limited to a maximum 15-minute lifetime. Ticket issuance and
+worker ID, and limited to a maximum 15-minute lifetime.
+
+A `SequenceGuard` can be attached to each authenticated session to reject
+repeated or decreasing 32-bit sequence numbers. It is a session-local replay
+check only: reconnect-safe replay prevention still requires coordinator-owned
+session identity, ticket consumption state, and durable or explicitly bounded
+reconnect semantics. Ticket issuance and
 verification are currently primitives, not yet wired into the loopback relay's
 registration state machine. HMAC provides authenticity/integrity, not
 confidentiality; use TLS with certificate and hostname verification for
