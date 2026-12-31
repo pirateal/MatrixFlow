@@ -1,0 +1,31 @@
+name: MatrixFlow Embodied Agent Sandbox
+
+on:
+  push:
+    branches:
+      - embodied-agent-sandbox-v1
+    paths:
+      - "experiments/embodied_intelligence/agent_sandbox/**"
+      - ".github/workflows/matrixflow-embodied-agent-sandbox.yml"
+  pull_request:
+    paths:
+      - "experiments/embodied_intelligence/agent_sandbox/**"
+      - ".github/workflows/matrixflow-embodied-agent-sandbox.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-agent-sandbox:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile modules
+        run: python -m compileall -q experiments/embodied_intelligence/agent_sandbox
+      - name: Run unit tests
+        working-directory: experiments/embodied_intelligence/agent_sandbox
+        run: python -m unittest -v
