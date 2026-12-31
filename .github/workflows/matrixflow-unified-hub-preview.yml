@@ -35,11 +35,14 @@ jobs:
           python3 -m py_compile \
             experiments/unified_hub/hub_server.py \
             experiments/unified_hub/test_hub.py \
+            experiments/unified_hub/agent_worker.py \
+            experiments/unified_hub/test_agent_worker.py \
             experiments/ai_swarm/demo_gateway.py \
             experiments/ai_swarm/intelligence_fabric.py \
             experiments/ai_swarm/test_demo_gateway.py
           python3 -m unittest \
             experiments.unified_hub.test_hub \
+            experiments.unified_hub.test_agent_worker \
             experiments.ai_swarm.test_demo_gateway -v
           python3 - <<'PY'
           from pathlib import Path
@@ -122,10 +125,32 @@ jobs:
           curl -fsS "$LOCAL/api/status" | jq -e '.ok == true and (.services[] | select(.id=="ollama") | .status=="online")' >/dev/null
           curl -fsS "$LOCAL/voice" | grep -q "Two agents"
           curl -fsS "$LOCAL/api/voice/health" | jq -e '.ok == true' >/dev/null
+          nohup python3 experiments/unified_hub/agent_worker.py --hub "$LOCAL" --model qwen2.5:1.5b --agent-id agent-a-qwen --name "Agent A · Coordinator" --role coordinator --program coordinator --capabilities general engineering research operations --review-after > "$RUNNER_TEMP/agent-a.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/agent-a.pid"
+          nohup python3 experiments/unified_hub/agent_worker.py --hub "$LOCAL" --model tinyllama:1.1b --agent-id agent-b-verifier --name "Agent B · Verifier" --role verifier --program verifier --capabilities verification > "$RUNNER_TEMP/agent-b.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/agent-b.pid"
+          for attempt in $(seq 1 30); do
+            curl -fsS "$LOCAL/api/agents" | jq -e '.agents | length >= 2' >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS "$LOCAL/api/agents" | jq -e '.agents | length >= 2' >/dev/null
+          TASK="$(curl -fsS "$LOCAL/api/tasks" -H 'Content-Type: application/json' -d '{"title":"Live integration task","description":"Write a short three-step plan for checking MatrixFlow worker health. Do not claim to access any real workers.","required_capability":"engineering"}')"
+          TASK_ID="$(echo "$TASK" | jq -r '.task_id')"
+          COMPLETE=0
+          for attempt in $(seq 1 90); do
+            TASKS="$(curl -fsS "$LOCAL/api/tasks")"
+            ORIGINAL="$(echo "$TASKS" | jq -r --arg id "$TASK_ID" '.tasks[] | select(.task_id==$id) | .status')"
+            REVIEW="$(echo "$TASKS" | jq -r '.tasks[] | select(.title=="Independent review: Live integration task") | .status' | head -n1)"
+            if [ "$ORIGINAL" = "completed" ] && [ "$REVIEW" = "completed" ]; then COMPLETE=1; break; fi
+            sleep 2
+          done
+          test "$COMPLETE" -eq 1
+          curl -fsS "$LOCAL/api/status" | jq -e '.agents_online >= 2 and .tasks.completed >= 2' >/dev/null
           ROUNDTRIP="$(curl -fsS "$LOCAL/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Describe one safe way two MatrixFlow agents can collaborate. Keep it short."}')"
           echo "$ROUNDTRIP" | jq -e '.agent_a.response | length > 0' >/dev/null
           echo "$ROUNDTRIP" | jq -e '.agent_b.response | length > 0' >/dev/null
-          echo "LOCAL_TWO_AGENT_ROUNDTRIP=PASS"
+          echo "LOCAL_AGENT_TASK_HANDOFF=PASS"
+          echo "LOCAL_TWO_MODEL_VOICE_ROUNDTRIP=PASS"
 
       - name: Expose hub through temporary HTTPS tunnel and verify public paths
         id: tunnel
@@ -150,6 +175,8 @@ jobs:
           test "$READY" -eq 1
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/voice/health" | jq -e '.ok == true' >/dev/null
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/voice" | grep -q "Two agents"
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/swarm" | grep -q "Swarm Deck"
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/realtime-avatar" | grep -q "Realtime Avatar"
           PUBLIC_RESULT="$(curl -fsS --retry 20 --retry-delay 2 --retry-all-errors "$PUBLIC/api/duo/run" -H 'Content-Type: application/json' -d '{"message":"Reply with a brief greeting and have the second agent verify it."}')"
           echo "$PUBLIC_RESULT" | jq -e '.agent_a.response | length > 0' >/dev/null
           echo "$PUBLIC_RESULT" | jq -e '.agent_b.response | length > 0' >/dev/null
@@ -157,6 +184,8 @@ jobs:
           {
             echo "MATRIXFLOW_HUB=$PUBLIC/"
             echo "MATRIXFLOW_VOICE=$PUBLIC/voice"
+            echo "MATRIXFLOW_SWARM=$PUBLIC/swarm"
+            echo "MATRIXFLOW_AVATAR=$PUBLIC/realtime-avatar"
             echo "MATRIXFLOW_TESTS=$PUBLIC/api/tests"
             echo "MATRIXFLOW_RUN=https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "Temporary preview expires when this workflow run ends."
@@ -188,6 +217,6 @@ jobs:
         if: always()
         shell: bash
         run: |
-          for F in "$RUNNER_TEMP/unified-hub.pid" "$RUNNER_TEMP/agent-gateway.pid" "$RUNNER_TEMP/cloudflared.pid" "$RUNNER_TEMP/ollama.pid"; do
+          for F in "$RUNNER_TEMP/unified-hub.pid" "$RUNNER_TEMP/agent-gateway.pid" "$RUNNER_TEMP/agent-a.pid" "$RUNNER_TEMP/agent-b.pid" "$RUNNER_TEMP/cloudflared.pid" "$RUNNER_TEMP/ollama.pid"; do
             if [ -f "$F" ]; then kill "$(cat "$F")" 2>/dev/null || true; fi
           done
