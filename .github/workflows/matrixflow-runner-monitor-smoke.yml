@@ -1,0 +1,59 @@
+name: MatrixFlow Runner Monitor Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-ai-compute-worker-v1
+    paths:
+      - "experiments/hardware_pool/run_monitor.py"
+      - "experiments/hardware_pool/test_run_monitor.py"
+      - ".github/workflows/matrixflow-runner-monitor-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-runner-monitor-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workers:
+    name: "workers (${{ matrix.node_id }}, x86-64)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        node_id: [monitor-smoke-a, monitor-smoke-b]
+    steps:
+      - name: Report worker startup
+        run: |
+          echo "worker=${{ matrix.node_id }} state=starting"
+          sleep 8
+      - name: Report worker ready
+        run: |
+          echo "worker=${{ matrix.node_id }} state=ready"
+          sleep 8
+
+  monitor:
+    name: MatrixFlow smoke monitor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Observe both smoke workers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python experiments/hardware_pool/run_monitor.py \
+            --expected-jobs 2 --interval 2 \
+            --startup-timeout 60 --max-runtime 150
