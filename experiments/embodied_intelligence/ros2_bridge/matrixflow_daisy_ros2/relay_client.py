@@ -110,16 +110,25 @@ class MatrixFlowRelayClient:
         self._event({"type": "bridge_status", "state": "CONNECTED"})
         sender = asyncio.create_task(self._sender(websocket))
         receiver = asyncio.create_task(self._receiver(websocket))
-        done, pending = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
+        stop_watch = asyncio.create_task(self._wait_for_stop())
+        tasks = {sender, receiver, stop_watch}
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        if stop_watch in done or self._stop.is_set():
+            return
         for task in done:
+            if task is stop_watch:
+                continue
             exception = task.exception()
             if exception:
                 raise exception
-        if not self._stop.is_set():
-            raise RuntimeError("MatrixFlow relay session ended.")
+        raise RuntimeError("MatrixFlow relay session ended.")
+
+    async def _wait_for_stop(self) -> None:
+        while not self._stop.is_set():
+            await asyncio.sleep(0.1)
 
     async def _run(self) -> None:
         attempt = 0
@@ -149,5 +158,7 @@ class MatrixFlowRelayClient:
                     "dropped_frames": self.dropped_frames,
                 })
                 delay = min(30.0, 2.0 * (2 ** min(attempt, 4))) + random.uniform(0.0, 0.5)
-                await asyncio.sleep(delay)
+                deadline = time.monotonic() + delay
+                while not self._stop.is_set() and time.monotonic() < deadline:
+                    await asyncio.sleep(min(0.1, deadline - time.monotonic()))
         self._event({"type": "bridge_status", "state": "STOPPED"})
