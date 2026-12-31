@@ -73,7 +73,7 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("Agent A said",data["agent_b"]["response"])
         self.assertEqual(data["agent_a"]["model"],"qwen2.5:1.5b")
         self.assertEqual(data["agent_b"]["model"],"tinyllama:1.1b")
-    def test_agent_catalogue_has_four_roles(self):
+    def test_agent_catalogue_has_specialist_roles(self):
         data=self.get_json("/api/agents")
         self.assertEqual({x["id"] for x in data["agents"]},
                          {"architect","engineer","researcher","tester"})
