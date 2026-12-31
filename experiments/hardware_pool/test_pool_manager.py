@@ -64,6 +64,28 @@ class PoolManagerTests(unittest.TestCase):
         second=self.pool.claim("a",now=104)
         self.assertNotEqual(first["lease_token"],second["lease_token"])
         self.assertEqual(self.pool.fail("a","retry",second["lease_token"],"bad",now=105)["status"],"failed")
+    def test_ai_chat_lease_recovers_only_on_promoted_model_worker(self):
+        self.pool.register("ai-primary",inv("x86_64"),["ai.chat","system.inspect"])
+        self.pool.register("ai-standby",inv("aarch64"),["ai.chat","system.inspect"])
+        requirements={"initial_worker_id":"ai-primary","recovery_only_promoted":True,
+                      "test_drop_worker_id":"ai-primary"}
+        self.pool.submit("ai-job","ai.chat",{"prompt":"return a token"},requirements,now=101)
+        first=self.pool.claim("ai-primary",now=102)
+        self.assertEqual(first["task_id"],"ai-job")
+        self.assertEqual(first["requirements"],requirements)
+        self.assertIsNone(self.pool.claim("ai-standby",now=103))
+        # The primary stops heartbeating. The standby is promoted and the
+        # abandoned AI lease becomes eligible for a new attempt.
+        self.pool.heartbeat("ai-standby",now=113)
+        second=self.pool.claim("ai-standby",now=114)
+        self.assertEqual(second["task_id"],"ai-job")
+        self.assertEqual(second["attempt"],2)
+        self.assertEqual(second["requirements"],requirements)
+        completed=self.pool.complete("ai-standby","ai-job",second["lease_token"],
+                                     {"status":"success","output":{"response":"READY"}},now=115)
+        self.assertEqual(completed["status"],"completed")
+        self.assertEqual(completed["worker_id"],"ai-standby")
+
     def test_duplicate_task_id_rejected(self):
         self.pool.submit("same","fp4.vector_add",{},now=100)
         with self.assertRaises(ValueError): self.pool.submit("same","fp4.vector_add",{},now=101)
