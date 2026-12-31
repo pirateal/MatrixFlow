@@ -11,7 +11,7 @@ The v2 client deliberately contains no keyboard or mouse injection, game-memory 
 Download the `MatrixFlow-DayZ-Observer-v2.zip` artifact from the GitHub Actions workflow:
 
 1. Open **Actions → MatrixFlow Embodied Intelligence Live Browser Trial**.
-2. Select the `embodied-live-url-auth` branch and run the workflow.
+2. Select the `matrixflow-embodied-agent-platform-v1` branch and run the workflow. Choose a session duration from 1 to 330 minutes (default 60).
 3. Open the run and download the `MatrixFlow-DayZ-Observer-v2` artifact.
 4. Extract the ZIP to a normal folder on the Windows desktop.
 5. Double-click `run_dayz_npc_console_v2.bat`.
@@ -45,7 +45,7 @@ For this one-person test, no repository secret or separate key is required. The 
 
 ## Server architecture: current and next
 
-The existing three-runner workflow uses a coordinator relay, a CPU-only YOLO vision worker, and a spatial interpretation worker. The coordinator readiness gate waits for both workers before it reports the system as operational.
+The current three-runner workflow uses a coordinator relay, a CPU-only YOLO vision worker, and a spatial interpretation worker. The coordinator readiness gate waits for both workers before it reports the system as operational. The relay now remains available for the requested session duration after readiness rather than shutting down after a hard-coded 15 minutes. Coordinator and worker job timeouts are aligned with the bounded session limit. See `docs/embodied-intelligence/AGENT_CONTROL_FEEDBACK_PLATFORM.md` for the planned multi-model agent-control and feedback architecture.
 
 The next server revision should preserve this separation while adding:
 
