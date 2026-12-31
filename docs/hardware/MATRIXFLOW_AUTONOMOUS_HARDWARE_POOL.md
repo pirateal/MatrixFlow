@@ -2,7 +2,8 @@
 
 **Branch:** `matrixflow-hardware-pool-remote-v2`  
 **Implementation:** `experiments/hardware_pool/pool_manager.py`  
-**Qualification:** `experiments/hardware_pool/test_pool_manager.py`
+**Qualification:** `experiments/hardware_pool/test_pool_manager.py`  
+**Latest CI:** [run 52908014771 — SUCCESS](https://github.com/pirateal/MatrixFlow/actions/runs/52908014771)
 
 ## Purpose
 
@@ -56,7 +57,10 @@ PYTHONPATH=experiments/hardware_pool python3 -m unittest discover -s experiments
 ```
 
 The manager is a Python library and status CLI, not yet a continuously running
-controller service. The SQLite database must live on storage with correct
+controller service. CI run 52908014771 passed the complete hardware-pool unit
+suite (including concurrent claim and database-restart tests), the local
+remote-worker integration test, and independent Ubuntu x86-64 and ARM64
+worker qualification. The SQLite database must live on storage with correct
 local filesystem locking semantics; do not put a live WAL database on an
 arbitrary network filesystem.
 
