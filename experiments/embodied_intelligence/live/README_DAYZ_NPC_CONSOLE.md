@@ -4,8 +4,8 @@ A Windows PyQt6 front end for the temporary MatrixFlow embodied-intelligence rel
 
 ## What it does
 
-- Uses one complete WebSocket address; there is no password field or separate secret setup.
-- The address contains a random, one-run access path generated automatically by the coordinator.
+- Uses a public temporary WebSocket endpoint plus a separate private local agent key.
+- The coordinator authenticates the Windows agent with the repository Actions secret `MF_EI_AGENT_TOKEN`; vision and spatial workers authenticate with role-specific, run-scoped GitHub OIDC tokens.
 - Selects a visible DayZ/game window and starts the screenshot observer.
 - Displays relay, module readiness and remote perception output.
 - The observer helper uses Windows built-in speech (SAPI) for conductor announcements; the PyQt6 GUI itself is unchanged.
@@ -30,7 +30,22 @@ No repository secret or password is required. The workflow generates the random 
 
 ## Important
 
-The complete WebSocket address is a bearer access link: anyone who obtains it can connect while that temporary runner is alive. Do not post it publicly or include it in screenshots. The relay stops automatically after approximately 25 minutes, or when the workflow is cancelled.
+The endpoint URL is not an access credential. The private agent key is never included in the endpoint artifact. Keep the key out of screenshots, logs, issues and chat. The relay stops automatically after approximately 25 minutes, or when the workflow is cancelled.
+
+## Private agent-key setup
+
+Generate a random key on Windows and copy it to the clipboard:
+
+```powershell
+$bytes = New-Object byte[] 32
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$key = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+Set-Clipboard $key
+Write-Host "A random 256-bit key was generated and copied to the clipboard."
+```
+
+Add it as repository secret `MF_EI_AGENT_TOKEN` under **Settings → Secrets and variables → Actions**, then paste the same key into the v2 console's **Private agent key** field. Do not send the key to ChatGPT or put it in an artifact.
 
 ## Safety and limitations
 
