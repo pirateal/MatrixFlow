@@ -138,6 +138,14 @@ class ObserverWorker(QThread):
     def _stopping(self) -> bool:
         return self._stop_event.is_set()
 
+    async def _pause(self, seconds: float) -> None:
+        deadline = time.monotonic() + max(0.0, seconds)
+        while not self._stopping():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            await asyncio.sleep(min(0.2, remaining))
+
     def _safe_error(self, exc: Exception) -> str:
         return redact_endpoint(f"{type(exc).__name__}: {exc}", self.endpoint)
 
@@ -260,7 +268,7 @@ class ObserverWorker(QThread):
             if result is None:
                 self.log_message.emit(f"Frame {frame_id} produced no complete scene result.")
             if not self._stopping():
-                await asyncio.sleep(self.interval)
+                await self._pause(self.interval)
 
     async def _run_async(self):
         with mss.mss() as screen:
@@ -282,7 +290,7 @@ class ObserverWorker(QThread):
                     self.connection_changed.emit("RECONNECTING", message)
                     self.log_message.emit("Connection/session interrupted: " + message)
                     delay = min(30.0, 2.0 * (2 ** min(self._attempt, 4))) + random.uniform(0.0, 1.0)
-                    await asyncio.sleep(delay)
+                    await self._pause(delay)
                 finally:
                     if ws is not None:
                         try:
