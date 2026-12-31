@@ -2,7 +2,7 @@ import json
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess
+from PyQt6.QtCore import QProcess, QProcessEnvironment
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout,
@@ -50,39 +50,44 @@ class DayZNpcConsoleV2(QMainWindow):
             QLineEdit.EchoMode.Normal if on else QLineEdit.EchoMode.Password
         ))
         grid.addWidget(self.show_url, 0, 4)
-        grid.addWidget(QLabel("DayZ / game window"), 1, 0)
+        grid.addWidget(QLabel("Private agent key"), 1, 0)
+        self.agent_token = QLineEdit()
+        self.agent_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.agent_token.setPlaceholderText("MF_EI_AGENT_TOKEN · never share this key")
+        grid.addWidget(self.agent_token, 1, 1, 1, 4)
+        grid.addWidget(QLabel("DayZ / game window"), 2, 0)
         self.window_box = QComboBox()
-        grid.addWidget(self.window_box, 1, 1, 1, 3)
+        grid.addWidget(self.window_box, 2, 1, 1, 3)
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(self.refresh_windows)
-        grid.addWidget(refresh, 1, 4)
-        grid.addWidget(QLabel("Frame interval"), 2, 0)
+        grid.addWidget(refresh, 2, 4)
+        grid.addWidget(QLabel("Frame interval"), 3, 0)
         self.interval = QDoubleSpinBox()
         self.interval.setRange(0.5, 15.0)
         self.interval.setSingleStep(0.5)
         self.interval.setValue(2.0)
         self.interval.setSuffix(" s")
-        grid.addWidget(self.interval, 2, 1)
-        grid.addWidget(QLabel("JPEG quality"), 2, 2)
+        grid.addWidget(self.interval, 3, 1)
+        grid.addWidget(QLabel("JPEG quality"), 3, 2)
         self.quality = QSpinBox()
         self.quality.setRange(40, 90)
         self.quality.setValue(72)
-        grid.addWidget(self.quality, 2, 3)
-        grid.addWidget(QLabel("Max width"), 3, 0)
+        grid.addWidget(self.quality, 3, 3)
+        grid.addWidget(QLabel("Max width"), 4, 0)
         self.width = QComboBox()
         self.width.addItems(["960", "1280", "1600", "1920"])
         self.width.setCurrentText("1280")
-        grid.addWidget(self.width, 3, 1)
+        grid.addWidget(self.width, 4, 1)
         self.start_button = QPushButton("START OBSERVATION")
         self.start_button.clicked.connect(self.start_observer)
-        grid.addWidget(self.start_button, 3, 2)
+        grid.addWidget(self.start_button, 4, 2)
         self.stop_button = QPushButton("STOP")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_observer)
-        grid.addWidget(self.stop_button, 3, 3)
+        grid.addWidget(self.stop_button, 4, 3)
         self.status = QLabel("OFFLINE")
         self.status.setStyleSheet("font-weight: 800; color: #9a6b24;")
-        grid.addWidget(self.status, 3, 4)
+        grid.addWidget(self.status, 4, 4)
         layout.addWidget(connection)
 
         telemetry = QGroupBox("Live runner telemetry")
@@ -164,9 +169,10 @@ class DayZNpcConsoleV2(QMainWindow):
         title = self.window_box.currentData()
         if endpoint.startswith("https://"):
             endpoint = "wss://" + endpoint[len("https://"):]
-        if not endpoint.startswith("wss://") or not title:
+        token = self.agent_token.text().strip()
+        if not endpoint.startswith("wss://") or not title or len(token) < 32:
             QMessageBox.warning(self, "Missing connection details",
-                                "Paste the complete private wss:// URL and select the DayZ window.")
+                                "Enter the complete wss:// endpoint, the private agent key (at least 32 characters), and select the DayZ window.")
             return
         if self.process.state() != QProcess.ProcessState.NotRunning:
             return
@@ -181,6 +187,9 @@ class DayZNpcConsoleV2(QMainWindow):
         self.set_metric(self.spatial_value, "Unknown")
         self.status.setText("STARTING")
         self.log.appendPlainText(f"Starting read-only observation for: {title}")
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert("MF_EI_AGENT_TOKEN", token)
+        self.process.setProcessEnvironment(environment)
         self.process.start(sys.executable, [
             str(OBSERVER), "--url", endpoint, "--window-title", title,
             "--interval", str(self.interval.value()), "--quality", str(self.quality.value()),
