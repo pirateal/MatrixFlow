@@ -1,0 +1,38 @@
+name: MatrixFlow Controller Fencing Tests
+
+on:
+  push:
+    branches: [matrixflow-persistent-controller-v1]
+    paths:
+      - "experiments/matrix_bbs/controller_fencing.py"
+      - "experiments/matrix_bbs/bbs_ha.py"
+      - "experiments/matrix_bbs/test_controller_fencing.py"
+      - "experiments/matrix_bbs/controller_witness.py"
+      - "experiments/matrix_bbs/witness_client.py"
+      - "experiments/matrix_bbs/witness_service.py"
+      - ".github/workflows/matrixflow-controller-fencing-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fencing-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        python: ["3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-persistent-controller-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run controller fencing tests
+        working-directory: experiments/matrix_bbs
+        run: python -m unittest -v test_controller_witness.py test_witness_service.py test_controller_fencing.py
+      - name: Compile HA entrypoint
+        run: python -m py_compile experiments/matrix_bbs/bbs.py experiments/matrix_bbs/bbs_ha.py experiments/matrix_bbs/controller_fencing.py
