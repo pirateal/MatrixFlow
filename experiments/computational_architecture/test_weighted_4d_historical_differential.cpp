@@ -8,12 +8,10 @@
 #include "weighted_4d_portable.cpp"
 #undef main
 
-int main() {
-    constexpr int side = 2;
+static bool qualify_side(int side) {
     constexpr int iterations = 2;
     const std::array<int,4> dims{2*side, 2*side, 4*side, 4*side};
     const std::size_t count = static_cast<std::size_t>(dims[0])*dims[1]*dims[2]*dims[3];
-
     std::uint32_t seed = 0x4d463432u;
     std::vector<std::uint8_t> state(count), input(count);
     for (std::size_t i=0; i<count; ++i) {
@@ -60,11 +58,16 @@ int main() {
         bitsliced_equal &= dec(bitsliced[static_cast<std::size_t>(tile)])[static_cast<std::size_t>(local)]==expected;
         anf_equal &= dec(anf[static_cast<std::size_t>(tile)])[static_cast<std::size_t>(local)]==expected;
     }
-
-    std::cout << "weighted_4d_differential nodes=" << count
+    std::cout << "weighted_4d_differential side=" << side << " nodes=" << count
               << " iterations=" << iterations
               << " historical_scalar=" << (scalar_equal ? "PASS" : "FAIL")
               << " historical_bitsliced=" << (bitsliced_equal ? "PASS" : "FAIL")
-              << " historical_shared_anf=" << (anf_equal ? "PASS" : "FAIL") << "\\n";
-    return scalar_equal && bitsliced_equal && anf_equal ? 0 : 1;
+              << " historical_shared_anf=" << (anf_equal ? "PASS" : "FAIL") << "\n";
+    return scalar_equal && bitsliced_equal && anf_equal;
+}
+
+int main() {
+    const bool side2=qualify_side(2);
+    const bool side3=qualify_side(3);
+    return side2 && side3 ? 0 : 1;
 }
