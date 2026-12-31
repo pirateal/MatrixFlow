@@ -119,7 +119,8 @@ def run_controller(args):
     if len(workers)!=8 or len(set(workers))!=8:
         raise ValueError("the qualification requires exactly eight unique worker IDs")
     manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
-                         heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds)
+                         heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds,
+                         preferred_active_architecture=("x86_64" if args.phase=="ai-chat" else None))
     registered=threading.Event()
     registration_lock=threading.Lock()
     routes={worker:next(other for other in workers if other!=worker) for worker in workers}
