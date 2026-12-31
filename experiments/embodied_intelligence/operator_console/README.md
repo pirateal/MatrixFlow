@@ -84,3 +84,14 @@ The optional ROS 2 ament package is in `experiments/embodied_intelligence/ros2_b
 DXGI uses the optional stable DXcam 0.3.0 adapter. Install it only when needed: `python -m pip install -r requirements-dxgi.txt`. `run_dxgi_preview.bat` provides a local-only GPU/output test.
 
 For the integrated Daisy client with the optional DXGI backend preinstalled, run `run_operator_console_dxgi.bat`. The regular `run_operator_console.bat` remains lean and does not install the optional DXcam dependency.
+
+
+## Multi-GPU capture benchmark
+
+To compare your NVIDIA and AMD graphics outputs before starting Daisy, run:
+
+```bat
+run_dxgi_benchmark.bat --duration 10 --warmup 1 --target-fps 60 --poll-hz 240
+```
+
+The report contains fresh-frame rate, no-new-frame poll ratio and capture latency percentiles for each detected GPU/output pair. It writes JSON and CSV files under `Documents\MatrixFlowSessions`. See `CAPTURE_ENGINE_SETUP.md` for DayZ background rendering checks and interpretation.
