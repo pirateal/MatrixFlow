@@ -19,6 +19,22 @@ class PoolManagerTests(unittest.TestCase):
         self.assertEqual(self.add("c")["role"],"standby")
         self.assertEqual(self.add("d")["role"],"standby")
         with self.assertRaises(RuntimeError): self.add("e")
+    def test_preferred_architecture_admission_is_independent_of_join_order(self):
+        pool=HardwarePool(Path(self.tmp.name)/"preferred-arch.db",active_capacity=2,
+          standby_capacity=2,heartbeat_timeout=10,lease_seconds=5,
+          preferred_active_architecture="x86_64")
+        # ARM nodes deliberately register before x86. They must occupy standby
+        # slots rather than consuming the active capacity.
+        self.assertEqual(pool.register("arm-first",inv("aarch64"),["fp4.vector_add"],now=100)["role"],"standby")
+        self.assertEqual(pool.register("x86-first",inv("x86_64"),["fp4.vector_add"],now=101)["role"],"active")
+        self.assertEqual(pool.register("arm-second",inv("aarch64"),["fp4.vector_add"],now=102)["role"],"standby")
+        self.assertEqual(pool.register("x86-second",inv("x86_64"),["fp4.vector_add"],now=103)["role"],"active")
+        snapshot=pool.snapshot(now=104)
+        active={w["architecture"] for w in snapshot["workers"] if w["role"]=="active" and w["status"]=="online"}
+        standby={w["architecture"] for w in snapshot["workers"] if w["role"]=="standby" and w["status"]=="online"}
+        self.assertEqual(active,{"x86_64"})
+        self.assertEqual(standby,{"aarch64"})
+
     def test_claim_requires_active_role_and_capability(self):
         self.add("a"); self.add("b"); self.add("c")
         self.pool.submit("t1","fp4.vector_add",{"x":1},now=101)
