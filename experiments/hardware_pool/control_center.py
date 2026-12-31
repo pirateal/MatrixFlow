@@ -10,6 +10,7 @@ import argparse
 import hmac
 import json
 import os
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,8 +21,35 @@ from resource_view import aggregate_resources
 DASHBOARD = Path(__file__).with_name("dashboard.html")
 
 
+def read_pool_snapshot(pool: HardwarePool) -> dict[str, Any]:
+    """Read pool state without running snapshot()'s lease/heartbeat recovery."""
+    database_uri = Path(pool.database).resolve().as_uri() + "?mode=ro"
+    with sqlite3.connect(database_uri, uri=True, timeout=5) as db:
+        db.row_factory = sqlite3.Row
+        workers = [HardwarePool._worker_dict(row) for row in
+                   db.execute("SELECT * FROM workers ORDER BY role,worker_id")]
+        counts = {row["status"]: row["n"] for row in
+                  db.execute("SELECT status,COUNT(*) n FROM tasks GROUP BY status")}
+        events = [dict(row) for row in db.execute(
+            "SELECT event_id,at,event,worker_id,task_id,detail_json "
+            "FROM events ORDER BY event_id DESC LIMIT 100")]
+    for event in events:
+        event["detail"] = json.loads(event.pop("detail_json"))
+    return {
+        "pool": {
+            "active_online": sum(w["status"] == "online" and w["role"] == "active" for w in workers),
+            "standby_online": sum(w["status"] == "online" and w["role"] == "standby" for w in workers),
+            "active_capacity": pool.active_capacity,
+            "standby_capacity": pool.standby_capacity,
+        },
+        "workers": workers,
+        "tasks": counts,
+        "recent_events": events,
+    }
+
+
 def resource_document(pool: HardwarePool) -> dict[str, Any]:
-    snapshot = pool.snapshot()
+    snapshot = read_pool_snapshot(pool)
     return {
         "schema_version": 1,
         "generated_unix_time": __import__("time").time(),
