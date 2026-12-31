@@ -28,6 +28,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from obs_capture import OBSWebSocketCapture
+
 from console_protocol import (
     feedback_record, module_rows, normalize_endpoint, object_row, redact_endpoint,
 )
@@ -121,7 +123,9 @@ class ObserverWorker(QThread):
     log_message = pyqtSignal(str)
 
     def __init__(self, endpoint: str, window_title: str, goal: str, interval: float,
-                 quality: int, max_width: int, session_id: str | None = None):
+                 quality: int, max_width: int, session_id: str | None = None,
+                 capture_mode: str = "window", obs_url: str = "ws://127.0.0.1:4455",
+                 obs_password: str = "", obs_source: str = "DayZ Game Capture"):
         super().__init__()
         self.endpoint = endpoint
         self.window_title = window_title
@@ -129,6 +133,10 @@ class ObserverWorker(QThread):
         self.interval = interval
         self.quality = quality
         self.max_width = max_width
+        self.capture_mode = capture_mode
+        self.obs_url = obs_url
+        self.obs_password = obs_password
+        self.obs_source = obs_source
         self._stop_event = threading.Event()
         self._frame_id = 0
         self._attempt = 0
@@ -249,7 +257,7 @@ class ObserverWorker(QThread):
                 return None
         return None
 
-    async def _session(self, ws, screen):
+    async def _session(self, ws, screen, obs_capture=None):
         async def command_sender():
             while not self._stopping():
                 command = await self._outgoing.get()
@@ -257,26 +265,35 @@ class ObserverWorker(QThread):
 
         sender_task = asyncio.create_task(command_sender())
         try:
-            await self._observe_loop(ws, screen)
+            await self._observe_loop(ws, screen, obs_capture)
         finally:
             sender_task.cancel()
             await asyncio.gather(sender_task, return_exceptions=True)
 
-    async def _observe_loop(self, ws, screen):
+    async def _observe_loop(self, ws, screen, obs_capture=None):
         while not self._stopping():
-            matches = [
+            if self.capture_mode == "obs":
+                if obs_capture is None:
+                    raise RuntimeError("OBS capture adapter is unavailable.")
+                image = await obs_capture.capture(self.max_width, self.quality)
+                source_size = image.size
+                source_window = "OBS:" + self.obs_source
+            else:
+                matches = [
                 window for window in visible_windows()
                 if self.window_title.casefold() in str(window.title).casefold()
             ]
-            if not matches:
-                raise RuntimeError("Selected window disappeared or was minimized.")
-            window = max(matches, key=lambda item: int(item.width) * int(item.height))
-            region = capture_region(window)
-            if region["width"] <= 0 or region["height"] <= 0:
-                raise RuntimeError("Selected window has an invalid capture area.")
-            shot = screen.grab(region)
-            image = Image.frombytes("RGB", shot.size, shot.rgb)
-            image.thumbnail((self.max_width, self.max_width), Image.Resampling.LANCZOS)
+                if not matches:
+                    raise RuntimeError("Selected window disappeared or was minimized.")
+                window = max(matches, key=lambda item: int(item.width) * int(item.height))
+                region = capture_region(window)
+                if region["width"] <= 0 or region["height"] <= 0:
+                    raise RuntimeError("Selected window has an invalid capture area.")
+                shot = screen.grab(region)
+                image = Image.frombytes("RGB", shot.size, shot.rgb)
+                image.thumbnail((self.max_width, self.max_width), Image.Resampling.LANCZOS)
+                source_size = (int(shot.width), int(shot.height))
+                source_window = str(window.title)[:160]
             frame_bytes = encode_jpeg(image, self.quality)
             self.preview_ready.emit(frame_bytes)
 
@@ -289,8 +306,8 @@ class ObserverWorker(QThread):
                 "frame_id": frame_id,
                 "session_id": self.session_id,
                 "trace_id": f"{self.session_id}:{frame_id}",
-                "source_window": str(window.title)[:160],
-                "source_size": [int(shot.width), int(shot.height)],
+                "source_window": source_window[:160],
+                "source_size": [int(source_size[0]), int(source_size[1])],
                 "goal": self.goal,
                 "image": base64.b64encode(frame_bytes).decode("ascii"),
             }
@@ -305,13 +322,20 @@ class ObserverWorker(QThread):
         self._loop = asyncio.get_running_loop()
         self._outgoing = asyncio.Queue(maxsize=64)
         with mss.mss() as screen:
+            obs_capture = None
+            if self.capture_mode == "obs":
+                obs_capture = OBSWebSocketCapture(
+                    self.obs_url, self.obs_password, self.obs_source,
+                )
             while not self._stopping():
                 ws = None
                 try:
                     self._attempt += 1
+                    if obs_capture is not None:
+                        await obs_capture.connect()
                     ws = await self._connect()
                     self._attempt = 0
-                    await self._session(ws, screen)
+                    await self._session(ws, screen, obs_capture)
                     if self._stopping():
                         break
                 except asyncio.CancelledError:
@@ -330,6 +354,8 @@ class ObserverWorker(QThread):
                             await ws.close()
                         except Exception:
                             pass
+                    if obs_capture is not None:
+                        await obs_capture.close()
         self.connection_changed.emit("STOPPED", "Observation stopped locally")
 
     def run(self):
@@ -439,6 +465,23 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_observation)
         form.addWidget(self.stop_button, 3, 5)
+        form.addWidget(QLabel("Capture source"), 4, 0)
+        self.capture_mode = QComboBox()
+        self.capture_mode.addItem("Window (desktop pixels)", "window")
+        self.capture_mode.addItem("OBS Game Capture (occlusion-resistant)", "obs")
+        self.capture_mode.currentIndexChanged.connect(self.on_capture_mode_changed)
+        form.addWidget(self.capture_mode, 4, 1)
+        form.addWidget(QLabel("OBS source name"), 4, 2)
+        self.obs_source = QLineEdit("DayZ Game Capture")
+        form.addWidget(self.obs_source, 4, 3)
+        form.addWidget(QLabel("OBS password"), 5, 0)
+        self.obs_password = QLineEdit()
+        self.obs_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.obs_password.setPlaceholderText("Local OBS WebSocket password")
+        form.addWidget(self.obs_password, 5, 1, 1, 2)
+        form.addWidget(QLabel("OBS address"), 5, 3)
+        self.obs_url = QLineEdit("ws://127.0.0.1:4455")
+        form.addWidget(self.obs_url, 5, 4, 1, 2)
         outer.addWidget(connection)
 
         metrics = QHBoxLayout()
@@ -586,6 +629,15 @@ class MatrixFlowOperatorConsole(QMainWindow):
     def _set_metric(self, panel: QWidget, value: str):
         panel.value_label.setText(str(value))
 
+    def on_capture_mode_changed(self):
+        use_obs = self.capture_mode.currentData() == "obs"
+        self.window_box.setEnabled(not use_obs)
+        self.obs_source.setEnabled(use_obs)
+        self.obs_password.setEnabled(use_obs)
+        self.obs_url.setEnabled(use_obs)
+        if use_obs:
+            self.log_message("OBS mode uses the named OBS source; configure Game Capture in OBS first.")
+
     def refresh_windows(self):
         selected = self.window_box.currentData() if hasattr(self, "window_box") else None
         self.window_box.clear()
@@ -629,9 +681,13 @@ class MatrixFlowOperatorConsole(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Invalid endpoint", str(exc))
             return
+        capture_mode = str(self.capture_mode.currentData() or "window")
         window_title = self.window_box.currentData()
-        if not window_title:
+        if capture_mode == "window" and not window_title:
             QMessageBox.warning(self, "No window selected", "Select a visible capture window first.")
+            return
+        if capture_mode == "obs" and not self.obs_source.text().strip():
+            QMessageBox.warning(self, "No OBS source", "Enter the exact OBS Game Capture source name.")
             return
         self.session_id = str(uuid.uuid4())
         self.latest_scene = {}
@@ -645,6 +701,10 @@ class MatrixFlowOperatorConsole(QMainWindow):
             interval=float(self.interval.value()),
             quality=int(self.quality.value()),
             max_width=int(self.max_width.currentText()),
+            capture_mode=capture_mode,
+            obs_url=self.obs_url.text().strip(),
+            obs_password=self.obs_password.text(),
+            obs_source=self.obs_source.text().strip(),
         )
         self.worker.connection_changed.connect(self.on_connection)
         self.worker.worker_status.connect(self.on_worker_status)
@@ -655,7 +715,10 @@ class MatrixFlowOperatorConsole(QMainWindow):
         self.worker.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
-        self.log_message(f"Starting read-only observation of window: {window_title}")
+        self.log_message(
+            "Starting read-only OBS Game Capture: " + self.obs_source.text().strip()
+            if capture_mode == "obs" else f"Starting read-only observation of window: {window_title}"
+        )
 
     def stop_observation(self):
         if self.worker is not None and self.worker.isRunning():
