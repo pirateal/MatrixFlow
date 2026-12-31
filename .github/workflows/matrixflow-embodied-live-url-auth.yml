@@ -97,7 +97,7 @@ jobs:
             echo
             echo "Download the `mf-ei-bootstrap` artifact and copy the complete URL from `endpoint.txt` into the Windows console."
             echo
-            echo "This single URL grants access until this temporary runner stops. Treat it as private; anyone who has it can connect during the test."
+            echo "The endpoint URL is not an access credential. The Windows observer must also present your private MF_EI_AGENT_TOKEN; worker roles authenticate with run-scoped GitHub OIDC identities."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
