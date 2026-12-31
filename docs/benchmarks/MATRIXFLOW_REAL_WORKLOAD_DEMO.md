@@ -18,6 +18,17 @@ The reference stores one byte per cell and updates cells individually. The bit-p
 - Produces a visual pattern; the workflow artifact contains a PPM image.
 - Scalar and bit-plane outputs are compared exactly after all generations.
 
+## Verified GitHub Actions result
+
+Run [#52952154498](https://github.com/pirateal/MatrixFlow/actions/runs/52952154498) completed successfully on both Ubuntu 24.04 x86-64 and ARM64. Each run used 32,768 cells, 4,096 generations (134,217,728 cell updates), and seven timed repetitions.
+
+| Runner | Scalar median | 64-lane bit-plane median | Speedup | Bit-plane update rate |
+|---|---:|---:|---:|---:|
+| x86-64 | 59.400 ms | 2.154 ms | 27.57x | 62.31 billion/s |
+| ARM64 | 100.395 ms | 2.105 ms | 47.69x | 63.75 billion/s |
+
+Both architectures produced the identical final-state digest `4aed403e525e924f`; all exactness checks passed. The bit-plane path includes packing the initial state and unpacking the final state, so these are end-to-end timings rather than kernel-only numbers.
+
 ## Fairness boundary
 
 The scalar reference is intentionally straightforward and is not claimed to be the best conventional implementation. This first run establishes an end-to-end bit-plane result and checks x86-64 and ARM64 portability. A fair follow-up tournament must add optimized packed-bit and compiler-vectorized baselines. Bit packing is established computer science; this experiment tests MatrixFlow's execution style, not novelty of bit parallelism.
