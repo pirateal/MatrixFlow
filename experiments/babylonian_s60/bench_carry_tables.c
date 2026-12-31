@@ -80,7 +80,7 @@ int main(void) {
     init_table();
     const size_t counts[]={512,4096,32768,262144,1048576};
     uint32_t seed=0x601234u;
-    puts("{\"benchmark\":\"s60-carry-lookup-vs-divmod\",\"width\":8,\"results\":[");
+    puts("{\"record\":\"benchmark\",\"name\":\"s60-carry-lookup-vs-divmod\",\"width\":8}");
     for(size_t p=0;p<sizeof(counts)/sizeof(counts[0]);p++) {
         size_t n=counts[p], bytes=n*WIDTH;
         uint8_t *a=malloc(bytes),*b=malloc(bytes),*x=malloc(bytes),*y=malloc(bytes);
@@ -89,12 +89,11 @@ int main(void) {
         add_divmod(a,b,x,n); add_lookup(a,b,y,n);
         if(hash_data(x,bytes)!=hash_data(y,bytes))return 3;
         for(size_t i=0;i<bytes;i++)if(x[i]!=y[i])return 4;
-        printf("%s{\"items\":%zu,\"working_set_bytes_per_operand\":%zu,\"correctness\":\"passed\"},",
-               p?",":"",n,bytes);
+        printf("{\"record\":\"validation\",\"items\":%zu,\"working_set_bytes_per_operand\":%zu,\"correctness\":\"passed\"}\\n",n,bytes);
         double div_ns=run_case("divmod",add_divmod,a,b,x,n);
         double lut_ns=run_case("lookup",add_lookup,a,b,y,n);
-        printf("{\"comparison\":\"lookup_vs_divmod\",\"divmod_ns_per_item\":%.3f,"
-               "\"lookup_ns_per_item\":%.3f,\"lookup_speedup\":%.4f}",
+        printf("{\"record\":\"comparison\",\"comparison\":\"lookup_vs_divmod\",\"divmod_ns_per_item\":%.3f,"
+               "\"lookup_ns_per_item\":%.3f,\"lookup_speedup\":%.4f}\\n",
                div_ns,lut_ns,div_ns/lut_ns);
         free(a);free(b);free(x);free(y);
     }
