@@ -456,6 +456,7 @@ async def handle_worker_message(role: str, tier: str, worker_id: str,
         return
 
     if kind == "detections" and role == "vision":
+        complete_inflight("vision")
         payload = msg.get("payload") or {}
         frame_id = str(payload.get("frame_id"))
         match = next(((k, v) for k, v in PENDING.items()
@@ -476,6 +477,7 @@ async def handle_worker_message(role: str, tier: str, worker_id: str,
         return
 
     if kind == "scene_result" and role == "spatial":
+        complete_inflight("spatial")
         payload = msg.get("payload") or {}
         frame_id = str(payload.get("frame_id"))
         match = next(((k, v) for k, v in PENDING.items()
@@ -496,6 +498,7 @@ async def handle_worker_message(role: str, tier: str, worker_id: str,
             )
         record_event("scene_state", "spatial", "agent", pending["session_id"],
                      frame_id, {"summary": payload.get("summary"), "object_count": len(objects)})
+        METRICS["frames_completed"] += 1
         await send_agent(pending["session_id"], {"type": "scene_result", "payload": payload})
         await route_to_reasoning(pending, payload)
         return
@@ -550,6 +553,7 @@ async def handle_worker_message(role: str, tier: str, worker_id: str,
                 )
             METRICS["proposals_created"] += 1
             await send_agent(session_id, {"type": "agent_proposal", "payload": payload})
+            PENDING.pop(session_id + ":" + str(task_id), None)
             return
 
         if role == "planner" and event["event_type"] == "action_result":
