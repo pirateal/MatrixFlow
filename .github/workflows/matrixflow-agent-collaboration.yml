@@ -95,7 +95,9 @@ jobs:
     timeout-minutes: 36
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Keep one hosted-runner slot free for the coordinator/tunnel job.
+      # Agent 04 queues safely and joins the same live workspace as a slot frees.
+      max-parallel: 3
       matrix:
         include:
           - {agent: "01", focus: "architecture and data model"}
