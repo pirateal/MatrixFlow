@@ -175,7 +175,7 @@ static double median(double *v){
 }
 int main(void){
     const size_t sizes[]={256u<<10,1u<<20,4u<<20,16u<<20,64u<<20};
-    const unsigned stages[]={2,4,8,16,32};
+    const unsigned stages[]={2,4,8,16,32,64,128};
     puts("{\"record\":\"pipeline_header\",\"native_layout\":\"six-plane\",\"conversion_included\":true}");
     for(unsigned k=0;k<sizeof(sizes)/sizeof(sizes[0]);++k){
         Pipeline p;size_t n=sizes[k];
