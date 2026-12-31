@@ -62,27 +62,27 @@ class UnsignedIntegerS60MappingTests(unittest.TestCase):
                 self.assertEqual(decode_canonical_unsigned_be(source), value)
 
     def test_noncanonical_integer_byte_encodings_are_rejected(self):
-        for payload in (b"", b"\\x00\\x00", b"\\x00\\x01"):
+        for payload in (b"", b"\x00\x00", b"\x00\x01"):
             with self.subTest(payload=payload):
                 with self.assertRaises(ValueError):
                     unsigned_be_to_s60(payload)
 
     def test_noncanonical_or_invalid_s60_sequences_are_rejected(self):
-        for payload in (b"", b"\\x00\\x00", b"\\x3c", b"\\xff"):
+        for payload in (b"", b"\x00\x00", b"\x3c", b"\xff"):
             with self.subTest(payload=payload):
                 with self.assertRaises(ValueError):
                     s60_to_unsigned_be(payload)
 
     def test_wrong_payload_types_are_rejected(self):
         with self.assertRaises(TypeError):
-            unsigned_be_to_s60(bytearray(b"\\x01"))
+            unsigned_be_to_s60(bytearray(b"\x01"))
         with self.assertRaises(TypeError):
-            s60_to_unsigned_be(bytearray(b"\\x01"))
+            s60_to_unsigned_be(bytearray(b"\x01"))
 
     def test_zero_has_one_canonical_encoding(self):
-        self.assertEqual(encode_canonical_unsigned_be(0), b"\\x00")
-        self.assertEqual(unsigned_be_to_s60(b"\\x00"), b"\\x00")
-        self.assertEqual(s60_to_unsigned_be(b"\\x00"), b"\\x00")
+        self.assertEqual(encode_canonical_unsigned_be(0), b"\x00")
+        self.assertEqual(unsigned_be_to_s60(b"\x00"), b"\x00")
+        self.assertEqual(s60_to_unsigned_be(b"\x00"), b"\x00")
 
 
 if __name__ == "__main__":
