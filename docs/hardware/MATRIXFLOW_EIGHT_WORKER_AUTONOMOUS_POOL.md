@@ -106,3 +106,17 @@ and idempotent task replay tests, then qualify controller replacement without
 losing worker registration or task state. Only after that should the pool
 manager be connected to automated hardware acquisition and warm-standby
 replacement.
+
+
+## Implementation checkpoint — remote qualification queued
+
+The first integrated implementation is committed. Local-preflight and cross-architecture
+checks run on pushes to this branch. The full eight-runner test uses the
+\`[eight-worker-pool]\` commit marker (or manual workflow dispatch), so ordinary
+code pushes do not unexpectedly allocate eight hosted runners. The test uses
+one controller, four x86-64 workers and four ARM64 workers.
+
+Do not treat the integration as hosted-qualified until the workflow logs show
+\`MATRIXFLOW_EIGHT_WORKER_FAILOVER_PASS\` and all eight worker jobs complete
+successfully. A passing syntax/unit suite alone does not prove the remote
+control stream or failover path.
