@@ -120,7 +120,17 @@ The monitor should publish one compact status snapshot every 5 seconds:
 
 Expose the same snapshot as JSON for agent clients and a simple terminal dashboard first. A web UI can be added later; it must use the same underlying monitor API.
 
-## Implementation sequence
+## First implementation increment
+
+The first GitHub Actions observer is now implemented:
+
+- `experiments/hardware_pool/run_monitor.py` polls the current workflow's Actions jobs API every five seconds.
+- It renders controller/worker job state, active or last step, conclusion and elapsed time, and writes the current snapshot to the GitHub step summary.
+- It detects failed controller/worker jobs immediately. With `--cancel-on-failure`, it requests cancellation of the workflow run through the GitHub Actions API instead of allowing other workers to sit in reconnect loops until their individual timeouts.
+- `experiments/hardware_pool/test_run_monitor.py` covers live-step rendering, failure identification, cohort completion and fast-cancel behaviour.
+- The AI compute pool workflow now has a separate monitor job with `actions:write`; worker/controller jobs remain separate. The monitor does not proxy compute data.
+
+This is intentionally read/control-plane-only. It does not yet observe detailed phase progress inside a worker or cancel a single matrix job independently. The next increment adds worker phase telemetry and independent heartbeat transmission over the existing MuxTunnel.
 
 ### M1 — Fast visibility and fail-fast
 - Add a monitor job to the distributed inference workflow.
