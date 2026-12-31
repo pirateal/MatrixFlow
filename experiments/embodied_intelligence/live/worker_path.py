@@ -41,7 +41,8 @@ async def connect_with_retry():
 
 async def run():
     model = load_model()
-    async with await connect_with_retry() as ws:
+    ws = await connect_with_retry()
+    try:
         await ws.send(json.dumps({"role": ROLE}))
         registered = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
         if registered.get("type") != "registered" or registered.get("role") != ROLE:
@@ -103,6 +104,9 @@ async def run():
                     "summary": f"Detected {len(objects)} visible COCO objects."
                 }
                 await ws.send(json.dumps({"type": "scene_result", "payload": scene}))
+
+    finally:
+        await ws.close()
 
 
 if __name__ == "__main__":
