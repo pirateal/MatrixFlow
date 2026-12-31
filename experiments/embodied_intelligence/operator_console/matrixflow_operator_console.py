@@ -198,7 +198,7 @@ class ObserverWorker(QThread):
         if kind == "module_status":
             self.worker_status.emit(message)
             return None
-        if kind in {"agent_proposal", "action_proposal", "decision", "feedback_result"}:
+        if kind in {"agent_proposal", "action_proposal", "decision", "feedback_result", "action_result", "task_error"}:
             self.agent_message.emit(message)
             return None
         if kind == "frame_accepted" and message.get("frame_id") == frame_id:
