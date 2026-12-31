@@ -141,6 +141,7 @@ jobs:
           ollama show matrixflow-agent >/dev/null
           echo "OLLAMA MODEL INSTALLED ON RUNNER ${{ matrix.agent }}"
           # Retry model initialisation and retain the HTTP body plus server diagnostics.
+          verified=false
           for attempt in 1 2 3; do
             echo "Inference smoke attempt $attempt on runner ${{ matrix.agent }}"
             status="$(curl -sS --max-time 300 -o agent-output/model-smoke.json -w '%{http_code}' \
@@ -155,7 +156,7 @@ jobs:
           print("Local Ollama inference verified:", d["response"].strip())
           PY
               then
-                echo "OLLAMA_INFERENCE_VERIFIED=true" >> "$GITHUB_ENV"
+                verified=true
                 break
               fi
             fi
@@ -172,7 +173,7 @@ jobs:
               done
             fi
           done
-          test "${OLLAMA_INFERENCE_VERIFIED:-false}" = true
+          test "$verified" = true
           free -h | tee agent-output/memory-after-inference.txt
       - name: Install OpenCode without sudo
         shell: bash
