@@ -252,6 +252,9 @@ jobs:
             > "pool-worker-output/${{ matrix.node_id }}-inventory.json"
           cat "pool-worker-output/${{ matrix.node_id }}-inventory.json"
           cp "$RUNNER_TEMP/qwen3-model-info.txt" "pool-worker-output/qwen3-model-info.txt"
+      - name: Allow x86 workers to fill active slots before ARM standby admission
+        if: ${{ matrix.arch == 'ARM64' }}
+        run: sleep 60
       - name: Join authenticated MatrixFlow pool and execute AI/FP4 workload
         env:
           GITHUB_TOKEN: ${{ github.token }}
