@@ -176,6 +176,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store")
             self.end_headers(); return self.wfile.write(b)
+        if p=="/api/v1/status":
+            s=snapshot()
+            with DB_LOCK,connect() as db:
+                rows=db.execute("SELECT * FROM events ORDER BY id DESC LIMIT 30").fetchall()
+            tasks={"queued":s["tasks"].get("queued",0),"leased":s["tasks"].get("claimed",0),
+                   "completed":s["tasks"].get("completed",0),"failed":s["tasks"].get("failed",0)}
+            recent=[{"at":r["ts"],"event":r["kind"]+": "+r["message"],"worker_id":r["source"],"task_id":json.loads(r["details"]).get("task_id")} for r in rows]
+            return self.send_json(200,{"workers":[],"tasks":tasks,"pool":{"active_capacity":0,"standby_capacity":0},
+                                      "recent_events":recent,"services":s["services"],"agents_online":s["agents_online"]})
         if p in ("/api/health","/api/tools","/api/system/status","/api/fabric/status"):
             try:
                 with urllib.request.urlopen("http://127.0.0.1:8766"+p,timeout=5) as r: return self.send_json(r.status,json.loads(r.read()))
