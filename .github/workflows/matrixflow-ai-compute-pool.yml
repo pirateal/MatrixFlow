@@ -1,0 +1,251 @@
+name: MatrixFlow AI Compute Worker Pool Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-ai-compute-worker-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - ".github/workflows/matrixflow-ai-compute-pool.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ai-compute-pool-v1
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Worker runtime and scheduler tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile the pool, worker and transport adapters
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py
+          python -m py_compile experiments/network_node/tcp_mux.py
+          python -m py_compile experiments/network_node/secure_tls_stream.py
+      - name: Run scheduler, transport and local AI worker unit tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+  controller:
+    name: Authenticated AI compute pool controller
+    needs: preflight
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ai-compute-pool]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the existing MatrixFlow reverse-link tunnel client
+        run: |
+          curl --fail --location --retry 4 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            --output "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Start controller, exercise AI inference and promote ARM standby
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/mf-ai-controller.key" \
+            -out "$RUNNER_TEMP/mf-ai-controller.crt" \
+            -subj "/CN=matrixflow-ai-compute-controller" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/mf-ai-controller.key"
+
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 \
+            --no-autoupdate --loglevel info \
+            > "$RUNNER_TEMP/matrixflow-ai-cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+
+          URL=""
+          for attempt in $(seq 1 120); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' \
+              "$RUNNER_TEMP/matrixflow-ai-cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then
+              HOST="${URL#https://}"
+              if getent hosts "$HOST" >/dev/null 2>&1; then break; fi
+            fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/matrixflow-ai-cloudflared.log"
+            exit 1
+          fi
+          HOST="${URL#https://}"
+          getent hosts "$HOST" | tee "$RUNNER_TEMP/cloudflare-dns-check.txt"
+
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --generation 1 --phase ai-chat --checkpoint \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/mf-ai-controller.crt" \
+            --tls-key "$RUNNER_TEMP/mf-ai-controller.key" \
+            --database "$RUNNER_TEMP/matrixflow-ai-pool.sqlite3" \
+            --issue-number 527 \
+            --heartbeat-timeout 12 --lease-seconds 90 \
+            --timeout 360 --failover-timeout 240 \
+            | tee "$RUNNER_TEMP/matrixflow-ai-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-ai-compute-controller-report
+          path: |
+            ${{ runner.temp }}/matrixflow-ai-controller.log
+            ${{ runner.temp }}/matrixflow-ai-cloudflared.log
+            ${{ runner.temp }}/cloudflare-dns-check.txt
+            ${{ runner.temp }}/matrixflow-ai-pool.sqlite3
+          if-no-files-found: warn
+          retention-days: 30
+
+  workers:
+    name: "AI compute node ${{ matrix.node_id }} (${{ matrix.arch }})"
+    needs: preflight
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ai-compute-pool]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - node_id: pool-worker-1
+            arch: x86-64
+            runner: ubuntu-24.04
+          - node_id: pool-worker-2
+            arch: x86-64
+            runner: ubuntu-24.04
+          - node_id: pool-worker-3
+            arch: x86-64
+            runner: ubuntu-24.04
+          - node_id: pool-worker-4
+            arch: x86-64
+            runner: ubuntu-24.04
+          - node_id: pool-worker-5
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - node_id: pool-worker-6
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - node_id: pool-worker-7
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - node_id: pool-worker-8
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+    env:
+      MATRIXFLOW_OLLAMA_MODEL: qwen3:0.6b
+      MATRIXFLOW_OLLAMA_URL: http://127.0.0.1:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ollama CPU runtime
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 https://ollama.com/install.sh | sh
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          sudo tee /etc/systemd/system/ollama.service.d/matrixflow-worker.conf >/dev/null <<'EOF'
+          [Service]
+          Environment="OLLAMA_CONTEXT_LENGTH=2048"
+          Environment="OLLAMA_NUM_PARALLEL=1"
+          Environment="OLLAMA_MAX_LOADED_MODELS=1"
+          Environment="OLLAMA_KEEP_ALIVE=2m"
+          EOF
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:11434/api/tags >/dev/null
+          ollama --version
+      - name: Download the pinned small Qwen3 model for pool qualification
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          ollama pull "$MATRIXFLOW_OLLAMA_MODEL"
+          ollama show "$MATRIXFLOW_OLLAMA_MODEL" > "$RUNNER_TEMP/qwen3-model-info.txt"
+          ollama list
+      - name: Prove local inference capability before pool registration
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, urllib.request
+          body=json.dumps({
+            "model":os.environ["MATRIXFLOW_OLLAMA_MODEL"],
+            "messages":[{"role":"user","content":"Reply with the exact token LOCAL_MODEL_READY."}],
+            "stream":False,
+            "options":{"temperature":0,"num_predict":24},
+          }).encode()
+          req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=body,
+             headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=120) as response:
+              data=json.loads(response.read())
+          text=data.get("message",{}).get("content","")
+          assert "LOCAL_MODEL_READY" in text, text
+          print(json.dumps({"model":data.get("model"),"response":text,
+            "prompt_tokens":data.get("prompt_eval_count"),
+            "generated_tokens":data.get("eval_count"),
+            "eval_duration_ns":data.get("eval_duration")},sort_keys=True))
+          PY
+      - name: Record AI-capable hardware inventory
+        run: |
+          mkdir -p pool-worker-output
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.node_id }}" --inventory-only \
+            > "pool-worker-output/${{ matrix.node_id }}-inventory.json"
+          cat "pool-worker-output/${{ matrix.node_id }}-inventory.json"
+          cp "$RUNNER_TEMP/qwen3-model-info.txt" "pool-worker-output/qwen3-model-info.txt"
+      - name: Join authenticated MatrixFlow pool and execute AI/FP4 workload
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          set -euo pipefail
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.node_id }}" \
+            --enable-fault-injection \
+            --timeout 360 --duration 780 --shutdown-wait 240 --max-generations 1 \
+            2>&1 | tee "pool-worker-output/${{ matrix.node_id }}-pool.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-ai-compute-worker-${{ matrix.node_id }}
+          path: pool-worker-output/
+          if-no-files-found: warn
+          retention-days: 30
