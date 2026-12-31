@@ -37,7 +37,8 @@ def main():
             certfile=str(cert), keyfile=str(key),
             source_workers=workers, routes=routes, expected_reports=4,
             auth_validator=lambda *args: None, port=0,
-            virtual_ports=VirtualPortRegistry(workers)
+            virtual_ports=VirtualPortRegistry(workers),
+            incremental_welcome=True
         )
         port = controller.start()
         url = "ws://127.0.0.1:%d/mfrpc" % port
