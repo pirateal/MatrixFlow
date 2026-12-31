@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT=pathlib.Path(os.environ.get("MATRIXFLOW_SHARED_DIR","shared-workspace")).resolve()
 ROOT.mkdir(parents=True,exist_ok=True)
 TOKEN=os.environ["MATRIXFLOW_SWARM_TOKEN"]
-LOCK=threading.Lock(); MESSAGES=[]; COMPLETED=set()
+LOCK=threading.Lock(); MESSAGES=[]; COMPLETED=set(); FAILED={}
 class Handler(BaseHTTPRequestHandler):
  def reply(self,status,obj):
   data=json.dumps(obj).encode(); self.send_response(status); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -14,7 +14,7 @@ class Handler(BaseHTTPRequestHandler):
   if not self.authorized(): return self.reply(401,{"error":"unauthorized"})
   if self.path=="/health": return self.reply(200,{"ok":True})
   if self.path=="/status":
-   with LOCK: return self.reply(200,{"completed":len(COMPLETED),"agents":sorted(COMPLETED)})
+   with LOCK: return self.reply(200,{"completed":len(COMPLETED),"agents":sorted(COMPLETED),"failed":FAILED,"accounted":len(COMPLETED)+len(FAILED)})
   if self.path=="/messages":
    with LOCK: return self.reply(200,{"messages":MESSAGES[-200:]})
   if self.path.startswith("/files/"):
