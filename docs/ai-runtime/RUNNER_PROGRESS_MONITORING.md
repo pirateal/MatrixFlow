@@ -130,7 +130,20 @@ The first GitHub Actions observer is now implemented:
 - `experiments/hardware_pool/test_run_monitor.py` covers live-step rendering, failure identification, cohort completion and fast-cancel behaviour.
 - The AI compute pool workflow now has a separate monitor job with `actions:write`; worker/controller jobs remain separate. The monitor does not proxy compute data.
 
-This is intentionally read/control-plane-only. It does not yet observe detailed phase progress inside a worker or cancel a single matrix job independently. The next increment adds worker phase telemetry and independent heartbeat transmission over the existing MuxTunnel.
+This is intentionally read/control-plane-only. It does not yet observe detailed phase progress inside a worker or cancel a single matrix job independently. The next increment adds worker phase telemetry over the existing MuxTunnel.
+
+## Independent worker heartbeat increment
+
+A second control stream kind, `pool-heartbeat`, is now opened over the same authenticated MuxTunnel session. It is not a new connection fabric or public listener.
+
+- The original `pool-control` stream remains responsible for registration, task claims, task completion and task failure.
+- The separate `pool-heartbeat` stream has its own RPC reader/writer and updates the same SQLite worker registry.
+- A dedicated worker thread sends heartbeats while the main worker thread is executing a synchronous task.
+- The heartbeat thread also refreshes the worker's active/standby role, so a standby promoted during a long task can become eligible for work after the current task returns.
+- Heartbeat failure is propagated to the worker loop; task results are not committed after a heartbeat failure is detected.
+- Tests cover independent heartbeat operation, role refresh, connection failure propagation, and controller routing of the separate authenticated heartbeat stream.
+
+This closes the specific liveness blind spot where a worker could be alive and computing but appear offline because its main thread was busy. It does not yet provide percentage/progress inside model downloads or inference. That remains the next telemetry increment.
 
 ### M1 — Fast visibility and fail-fast
 - Add a monitor job to the distributed inference workflow.
