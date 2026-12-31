@@ -106,14 +106,7 @@ async def watchdog():
         ]
         for key, value in expired:
             await fail_frame(key, value.get("stage", "pipeline"), "stage_timeout")
-        for role in REQUIRED:
-            ws = CLIENTS.get(role)
-            if ws is not None and not ws.closed and READY.get(role):
-                if now - LAST_SEEN.get(role, now) > 90:
-                    READY[role] = False
-                    READY_META.pop(role, None)
-                    print(f"RELAY_WORKER_STALE role={role}", flush=True)
-                    await send_agent_status()
+
 
 
 async def handler(ws):
