@@ -81,7 +81,7 @@ Do not place a temporary WSS endpoint or credential in this document, source con
 - Added `dxgi_benchmark.py` to measure new-frame delivery per enumerated GPU/output pair, including fresh FPS, no-new-frame poll ratio, capture-call and frame-interval p50/p95, black frames and unchanged-frame warnings.
 - Added JSON and CSV report output plus a Windows launcher and deterministic unit tests.
 - Added a DayZ background-rendering check: select the in-game **Update in Background → Graphics only** mode, verify on-focus-loss first, then test taskbar minimisation separately. The capture code deliberately does not claim that minimised rendering is guaranteed.
-- Current benchmark code is source-complete; automated workflow and the user's actual RTX 3060/RX 570 hardware results are pending.
+- The Windows capture package and test workflow passed in run [#52984760867](https://github.com/pirateal/MatrixFlow/actions/runs/52984760867). The user's actual RTX 3060/RX 570 output routing and DayZ foreground/background/minimised behavior remain pending hardware measurement.
 
 
 ## Additional implementation — NPC detector performance
@@ -97,7 +97,7 @@ Do not place a temporary WSS endpoint or credential in this document, source con
 - The ROS 2 bridge now rescales CameraInfo dimensions and pixel-coordinate intrinsics/projection terms (K and P matrices) when it resizes a camera image before sending it to MatrixFlow.
 - Distortion coefficients and rectification rotation are retained; missing/invalid calibration dimensions cause calibration metadata to be omitted instead of advertising mismatched geometry.
 - Added unit tests for focal length, principal-point and projection-translation scaling and for input immutability.
-- ROS 2 Jazzy CI run is in progress; a real camera/driver integration test remains required.
+- ROS 2 Jazzy package build and protocol/Detection2D tests passed in run [#52984486945](https://github.com/pirateal/MatrixFlow/actions/runs/52984486945); a real camera/driver integration test remains required.
 
 
 ## Additional implementation — common observation-source metadata
@@ -106,4 +106,24 @@ Do not place a temporary WSS endpoint or credential in this document, source con
 - ROS 2 camera input emits the same block, including source topic, camera frame ID, original source dimensions and resized encoded dimensions.
 - The worker metadata sanitizer applies a whitelist, string limits and numeric bounds before forwarding source metadata into scene results.
 - ROS CameraInfo K/P intrinsics are resized consistently with outgoing image pixels.
-- New unit tests cover metadata whitelisting and calibration scaling. Capture, ROS 2 and NPC workflows have been triggered for the updated source; results are pending.
+- New unit tests cover metadata whitelisting, non-finite numeric rejection and calibration scaling. The capture workflow passed in [#52984760867](https://github.com/pirateal/MatrixFlow/actions/runs/52984760867), the NPC/fabric sanitizer workflow passed in [#52984848948](https://github.com/pirateal/MatrixFlow/actions/runs/52984848948), and the ROS 2 workflow passed in [#52984486945](https://github.com/pirateal/MatrixFlow/actions/runs/52984486945).
+
+
+## Current verified CI snapshot — 2027-01-01
+
+| Component | Run | Result | Artifact |
+|---|---:|---|---|
+| Daisy Windows capture / replay / DXGI tools | [#52984760867](https://github.com/pirateal/MatrixFlow/actions/runs/52984760867) | Passed compile, unit tests and ZIP packaging | `MatrixFlow-Agent-Operator-Console-v3-Capture` |
+| DayZ NPC annotator / YOLO export / detector benchmark / metadata sanitizer | [#52984848948](https://github.com/pirateal/MatrixFlow/actions/runs/52984848948) | Passed compile, unit tests, CLI checks and ZIP packaging | `MatrixFlow-DayZ-NPC-Perception-Lab` |
+| ROS 2 Jazzy image bridge / calibration / Detection2D mapping | [#52984486945](https://github.com/pirateal/MatrixFlow/actions/runs/52984486945) | Passed package build and protocol tests | No artifact |
+
+The Windows package artifact expires on 2027-01-07. The NPC lab artifact expires on 2027-01-07. These are short-lived CI artifacts, not permanent releases.
+
+The feature work remains on `matrixflow-daisy-capture-engine-v1`, in draft PR #580, based on `matrixflow-daisy-obs-capture-v1`. No change has been merged to `main`.
+
+## Still requires the user's hardware
+
+- Select the physical GPU/output attached to the DayZ monitor and verify fresh visual frames.
+- Compare DayZ visible, unfocused on display 2, and taskbar-minimised. A DXGI monitor capture can still receive the desktop after the game is minimised; it must not be mistaken for DayZ frames. Inspect the local preview while recording the labelled benchmark.
+- Validate the custom NPC checkpoint only after labelled data is collected and a model is explicitly trained.
+- Validate the ROS bridge against a real camera or simulator topic. Hosted Jazzy CI is not a physical-camera test.
