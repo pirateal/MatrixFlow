@@ -81,7 +81,7 @@ def _mac(secret: bytes, method: str, path: str, timestamp: str, nonce: str, body
     return hmac.new(secret, message, hashlib.sha256).hexdigest()
 
 
-def request(method: str, path: str, body: dict[str, Any] | None = None, *, retries: int = 1) -> dict[str, Any]:
+def request(method: str, path: str, body: dict[str, Any] | None = None, *, retries: int = 3) -> dict[str, Any]:
     endpoint, agent, secret = load_session()
     payload = json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8") if body is not None else b""
     last_error = None
@@ -106,9 +106,12 @@ def request(method: str, path: str, body: dict[str, Any] | None = None, *, retri
             return value
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]
-            if exc.code in (408, 429, 500, 502, 503, 504) and attempt < retries:
+            # Cloudflare Quick Tunnels can briefly return gateway errors while
+            # the edge reconnects to the coordinator origin. Retry a fresh
+            # signed request (new nonce/timestamp) with bounded backoff.
+            if exc.code in (408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530) and attempt < retries:
                 last_error = CoordinatorUnavailable(f"coordinator HTTP {exc.code}: {detail}")
-                time.sleep(0.5 * (attempt + 1))
+                time.sleep(min(4.0, 0.5 * (2 ** attempt)))
                 continue
             raise CoordinatorUnavailable(f"coordinator rejected request (HTTP {exc.code}): {detail}") from None
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
