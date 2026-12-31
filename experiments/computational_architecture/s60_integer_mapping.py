@@ -52,7 +52,7 @@ def make_unsigned_integer_s60_mapping_registry() -> MappingRegistry:
     descriptor = MappingDescriptor(
         mapping_id=MAPPING_ID,
         source_domain="canonical-unsigned-big-endian-integer-bytes",
-        destination_domain="canonical-most-significant-first-base60-digit-bytes",
+        destination_domain="unsigned-base60-positional-digits",
         version="1.0",
         properties=MappingProperties(
             bijective=True,
