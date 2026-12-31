@@ -134,3 +134,47 @@ Added `experiments/computational_architecture/weighted_4d_portable.cpp`, a C++17
 A deterministic side-2, two-step fixture is locked to FNV-1a `ace7a9de38afceac` (1,024 nodes). The same fixture's Python reference has SHA-256 `e655d17e4b3afa6fe6fe75ee229301306f254667a3339c5610330f13eae87bb3`. The portable kernel checks its FNV-1a value and exits nonzero on mismatch.
 
 The x86-64/ARM64 semantic workflow now includes a strict C++17 compile (`-Wall -Wextra -Werror`) and executes the portable kernel. The source is committed, but the newest workflow result still needs to be observed before describing cross-runner C++ execution as passed.
+
+
+## 12. Differential qualification against pinned historical kernels
+
+A CI harness now checks out the historical Pass14 source at
+`8ec363daa8ed5553c4697586bae9be1462fd3ed2` and compares its implementations
+directly with the programme-owned portable C++ kernel. It converts the
+independent global-coordinate fixture into the historical tile representation,
+then compares every output GF(16) symbol.
+
+The harness compares three historical paths:
+- Pass14 scalar global-coordinate tile oracle;
+- Pass14 bit-sliced implementation;
+- Pass46 shared-ANF / Pass47 coefficient-table bit-sliced implementation.
+
+The differential is run for two synchronous iterations at both side 2 and side
+3. Side 2 preserves the historical small-torus case where opposite directions
+can share a neighbouring tile address; side 3 exercises distinct positive and
+negative tile neighbours. Each case passed exactly on both Ubuntu x86-64 and
+Ubuntu ARM64 in run
+[52933001731](https://github.com/pirateal/MatrixFlow/actions/runs/52933001731).
+The run output recorded all three historical paths as PASS for both sizes on
+both architectures.
+
+## 13. Deterministic parallel execution
+
+The portable C++ implementation now has a parallel step implementation. It
+partitions the flat output-node range into disjoint contiguous worker ranges.
+Every worker reads the same immutable current-state and input buffers and
+writes only its assigned output range. Joining all workers is the generation
+barrier; the next iteration starts only after all writes are complete.
+
+The CI fixture executes the two-step side-2 workload in serial and with four
+workers, then checks exact vector equality and the existing FNV-1a golden
+checksum. Both x86-64 and ARM64 passed this comparison in run
+[52932691959](https://github.com/pirateal/MatrixFlow/actions/runs/52932691959);
+the job log records
+`serial_parallel_equal=true` and
+`fnv1a=ace7a9de38afceac`.
+
+This is a first correctness implementation, not yet a performance claim or a
+complete persistent worker scheduler. It uses a thread join barrier per
+iteration; a reusable thread pool and tile-level scheduling can be evaluated
+later without changing the recurrence contract.
