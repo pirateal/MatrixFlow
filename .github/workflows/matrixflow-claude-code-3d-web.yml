@@ -161,7 +161,7 @@ jobs:
             "pointer_interaction":("pointerdown" in js and "pointermove" in js),
             "pause_control":("pause" in js.lower() and "addEventListener" in js),
             "reduced_motion":"prefers-reduced-motion" in css,
-            "no_remote_assets":not re.search(r'(?:src|href)=["\\']https?://',html,re.I)
+            "no_remote_assets":not re.search(r"""(?:src|href)=["']https?://""",html,re.I)
           }
           subprocess.run(["node","--check",str(root/"app.js")],check=True)
           with urllib.request.urlopen("http://127.0.0.1:4173/",timeout=10) as r:
@@ -185,7 +185,7 @@ jobs:
           echo $! > evidence/cloudflared.pid
           URL=""
           for i in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' evidence/cloudflared.log | head -n1 || true)"
+            URL="$(grep -Eo 'https://[a-z0-9-]+[.]trycloudflare[.]com' evidence/cloudflared.log | head -n1 || true)"
             if [ -n "$URL" ]; then
               if curl -fsS --max-time 15 "$URL/" -o evidence/public-page.html; then break; fi
             fi
