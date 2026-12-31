@@ -1,0 +1,7 @@
+{
+  "frame_id": "demo-001",
+  "objects": [
+    {"track_id": "person-12", "class": "person", "confidence": 0.94, "bbox": [120, 90, 230, 410]},
+    {"track_id": "vehicle-4", "class": "car", "confidence": 0.88, "bbox": [330, 180, 620, 390]}
+  ]
+}
