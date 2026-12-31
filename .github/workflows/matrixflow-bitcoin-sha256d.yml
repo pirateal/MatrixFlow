@@ -1,0 +1,40 @@
+name: MatrixFlow Bitcoin SHA256d Bit-Plane Test
+
+on:
+  push:
+    branches:
+      - matrixflow-bitcoin-sha256d-v1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sha256d:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU and compiler
+        run: |
+          uname -a
+          lscpu || true
+          g++ --version
+          openssl version
+      - name: Build SHA256d benchmark
+        run: g++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Wno-deprecated-declarations experiments/real_workloads/bitcoin_sha256d_bitplane.cpp -lcrypto -o bitcoin_sha256d_bench
+      - name: Run known-answer and nonce-batch benchmark
+        run: ./bitcoin_sha256d_bench 4096 | tee bitcoin-sha256d-result.txt
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-bitcoin-sha256d-${{ matrix.arch }}
+          path: bitcoin-sha256d-result.txt
+          if-no-files-found: error
