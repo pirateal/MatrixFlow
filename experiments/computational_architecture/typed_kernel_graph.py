@@ -53,10 +53,20 @@ def _topological_order(graph: TypedKernelGraph) -> tuple[GraphNode, ...]:
         raise ValueError("graph exceeds node or edge limit")
     by_id = {}
     for node in graph.nodes:
-        if not node.node_id or node.node_id in by_id:
-            raise ValueError("graph node IDs must be non-empty and unique")
-        if node.kind not in {"input", "kernel", "mapping", "output"}:
+        if not isinstance(node.node_id, str) or not node.node_id.strip() or len(node.node_id) > 128:
+            raise ValueError("graph node IDs must contain 1..128 characters")
+        if node.node_id in by_id:
+            raise ValueError("graph node IDs must be unique")
+        if not isinstance(node.kind, str) or node.kind not in {"input", "kernel", "mapping", "output"}:
             raise ValueError(f"unsupported graph node kind: {node.kind}")
+        if not isinstance(node.input_domains, Mapping) or not isinstance(node.output_domains, Mapping):
+            raise TypeError("graph node ports must be mappings")
+        for value in (node.kernel_id, node.mapping_id, node.mapping_direction):
+            if value is not None and not isinstance(value, str):
+                raise TypeError("graph node identifiers and directions must be strings or null")
+        for port, domain in list(node.input_domains.items()) + list(node.output_domains.items()):
+            if not isinstance(port, str) or not port or not isinstance(domain, str) or not domain:
+                raise ValueError("graph port names and domains must be non-empty strings")
         by_id[node.node_id] = node
     if not by_id:
         raise ValueError("graph must contain nodes")
@@ -288,6 +298,11 @@ def deserialize_graph(payload: bytes) -> TypedKernelGraph:
         if any(not isinstance(k, str) or not isinstance(v, str) for k, v in
                list(item["input_domains"].items()) + list(item["output_domains"].items())):
             raise ValueError("serialized graph port names and domains must be strings")
+        if not isinstance(item["node_id"], str) or not isinstance(item["kind"], str):
+            raise ValueError("serialized graph node ID and kind must be strings")
+        for field in ("kernel_id", "mapping_id", "mapping_direction"):
+            if item[field] is not None and not isinstance(item[field], str):
+                raise ValueError("serialized graph node identifiers must be strings or null")
         nodes.append(GraphNode(
             node_id=item["node_id"], kind=item["kind"],
             input_domains=dict(item["input_domains"]),
