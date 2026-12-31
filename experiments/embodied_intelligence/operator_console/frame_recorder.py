@@ -4,12 +4,14 @@ import hashlib
 import json
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
 from io import BytesIO
+
+from PIL import Image
 
 
 class FrameRecorder:
@@ -23,6 +25,8 @@ class FrameRecorder:
         self._lock = threading.Lock()
         self.archive_dir.mkdir(parents=True, exist_ok=True)
         self.frames_dir.mkdir(parents=True, exist_ok=True)
+        if self.frames_dir.resolve().parent != self.archive_dir:
+            raise ValueError("Frame directory must not resolve outside the archive folder")
         self._bytes_written = sum(
             item.stat().st_size for item in self.frames_dir.glob("*.jpg") if item.is_file()
         )
@@ -59,7 +63,7 @@ class FrameRecorder:
         if width <= 0 or height <= 0:
             raise ValueError("image has invalid dimensions")
 
-        filename = f"frame_{frame_id:08d}_{digest[:12]}.jpg"
+        filename = f"frame_{frame_id:08d}_{time.time_ns()}_{digest[:12]}.jpg"
         final_path = self.frames_dir / filename
         temp_path = self.frames_dir / (filename + ".tmp")
         record = {
