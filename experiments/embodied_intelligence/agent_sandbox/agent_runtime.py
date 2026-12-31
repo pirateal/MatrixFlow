@@ -140,6 +140,7 @@ class EmbodiedSandboxAgent:
         seen: set[str] = set()
         events: list[str] = []
         uncertainty: list[str] = []
+        valid_boxes: list[tuple[str, tuple[float, float, float, float]]] = []
         for obj in objects[:200]:
             if not isinstance(obj, dict) or obj.get("track_id") is None:
                 uncertainty.append("Detection without a track ID was not identity-associated.")
@@ -155,6 +156,8 @@ class EmbodiedSandboxAgent:
             except (TypeError, ValueError):
                 confidence = 0.0
             seen.add(track_id)
+            box = tuple(float(v) for v in obj["bbox"])
+            valid_boxes.append((track_id, box))
             previous = self.tracks.get(track_id)
             if previous is None:
                 self.tracks[track_id] = TrackState(track_id, label, confidence, center, now)
@@ -171,6 +174,17 @@ class EmbodiedSandboxAgent:
                 previous.last_seen = now
                 previous.observations += 1
                 previous.missing_frames = 0
+        for index, (left_id, left) in enumerate(valid_boxes):
+            for right_id, right in valid_boxes[index + 1:]:
+                x1, y1 = max(left[0], right[0]), max(left[1], right[1])
+                x2, y2 = min(left[2], right[2]), min(left[3], right[3])
+                intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+                left_area = max(0.0, left[2] - left[0]) * max(0.0, left[3] - left[1])
+                right_area = max(0.0, right[2] - right[0]) * max(0.0, right[3] - right[1])
+                smaller_area = min(left_area, right_area)
+                if smaller_area > 0 and intersection / smaller_area >= 0.35:
+                    events.append(f"overlap:{left_id}:{right_id}")
+                    uncertainty.append(f"Tracks {left_id} and {right_id} have overlapping boxes.")
         for track_id, state in self.tracks.items():
             if track_id not in seen:
                 state.missing_frames += 1
