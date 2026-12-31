@@ -1,0 +1,217 @@
+name: MatrixFlow Multi-Architecture Kernel Qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-multi-architecture-kernel-v1
+    paths:
+      - "docs/architecture/MULTI_ARCHITECTURE_KERNEL_PROGRAMME.md"
+      - ".github/workflows/matrixflow-multi-architecture-kernel.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-multi-architecture-kernel-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  babylonian-s60:
+    name: "Babylonian S60 / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout the existing S60 implementation
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-babylonian-s60-v1
+          path: source
+          sparse-checkout: |
+            experiments/babylonian_s60
+            experiments/runner_probe
+            experiments/simd
+            docs/babylonian
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record runner identity and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python - <<'PY' > evidence/runner.json
+          import json, os, platform, subprocess
+          caches=[]
+          root="/sys/devices/system/cpu/cpu0/cache"
+          if os.path.isdir(root):
+              for name in sorted(os.listdir(root)):
+                  p=os.path.join(root,name)
+                  try:
+                      caches.append({k:open(os.path.join(p,k)).read().strip()
+                                     for k in ("level","type","size","coherency_line_size",
+                                               "ways_of_associativity","number_of_sets")})
+                  except OSError:
+                      pass
+          print(json.dumps({"architecture":platform.machine(),
+                            "platform":platform.platform(),
+                            "processor":platform.processor(),"cache":caches,
+                            "lscpu":subprocess.run(["lscpu"],capture_output=True,
+                                                   text=True).stdout},
+                           indent=2,sort_keys=True))
+          PY
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+      - name: Run exact S60 arithmetic and representation tests
+        run: python -m unittest discover -s source/experiments/babylonian_s60 -v
+      - name: Build and run native S60 dispatch tests
+        run: |
+          set -euo pipefail
+          cc -O2 -std=c11 -Wall -Wextra -Werror source/experiments/babylonian_s60/test_dispatch.c -o s60-dispatch-test
+          ./s60-dispatch-test
+      - name: Build and run native S60 execution-engine tests
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Isource/experiments/babylonian_s60 \
+            source/experiments/babylonian_s60/s60_engine.c \
+            source/experiments/babylonian_s60/test_engine.c -o s60-engine-test
+          ./s60-engine-test
+      - name: Run S60 kernel benchmark and preserve evidence
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Isource/experiments/babylonian_s60 \
+            source/experiments/babylonian_s60/s60_engine.c \
+            source/experiments/babylonian_s60/bench_engine.c -o s60-engine-bench
+          ./s60-engine-bench | tee evidence/s60-engine-benchmark.ndjson
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiarch-s60-${{ matrix.profile }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 21
+
+  fp4-mcce:
+    name: "FP4 + MCCE + 4D lattice / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - name: Checkout existing FP4 and MCCE implementation
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-cache-expansion-fp4-fabric-v2
+          path: source
+          sparse-checkout: |
+            experiments/cache
+            experiments/cache_compute
+            experiments/runner_probe
+            experiments/simd
+            experiments/three_architecture
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record runner identity and cache topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python source/experiments/runner_probe/probe.py > evidence/runner-inventory.json
+          cc -O2 -std=c11 -Wall -Wextra -Werror \
+            -Isource/experiments/runner_probe \
+            source/experiments/runner_probe/matrixflow_cpu_features.c \
+            source/experiments/runner_probe/cpu_feature_probe.c -o cpu-feature-probe
+          ./cpu-feature-probe > evidence/cpu-features.json
+          python source/experiments/runner_probe/validate_cpu_features.py evidence/cpu-features.json
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+      - name: Run exhaustive native FP4 SIMD correctness tests
+        run: bash source/experiments/simd/build_fp4_binary.sh test
+      - name: Validate the three-representation FP4 native benchmark
+        run: |
+          set -euo pipefail
+          bash source/experiments/simd/build_fp4_binary.sh native-bench > evidence/fp4-native-benchmark.json
+          python source/experiments/three_architecture/validate_native_results.py evidence/fp4-native-benchmark.json
+      - name: Compile and run cache working-set diagnostic
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            source/experiments/cache/cache_workset_bench.c -o cache-workset-bench
+          ./cache-workset-bench --accesses 50000 --repeats 3 > evidence/cache-working-set.json
+          python source/experiments/cache/validate_cache_results.py evidence/cache-working-set.json
+      - name: Compile MCCE with native FP4 kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          SVE_OBJECT=()
+          if [ "$(uname -m)" = "aarch64" ]; then
+            cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+              -Isource/experiments/runner_probe -Isource/experiments/simd \
+              -c source/experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
+            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+          fi
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            -Isource/experiments/runner_probe -Isource/experiments/simd \
+            source/experiments/runner_probe/matrixflow_cpu_features.c \
+            source/experiments/simd/matrixflow_fp4_kernels.c \
+            source/experiments/cache_compute/cache_compute_engine.c \
+            "${SVE_OBJECT[@]}" -o cache-compute-engine
+      - name: Execute flat, blocked, fused and 4D lattice kernels
+        run: |
+          set -euo pipefail
+          ./cache-compute-engine --max-bytes 67108864 --repeats 3 > evidence/mcce-results.json
+          python source/experiments/cache_compute/validate_report.py evidence/mcce-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiarch-fp4-mcce-${{ matrix.profile }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 21
+
+  qualification-summary:
+    name: Verify all four independent runner reports
+    needs:
+      - babylonian-s60
+      - fp4-mcce
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: multiarch-*
+          path: evidence
+          merge-multiple: false
+      - name: Check that all four architecture workstreams produced evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f evidence/multiarch-s60-ubuntu-x64/runner.json
+          test -f evidence/multiarch-s60-ubuntu-arm64/runner.json
+          test -f evidence/multiarch-fp4-mcce-ubuntu-x64/runner-inventory.json
+          test -f evidence/multiarch-fp4-mcce-ubuntu-arm64/runner-inventory.json
+          python - <<'PY'
+          import json, pathlib
+          for path in sorted(pathlib.Path("evidence").glob("**/runner*.json")):
+              data=json.loads(path.read_text())
+              print(path, data.get("architecture") or data.get("cpu",{}).get("architecture"))
+          print("All four independent runner evidence bundles are present.")
+          PY
