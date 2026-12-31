@@ -229,10 +229,10 @@ def run_controller(args):
             "dropped_worker":drop_worker,"promoted_workers":[w["worker_id"] for w in promoted]},sort_keys=True),flush=True)
         return 0
     finally:
+        controller.close()
         if args.checkpoint:
             with manager._connect() as db:
                 db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        controller.close()
 
 
 def run_worker_session(args, record):
