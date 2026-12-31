@@ -1,0 +1,112 @@
+name: MatrixFlow Multi-Architecture Kernel Programme — Wave 3
+
+on:
+  push:
+    branches:
+      - matrixflow-multi-architecture-kernel-v1
+    paths:
+      - ".github/workflows/matrixflow-multi-architecture-kernel-wave3.yml"
+      - "experiments/hex_matrix_kernel/**"
+      - "experiments/matrix_cylinder_kernel/**"
+      - "docs/architecture/CCA_KERNEL_FORMALIZATION.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-kernel-wave3-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  hexadecimal-matrix-kernel:
+    name: "Hexadecimal matrix / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-multi-architecture-kernel-v1
+          sparse-checkout: experiments/hex_matrix_kernel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify runner and execute exhaustive 4-bit matrix tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cd experiments/hex_matrix_kernel
+          python -m unittest -v test_hex_matrix.py
+          python -m py_compile hex_matrix.py test_hex_matrix.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave3-hex-matrix-${{ matrix.profile }}
+          path: experiments/hex_matrix_kernel/
+          if-no-files-found: warn
+          retention-days: 21
+
+  matrix-cylinder-kernel:
+    name: "Matrix Cylinder topology / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: ubuntu-x64
+            runner: ubuntu-latest
+            expected_arch: x86_64
+          - profile: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-multi-architecture-kernel-v1
+          sparse-checkout: experiments/matrix_cylinder_kernel
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify runner and test cylindrical topology and stencil
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          cd experiments/matrix_cylinder_kernel
+          python -m unittest -v test_cylinder.py
+          python -m py_compile cylinder.py test_cylinder.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-wave3-matrix-cylinder-${{ matrix.profile }}
+          path: experiments/matrix_cylinder_kernel/
+          if-no-files-found: warn
+          retention-days: 21
+
+  cca-k0-specification:
+    name: CCA K0 specification integrity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-multi-architecture-kernel-v1
+          sparse-checkout: docs/architecture/CCA_KERNEL_FORMALIZATION.md
+      - name: Verify CCA remains explicitly K0 until its original algebra is recovered
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s docs/architecture/CCA_KERNEL_FORMALIZATION.md
+          grep -q "K0 status" docs/architecture/CCA_KERNEL_FORMALIZATION.md
+          grep -q "does not invent a substitute CCA algorithm" docs/architecture/CCA_KERNEL_FORMALIZATION.md
