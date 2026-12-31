@@ -121,7 +121,7 @@ jobs:
             --tls-cert "$RUNNER_TEMP/controller.crt" \
             --tls-key "$RUNNER_TEMP/controller.key" --timeout 180
 
-  remote-workers:
+  workers:
     if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[remote-pool]') }}
     needs: local-preflight
     runs-on: ubuntu-24.04
