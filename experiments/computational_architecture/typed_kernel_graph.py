@@ -7,11 +7,17 @@ port declarations exactly.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import Mapping
 
 from kernel_contract import KernelInvocation
 from kernel_registry import KernelRegistry
 from mapping_contract import MappingRegistry
+
+MAX_GRAPH_NODES = 64
+MAX_GRAPH_EDGES = 128
+MAX_GRAPH_WIRE_BYTES = 65536
+MAX_GRAPH_PAYLOAD_BYTES = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -41,8 +47,10 @@ class TypedKernelGraph:
 
 
 def _topological_order(graph: TypedKernelGraph) -> tuple[GraphNode, ...]:
-    if not isinstance(graph.graph_id, str) or not graph.graph_id.strip():
-        raise ValueError("graph_id must be non-empty")
+    if not isinstance(graph.graph_id, str) or not graph.graph_id.strip() or len(graph.graph_id) > 128:
+        raise ValueError("graph_id must contain 1..128 characters")
+    if len(graph.nodes) > MAX_GRAPH_NODES or len(graph.edges) > MAX_GRAPH_EDGES:
+        raise ValueError("graph exceeds node or edge limit")
     by_id = {}
     for node in graph.nodes:
         if not node.node_id or node.node_id in by_id:
@@ -146,8 +154,14 @@ def execute_graph(
     kernels: KernelRegistry,
     mappings: MappingRegistry,
     external_inputs: Mapping[str, bytes],
+    trace: dict[str, bytes] | None = None,
 ) -> Mapping[str, bytes]:
     order = validate_graph(graph, kernels, mappings)
+    input_ids = {node.node_id for node in graph.nodes if node.kind == "input"}
+    if set(external_inputs) != input_ids:
+        missing = input_ids - set(external_inputs)
+        extra = set(external_inputs) - input_ids
+        raise ValueError(f"external input set mismatch; missing={sorted(missing)}, extra={sorted(extra)}")
     nodes = {node.node_id: node for node in graph.nodes}
     incoming = {node.node_id: [] for node in graph.nodes}
     for edge in graph.edges:
@@ -164,7 +178,11 @@ def execute_graph(
                 raise TypeError("graph external inputs must be bytes")
             if set(node.output_domains) != {"value"}:
                 raise ValueError("input nodes must expose exactly one value port")
+            if len(payload) > MAX_GRAPH_PAYLOAD_BYTES:
+                raise ValueError("graph input payload exceeds limit")
             values[(node.node_id, "value")] = payload
+            if trace is not None:
+                trace[f"{node.node_id}.value"] = payload
         elif node.kind == "kernel":
             payloads = {
                 edge.destination_port: values[(edge.source_node, edge.source_port)]
@@ -180,10 +198,14 @@ def execute_graph(
                 input_payload=payloads,
             )
             result = kernels.execute(invocation)
+            if set(result.output_payload) != set(node.output_domains):
+                raise ValueError("kernel output ports do not match graph declaration")
             for port, payload in result.output_payload.items():
-                if port not in node.output_domains:
-                    raise ValueError(f"kernel returned undeclared graph output: {port}")
+                if len(payload) > MAX_GRAPH_PAYLOAD_BYTES:
+                    raise ValueError("graph kernel output exceeds payload limit")
                 values[(node.node_id, port)] = payload
+                if trace is not None:
+                    trace[f"{node.node_id}.{port}"] = payload
         elif node.kind == "mapping":
             edge = incoming[node.node_id][0]
             payload = values[(edge.source_node, edge.source_port)]
@@ -191,8 +213,96 @@ def execute_graph(
                 mapped = mappings.map(node.mapping_id, payload)
             else:
                 mapped = mappings.invert(node.mapping_id, payload)
+            if len(mapped) > MAX_GRAPH_PAYLOAD_BYTES:
+                raise ValueError("graph mapping output exceeds payload limit")
             values[(node.node_id, "value")] = mapped
+            if trace is not None:
+                trace[f"{node.node_id}.value"] = mapped
         elif node.kind == "output":
             for edge in incoming[node.node_id]:
                 outputs[node.node_id] = values[(edge.source_node, edge.source_port)]
     return dict(outputs)
+
+
+
+def serialize_graph(graph: TypedKernelGraph) -> bytes:
+    """Encode a graph as a bounded, canonical JSON document; no code is serialized."""
+    document = {
+        "schema": "matrixflow.typed-kernel-graph.v1",
+        "graph_id": graph.graph_id,
+        "nodes": [
+            {
+                "node_id": node.node_id,
+                "kind": node.kind,
+                "input_domains": dict(node.input_domains),
+                "output_domains": dict(node.output_domains),
+                "kernel_id": node.kernel_id,
+                "mapping_id": node.mapping_id,
+                "mapping_direction": node.mapping_direction,
+            }
+            for node in graph.nodes
+        ],
+        "edges": [
+            {
+                "source_node": edge.source_node,
+                "source_port": edge.source_port,
+                "destination_node": edge.destination_node,
+                "destination_port": edge.destination_port,
+            }
+            for edge in graph.edges
+        ],
+    }
+    raw = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if len(raw) > MAX_GRAPH_WIRE_BYTES:
+        raise ValueError("serialized graph exceeds wire-size limit")
+    return raw
+
+
+def deserialize_graph(payload: bytes) -> TypedKernelGraph:
+    """Decode only the fixed graph schema; executable code and callbacks are never accepted."""
+    if not isinstance(payload, bytes):
+        raise TypeError("serialized graph must be bytes")
+    if not payload or len(payload) > MAX_GRAPH_WIRE_BYTES:
+        raise ValueError("serialized graph is empty or exceeds wire-size limit")
+    try:
+        document = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("serialized graph is not valid UTF-8 JSON") from exc
+    if not isinstance(document, dict) or set(document) != {"schema", "graph_id", "nodes", "edges"}:
+        raise ValueError("serialized graph has an invalid top-level schema")
+    if document["schema"] != "matrixflow.typed-kernel-graph.v1":
+        raise ValueError("unsupported serialized graph schema")
+    if not isinstance(document["nodes"], list) or not isinstance(document["edges"], list):
+        raise ValueError("serialized graph nodes and edges must be arrays")
+    if len(document["nodes"]) > MAX_GRAPH_NODES or len(document["edges"]) > MAX_GRAPH_EDGES:
+        raise ValueError("serialized graph exceeds node or edge limit")
+    nodes = []
+    for item in document["nodes"]:
+        if not isinstance(item, dict) or set(item) != {
+            "node_id", "kind", "input_domains", "output_domains",
+            "kernel_id", "mapping_id", "mapping_direction",
+        }:
+            raise ValueError("serialized graph node has an invalid schema")
+        if not isinstance(item["input_domains"], dict) or not isinstance(item["output_domains"], dict):
+            raise ValueError("serialized graph port domains must be objects")
+        if any(not isinstance(k, str) or not isinstance(v, str) for k, v in
+               list(item["input_domains"].items()) + list(item["output_domains"].items())):
+            raise ValueError("serialized graph port names and domains must be strings")
+        nodes.append(GraphNode(
+            node_id=item["node_id"], kind=item["kind"],
+            input_domains=dict(item["input_domains"]),
+            output_domains=dict(item["output_domains"]),
+            kernel_id=item["kernel_id"], mapping_id=item["mapping_id"],
+            mapping_direction=item["mapping_direction"],
+        ))
+    edges = []
+    for item in document["edges"]:
+        if not isinstance(item, dict) or set(item) != {
+            "source_node", "source_port", "destination_node", "destination_port",
+        } or any(not isinstance(value, str) for value in item.values()):
+            raise ValueError("serialized graph edge has an invalid schema")
+        edges.append(GraphEdge(**item))
+    graph = TypedKernelGraph(document["graph_id"], tuple(nodes), tuple(edges))
+    if serialize_graph(graph) != payload:
+        raise ValueError("serialized graph is not in canonical form")
+    return graph
