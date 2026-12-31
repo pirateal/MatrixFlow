@@ -1,4 +1,4 @@
-name: MatrixFlow Embodied Intelligence Live Browser Trial (URL-auth)
+name: MatrixFlow Embodied Intelligence Live Browser Trial (single URL)
 
 on:
   workflow_dispatch:
@@ -13,30 +13,23 @@ concurrency:
 
 jobs:
   coordinator:
-    name: Runner 0 — temporary secure relay
+    name: Runner 0 — temporary relay
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      MF_EI_PATH: ${{ secrets.MF_EI_PATH }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate private session secret
-        run: |
-          set -euo pipefail
-          if [[ ! "${MF_EI_PATH:-}" =~ ^[A-Za-z0-9_-]{40,}$ ]]; then
-            echo "::error::MF_EI_PATH is missing or invalid. Set it to a 43-character URL-safe random token in repository Actions secrets."
-            exit 1
-          fi
-          echo "::add-mask::$MF_EI_PATH"
       - name: Install relay dependencies and tunnel
         run: |
           set -euo pipefail
           python -m pip install --user 'websockets==12.0'
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
           sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
-      - name: Start relay and create temporary public hostname
+      - name: Start private-path relay and publish one connection URL
         run: |
           set -euo pipefail
+          MF_EI_PATH="$(openssl rand -hex 32)"
+          echo "::add-mask::$MF_EI_PATH"
+          export MF_EI_PATH
           nohup env MF_EI_PATH="$MF_EI_PATH" python experiments/embodied_intelligence/live/relay_path.py >/tmp/mf-ei-relay.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log && break
@@ -54,19 +47,16 @@ jobs:
 
           WSS_HOST="${URL/https:/wss:}"
           mkdir -p /tmp/mf-ei-bootstrap
-          printf '%s\n' "$WSS_HOST" > /tmp/mf-ei-bootstrap/endpoint.txt
-
+          printf '%s/%s\n' "$WSS_HOST" "$MF_EI_PATH" > /tmp/mf-ei-bootstrap/endpoint.txt
           {
             echo "## MatrixFlow live browser observer"
             echo
             echo "**Relay:** ready"
             echo
-            echo "Download the `mf-ei-bootstrap` artifact and read `endpoint.txt`."
-            echo "The artifact contains only the temporary hostname, not the session token."
+            echo "Download the `mf-ei-bootstrap` artifact and copy the complete URL from `endpoint.txt` into the Windows console."
             echo
-            echo "Enter the hostname and private token separately in the Windows desktop console. Never share the token."
+            echo "This single URL grants access until this temporary runner stops. Treat it as private; anyone who has it can connect during the test."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "MF_EI_TUNNEL_READY=true"
       - uses: actions/upload-artifact@v4
         with:
           name: mf-ei-bootstrap
@@ -84,13 +74,10 @@ jobs:
     name: Runner 1 — vision worker
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      MF_EI_PATH: ${{ secrets.MF_EI_PATH }}
     steps:
       - uses: actions/checkout@v4
       - name: Install vision dependencies
-        run: |
-          python -m pip install --user 'websockets==12.0' 'ultralytics==8.3.0' pillow
+        run: python -m pip install --user 'websockets==12.0' 'ultralytics==8.3.0' pillow
       - name: Wait for endpoint artifact and run YOLO worker
         env:
           GH_TOKEN: ${{ github.token }}
@@ -98,16 +85,13 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          test -n "${MF_EI_PATH:-}"
-          echo "::add-mask::$MF_EI_PATH"
           mkdir -p /tmp/mf-ei-bootstrap
           for i in $(seq 1 120); do
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
             sleep 2
           done
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
-          HOST="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
-          export MF_EI_RELAY="${HOST%/}/$MF_EI_PATH"
+          export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
           export MF_EI_ROLE=vision
           python experiments/embodied_intelligence/live/worker_path.py
       - name: Stop vision worker
@@ -118,8 +102,6 @@ jobs:
     name: Runner 2 — spatial worker
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      MF_EI_PATH: ${{ secrets.MF_EI_PATH }}
     steps:
       - uses: actions/checkout@v4
       - name: Install spatial dependencies
@@ -131,16 +113,13 @@ jobs:
           GH_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          test -n "${MF_EI_PATH:-}"
-          echo "::add-mask::$MF_EI_PATH"
           mkdir -p /tmp/mf-ei-bootstrap
           for i in $(seq 1 120); do
             if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
             sleep 2
           done
           test -s /tmp/mf-ei-bootstrap/endpoint.txt
-          HOST="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
-          export MF_EI_RELAY="${HOST%/}/$MF_EI_PATH"
+          export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
           export MF_EI_ROLE=spatial
           python experiments/embodied_intelligence/live/worker_path.py
       - name: Stop spatial worker
