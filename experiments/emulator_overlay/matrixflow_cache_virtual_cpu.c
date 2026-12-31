@@ -39,7 +39,7 @@ static void scalar_program(scalar_cpu*c){
  c->r[7]=c->r[6]^c->r[0];c->r[0]=c->r[7]+c->r[4];
 }
 static uint64_t scalar_hash(const scalar_cpu*c,size_t n){uint64_t h=UINT64_C(0xcbf29ce484222325);for(size_t i=0;i<n;i++)for(unsigned r=0;r<REGS;r++)h=hash_word(h,c[i].r[r]);return h;}
-static uint64_t bs_hash(const mf_group*g,size_t groups,size_t n){
+static uint64_t bs_hash(const mf_group*g,size_t n){
  uint64_t h=UINT64_C(0xcbf29ce484222325);
  for(size_t lane=0;lane<n;lane++)for(unsigned r=0;r<REGS;r++){uint64_t v=0;size_t group=lane/64,bit=lane%64;for(unsigned b=0;b<64;b++)v|=((g[group].p[r][b]>>bit)&1u)<<b;h=hash_word(h,v);}
  return h;
@@ -50,7 +50,7 @@ static int run(size_t n,unsigned rounds){
  for(size_t lane=0;lane<n;lane++)for(unsigned r=0;r<REGS;r++){uint64_t v=rng(&seed);s[lane].r[r]=v;size_t q=lane/64,k=lane%64;for(unsigned b=0;b<64;b++)if((v>>b)&1u)g[q].p[r][b]|=UINT64_C(1)<<k;}
  double a=now_s();for(unsigned r=0;r<rounds;r++)for(size_t q=0;q<groups;q++)bs_program(&g[q]);double b=now_s();
  double c=now_s();for(unsigned r=0;r<rounds;r++)for(size_t i=0;i<n;i++)scalar_program(&s[i]);double d=now_s();
- uint64_t hb=bs_hash(g,groups,n),hs=scalar_hash(s,n);sink^=hb^hs;
+ uint64_t hb=bs_hash(g,n),hs=scalar_hash(s,n);sink^=hb^hs;
  double bt=b-a,st=d-c;int ok=hb==hs;
  printf("{\"contexts\":%zu,\"groups64\":%zu,\"working_set_bytes\":%zu,\"rounds\":%u,\"matrixflow_s\":%.6f,\"scalar_s\":%.6f,\"matrixflow_context_updates_s\":%.0f,\"scalar_context_updates_s\":%.0f,\"speedup\":%.3f,\"checksum_match\":%s,\"checksum\":\"%016" PRIx64 "\"}\n",n,groups,groups*sizeof(*g),rounds,bt,st,(double)n*rounds/bt,(double)n*rounds/st,st/bt,ok?"true":"false",hb);
  free(g);free(s);return ok;
