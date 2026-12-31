@@ -292,3 +292,42 @@ These run IDs are historical evidence recorded by the programme; new changes mus
 ## 8. Change log
 
 - Initial dossier created from the existing programme inventory and a targeted literature search. It deliberately records the absence of a recovered CCA source as an unresolved research gap, rather than fabricating a paper or a mathematical definition.
+
+
+## 9. Historical source recovery: three-architecture laboratory
+
+A follow-up inspection recovered the original `experiments/three_architecture/README.md` and `native_benchmark.c` from the historical S60 branch. This materially refines the interpretation of the hex and multidimensional tracks.
+
+The three architectures in that laboratory are three representations of the same small 8-bit computer:
+
+- FP4: two nibbles per byte, packed in a linear buffer.
+- Hex matrix: a 4x4 register-nibble matrix and a 16x16 byte-addressed RAM matrix.
+- Multidimensional: a 2x2x4 register-nibble tensor and a 2x16x16 RAM-nibble tensor.
+
+All share eight 8-bit registers, 256 byte-addressable memory locations and the same instruction semantics. The native benchmark defines LOADi, LOAD, STORE, ADD, ADD4, VADD4, XOR, CMP, JNZ and HALT. It exhaustively checks all 65,536 byte-pair inputs to ADD4, compares state hashes across representations and checks vector-lane arithmetic.
+
+**Correction:** the current generic `experiments/hex_matrix_kernel/hex_matrix.py` is a separate Z16 algebra/matrix sandbox. It is not a faithful replacement for the historical hex-matrix machine representation. Keep both, but name their contracts separately.
+
+The source-recovery findings are recorded in `docs/architecture/ARCHITECTURE_SOURCE_RECOVERY.md`. A machine-readable registry now exists at `docs/architecture/MATRIXFLOW_KERNEL_SEMANTIC_REGISTRY.json`.
+
+A new independent Python reference model was added:
+- `experiments/three_architecture/state_models.py`
+- `experiments/three_architecture/test_state_models.py`
+
+It models all three layouts against one canonical 8-bit state and ISA, with exhaustive per-byte register/memory round trips, all 65,536 ADD4 inputs, and canonical packet conversion. A new x86-64/ARM64 GitHub Actions workflow qualifies these semantics:
+`.github/workflows/matrixflow-architecture-semantic-qualification.yml`.
+
+## 10. Additional primary research references
+
+- Calderbank, A. R., Daubechies, I., Sweldens, W. & Yeo, B.-L. (1998), “Wavelet Transforms That Map Integers to Integers,” *Applied and Computational Harmonic Analysis* 5(3), 332–369. DOI: https://doi.org/10.1006/acha.1997.0238. This supports exact integer-to-integer lifting transforms when the lifting steps and rounding rules are specified; it does not prove an arbitrary transform is reversible.
+- Plate (1991), “Holographic Reduced Representations: Convolution Algebra for Compositional Distributed Representations,” IJCAI, pp. 30–35. https://ijcai.org/proceedings/1991/5. This is the earlier conference presentation of the HRR approach; the 1995 journal paper remains the fuller reference.
+- Aaboe's Cambridge chapter identifies the sexagesimal positional system as the backbone of Babylonian mathematics. A further modern historical study, “Three thousand years of sexagesimal numbers in Mesopotamian mathematical texts,” *Archive for History of Exact Sciences*: https://doi.org/10.1007/s00407-019-00221-3.
+- For GF(16), a field construction must specify an irreducible degree-four polynomial. One common choice is (x^4+x+1); see the finite-field lecture notes: https://csclub.uwaterloo.ca/~c2kent/LectureNotes/co331-1201/CO331_CKclass.pdf. This reinforces that a 4-bit word does not uniquely define field multiplication.
+
+## 11. Research change log
+
+- Added a machine-readable semantic registry.
+- Recovered original three-architecture representation mappings from historical C source.
+- Added independent reference models and exhaustive semantic tests.
+- Added a dedicated x86-64/ARM64 semantic qualification workflow.
+- Corrected the distinction between generic Z16 matrix arithmetic and the historical hex-matrix machine representation.
