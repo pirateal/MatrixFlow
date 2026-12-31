@@ -60,6 +60,7 @@ The endpoint field is intentionally not printed in logs. The bridge accepts exte
 | `image_topic` | Subscribe | `sensor_msgs/msg/Image` camera frames |
 | `camera_info_topic` | Optional subscribe | `sensor_msgs/msg/CameraInfo` calibration |
 | `~/events` | Publish | MatrixFlow worker status, scene and agent events as JSON strings |
+| `~/detections` | Publish | Standard `vision_msgs/msg/Detection2DArray` with class, confidence, track ID and pixel bounding box |
 
 Parameters: `image_topic`, `camera_info_topic`, `goal`, `max_width`, `jpeg_quality`, `max_fps`. The endpoint is read only from the `MATRIXFLOW_WS_ENDPOINT` process environment variable, not exposed as a ROS parameter, to reduce accidental disclosure through ROS parameter inspection. The sender queue holds at most two frames and drops the oldest frame when overloaded so camera acquisition is not blocked by a slow remote worker.
 
@@ -87,4 +88,4 @@ The MatrixFlow local JPEG archive/replay tool remains useful for desktop/display
 
 ## Safety
 
-The node only subscribes to camera topics and sends observations. It does not publish actuator commands, control a robot, set velocities or bypass local safety controllers. Robot motion and emergency-stop authority must remain local to the robot.
+The node subscribes to camera topics and sends observations. It publishes perception results on `~/detections` using the standard ROS `vision_msgs/Detection2DArray` type. Bounding boxes and scores are screen/image-space only. The adapter does not estimate 3D world positions, publish actuator commands, control a robot, set velocities or bypass local safety controllers. Robot motion and emergency-stop authority must remain local to the robot.
