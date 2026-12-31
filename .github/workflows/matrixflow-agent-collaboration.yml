@@ -382,8 +382,8 @@ jobs:
           fi
       - name: Run OpenCode collaborative agent
         env:
-          AGENT_ID: \${{ matrix.agent }}
-          FOCUS: \${{ matrix.focus }}
+          AGENT_ID: ${{ matrix.agent }}
+          FOCUS: ${{ matrix.focus }}
           MF_ENDPOINT_FILE: bootstrap/endpoint
           MF_TOKEN_FILE: bootstrap/token
         shell: bash
