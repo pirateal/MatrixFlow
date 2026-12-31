@@ -83,10 +83,57 @@ jobs:
           cp coordinator-results-status.json coordinator-results/status.json
           curl -fsS http://127.0.0.1:8765/messages -H "Authorization: Bearer $TOKEN" > coordinator-results/message-log.json
           python3 - <<'PY'
-          import json
-          d=json.load(open("coordinator-results/status.json"))
-          print("Final agent status:", json.dumps(d, indent=2))
-          assert d["completed"] == 4 and not d["failed"], "Not all four agents completed successfully"
+          import collections, json, pathlib, shutil, subprocess, sys
+          root = pathlib.Path("coordinator-results")
+          status = json.loads((root / "status.json").read_text())
+          print("Final agent status:", json.dumps(status, indent=2))
+          assert status["completed"] == 4 and not status["failed"], "Not all four agents completed successfully"
+          assert set(status["agents"]) == {"01", "02", "03", "04"}, status["agents"]
+          messages = json.loads((root / "message-log.json").read_text()).get("messages", [])
+          counts = collections.Counter(str(m.get("agent")) for m in messages)
+          print("Agent message counts:", dict(counts))
+          assert all(counts[a] >= 2 for a in ("01", "02", "03", "04")), "Each agent must send at least two messages"
+          expected = [
+              "agent-01/architecture.md", "agent-01/schema.json",
+              "agent-02/ledger.py", "agent-02/cli.py",
+              "agent-03/test_ledger.py", "agent-03/edge-cases.md",
+              "agent-04/review.md",
+          ]
+          for name in expected:
+              path = root / name
+              assert path.is_file() and path.stat().st_size > 0, f"missing deliverable: {name}"
+          schema = json.loads((root / "agent-01/schema.json").read_text())
+          assert isinstance(schema, dict), "schema.json must be a JSON object"
+          integration = root / "integration"
+          integration.mkdir(exist_ok=True)
+          for source, target in (
+              ("agent-02/ledger.py", "ledger.py"),
+              ("agent-02/cli.py", "cli.py"),
+              ("agent-03/test_ledger.py", "test_ledger.py"),
+          ):
+              shutil.copy2(root / source, integration / target)
+          checks = [
+              ("compile", [sys.executable, "-m", "py_compile", "ledger.py", "cli.py", "test_ledger.py"]),
+              ("unit_tests", [sys.executable, "-m", "unittest", "-v", "test_ledger"]),
+              ("cli_help", [sys.executable, "cli.py", "--help"]),
+          ]
+          results = {}
+          with (root / "integration-test.log").open("w", encoding="utf-8") as log:
+              for label, command in checks:
+                  proc = subprocess.run(command, cwd=integration, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  log.write(f"$ {' '.join(command)}\n{proc.stdout}\nexit_code={proc.returncode}\n\n")
+                  results[label] = {"exit_code": proc.returncode, "output": proc.stdout[-4000:]}
+                  assert proc.returncode == 0, f"{label} failed; see integration-test.log"
+          qualification = {
+              "completed_agents": status["agents"],
+              "message_counts": dict(counts),
+              "deliverables": expected,
+              "integration_checks": {k: v["exit_code"] for k, v in results.items()},
+              "all_checks_passed": True,
+          }
+          (root / "qualification.json").write_text(json.dumps(qualification, indent=2) + "\n")
+          print("FOUR_AGENT_SHARED_PROJECT_AND_TESTS_PASS")
+          print(json.dumps(qualification, indent=2))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
@@ -222,50 +269,107 @@ jobs:
           done
           test "$verified" = true
           free -h | tee agent-output/memory-after-inference.txt
-      - name: Install OpenCode without sudo
+      - name: Install current OpenCode V2
         shell: bash
         run: |
           set -euo pipefail
-          install_root="$RUNNER_TEMP/matrixflow-opencode"
-          mkdir -p "$install_root"
-          npm install --prefix "$install_root" --no-audit --no-fund opencode-ai
-          echo "$install_root/node_modules/.bin" >> "$GITHUB_PATH"
-          "$install_root/node_modules/.bin/opencode" --version
-      - name: Configure OpenCode tool calling
+          curl -fsSL https://opencode.ai/install | bash
+          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode --version | tee agent-output/opencode-version.txt
+      - name: Configure real OpenCode read, write and shell tools
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p .opencode
-          cat > .opencode/opencode.json <<'JSON'
+          cat > agent-output/opencode.json <<'JSON'
           {
             "$schema": "https://opencode.ai/config.json",
             "model": "ollama/matrixflow-agent",
-            "provider": {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
-              "options": {"baseURL": "http://127.0.0.1:11434/v1"},
-              "models": {
-                "matrixflow-agent": {
-                  "name": "MatrixFlow Ling 8B",
-                  "tool_call": true,
-                  "limit": {"context": 16384, "output": 4096}
+            "provider": {
+              "ollama": {
+                "npm": "@ai-sdk/openai-compatible",
+                "name": "Ollama",
+                "options": {"baseURL": "http://127.0.0.1:11434/v1"},
+                "models": {
+                  "matrixflow-agent": {
+                    "name": "MatrixFlow Ling 8B",
+                    "tool_call": true,
+                    "limit": {"context": 16384, "output": 4096}
+                  }
                 }
               }
+            },
+            "tools": {
+              "bash": true, "read": true, "write": true, "edit": true,
+              "glob": false, "grep": false, "task": false,
+              "todowrite": false, "webfetch": false, "skill": false
+            },
+            "permission": {
+              "*": "deny",
+              "read": "allow",
+              "write": "allow",
+              "edit": "allow",
+              "bash": {"*": "deny", "python3 *": "allow"}
+            },
+            "agents": {
+              "matrixflow": {
+                "mode": "primary",
+                "description": "MatrixFlow collaboration agent with real file and shell tools",
+                "system": "You are a careful MatrixFlow software agent. You MUST use the actual OpenCode read, write and shell tools for file reads, file creation and commands. Never emit pseudo tool-call markup and never invent tools such as HTTPFetch. The shell tool is used by requesting a shell command; use python3 matrixflow_api.py for all coordinator messages, shared-file reads/writes, waits and completion. Do not print environment variables, MF_TOKEN, credentials or bearer tokens. Do not copy secrets into files or messages. Work only inside the current agent-output directory. Read shared files with the read tool after downloading them. Use write tool to create local deliverables, then shell to upload them. Run the stated checks and report exact results. Never claim a tool action happened unless its tool result confirms it.",
+                "steps": 24,
+                "tools": {
+                  "bash": true, "read": true, "write": true, "edit": true,
+                  "glob": false, "grep": false, "task": false,
+                  "todowrite": false, "webfetch": false, "skill": false
+                },
+                "permissions": [
+                  {"action": "*", "resource": "*", "effect": "deny"},
+                  {"action": "read", "resource": "*", "effect": "allow"},
+                  {"action": "write", "resource": "*", "effect": "allow"},
+                  {"action": "edit", "resource": "*", "effect": "allow"},
+                  {"action": "shell", "resource": "python3 *", "effect": "allow"}
+                ]
+              }
             }
-          },
-            "tools": {"bash": true, "read": true, "write": false, "edit": false,
-              "glob": true, "grep": true, "task": false, "todowrite": false,
-              "webfetch": false, "skill": false},
-            "permission": {"*": "deny", "bash": "allow", "read": "allow", "glob": "allow", "grep": "allow"}
           }
           JSON
-          python3 -m json.tool .opencode/opencode.json >/dev/null
-          opencode --version
-      - name: Verify OpenCode can invoke a real shell tool
+          python3 -m json.tool agent-output/opencode.json >/dev/null
+      - name: Verify OpenCode executes real read, write and shell tools
         shell: bash
         run: |
           set -euo pipefail
-          opencode run --model ollama/matrixflow-agent --auto --format json "Use the bash tool to execute printf MF_OPENCODE_TOOL_OK. Do not just repeat the marker; actually execute the command." > /tmp/opencode-tool-smoke.jsonl 2>&1
-          grep -q 'MF_OPENCODE_TOOL_OK' /tmp/opencode-tool-smoke.jsonl
-          echo "OpenCode-to-Ollama tool execution verified on runner ${{ matrix.agent }}."
+          python3 - <<'PY'
+          import json, pathlib, secrets
+          root = pathlib.Path("agent-output/tool-smoke")
+          root.mkdir(parents=True, exist_ok=True)
+          token = secrets.token_hex(16)
+          (root / "INPUT.txt").write_text(f"token={token}\na=17\nb=19\n")
+          (root / "verify.py").write_text("""import json, pathlib
+          values = dict(line.split("=", 1) for line in pathlib.Path("INPUT.txt").read_text().splitlines())
+          actual = json.loads(pathlib.Path("answer.json").read_text())
+          expected = {"token": values["token"], "product": int(values["a"]) * int(values["b"])}
+          assert actual == expected, (expected, actual)
+          print("MF_OPEN_CODE_TOOL_SMOKE_PASS")
+          """)
+          PY
+          PROMPT="Use the read tool to read tool-smoke/INPUT.txt. Use the write tool to create tool-smoke/answer.json with exactly two keys: token copied from the file and product equal to a multiplied by b. Then use the shell tool to execute python3 tool-smoke/verify.py. Do not print JSON as a substitute for writing the file."
+          cd agent-output
+          opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > tool-smoke-opencode.jsonl 2>&1
+          cd ..
+          python3 - <<'PY'
+          import json, pathlib
+          events = [json.loads(line) for line in pathlib.Path("agent-output/tool-smoke-opencode.jsonl").read_text().splitlines() if line.strip()]
+          uses = [e.get("part", {}) for e in events if e.get("type") == "tool_use"]
+          names = {p.get("tool") for p in uses}
+          assert {"read", "write", "shell"}.issubset(names), f"real tools not all called; observed {sorted(names)}"
+          for part in uses:
+              state = part.get("state", {})
+              assert state.get("status") == "completed", f"tool did not complete: {part.get('tool')}"
+          shell_outputs = [str(p.get("state", {}).get("output", "")) for p in uses if p.get("tool") == "shell"]
+          assert any("MF_OPEN_CODE_TOOL_SMOKE_PASS" in output for output in shell_outputs), shell_outputs
+          print("Verified actual OpenCode tool events:", sorted(names))
+          PY
+          python3 agent-output/tool-smoke/verify.py
       - name: Verify coordinator authentication
         shell: bash
         run: |
@@ -278,20 +382,54 @@ jobs:
           fi
       - name: Run OpenCode collaborative agent
         env:
-          AGENT_ID: ${{ matrix.agent }}
-          FOCUS: ${{ matrix.focus }}
+          AGENT_ID: \${{ matrix.agent }}
+          FOCUS: \${{ matrix.focus }}
           MF_ENDPOINT_FILE: bootstrap/endpoint
           MF_TOKEN_FILE: bootstrap/token
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p agent-output
+          cp runner-agent/matrixflow_api.py agent-output/matrixflow_api.py
           export MF_ENDPOINT="$(cat "$MF_ENDPOINT_FILE")"
           export MF_TOKEN="$(cat "$MF_TOKEN_FILE")"
-          PROMPT="You are MatrixFlow agent $AGENT_ID. Role: $FOCUS. This is an independent GitHub Actions runner with its own local Ollama Ling 8B model and OpenCode. Use bash and curl to collaborate with peers through $MF_ENDPOINT. Authenticate with Authorization: Bearer $MF_TOKEN. First GET /files/PROJECT_BRIEF.md and GET /messages. Send progress/design updates using POST /messages with JSON {agent,text}. Save deliverables through POST /files with JSON {path,content}; read peers' files through GET /files/PATH. Your directory is agent-$AGENT_ID/. Agent 01 publishes architecture.md and schema.json. Agent 02 reads architecture then publishes ledger.py and cli.py. Agent 03 reads the architecture and implementation then publishes test_ledger.py and edge-cases.md. Agent 04 reviews all available work and publishes review.md plus concrete integration fixes or recommendations. Each agent must read peer messages/files, send at least two meaningful messages, and publish its own deliverable(s). Use Python locally to validate syntax and run tests if applicable; report exact commands and outcomes, never claim unrun tests. Finish by posting a summary message and POST /complete with JSON {agent: $AGENT_ID}. Keep outputs concise and useful."
-          opencode run --model ollama/matrixflow-agent --auto --format json "$PROMPT" > agent-output/opencode.jsonl 2>&1
-          grep -Eiq 'tool|bash|curl' agent-output/opencode.jsonl
-          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nollama=installed-and-inference-verified\nharness=OpenCode\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
+          mkdir -p agent-output
+          case "$AGENT_ID" in
+            01)
+              ROLE_TASK="You are first in the dependency chain. Read the project brief and peer messages. Design the task record, lifecycle states, allowed transitions, persistence format and Python API. Use the write tool to create architecture.md and schema.json. The schema must be valid JSON Schema and agree with your architecture. Upload both files to agent-01/architecture.md and agent-01/schema.json using python3 matrixflow_api.py write. Post a progress message before design and a second message after publishing."
+              ;;
+            02)
+              ROLE_TASK="Wait for agent-01/architecture.md and agent-01/schema.json using python3 matrixflow_api.py wait. Download them with python3 matrixflow_api.py read and inspect both with the read tool. Implement ledger.py and cli.py according to the published architecture. Include JSON persistence, task creation, listing, ownership, descriptions, results, and validated state transitions. Use write to create both files, run python3 -m py_compile ledger.py cli.py, upload them to agent-02/ledger.py and agent-02/cli.py, and post progress and completion messages."
+              ;;
+            03)
+              ROLE_TASK="Wait for agent-01/architecture.md, agent-02/ledger.py and agent-02/cli.py using python3 matrixflow_api.py wait. Download these files and inspect them with the read tool. Write test_ledger.py covering normal operations, all allowed and rejected transitions, JSON save/reload, invalid input, and edge cases. Also write edge-cases.md. Run python3 -m unittest -v test_ledger and fix any defects in your test code. Upload test_ledger.py and edge-cases.md to agent-03/ and post progress and completion messages."
+              ;;
+            04)
+              ROLE_TASK="Wait for agent-01/architecture.md, agent-01/schema.json, agent-02/ledger.py, agent-02/cli.py, agent-03/test_ledger.py and agent-03/edge-cases.md using python3 matrixflow_api.py wait. Download every file and inspect them with the read tool. Independently review architecture, implementation, tests, persistence safety and CLI behavior. Run python3 -m py_compile ledger.py cli.py test_ledger.py and python3 -m unittest -v test_ledger. Write review.md with concrete findings, commands, actual results, and any required integration recommendations. Upload it to agent-04/review.md and post progress and completion messages."
+              ;;
+            *)
+              echo "Unknown agent id: $AGENT_ID" >&2
+              exit 2
+              ;;
+          esac
+          PROMPT="You are MatrixFlow agent $AGENT_ID. Assigned role: $FOCUS. Your task is: $ROLE_TASK. You are an independent runner with a local Ollama model and OpenCode. First use the shell tool to run python3 matrixflow_api.py read PROJECT_BRIEF.md PROJECT_BRIEF.md and python3 matrixflow_api.py messages messages.json. Then use the read tool to inspect PROJECT_BRIEF.md and messages.json. Post your initial update with python3 matrixflow_api.py message. Use only actual read, write and shell tool events; do not invent HTTPFetch or print pseudo tool calls. For local deliverables use write; for shared files use python3 matrixflow_api.py write REMOTE_PATH LOCAL_PATH. Download peer files with python3 matrixflow_api.py read REMOTE_PATH LOCAL_PATH and inspect them with read. Wait for dependencies with python3 matrixflow_api.py wait. Post at least two meaningful messages. Run the stated validation commands. Finally post a factual summary and run python3 matrixflow_api.py complete. Never expose MF_TOKEN or print environment variables."
+          cd agent-output
+          opencode run --model ollama/matrixflow-agent --agent matrixflow --auto --format json "$PROMPT" > opencode.jsonl 2>&1
+          cd ..
+          python3 - <<'PY'
+          import json, pathlib
+          events = [json.loads(line) for line in pathlib.Path("agent-output/opencode.jsonl").read_text().splitlines() if line.strip()]
+          uses = [e.get("part", {}) for e in events if e.get("type") == "tool_use"]
+          names = {p.get("tool") for p in uses}
+          assert {"read", "write", "shell"}.issubset(names), f"agent {__import__('os').environ['AGENT_ID']} did not use real read/write/shell tools: {sorted(names)}"
+          commands = [str(p.get("state", {}).get("input", {}).get("command", "")) for p in uses if p.get("tool") == "shell"]
+          assert any("matrixflow_api.py message" in command for command in commands), "agent did not post a coordinator message"
+          assert any("matrixflow_api.py write" in command for command in commands), "agent did not upload shared files"
+          assert any("matrixflow_api.py complete" in command for command in commands), "agent did not register completion"
+          for part in uses:
+              assert part.get("state", {}).get("status") == "completed", f"tool failed: {part.get('tool')}"
+          print("Verified actual OpenCode read/write/shell tool execution and coordinator API calls.")
+          PY
+          printf 'agent=%s\nfocus=%s\nmodel=maternion/ling-3.0-tiny:8b\nollama=installed-and-inference-verified\nharness=OpenCode-v2.7\nreal_tools=read,write,shell\n' "$AGENT_ID" "$FOCUS" > agent-output/metadata.txt
       - name: Report agent failure to coordinator
         if: failure()
         shell: bash
