@@ -26,6 +26,39 @@ class ObservationMetadataTests(unittest.TestCase):
         self.assertEqual(len(result["camera_info"]["k"]), 9)
         self.assertNotIn("ignored_private_field", result)
 
+    def test_shared_observation_source_metadata_survives(self):
+        result = sanitize_source_metadata({
+            "schema": "matrixflow.observation.source.v1",
+            "source_kind": "display",
+            "source_name": "Display 2",
+            "capture_backend": "dxcam",
+            "display_index": 2,
+            "gpu_device_index": 1,
+            "gpu_output_index": 0,
+            "source_width": 1920,
+            "source_height": 1080,
+            "encoded_width": 1280,
+            "encoded_height": 720,
+            "unknown_secret": "must not propagate",
+        })
+        self.assertEqual(result["source_kind"], "display")
+        self.assertEqual(result["capture_backend"], "dxcam")
+        self.assertEqual(result["gpu_device_index"], 1)
+        self.assertEqual(result["encoded_width"], 1280)
+        self.assertNotIn("unknown_secret", result)
+
+    def test_shared_source_metadata_rejects_invalid_dimensions_and_ids(self):
+        result = sanitize_source_metadata({
+            "display_index": -1,
+            "gpu_device_index": True,
+            "source_width": 999999,
+            "encoded_height": 720,
+        })
+        self.assertNotIn("display_index", result)
+        self.assertNotIn("gpu_device_index", result)
+        self.assertNotIn("source_width", result)
+        self.assertEqual(result["encoded_height"], 720)
+
     def test_non_dictionary_is_empty(self):
         self.assertEqual(sanitize_source_metadata(None), {})
         self.assertEqual(sanitize_source_metadata("secret"), {})
