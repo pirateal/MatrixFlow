@@ -84,9 +84,15 @@ class CapturePreview(QMainWindow):
         self.recorder = None
         self.recording_dir = None
         if self.record_checkbox.isChecked():
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             self.recording_dir = Path.home() / "Documents" / "MatrixFlowSessions" / f"capture_{stamp}"
-            self.recorder = FrameRecorder(self.recording_dir)
+            try:
+                self.recorder = FrameRecorder(self.recording_dir)
+            except Exception as exc:
+                self.recording_dir = None
+                self.recorder = None
+                QMessageBox.critical(self, "Recording could not start", f"{type(exc).__name__}: {exc}")
+                return
         self.timer.start()
         self.start_button.setEnabled(False)
         self.stop_button.setEnabled(True)
@@ -97,7 +103,8 @@ class CapturePreview(QMainWindow):
         self.timer.stop()
         self.start_button.setEnabled(True)
         self.stop_button.setEnabled(False)
-        self.status.setText("Capture stopped. The game and display were not modified.")
+        archive = f" Local archive: {self.recording_dir}" if self.recording_dir else ""
+        self.status.setText("Capture stopped. The game and display were not modified." + archive)
 
     def capture_frame(self):
         try:
