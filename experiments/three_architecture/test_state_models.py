@@ -45,6 +45,28 @@ class RepresentationContractTests(unittest.TestCase):
                     self.assertEqual(m.layout.read_reg(2),((hi&15)<<4)|(lo&15))
                     self.assertEqual(m.layout.read_reg(3),(lo>>4)|((hi>>4)<<1))
 
+
+    def test_vadd4_vector_memory_semantics_match_reference(self):
+        for kind in LAYOUTS:
+            m=Machine(kind())
+            for i in range(64):
+                m.layout.write_mem(i,(i*37+0xAB)&255)
+                m.layout.write_mem(64+i,(i*91+0x23)&255)
+            m.vadd4(128,192,0,64,64)
+            for i in range(64):
+                a,b=(i*37+0xAB)&255,(i*91+0x23)&255
+                lo,hi=(a&15)+(b&15),(a>>4)+(b>>4)
+                self.assertEqual(m.layout.read_mem(128+i),((hi&15)<<4)|(lo&15))
+                self.assertEqual(m.layout.read_mem(192+i),(lo>>4)|((hi>>4)<<1))
+
+    def test_conditional_branch_taken_and_not_taken(self):
+        for kind in LAYOUTS:
+            m=Machine(kind())
+            m.layout.write_reg(0,0)
+            self.assertIsNone(m.branch_if_nonzero(0,7))
+            m.layout.write_reg(0,1)
+            self.assertEqual(m.branch_if_nonzero(0,7),7)
+
     def test_packet_round_trip_across_all_layouts(self):
         src=Machine(HexMatrixLayout())
         for i in range(8): src.layout.write_reg(i,(i*37+11)&255)
