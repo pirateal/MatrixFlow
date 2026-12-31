@@ -142,3 +142,8 @@ controller jobs and all eight worker jobs passed.
 The artifact is retained for one day for qualification only. Production still
 needs a durable external state backend or replicated journal; hosted runner
 disks and short-lived workflow artifacts are not permanent storage.
+
+
+## Integration-branch takeover qualification
+
+The eight-worker controller-generation takeover workflow is enabled for this integration branch. A push commit whose message contains `[eight-worker-pool]` starts the complete qualification: four Ubuntu x86-64 workers, four Ubuntu ARM64 workers, generation-one controller, SQLite state handoff, and generation-two controller takeover. This qualification is intentionally separate from the lightweight pull-request preflight. The Actions artifact is temporary test handoff only, not production durability.
