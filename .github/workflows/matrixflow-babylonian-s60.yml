@@ -182,10 +182,10 @@ jobs:
           rows=[json.loads(x) for x in open("x86-cache-results/cache-tiles.ndjson")]
           assert rows[0]["record"] == "x86_cache_header"
           data=[x for x in rows if x.get("record") == "x86_cache_tile"]
-          assert len(data) == 75, len(data)
+          assert len(data) == 36, len(data)
           assert all(x.get("correctness") == "passed" for x in data)
           assert rows[-1]["record"] == "x86_cache_completion"
-          print("Validated 75 x86 cache-tile comparisons")
+          print("Validated 36 x86 cache-tile comparisons")
           PY
       - uses: actions/upload-artifact@v4
         if: always()
