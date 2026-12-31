@@ -153,6 +153,9 @@ jobs:
           # GGML_ASSERT(*cur_backend_id != -1) crash seen on some hosted VMs.
           # This is a correctness-first fallback; benchmark performance later.
           export GGML_CPU_DISABLE_FUSION=1
+          # Force the generic AVX2 CPU runtime instead of host-specific
+          # Sapphire Rapids/Zen backends, which have behaved inconsistently.
+          export OLLAMA_LLM_LIBRARY=cpu_avx2
           # The trace shows the assertion occurs inside common_fit_params;
           # skip llama.cpp's automatic device-memory fitting on CPU-only VMs.
           export LLAMA_ARG_FIT=off
