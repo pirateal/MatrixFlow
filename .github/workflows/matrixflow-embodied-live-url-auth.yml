@@ -1,4 +1,4 @@
-name: MatrixFlow Embodied Intelligence Live DayZ Observer (OIDC workers + agent key)
+name: MatrixFlow Embodied Intelligence Live DayZ Observer (single-user test)
 
 on:
   workflow_dispatch:
@@ -99,9 +99,9 @@ jobs:
             echo
             echo "**Relay:** ready"
             echo
-            echo "Download `mf-ei-bootstrap` for the session endpoint and `MatrixFlow-DayZ-Observer-v2` for the Windows client. Enter the endpoint and your private MF_EI_AGENT_TOKEN in the console."
+            echo "Download `mf-ei-bootstrap` for the session endpoint and `MatrixFlow-DayZ-Observer-v2` for the Windows client. Enter the endpoint in the console."
             echo
-            echo "The endpoint URL is not an access credential. The Windows observer must also present your private MF_EI_AGENT_TOKEN; worker roles authenticate with run-scoped GitHub OIDC identities."
+            echo "The temporary session URL is the single-user bearer credential. Worker roles authenticate with run-scoped GitHub OIDC identities."
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
