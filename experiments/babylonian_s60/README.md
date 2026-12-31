@@ -92,3 +92,15 @@ runs it on x86-64 and ARM64 and preserves JSON Lines output.
 
 The benchmark complements the storage round-trip tests; storage savings alone
 do not establish a throughput improvement.
+
+
+## FP4 bit-sliced bridge and MCCE adapter
+
+- `fp4_bridge.py` maps 64 S60 digits into six Boolean bit planes and implements parallel base-60 addition/carry.
+- `test_fp4_bridge.py` exhaustively checks all 7,200 digit-pair/carry states and randomized independent-lane batches.
+- `bench_fp4_bridge.c` measures the bridge against byte-digit scalar arithmetic, including transpose costs.
+- `s60_mcce_adapter.c` reuses the existing MCCE cache discovery, L1/L2/L3 tile planner and 4D lattice mapping. It compares flat scalar, nested MCCE scalar, nested six-plane and 4D lattice six-plane execution.
+
+Hosted Phase 4 results and interpretation: `docs/babylonian/S60_PHASE4_FP4_MCCE_RESULTS.md`.
+
+The six-plane circuit is currently a correctness bridge, not a performance default. MCCE scalar tiling showed an architecture-dependent result: useful on the tested ARM64 allocation, approximately neutral on the tested x86-64 allocation. Repeatability testing remains required.
