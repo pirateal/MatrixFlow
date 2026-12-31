@@ -77,6 +77,25 @@ jobs:
         run: |
           cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/babylonian_s60 experiments/babylonian_s60/s60_engine.c experiments/babylonian_s60/test_engine.c -o s60-engine-test
           ./s60-engine-test
+      - name: Benchmark forced S60 execution kernels
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -Iexperiments/babylonian_s60 experiments/babylonian_s60/s60_engine.c experiments/babylonian_s60/bench_engine.c -o s60-engine-bench
+          ./s60-engine-bench | tee s60-results/engine-benchmark.ndjson
+      - name: Validate S60 execution benchmark
+        run: |
+          python - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("s60-results/engine-benchmark.ndjson")]
+          assert rows[0]["record"] == "s60_engine_benchmark_header"
+          data=[x for x in rows if x.get("record") == "s60_engine_benchmark"]
+          assert len(data) == 12, len(data)
+          assert {x["kernel"] for x in data} == {"flat","cache_tiled","six_plane"}
+          assert {x["stages"] for x in data} == {8,128}
+          assert {x["bytes_per_array"] for x in data} == {262144,1048576}
+          assert all(x["correctness"] == "passed" for x in data)
+          assert rows[-1]["record"] == "s60_engine_benchmark_completion"
+          print("Validated 12 forced-kernel timing records; every result passed exact-output checks")
+          PY
       - name: Exhaustive and exact arithmetic tests
         run: python -m unittest discover -s experiments/babylonian_s60 -v
       - name: Compile native benchmarks
