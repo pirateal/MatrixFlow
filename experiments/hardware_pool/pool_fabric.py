@@ -89,6 +89,8 @@ class PoolBridgeController(BridgeController):
         if metadata=={"kind":CONTROL_KIND}:
             if source not in self.workers:
                 raise PermissionError("unauthorized pool control source")
+            if metadata not in ({"kind":CONTROL_KIND},{"kind":"pool-heartbeat"}):
+                raise PermissionError("unsupported pool stream kind")
             local,remote=socket.socketpair()
             threading.Thread(target=rpc_loop,
                 args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock),
@@ -103,6 +105,20 @@ def rpc(sock, op, **fields):
     if not response.get("ok"):
         raise RuntimeError(response.get("error","PoolError")+": "+response.get("message",""))
     return response.get("data")
+
+
+def heartbeat_pump(sock, interval, stop_event, role_state, role_lock, errors, rpc_fn=rpc):
+    """Keep worker liveness independent from synchronous task execution."""
+    while not stop_event.wait(interval):
+        try:
+            state=rpc_fn(sock,"heartbeat")
+            with role_lock:
+                role_state["role"]=state["role"]
+                role_state["last_seen_monotonic"]=time.monotonic()
+        except Exception as exc:
+            errors.append(exc)
+            stop_event.set()
+            return
 
 
 def task_vectors(seed):
@@ -351,7 +367,12 @@ def run_worker_session(args, record):
     expected=set(x.strip() for x in args.workers.split(",") if x.strip())
     if set(record.get("workers",[]))!=expected or args.worker_id not in expected:
         raise PermissionError("pool rendezvous roster mismatch")
-    raw=mux=control=None
+    raw=mux=control=heartbeat_control=None
+    heartbeat_stop=None
+    heartbeat_thread=None
+    heartbeat_errors=[]
+    role_state={}
+    role_lock=threading.Lock()
     try:
         raw=connect_websocket_retry(record["url"],timeout=min(args.timeout,120))
         stream=TLSByteStream(raw,expected_fingerprint=record["tls_fingerprint"])
@@ -371,6 +392,14 @@ def run_worker_session(args, record):
             PermissionError("worker accepts no inbound service streams")),stream_id_start=2)
         control=mux.open_stream({"kind":CONTROL_KIND},timeout=25)
         role=rpc(control,"register",inventory=runtime.inventory,capabilities=runtime.capabilities)["role"]
+        role_state["role"]=role
+        heartbeat_control=mux.open_stream({"kind":"pool-heartbeat"},timeout=25)
+        heartbeat_stop=threading.Event()
+        heartbeat_thread=threading.Thread(target=heartbeat_pump,
+            args=(heartbeat_control,args.heartbeat_interval,heartbeat_stop,
+                  role_state,role_lock,heartbeat_errors),daemon=True,
+            name="matrixflow-worker-heartbeat")
+        heartbeat_thread.start()
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"],
@@ -379,14 +408,12 @@ def run_worker_session(args, record):
             "ai_model_digest":runtime.inventory.get("ai_inference",{}).get("model_digest"),
             "ai_available":runtime.inventory.get("ai_inference",{}).get("available",False)},sort_keys=True),flush=True)
         deadline=time.monotonic()+args.duration
-        last_heartbeat=0.0
         while time.monotonic()<deadline:
             try:
-                now=time.monotonic()
-                if now-last_heartbeat>=args.heartbeat_interval:
-                    state=rpc(control,"heartbeat")
-                    role=state["role"]
-                    last_heartbeat=now
+                if heartbeat_errors:
+                    raise RuntimeError("independent worker heartbeat failed") from heartbeat_errors[0]
+                with role_lock:
+                    role=role_state["role"]
                 if role=="active":
                     lease=rpc(control,"claim")
                     if lease:
@@ -398,6 +425,8 @@ def run_worker_session(args, record):
                         task={"protocol_version":1,"task_id":lease["task_id"],
                               "capability":lease["capability"],"payload":payload}
                         result=runtime.execute(task)
+                        if heartbeat_errors:
+                            raise RuntimeError("worker heartbeat lost during task execution") from heartbeat_errors[0]
                         if result["status"]=="success":
                             rpc(control,"complete",task_id=lease["task_id"],
                                 lease_token=lease["lease_token"],result=result)
@@ -417,6 +446,13 @@ def run_worker_session(args, record):
         if not mux._closed.wait(args.shutdown_wait):
             raise TimeoutError("controller did not close the pool session")
     finally:
+        if heartbeat_stop is not None:
+            heartbeat_stop.set()
+        if heartbeat_control is not None:
+            try: heartbeat_control.close()
+            except OSError: pass
+        if heartbeat_thread is not None:
+            heartbeat_thread.join(timeout=3)
         if control is not None:
             try: control.close()
             except OSError: pass
