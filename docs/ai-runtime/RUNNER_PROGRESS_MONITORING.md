@@ -1,7 +1,7 @@
 # MatrixFlow Runner Progress Monitor and Watchdog
 
 **Branch:** `matrixflow-ai-compute-worker-v1`  
-**Status:** design based on the current hardware-pool and inference workflows  
+**Status:** M1 live Actions monitor and first M2 independent-heartbeat increment implemented and CI-tested  
 **Main:** unchanged
 
 ## Decision
@@ -195,3 +195,31 @@ This was not evidence that the four runners lacked enough RAM or that llama.cpp 
 The monitoring gap made the failure expensive: there was no independent observer that surfaced the controller's fatal CLI error immediately and marked the other three workers as blocked on a missing controller. A monitor should have reported the controller failure within seconds and stopped/replaced the cohort instead of leaving workers waiting.
 
 **Corrective decision:** do not simply rerun this old TUN-overlay workflow as the next inference test. The resource-scaling plan already calls for using the newer authenticated hardware-pool MuxTunnel rather than reviving a parallel overlay. Build the first monitored inference test on that fabric, with a dedicated controller/monitor job separate from compute workers. If the legacy workflow is retained for regression testing, generate an ephemeral TLS certificate/key before controller launch and pass both required arguments, then add a fast controller-startup health gate.
+
+
+## Live validation results
+
+### Read-only progress smoke test
+
+- Workflow run: [52943558719](https://github.com/pirateal/MatrixFlow/actions/runs/52943558719)
+- Two independent Ubuntu 24.04 worker jobs were observed by the separate monitor job.
+- The monitor printed refreshed snapshots every two seconds, including each worker's current step and elapsed time.
+- It observed both workers transition from startup to ready and then completion.
+- Final result: all expected jobs completed successfully; monitor job passed.
+
+### Failure detection and early cancellation test
+
+- Workflow run: [52944001939](https://github.com/pirateal/MatrixFlow/actions/runs/52944001939)
+- One worker deliberately failed after startup; the second worker was deliberately held in a 120-second sleep.
+- The monitor detected the failed worker, printed the cohort state, and requested workflow cancellation through the GitHub Actions API.
+- The slow worker ended as `cancelled`; it did not wait for its 120-second sleep or the four-minute job timeout.
+- The overall workflow correctly ended as `cancelled`, which is the expected outcome of the deliberate failure-injection test. The monitor's cancellation request is visible in its logs.
+
+### Pool heartbeat validation
+
+- Workflow run: [52943905993](https://github.com/pirateal/MatrixFlow/actions/runs/52943905993)
+- Python compilation, C FP4 kernel build, scheduler tests, transport tests and hardware-pool unit tests all passed.
+- The test suite now covers independent heartbeat transmission while the worker's main thread is busy, role refresh, heartbeat failure propagation, and routing the additional authenticated heartbeat stream through the existing controller.
+- Result: workflow passed.
+
+These tests establish the first two monitoring layers: GitHub job/step visibility with fast cohort abort, and worker liveness independent of synchronous task execution. They do not yet prove an eight-worker AI pool with the new second heartbeat stream under real long-running inference. That remains a required integration qualification before relying on the change for production pool runs.
