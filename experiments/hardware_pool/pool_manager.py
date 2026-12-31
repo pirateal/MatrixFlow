@@ -84,9 +84,29 @@ class HardwarePool:
                    (now-self.heartbeat_timeout,))
         active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
         slots=max(0,self.active_capacity-active)
-        candidates=db.execute("""SELECT worker_id FROM workers
-          WHERE status='online' AND role='standby'
-          ORDER BY last_seen DESC, registered_at ASC LIMIT ?""",(slots,)).fetchall()
+        if self.preferred_active_architecture is None:
+            candidates=db.execute("""SELECT worker_id FROM workers
+              WHERE status='online' AND role='standby'
+              ORDER BY last_seen DESC, registered_at ASC LIMIT ?""",(slots,)).fetchall()
+        else:
+            # During initial formation, do not promote a standby merely because
+            # the preferred architecture has not joined yet. Once a preferred
+            # active node actually goes offline, any compatible standby may
+            # fill that failed slot (ARM promotion is the intended failover).
+            failed_preferred=db.execute("""SELECT COUNT(*) FROM workers
+              WHERE architecture=? AND role='active' AND status='offline'""",
+              (self.preferred_active_architecture,)).fetchone()[0]
+            if failed_preferred:
+                candidates=db.execute("""SELECT worker_id FROM workers
+                  WHERE status='online' AND role='standby'
+                  ORDER BY CASE WHEN architecture=? THEN 0 ELSE 1 END,
+                           last_seen DESC, registered_at ASC LIMIT ?""",
+                  (self.preferred_active_architecture,slots)).fetchall()
+            else:
+                candidates=db.execute("""SELECT worker_id FROM workers
+                  WHERE status='online' AND role='standby' AND architecture=?
+                  ORDER BY last_seen DESC, registered_at ASC LIMIT ?""",
+                  (self.preferred_active_architecture,slots)).fetchall()
         for row in candidates:
             wid=row["worker_id"]
             db.execute("UPDATE workers SET role='active',promoted_at=? WHERE worker_id=?",(now,wid))
