@@ -27,24 +27,28 @@ jobs:
             experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
             experiments/embodied_intelligence/operator_console/obs_capture.py \
             experiments/embodied_intelligence/operator_console/test_obs_capture.py \
+            experiments/embodied_intelligence/operator_console/display_capture.py \
+            experiments/embodied_intelligence/operator_console/capture_preview.py \
+            experiments/embodied_intelligence/operator_console/test_display_capture.py \
             experiments/embodied_intelligence/operator_console/console_protocol.py
       - name: Test OBS adapter and console helpers
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
           python -m pip install -r requirements.txt
-          python -m unittest -v test_obs_capture.py
+          python -m unittest -v test_obs_capture.py test_display_capture.py
           python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Package Windows operator console
         run: |
           set -euo pipefail
           cd experiments/embodied_intelligence/operator_console
-          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-OBS.zip" \
-            matrixflow_operator_console.py console_protocol.py obs_capture.py requirements.txt \
-            run_operator_console.bat README.md OBS_CAPTURE_SETUP.md
+          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip" \
+            matrixflow_operator_console.py console_protocol.py obs_capture.py display_capture.py \
+            capture_preview.py test_display_capture.py requirements.txt run_operator_console.bat \
+            run_capture_preview.bat README.md OBS_CAPTURE_SETUP.md CAPTURE_ENGINE_SETUP.md
           unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-OBS.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: MatrixFlow-Agent-Operator-Console-v3-OBS
+          name: MatrixFlow-Agent-Operator-Console-v3-Capture
           path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3-OBS.zip
           retention-days: 7
