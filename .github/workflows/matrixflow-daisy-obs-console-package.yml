@@ -3,7 +3,7 @@ name: MatrixFlow Daisy OBS Console Package
 on:
   push:
     branches:
-      - matrixflow-daisy-obs-capture-v1
+      - matrixflow-daisy-capture-engine-v1
     paths:
       - "experiments/embodied_intelligence/operator_console/**"
       - ".github/workflows/matrixflow-daisy-obs-console-package.yml"
@@ -46,7 +46,7 @@ jobs:
             matrixflow_operator_console.py console_protocol.py obs_capture.py display_capture.py \
             capture_preview.py test_display_capture.py requirements.txt run_operator_console.bat \
             run_capture_preview.bat README.md OBS_CAPTURE_SETUP.md CAPTURE_ENGINE_SETUP.md
-          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-OBS.zip"
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3-Capture.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: MatrixFlow-Agent-Operator-Console-v3-Capture
