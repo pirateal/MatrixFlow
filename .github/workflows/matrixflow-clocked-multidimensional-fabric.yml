@@ -1,0 +1,43 @@
+name: MatrixFlow Clocked Multidimensional Fabric
+on:
+  push:
+    branches: [matrixflow-clocked-multidimensional-fabric-v1]
+    paths:
+      - "experiments/emulator_overlay/matrixflow_clocked_multidimensional_fabric.c"
+      - ".github/workflows/matrixflow-clocked-multidimensional-fabric.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fabric:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture CPU and cache topology
+        run: |
+          mkdir -p results
+          { date -u; uname -a; lscpu; grep -E 'Cpus_allowed_list|Mems_allowed_list' /proc/self/status; } | tee results/host.txt
+      - name: Compile, execute and verify fabric
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_clocked_multidimensional_fabric.c -o results/fabric
+          ./results/fabric | tee results/fabric.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("results/fabric.jsonl") if x.strip()]
+          profiles=[x for x in rows if "dimensions" in x]
+          assert [x["dimensions"] for x in profiles]==[1,2,3,6], profiles
+          assert all(x["exact_match"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: exact scalar differential verification in 1D/2D/3D/6D.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-clocked-fabric-${{ matrix.runner }}
+          path: results/
+          retention-days: 14
