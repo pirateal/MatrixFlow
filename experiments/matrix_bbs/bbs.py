@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from task_queue import TaskQueue
 from worker_pool import WorkerPool
+from witness_client import WitnessClient
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -62,10 +63,38 @@ def initialise(db):
     for name,token in issued.items(): print(f"{name}_TOKEN={token}")
     print("Tokens are stored only as SHA-256 hashes in the database.")
 class BBS:
-    def __init__(self,db):
+    def __init__(self,db,witness_client=None,controller_id=None,controller_epoch=None,lease_token=None,require_witness=False):
         self.db=db
         self.tasks=TaskQueue(db)
         self.workers=WorkerPool(db)
+        self.witness_client=witness_client
+        self.controller_id=controller_id
+        self.controller_epoch=controller_epoch
+        self.lease_token=lease_token
+        self.require_witness=bool(require_witness)
+
+    def authorize_controller_write(self,method,path):
+        """Fail closed on BBS API writes when witness enforcement is enabled.
+
+        This is an admission guard, not an atomic storage fence: a witness lease
+        can change after validation and before a local SQLite commit. Strict
+        split-brain prevention still requires a shared/central write authority
+        or storage that rejects stale epochs at commit time.
+        """
+        if method.upper() != "POST" or not path.startswith("/api/v1/"):
+            return
+        if not self.require_witness:
+            return
+        if (self.witness_client is None or not self.controller_id
+                or self.controller_epoch is None or not self.lease_token):
+            raise PermissionError("CONTROLLER_AUTHORITY_REQUIRED")
+        try:
+            valid=self.witness_client.validate(
+                self.controller_id,self.controller_epoch,self.lease_token)
+        except Exception as exc:
+            raise PermissionError("WITNESS_UNAVAILABLE") from exc
+        if not valid:
+            raise PermissionError("CONTROLLER_LEASE_FENCED")
     def task_audit(self,actor,action,task_id,detail=None):
         c=connect(self.db)
         audit(c,actor["id"],action,"task",task_id,detail)
@@ -201,7 +230,9 @@ class Handler(BaseHTTPRequestHandler):
             auth=self.headers.get("Authorization","")
             token=auth[7:] if auth.startswith("Bearer ") else ""
             actor=self.server.app.principal(token)
-            result=self.server.app.handle(method,self.path.split("?")[0],actor,payload)
+            clean_path=self.path.split("?")[0]
+            self.server.app.authorize_controller_write(method,clean_path)
+            result=self.server.app.handle(method,clean_path,actor,payload)
             self.respond(200,result)
         except PermissionError as e: self.respond(401,{"error":str(e)})
         except KeyError as e: self.respond(404,{"error":str(e).strip("'")})
