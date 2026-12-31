@@ -150,14 +150,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(404, {"error":"unknown API route"}); return
         if not self.rate_ok():
             self.send_json(429, {"error":"Demo rate limit: 18 requests per minute per client"}); return
+        if path == "/api/tools/run":
+            try:
+                body = self.read_body()
+                name = body.get("tool")
+                result = run_tool(self.server, name, body.get("arguments", {}))
+                self.send_json(200, {"ok":True,"tool":name,"result":result})
+            except Exception as e:
+                self.send_json(400, {"error":str(e)[:300]})
+            return
         if not self.server.inference_lock.acquire(blocking=False):
             self.send_json(503, {"error":"The local model is busy. Please retry in a few seconds."}); return
         try:
             body = self.read_body()
-            if path == "/api/tools/run":
-                name = body.get("tool")
-                result = run_tool(self.server, name, body.get("arguments", {}))
-                self.send_json(200, {"ok":True,"tool":name,"result":result}); return
             if path == "/api/duo/run":
                 prompt = body.get("message", "")
                 if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 3000:
