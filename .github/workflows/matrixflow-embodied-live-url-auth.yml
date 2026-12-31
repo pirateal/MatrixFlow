@@ -63,20 +63,14 @@ jobs:
           sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
       - name: Start authenticated relay and publish non-secret endpoint
         env:
-          MF_EI_AGENT_TOKEN: ${{ secrets.MF_EI_AGENT_TOKEN }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
           set -euo pipefail
-          if [ -z "${MF_EI_AGENT_TOKEN:-}" ] || [ "${#MF_EI_AGENT_TOKEN}" -lt 32 ]; then
-            echo "::error::Add a random 32+ character repository Actions secret named MF_EI_AGENT_TOKEN."
-            exit 1
-          fi
-          echo "::add-mask::$MF_EI_AGENT_TOKEN"
           MF_EI_PATH="$(openssl rand -hex 32)"
           echo "::add-mask::$MF_EI_PATH"
-          export MF_EI_PATH MF_EI_AGENT_TOKEN GITHUB_RUN_ID GITHUB_WORKFLOW_REF
-          nohup env MF_EI_PATH="$MF_EI_PATH" MF_EI_AGENT_TOKEN="$MF_EI_AGENT_TOKEN" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" python experiments/embodied_intelligence/live/relay_path.py >/tmp/mf-ei-relay.log 2>&1 &
+          export MF_EI_PATH GITHUB_RUN_ID GITHUB_WORKFLOW_REF
+          nohup env MF_EI_PATH="$MF_EI_PATH" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" python experiments/embodied_intelligence/live/relay_path.py >/tmp/mf-ei-relay.log 2>&1 &
           for i in $(seq 1 30); do
             grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log && break
             sleep 1
