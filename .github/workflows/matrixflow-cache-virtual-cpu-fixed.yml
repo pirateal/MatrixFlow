@@ -1,0 +1,40 @@
+name: MatrixFlow Cache-Resident Virtual CPU Quick Test (fixed)
+on:
+  push:
+    branches: [matrixflow-qemu-tcg-backend-exploration-v1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cache-vcpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record host limits and cache topology
+        run: |
+          mkdir -p results
+          { date -u; uname -a; lscpu; grep -E 'Cpus_allowed_list|Mems_allowed_list' /proc/self/status; } | tee results/host.txt
+      - name: Compile and run cache-resident VCPU comparison
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror experiments/emulator_overlay/matrixflow_cache_virtual_cpu.c -o results/cache-vcpu
+          ./results/cache-vcpu | tee results/benchmark.jsonl
+          python3 - <<'PY'
+          import json
+          rows=[json.loads(x) for x in open("results/benchmark.jsonl") if x.strip()]
+          profiles=[x for x in rows if "contexts" in x]
+          assert len(profiles)==4, profiles
+          assert all(x["checksum_match"] for x in profiles), profiles
+          assert rows[-1]["status"]=="PASS"
+          print("PASS: all MatrixFlow bit-plane virtual CPU results exactly match scalar reference.")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-cache-vcpu-fixed-${{ matrix.runner }}
+          path: results/
+          retention-days: 14
