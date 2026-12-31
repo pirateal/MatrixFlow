@@ -21,7 +21,6 @@ from .relay_client import MatrixFlowRelayClient
 class DaisyImageBridge(Node):
     def __init__(self):
         super().__init__("matrixflow_daisy_image_bridge")
-        self.declare_parameter("endpoint", os.environ.get("MATRIXFLOW_WS_ENDPOINT", ""))
         self.declare_parameter("image_topic", "/camera/image")
         self.declare_parameter("camera_info_topic", "")
         self.declare_parameter("goal", "Observe the camera scene and report notable changes. Do not control the robot.")
@@ -29,7 +28,7 @@ class DaisyImageBridge(Node):
         self.declare_parameter("jpeg_quality", 75)
         self.declare_parameter("max_fps", 2.0)
 
-        endpoint = str(self.get_parameter("endpoint").value).strip()
+        endpoint = str(os.environ.get("MATRIXFLOW_WS_ENDPOINT", "")).strip()
         self.image_topic = str(self.get_parameter("image_topic").value)
         self.goal = str(self.get_parameter("goal").value)[:500]
         self.max_width = max(320, min(1920, int(self.get_parameter("max_width").value)))
