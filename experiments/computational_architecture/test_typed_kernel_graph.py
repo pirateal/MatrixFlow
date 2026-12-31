@@ -150,6 +150,8 @@ class TypedKernelGraphTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported"):
             deserialize_graph(encoded.replace(b"matrixflow.typed-kernel-graph.v1",
                                                b"matrixflow.typed-kernel-graph.v9"))
+        with self.assertRaisesRegex(ValueError, "node ID and kind must be strings"):
+            deserialize_graph(encoded.replace(b'"node_id":"left"', b'"node_id":[]'))
 
     def test_graph_external_input_set_is_exact(self):
         with self.assertRaisesRegex(ValueError, "external input set mismatch"):
