@@ -145,3 +145,37 @@ The existing `experiments/runner_pool/worker.py` implementation is a hosted-runn
 - `MatrixFlow Persistent Controller Tests` run validates task persistence after queue reopen, lease expiry/reclaim, stale-owner rejection, and result persistence.
 - `MatrixFlow Controller Handoff Qualification` run uses an Ubuntu x86-64 active job to create and back up the SQLite database, then an Ubuntu ARM64 standby job to restore it, reclaim the expired job, reject the old lease, submit a result, and verify completion.
 - Until the second job passes, the cross-architecture handoff remains unqualified. Even after it passes, production promotion still requires a real fencing/ownership mechanism and a continuously reachable stable endpoint.
+
+## Round-robin controller ownership integration (experimental)
+
+The BBS HTTP handler now has an opt-in controller-write admission guard. Set
+`MATRIXFLOW_REQUIRE_WITNESS=1` and provide `MATRIXFLOW_WITNESS_URL`,
+`MATRIXFLOW_WITNESS_SECRET`, `MATRIXFLOW_CONTROLLER_ID`,
+`MATRIXFLOW_CONTROLLER_EPOCH`, and `MATRIXFLOW_CONTROLLER_LEASE_TOKEN`.
+Every authenticated `POST /api/v1/*` request validates the current owner,
+epoch, and lease token with the independent witness. Missing configuration,
+a rejected lease, or an unavailable witness rejects the write. Read-only API
+requests remain available. The default remains legacy-compatible unless the
+operator explicitly enables enforcement.
+
+This guard is a first integration milestone, **not a complete storage fence**.
+There is a time-of-check/time-of-use window between witness validation and a
+local SQLite commit. If the witness changes owners in that interval, a stale
+controller with an isolated local database could still commit locally. Strict
+split-brain prevention requires writes to pass through a single fenced write
+authority, or a storage layer that checks the monotonically increasing epoch
+atomically at commit time. Do not label this as production HA.
+
+The round-robin pool model is: any eligible member may be promoted; one member
+is active, another is warm standby, and remaining members are replacement
+candidates. The witness must be outside the active controller's failure
+domain and retain its own durable authority state. The controller identity is
+a pool-member identity, not a permanently assigned machine role.
+
+The job database is still transferred by consistent SQLite backup snapshots
+in the current qualification workflow. Continuous replication, lag tracking,
+durable commit acknowledgement, and automated promotion/rejoin are not yet
+implemented. A machine's local disk must therefore not be treated as the
+system's durable queue. The next qualification must measure acknowledged-job
+loss (RPO), promotion time (RTO), stale-writer rejection, and standby catch-up
+before/after a controller disappears.
