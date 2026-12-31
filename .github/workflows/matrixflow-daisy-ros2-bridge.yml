@@ -51,6 +51,7 @@ jobs:
         run: |
           set -eo pipefail
           source /opt/ros/jazzy/setup.bash
+          source "$GITHUB_WORKSPACE/ros2_ws/install/setup.bash"
           set -u
           PYTHONPATH=experiments/embodied_intelligence/ros2_bridge \
             python3 -m unittest discover \
