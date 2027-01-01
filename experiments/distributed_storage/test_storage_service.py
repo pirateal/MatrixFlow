@@ -122,6 +122,23 @@ class SwarmStorageServiceTests(unittest.TestCase):
         source.write_bytes(data)
         return source, data
 
+    def add_node(self, node_id):
+        store = BlobStore(self.root / node_id, chunk_size=4096)
+        node = StorageNode(node_id, store)
+        client_socket, server_socket = socket.socketpair()
+        client_mux = MuxTunnel(client_socket, on_open=deny, stream_id_start=2)
+        server_mux = MuxTunnel(server_socket, on_open=node.route_open, stream_id_start=1)
+        self.stores[node_id] = store
+        self.client_muxes[node_id] = client_mux
+        self.server_muxes[node_id] = server_mux
+        client = StorageClient(
+            node_id,
+            lambda mux=client_mux: mux.open_stream(STORAGE_OPEN, timeout=10),
+            timeout=30,
+        )
+        self.nodes[node_id] = client
+        return client
+
     def test_storage_service_runs_over_mux_and_checks_identity(self):
         self.assertEqual(
             self.nodes["node-primary"].ping()["node_id"], "node-primary"
@@ -350,6 +367,74 @@ class SwarmStorageServiceTests(unittest.TestCase):
             gateway.select_model_files(gguf, ["*Q4_K_M.gguf"]),
             ["model-Q4_K_M.gguf"],
         )
+
+    def test_durable_archive_survives_complete_runner_cohort_replacement(self):
+        data = bytes((i * 47 + 23) & 255 for i in range(233_117))
+        digest = hashlib.sha256(data).hexdigest()
+        spec = HuggingFaceModelFile(
+            "matrixflow-test/durable-cache", "0123456789abcdef0123456789abcdef01234567",
+            "weights/durable-model.safetensors", expected_sha256=digest,
+        )
+        archive = S3CompatibleObjectStore(FakeS3Client(), "matrixflow-test-bucket")
+        gateway = ModelCacheGateway(self.volume, durable_store=archive)
+        receipt = gateway.cache_response(
+            spec,
+            MemoryResponse(data, {
+                "Content-Length": str(len(data)),
+                "X-Linked-ETag": f'"{digest}"',
+            }),
+            "node-primary", ["node-standby-a", "node-standby-b"],
+            chunk_size=8192,
+        )
+        self.assertTrue(receipt["durable_archive"]["durable"])
+        self.assertTrue(archive.has_blob(spec.blob_id))
+        object_keys = list(archive.client.objects)
+        self.assertGreater(len(object_keys), 1)  # chunks plus the manifest
+
+        # Simulate the complete ephemeral runner cohort disappearing.
+        for mux in self.client_muxes.values():
+            mux.close(graceful=True, shutdown_timeout=0.5)
+        for mux in self.server_muxes.values():
+            mux.close(graceful=True, shutdown_timeout=0.5)
+
+        replacement = {
+            name: self.add_node(name)
+            for name in ("replacement-primary", "replacement-standby-a", "replacement-standby-b")
+        }
+        replacement_volume = DistributedStorageVolume(replacement, replica_count=3)
+
+        def no_upstream_network(*args, **kwargs):
+            raise AssertionError("durable swarm cache should not redownload the model")
+
+        recovered_gateway = ModelCacheGateway(
+            replacement_volume, opener=no_upstream_network, durable_store=archive,
+        )
+        recovered = recovered_gateway.cache_file(
+            spec, "replacement-primary",
+            ["replacement-standby-a", "replacement-standby-b"],
+            chunk_size=8192,
+        )
+        self.assertTrue(recovered["already_cached"])
+        self.assertTrue(recovered["durable_archived"])
+        self.assertEqual(recovered["sha256"], digest)
+        self.assertEqual(len(recovered["replica_acknowledgements"]), 2)
+
+        materialized = recovered_gateway.materialize_file(
+            spec, "replacement-standby-b",
+        )
+        self.assertTrue(materialized["verified"])
+        local_path = (
+            self.stores["replacement-standby-b"].root
+            / "materialized" / spec.filename
+        )
+        self.assertEqual(local_path.read_bytes(), data)
+
+    def test_object_archive_rejects_bad_content_address(self):
+        archive = S3CompatibleObjectStore(FakeS3Client(), "matrixflow-test-bucket")
+        with self.assertRaises(IntegrityError):
+            archive.put_chunk(hashlib.sha256(b"original").hexdigest(), b"tampered")
+        with self.assertRaises(ValueError):
+            archive.put_chunk("../not-a-digest", b"data")
 
     def test_corrupt_replica_is_not_accepted(self):
         source, _ = self.make_source()
