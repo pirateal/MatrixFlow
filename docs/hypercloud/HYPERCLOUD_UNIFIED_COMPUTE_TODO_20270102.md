@@ -114,12 +114,28 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [x] Full QEMU VM lifecycle qualification passed again on x86-64 and ARM64: [GitHub Actions run 53171341365](https://github.com/pirateal/MatrixFlow/actions/runs/53171341365).
 - [ ] CPU-only Qwen2.5-0.5B GGUF inference workflow added with accelerator backends explicitly disabled. Corrected workflow-expression run is queued: [AI inference qualification](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-hypercloud-cpu-ai-inference.yml). No inference performance claim until the model actually runs.
 
+## Tensor planner, SIMD and CPU inference milestones
+
+- [x] Dynamic-programming dense tensor/matrix-chain planner implemented and qualified on both architectures in [run 53173766379](https://github.com/pirateal/MatrixFlow/actions/runs/53173766379). It reproduces the classic six-matrix reference cost of 15,125 multiply-accumulates (30,250 estimated FLOPs), with an explicit parenthesization. Short chains are cross-checked against exhaustive search.
+- [x] Three-tensor exact integer contraction benchmark and independent reference remain green on both architectures. The planner currently handles dense chains, not arbitrary tensor-network hypergraphs.
+- [x] CPU-only Qwen2.5-0.5B-Instruct Q4_K_M inference passed on x86-64 and ARM64 in [run 53172610275](https://github.com/pirateal/MatrixFlow/actions/runs/53172610275); report-format validation also passed in [run 53173415299](https://github.com/pirateal/MatrixFlow/actions/runs/53173415299).
+  - Model revision: `bartowski/Qwen2.5-0.5B-Instruct-GGUF@41ba88dbac95fed2528c92514c131d73eb5a174b`.
+  - GGUF SHA-256: `6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653`; size 397,808,192 bytes.
+  - x86-64 Xeon Platinum 8573C: 49.4 generated tokens/s, peak RSS 507,176 KiB.
+  - ARM64 Neoverse-N2 runner: 75.1 generated tokens/s, peak RSS 686,544 KiB.
+  - One measured sample per architecture so far; these are not a controlled cross-CPU comparison. The build explicitly disabled CUDA, HIP, Vulkan, OpenCL, SYCL and Metal, and confirmed the CPU backend was included.
+- [x] FP4 backend throughput measurements and per-backend checksum equality passed in [run 53173766379](https://github.com/pirateal/MatrixFlow/actions/runs/53173766379):
+  - x86-64 at 4 KiB: scalar 1.57 Gops/s, AVX2 56.0, AVX-512 124.0; at 16 MiB: scalar 1.55, AVX2 23.8, AVX-512 25.9.
+  - ARM64 at 4 KiB: scalar 1.86 Gops/s, NEON 12.0, SVE 12.1; at 16 MiB: scalar 1.82, NEON 11.1, SVE 10.7.
+- [x] Kernel registry selection is conservative and evidence-based: scalar remains selected for ARM64 and small x86 arrays; the unrolled x86 candidate is selected only at 1,048,576 elements and above. The benchmark showed small/noisy gains, so it remains experimental rather than being promoted as a universal speedup.
+- [x] Full HyperCloud virtualization qualification passed again on the latest complete baseline: [run 53173766371](https://github.com/pirateal/MatrixFlow/actions/runs/53173766371).
+
 ## Remaining high-value work
-- [ ] Add an independent tensor-contraction workload and compare contraction order/layouts.
+- [x] Add exact three-tensor contraction-order tests and a dynamic-programming dense matrix-chain planner; cross-architecture tests pass.
 - [ ] Add memory bandwidth, latency and pointer-chase tests with repeatability.
 - [ ] Inspect compiler vectorization reports and generated assembly for the GEMM kernels.
-- [ ] Prototype kernel registry and safe precompiled-kernel selection before attempting arbitrary JIT execution.
-- [ ] Qualify a small CPU-only AI inference model with explicit CPU backend and measured memory/tokens per second.
+- [x] Prototype a bounded C ABI registry and measured precompiled-kernel selection; no arbitrary JIT or downloaded code execution.
+- [x] Qualify CPU-only Qwen2.5-0.5B Q4_K_M inference on x86-64 and ARM64 with accelerator backends disabled; record memory and generation throughput.
 - [ ] Compare host-native and QEMU guest compute when QEMU is installed; current hosted runner inventory shows KVM unavailable and QEMU absent in the kernel-lab jobs.
 
 ## Deliverables
