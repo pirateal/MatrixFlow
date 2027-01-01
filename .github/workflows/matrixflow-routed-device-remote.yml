@@ -9,6 +9,10 @@ on:
       - "experiments/network_node/routed_device.py"
       - "experiments/network_node/reverse_tcp_bridge.py"
       - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/tun_mux_overlay.py"
+      - "experiments/network_node/tun_mux_overlay_integration_test.py"
+      - "experiments/network_node/overlay_generation.py"
+      - "experiments/network_node/overlay_generation_test.py"
       - "experiments/network_node/routed_device_test.py"
       - "experiments/network_node/routed_device_fabric_test.py"
       - ".github/workflows/matrixflow-routed-device-remote.yml"
@@ -37,10 +41,13 @@ jobs:
         run: |
           python -m py_compile experiments/network_node/routed_device.py
           python -m py_compile experiments/network_node/reverse_tcp_bridge.py
+          python -m py_compile experiments/network_node/tun_mux_overlay.py
           python experiments/network_node/routed_device_test.py
           python experiments/network_node/virtual_port_map_test.py
+          python experiments/network_node/overlay_generation_test.py
           python experiments/network_node/tcp_mux_test.py
           python experiments/network_node/reverse_tcp_bridge_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
 
   controller:
     needs: preflight
