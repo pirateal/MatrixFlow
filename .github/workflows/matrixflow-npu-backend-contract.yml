@@ -68,3 +68,10 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror \
             test_fp4_end_to_end.c -o test_fp4_end_to_end
           ./test_fp4_end_to_end --repeats 7
+
+      - name: Benchmark resident-layout multi-stage FP4 pipeline
+        working-directory: experiments/npu_backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            test_fp4_pipeline.c -o test_fp4_pipeline
+          ./test_fp4_pipeline --repeats 7
