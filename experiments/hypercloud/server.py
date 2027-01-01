@@ -242,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in ("/api/vms/create", "/api/vms/stop", "/api/vms/checkpoint"):
+        if path not in ("/api/vms/create", "/api/vms/stop", "/api/vms/checkpoint", "/api/vms/restore"):
             self._send(404, "text/plain; charset=utf-8", b"Not found")
             return
         token = self.vm_api_token
@@ -290,7 +290,7 @@ class Handler(BaseHTTPRequestHandler):
                 if instance["worker_id"] != body["target_worker"]:
                     raise ValueError("stop target does not own this VM")
                 command = queue.enqueue_stop(**body)
-            else:
+            elif path == "/api/vms/checkpoint":
                 allowed = {"request_id", "vm_id", "target_worker", "chunk_size"}
                 if set(body) - allowed or not {"request_id", "vm_id", "target_worker"} <= set(body):
                     raise ValueError("checkpoint requires request_id, vm_id and target_worker; optional chunk_size")
@@ -305,6 +305,55 @@ class Handler(BaseHTTPRequestHandler):
                 if not worker or not worker.get("online") or worker.get("role") != "active":
                     raise ValueError("checkpoint worker is not currently online and active")
                 command = queue.enqueue_checkpoint(**body)
+            else:
+                allowed = {"request_id", "source_vm_id", "blob_id", "image_id", "target_worker",
+                           "vcpus", "memory_mb", "acceleration", "timeout_seconds"}
+                required = {"request_id", "source_vm_id", "blob_id", "image_id", "target_worker"}
+                if set(body) - allowed or not required <= set(body):
+                    raise ValueError("restore requires request_id, source_vm_id, blob_id, image_id and target_worker")
+                instance = next((item for item in queue.list_instances()
+                                 if item["vm_id"] == body["source_vm_id"]), None)
+                if not instance or instance["state"] != "stopped":
+                    raise ValueError("only a controller-confirmed stopped VM can be restored")
+                pool_state = read_pool(self.pool_db)
+                worker = next((item for item in pool_state.get("workers", [])
+                               if item["worker_id"] == body["target_worker"]), None)
+                if not worker or not worker.get("online") or worker.get("role") != "active":
+                    raise ValueError("restore target must be an online active worker")
+                if worker.get("architecture") != instance["guest_architecture"]:
+                    raise ValueError("restore target architecture does not match source VM")
+                if body["target_worker"] == instance["worker_id"]:
+                    raise ValueError("restore target must differ from source worker")
+                try:
+                    with sqlite3.connect(self.pool_db) as db:
+                        candidates = db.execute(
+                            "SELECT replica_workers_json,sha256,size_bytes,guest_architecture "
+                            "FROM vm_checkpoint_replications WHERE blob_id=? AND state='complete' "
+                            "ORDER BY updated_at DESC", (body["blob_id"],)
+                        ).fetchall()
+                except sqlite3.Error as exc:
+                    raise ValueError("verified checkpoint replica inventory is unavailable") from exc
+                eligible = False
+                for replicas_json, digest, size_bytes, guest_arch in candidates:
+                    try:
+                        replicas = json.loads(replicas_json)
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    if (body["target_worker"] in replicas and guest_arch == instance["guest_architecture"]
+                            and isinstance(digest, str) and len(digest) == 64
+                            and type(size_bytes) is int and size_bytes >= 1024 * 1024):
+                        eligible = True
+                        break
+                if not eligible:
+                    raise ValueError("target worker has no acknowledged replica of this checkpoint")
+                command = queue.enqueue_restore(
+                    request_id=body["request_id"], source_vm_id=body["source_vm_id"],
+                    blob_id=body["blob_id"], image_id=body["image_id"],
+                    architecture=instance["guest_architecture"], target_worker=body["target_worker"],
+                    vcpus=body.get("vcpus", instance["vcpus"]),
+                    memory_mb=body.get("memory_mb", instance["memory_mb"]),
+                    acceleration=body.get("acceleration", instance["acceleration"]),
+                    timeout_seconds=body.get("timeout_seconds", 300))
             response = json.dumps({"accepted": True, "command": command},
                                   separators=(",", ":")).encode()
             self._send(202, "application/json; charset=utf-8", response)
