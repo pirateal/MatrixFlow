@@ -3,7 +3,8 @@
 
 Modes:
   local: one complete Q4_K_M model on this host (baseline or replica).
-  distributed: one Q8_0 model sharded over four remote llama.cpp RPC devices.
+  distributed: one Q4_K_M model sharded over four remote llama.cpp RPC devices.
+  opencode: local Q4_K_M inference plus an OpenCode file-tool integration test.
 """
 from __future__ import annotations
 import argparse, hashlib, json, os, pathlib, subprocess, time, traceback
@@ -196,8 +197,7 @@ def main():
         status["model_bytes"]=model.stat().st_size
         status["model_sha256"]=sha256(model)
         cmd=[a.llama_server,"--model",str(model),"--ctx-size",str(a.context),
-             "--threads",str(a.threads),"--host","127.0.0.1","--port","8080","--jinja",
-             "--flash-attn","on"]
+             "--threads",str(a.threads),"--host","127.0.0.1","--port","8080","--jinja"]
         if a.mode=="distributed":
             # Layer splitting keeps each layer's weights on one remote worker.
             # This reduces cross-runner activation traffic compared with row splitting.
