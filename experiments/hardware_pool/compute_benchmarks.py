@@ -16,6 +16,7 @@ from typing import Any
 
 COMPUTE_CAPABILITIES = (
     "compute.fp4_vector",
+    "compute.fp8_vector",
     "compute.int32_gemm",
     "compute.mandelbrot_tile",
     "compute.sha256",
@@ -64,6 +65,37 @@ def _fp4_values(length: int, seed: int, operation: str) -> tuple[dict, int]:
         "sum": total,
         "carry_count": carry_count,
         "packed_bytes": len(packed),
+    }, length
+
+
+def _fp8_values(length: int, seed: int, operation: str) -> tuple[dict, int]:
+    """Same deterministic 4-bit input symbols as FP4, retained in byte cells.
+
+    FP4 wraps addition to four bits and packs two outputs per byte.
+    FP8 keeps the carry in an eight-bit cell. This is a MatrixFlow
+    bit-width/container comparison, not an IEEE E4M3/E5M2 floating-point test.
+    """
+    if operation not in ("add", "xor"):
+        raise ValueError("FP8 operation must be add or xor")
+    output = bytearray(length)
+    total = carry_count = 0
+    for index in range(length):
+        left = (index * 17 + seed * 3 + (index >> 4)) & 15
+        right = (index * 29 + seed * 7 + (index >> 3)) & 15
+        if operation == "add":
+            value = left + right
+            carry_count += int(value > 15)
+        else:
+            value = left ^ right
+        output[index] = value
+        total += value
+    return {
+        "operation": operation,
+        "cells": length,
+        "sha256": hashlib.sha256(output).hexdigest(),
+        "sum": total,
+        "carry_count": carry_count,
+        "packed_bytes": len(output),
     }, length
 
 
@@ -336,6 +368,10 @@ def execute_compute_task(task: dict) -> dict:
             _integer(payload, "length", 1, 1_048_576),
             _seed(payload), payload.get("operation"),
         ),
+        "compute.fp8_vector": lambda: _fp8_values(
+            _integer(payload, "length", 1, 1_048_576),
+            _seed(payload), payload.get("operation"),
+        ),
         "compute.int32_gemm": lambda: _gemm_fast(
             _integer(payload, "size", 8, 192), _seed(payload)
         ),
@@ -392,6 +428,33 @@ def reference_compute_output(task: dict) -> dict:
             "sum": sum(values),
             "carry_count": carry_count,
             "packed_bytes": len(packed),
+        }
+
+    if capability == "compute.fp8_vector":
+        length = _integer(payload, "length", 1, 1_048_576)
+        seed = _seed(payload)
+        operation = payload.get("operation")
+        if operation not in ("add", "xor"):
+            raise ValueError("FP8 operation must be add or xor")
+        raw = bytearray()
+        total = carry_count = 0
+        for index in range(length):
+            left = (17 * index + 3 * seed + (index >> 4)) % 16
+            right = (29 * index + 7 * seed + (index >> 3)) % 16
+            if operation == "add":
+                value = left + right
+                carry_count += int(value > 15)
+            else:
+                value = left ^ right
+            raw.append(value)
+            total += value
+        return {
+            "operation": operation,
+            "cells": length,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "sum": total,
+            "carry_count": carry_count,
+            "packed_bytes": len(raw),
         }
 
     if capability == "compute.int32_gemm":
