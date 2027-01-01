@@ -42,6 +42,18 @@ class NpuBackendContractTests(unittest.TestCase):
         plan = plan_graph(nodes, self.cpu, [custom_htp])
         self.assertEqual(plan[0].backend_id, "qualcomm-htp-custom-op")
 
+    def test_custom_operation_without_registration_is_not_delegated(self):
+        unregistered = BackendCapabilities(
+            backend_id="htp-without-mf4-op",
+            operations=frozenset({"matrixflow.fp4.lut2"}),
+            dtypes=frozenset({"u4_logic"}),
+            max_rank=2,
+            max_elements=65536,
+        )
+        nodes = [GraphNode("gate0", "matrixflow.fp4.lut2", "u4_logic", (4096,))]
+        plan = plan_graph(nodes, self.cpu, [unregistered])
+        self.assertEqual(plan[0].backend_id, "matrixflow-cpu-reference")
+
     def test_dtype_and_shape_mismatch_fall_back_to_cpu(self):
         nodes = [
             GraphNode("float_gemm", "tensor.matmul", "f32", (64, 64)),
