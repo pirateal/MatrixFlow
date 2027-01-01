@@ -24,7 +24,10 @@ class DirectChainTTTests(unittest.TestCase):
             )
             rebuilt = reconstruct_chain_truth_tensor(tt, width)
             self.assertEqual(rebuilt.shape, (2,) * (width + 1))
-            np.testing.assert_array_equal(rebuilt, dense.data)
+            expected_order = tuple(net["inputs"] + net["outputs"])
+            permutation = [dense.indices.index(name) for name in expected_order]
+            aligned_dense = np.transpose(dense.data, axes=permutation)
+            np.testing.assert_array_equal(rebuilt, aligned_dense)
             for bits in itertools.product((0, 1), repeat=width):
                 values = dict(zip(net["inputs"], bits))
                 expected = evaluate_boolean_circuit(net, values)[net["outputs"][0]]
