@@ -293,6 +293,60 @@ class ModelCacheIndex:
         return {"blob_id": blob_id, "node": node, "remote_deletion": receipt,
                 "remaining_healthy_nodes": self.healthy_nodes(blob_id)}
 
+    def recover_replica(self, source_client, target_client, blob_id):
+        """Rebuild a missing worker copy from a verified healthy replica.
+
+        The existing storage replication path streams bounded chunks directly
+        between authenticated workers. Catalog residency is updated only after
+        the target independently verifies the complete blob.
+        """
+        source_node = getattr(source_client, "node_id", None)
+        target_node = getattr(target_client, "node_id", None)
+        if not source_node or not target_node or source_node == target_node:
+            raise ValueError("recovery requires two distinct identified storage clients")
+        if source_node not in self.healthy_nodes(blob_id):
+            raise CachePolicyError("recovery source is not a known healthy replica")
+        with self._db() as db:
+            source = db.execute(
+                "SELECT * FROM cache_entries WHERE blob_id=? AND node=?",
+                (blob_id, source_node),
+            ).fetchone()
+        if source is None:
+            raise KeyError((blob_id, source_node))
+        source_verified = source_client.verify(blob_id)
+        if (not source_verified.get("verified")
+                or source_verified.get("sha256") != source["sha256"]
+                or source_verified.get("size_bytes") != source["size_bytes"]):
+            self.mark_replica_health(blob_id, source_node, False)
+            raise CachePolicyError("recovery source failed digest/size verification")
+        from storage_service import replicate_blob
+        replicated = replicate_blob(source_client, target_client, blob_id)
+        target_verified = target_client.verify(blob_id)
+        if (not replicated.get("verified") or not target_verified.get("verified")
+                or target_verified.get("sha256") != source["sha256"]
+                or target_verified.get("size_bytes") != source["size_bytes"]):
+            raise CachePolicyError("replacement replica failed independent verification")
+        stamp = time.time()
+        with self._db() as db:
+            db.execute("""
+                INSERT INTO cache_entries
+                (blob_id,node,repository,revision,filename,size_bytes,sha256,
+                 pinned,healthy,last_access,last_verified)
+                VALUES(?,?,?,?,?,?,?,0,1,?,?)
+                ON CONFLICT(blob_id,node) DO UPDATE SET
+                  repository=excluded.repository, revision=excluded.revision,
+                  filename=excluded.filename, size_bytes=excluded.size_bytes,
+                  sha256=excluded.sha256, healthy=1,
+                  last_access=excluded.last_access, last_verified=excluded.last_verified
+            """, (blob_id, target_node, source["repository"], source["revision"],
+                  source["filename"], source["size_bytes"], source["sha256"],
+                  stamp, stamp))
+        return {"blob_id": blob_id, "source_node": source_node,
+                "target_node": target_node, "verified": True,
+                "sha256": target_verified["sha256"],
+                "size_bytes": target_verified["size_bytes"],
+                "replication": replicated}
+
     def forget_replica(self, blob_id, node):
         """Remove catalog residency only after the caller confirms remote deletion."""
         with self._db() as db:
