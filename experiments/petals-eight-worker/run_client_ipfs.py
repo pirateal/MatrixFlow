@@ -23,6 +23,7 @@ import petals.client.routing.sequence_manager as sequence_manager_module
 sequence_manager_module.DHT = MatrixFlowIPFSDHT
 
 from petals import AutoDistributedModelForCausalLM
+from petals.constants import PUBLIC_INITIAL_PEERS
 
 from petals.client.inference_session import _ServerInferenceSession
 
@@ -59,10 +60,9 @@ print("MFC_CLIENT_STREAM_DIAGNOSTICS=INSTALLED", flush=True)
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "bigscience/bloom-560m")
 DHT_PREFIX = os.environ["MF_DHT_PREFIX"]
-BOOTSTRAP = (
-    "/dns/bootstrap1.petals.dev/tcp/31337/p2p/"
-    "QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY"
-)
+INITIAL_PEERS = os.environ.get("MF_INITIAL_PEERS", "").split()
+if not INITIAL_PEERS:
+    INITIAL_PEERS = list(PUBLIC_INITIAL_PEERS)
 EXPECTED_BLOCKS = int(os.environ.get("MF_EXPECTED_BLOCKS", "24"))
 EXPECTED_WORKERS = int(os.environ.get("MF_EXPECTED_WORKERS", "2"))
 ROUTE_TIMEOUT = int(os.environ.get("MF_ROUTE_TIMEOUT", "420"))
@@ -107,6 +107,7 @@ def main() -> int:
     print("MODEL=" + MODEL_NAME, flush=True)
     print("DHT_PREFIX=" + DHT_PREFIX, flush=True)
     print("DHT_TRANSPORT=IPFS_BOOTSTRAP_WITH_PETALS_INITIAL_PEERS", flush=True)
+    print("INITIAL_PEER_COUNT=" + str(len(INITIAL_PEERS)), flush=True)
     print("TORCH_THREADS=1", flush=True)
 
     print("TOKENIZER_LOAD=START", flush=True)
@@ -115,7 +116,7 @@ def main() -> int:
     print("DISTRIBUTED_MODEL_LOAD=START", flush=True)
     model = AutoDistributedModelForCausalLM.from_pretrained(
         MODEL_NAME,
-        initial_peers=[BOOTSTRAP],
+        initial_peers=INITIAL_PEERS,
         dht_prefix=DHT_PREFIX,
         torch_dtype=torch.float32,
         low_cpu_mem_usage=True,
