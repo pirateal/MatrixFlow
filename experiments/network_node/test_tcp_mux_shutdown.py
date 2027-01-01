@@ -1,6 +1,8 @@
 import socket
 import threading
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 
 from reverse_tcp_bridge import BridgeController
 from tcp_mux import MuxTunnel
@@ -42,6 +44,21 @@ class MuxShutdownTests(unittest.TestCase):
 
         self.assertFalse(mux.controller_done_during_close)
         self.assertTrue(controller.done.is_set())
+
+    def test_expected_peer_close_during_shutdown_is_not_reported_as_read_error(self):
+        left, right = socket.socketpair()
+        mux = MuxTunnel(left, heartbeat_interval=60)
+        output = StringIO()
+        try:
+            mux._closing.set()
+            with redirect_stdout(output):
+                right.close()
+                self.assertTrue(mux._closed.wait(2))
+            self.assertIn("MUX_PEER_CLOSED_DURING_SHUTDOWN", output.getvalue())
+            self.assertNotIn("MUX_READ_ERROR", output.getvalue())
+        finally:
+            mux.close()
+            right.close()
 
     def test_shutdown_ack_survives_simultaneous_close_and_inflight_ping(self):
         left, right = socket.socketpair()
