@@ -332,13 +332,14 @@ def run_controller(args):
 
 def run_worker_session(args, record):
     runtime=WorkerRuntime(args.worker_id)
+    storage_root = Path(args.storage_root).expanduser() / args.worker_id
     vm_executor=None
     if args.enable_vm_execution:
         from vm_worker import VmWorkerExecutor
         vm_executor=VmWorkerExecutor(
             args.vm_image_root,args.vm_state_root,args.vm_database,args.vm_log_root,
-            max_vcpus=args.vm_max_vcpus,max_memory_mb=args.vm_max_memory_mb)
-    storage_root = Path(args.storage_root).expanduser() / args.worker_id
+            storage_root=storage_root, max_vcpus=args.vm_max_vcpus,
+            max_memory_mb=args.vm_max_memory_mb)
     storage_node = StorageNode(
         args.worker_id, BlobStore(storage_root, chunk_size=args.storage_chunk_size)
     )
