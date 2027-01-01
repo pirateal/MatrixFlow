@@ -220,52 +220,48 @@ This is a specialized linear-chain result, not a general Boolean-network claim. 
 
 ## General reconvergent graph inference (2027-01-01)
 
-The first general-graph inference backend is implemented in `graph_inference.py`. It reuses the Boolean circuit compiler and explicit COPY tensors, then performs exact sum-product variable elimination with a deterministic min-fill / estimated-table-size heuristic. Selected local factors are multiplied and each eliminated Boolean wire is summed immediately; output conditions are imposed by slicing the corresponding output leg. Unspecified outputs are marginalized, and unconstrained primary inputs contribute a factor of two. Counts use Python arbitrary-precision integers.
+The general-graph backend in `graph_inference.py` reuses the Boolean circuit compiler and explicit COPY tensors, then performs exact sum-product variable elimination with a deterministic min-fill / estimated-table-size heuristic. Selected local factors are multiplied and each eliminated Boolean wire is summed immediately. Unspecified outputs are marginalized, and unconstrained primary inputs contribute a factor of two. Counts use exact uint64 arithmetic through 63 primary inputs and Python arbitrary-precision integers above that.
 
-This is an exact reference implementation, not yet a production high-performance kernel. Local factor products use NumPy einsum with explicit index labels; scalar factors are folded before einsum to stay within NumPy's operand limits. Up to 63 primary inputs, partial counts use exact uint64 arithmetic; wider networks use Python arbitrary-precision integers. The min-fill primal adjacency is now built once and updated incrementally after each elimination rather than reconstructed from every factor at every step. Peak intermediate table size and elimination order are returned for future planner and cache-local kernel work.
+Before elimination, a deterministic constraint-propagation pass works backward from fixed outputs and forward through gates. It handles AND, OR, XOR, NAND, NOT and COPY semantics, slices any wires proven fixed, and detects inconsistent output conditions. This removes known accumulator and gate-output variables before graph ordering. The engine reports the number of propagated wires, induced width, peak intermediate elements and elimination order. A configurable intermediate limit (default 1,048,576 elements) prevents unsafe allocations; callers can set another positive limit or explicitly pass `None` to disable the guard.
 
-Workflow run [#53098442165](https://github.com/pirateal/MatrixFlow/actions/runs/53098442165) passed the complete suite and all benchmark stages on both x86-64 and ARM64. A separate differential test in [#53098332262](https://github.com/pirateal/MatrixFlow/actions/runs/53098332262) confirms that incremental min-fill adjacency updates match rebuilding the primal graph after every elimination. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, and exercise the 63/64-input arithmetic boundary. Earlier cohorts exposed and corrected a malformed test import, a test fixture with an unused COPY output, scalar reduction normalization, and scalar-factor accumulation beyond einsum's operand limit.
+Workflow run [#53099229587](https://github.com/pirateal/MatrixFlow/actions/runs/53099229587) passed the full test suite and benchmarks on x86-64 and ARM64. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, exercise the 63/64-input arithmetic boundary, verify incremental min-fill updates against a rebuild oracle, and check propagation plus resource-cap behaviour.
 
 ### Reconvergent ladder benchmark
 
-The benchmark uses a repeated two-branch split-and-recombine pattern (COPY, AND/XOR branches, OR reconvergence). Its induced peak intermediate table remains 16 elements across the tested sizes, while the number of local factors and eliminations grows linearly. All counts matched brute force through 16 inputs.
+The benchmark uses a repeated two-branch split-and-recombine pattern (COPY, AND/XOR branches, OR reconvergence). Its induced width stays at 3 and the peak intermediate table stays at 16 elements as the network grows. All counts matched brute force through 16 inputs.
 
 | Inputs | Gates | Induced width | Peak elements | x86-64 inference | ARM64 inference |
 |---:|---:|---:|---:|---:|---:|
-| 4 | 15 | 3 | 16 | 1.133 ms | 0.865 ms |
-| 8 | 35 | 3 | 16 | 4.229 ms | 3.241 ms |
-| 12 | 55 | 3 | 16 | 9.245 ms | 7.073 ms |
-| 16 | 75 | 3 | 16 | 11.720 ms | 12.486 ms |
-| 24 | 115 | 3 | 16 | 26.613 ms | 28.013 ms |
-| 32 | 155 | 3 | 16 | 46.247 ms | 49.346 ms |
-| 64 | 315 | 3 | 16 | 187.181 ms | 200.852 ms |
+| 4 | 15 | 3 | 16 | 1.302 ms | 0.874 ms |
+| 8 | 35 | 3 | 16 | 4.739 ms | 3.230 ms |
+| 12 | 55 | 3 | 16 | 10.456 ms | 7.136 ms |
+| 16 | 75 | 3 | 16 | 13.827 ms | 12.598 ms |
+| 24 | 115 | 3 | 16 | 27.789 ms | 27.965 ms |
+| 32 | 155 | 3 | 16 | 49.071 ms | 49.563 ms |
+| 64 | 315 | 3 | 16 | 205.355 ms | 199.528 ms |
 
-At 64 inputs, the exact output-one count is 18,446,744,073,709,551,615 (2^64−1), handled through the arbitrary-precision path. At 16 inputs, the inference path took 10.23 ms on x86-64 and 12.52 ms on ARM64, versus 1,487.66 ms and 2,081.19 ms for the independent Python scalar enumerator. At 4 inputs the tensor-network setup overhead is still higher than direct enumeration; the crossover is workload-dependent. These are comparisons against a Python reference, not native optimized C.
-
-The next optimisation target is the remaining Python overhead in factor selection and factor-array handling, followed by a native C implementation for bounded-width factors. High-treewidth circuits are still expected to incur exponential intermediate growth; this benchmark only establishes behaviour for this deliberately low-width reconvergent family.
-
+At 64 inputs, the exact output-one count is 18,446,744,073,709,551,615 (2^64−1), handled through the arbitrary-precision path. At 16 inputs, inference took 13.83 ms x86-64 and 12.60 ms ARM64, versus 1,958.23 ms and 2,046.41 ms for the independent Python scalar enumerator. At 4 inputs the tensor-network setup overhead is still higher than direct enumeration; the crossover is workload-dependent. These are comparisons against a Python reference, not native optimized C.
 
 ### Controlled high-treewidth graph benchmark
 
-To test the other side of the complexity boundary, a second graph family builds a complete pairwise interaction graph: every pair of primary inputs feeds an OR gate, and all pair results are AND-reduced to one output. Explicit COPY trees provide the required per-edge fan-out. The output is true exactly when at most one primary input is zero, giving the closed-form model count (n+1). The runner checks that count against brute force for every benchmark size.
+A second family builds a complete pairwise interaction graph: every pair of primary inputs feeds an OR gate, and all pair results are AND-reduced to one output. Explicit COPY trees provide per-edge fan-out. The output is true exactly when at most one primary input is zero, giving the closed-form model count (n+1). The runner checks that count against brute force for every tested size.
 
-Workflow run [#53098847838](https://github.com/pirateal/MatrixFlow/actions/runs/53098847838) passed on x86-64 and ARM64. The induced width and peak table grow rapidly even though the primary input count is small:
+Constraint propagation makes a large difference here: it pushes the fixed final AND output back through the reduction chain, fixes each pair-output wire, and removes the accumulator chain before variable elimination. This drops the eight-input example from induced width 18 / 524,288 peak elements in the unpropagated experiment to width 11 / 4,096 elements.
 
 | Inputs | Gates | Induced width | Peak elements | x86-64 inference | ARM64 inference |
 |---:|---:|---:|---:|---:|---:|
-| 3 | 8 | 4 | 32 | 0.435 ms | 0.285 ms |
-| 4 | 19 | 7 | 256 | 1.622 ms | 1.023 ms |
-| 5 | 34 | 10 | 2,048 | 4.698 ms | 3.067 ms |
-| 6 | 53 | 11 | 4,096 | 11.516 ms | 6.783 ms |
-| 7 | 76 | 16 | 131,072 | 20.562 ms | 17.242 ms |
-| 8 | 103 | 18 | 524,288 | 38.076 ms | 31.434 ms |
-| 10 | 169 | — | 2,097,152 requested | capped | capped |
-| 12 | 251 | — | 4,194,304 requested | capped | capped |
+| 3 | 8 | 2 | 8 | 0.411 ms | 0.289 ms |
+| 4 | 19 | 4 | 32 | 1.121 ms | 0.759 ms |
+| 5 | 34 | 5 | 64 | 2.579 ms | 1.757 ms |
+| 6 | 53 | 8 | 512 | 5.435 ms | 3.701 ms |
+| 7 | 76 | 9 | 1,024 | 9.626 ms | 6.976 ms |
+| 8 | 103 | 11 | 4,096 | 13.252 ms | 12.283 ms |
+| 10 | 169 | 14 | 32,768 | 34.273 ms | 33.909 ms |
+| 12 | 251 | 19 | 1,048,576 | 93.042 ms | 91.471 ms |
 
-The 10- and 12-input cases were stopped before allocation by the new intermediate-size guard. The default limit is 1,048,576 elements; callers may choose a different positive limit or pass `None` to disable it. This avoids repeating the earlier unsafe experiment, which attempted a 32 GiB intermediate on an uncapped run.
+At 12 inputs the exact count is 13; the largest intermediate reaches the configured one-million-element cap but remains within it. The 10- and 12-input cases are faster than the independent Python scalar reference (63.73/67.36 ms and 368.63/409.46 ms respectively); smaller cases still lose to enumeration. The induced width and peak memory continue to grow sharply, so the guard remains essential. The next cohort extends this stress test to 13 and 14 inputs to confirm that oversized contractions are rejected cleanly before allocation.
 
-This result is important: input count alone does not predict tensor-network cost. The 64-input reconvergent ladder stayed at induced width 3 and 16 peak elements, while this complete-pair family reached width 18 with only eight inputs. The high-width cases are slower than direct Python enumeration at these sizes; the value here is exact graph-structure handling and an explicit memory/complexity boundary, not a claimed speedup. It validates why MatrixFlow needs graph-aware ordering, induced-width reporting, and hard memory budgets before attempting larger arbitrary circuits.
-
+The key result is that input count alone does not predict cost: the 64-input ladder stays at width 3 and 16 peak elements, while this complete-pair family reaches width 19 with only 12 inputs. The exact backend is useful on low-width and some medium-width structures, but high-treewidth circuits remain exponentially expensive. This is why MatrixFlow needs graph-aware ordering, propagation, induced-width reporting and hard memory budgets before larger arbitrary circuits are attempted.
 
 ## Direct tree tensor-network execution (2027-01-01)
 
