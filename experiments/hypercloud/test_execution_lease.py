@@ -125,6 +125,34 @@ class ExecutionLeaseGuardTests(unittest.TestCase):
         with self.assertRaises(ExecutionLeaseError):
             self.guard.accept(self.grant(sequence=2), authenticated_worker_id="worker-a")
 
+    def test_expired_lease_cannot_be_revived_by_delayed_same_epoch_renewal(self):
+        self.guard.accept(self.grant(ttl=5), authenticated_worker_id="worker-a")
+        self.clock.advance(6)
+        self.assertTrue(self.guard.tick())
+        self.assertFalse(self.guard.status()["authorized"])
+        with self.assertRaises(ExecutionLeaseError):
+            self.guard.accept(self.grant(sequence=2), authenticated_worker_id="worker-a")
+        self.assertEqual(self.expired, ["execution lease expired"])
+
+    def test_reconnect_requires_new_epoch_after_local_expiry(self):
+        self.guard.accept(self.grant(ttl=5), authenticated_worker_id="worker-a")
+        self.clock.advance(6)
+        self.guard.tick()
+        self.guard.accept(self.grant(epoch=2, sequence=1, lease_id="lease-identity-0002"),
+                          authenticated_worker_id="worker-a")
+        self.assertTrue(self.guard.status()["authorized"])
+        self.assertEqual(self.guard.status()["epoch"], 2)
+
+    def test_old_guard_does_not_expire_newer_sequence_accepted_by_reconnected_guard(self):
+        old = self.guard
+        old.accept(self.grant(ttl=5), authenticated_worker_id="worker-a")
+        newer = ExecutionLeaseGuard(self.db, "worker-a", self.expired.append, clock=self.clock)
+        newer.accept(self.grant(sequence=2, ttl=30), authenticated_worker_id="worker-a")
+        self.clock.advance(6)
+        self.assertTrue(old.tick())
+        self.assertEqual(self.expired, [])
+        self.assertTrue(newer.status()["authorized"])
+
 
 if __name__ == "__main__":
     unittest.main()
