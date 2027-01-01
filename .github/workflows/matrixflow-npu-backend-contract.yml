@@ -54,3 +54,10 @@ jobs:
             matrixflow_fp4_fused_alu.c test_fused_alu.c \
             -o test_fused_alu
           ./test_fused_alu
+
+      - name: Compile and test 64-lane MatrixFlow bit-sliced fabric
+        working-directory: experiments/cache_circuits
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            fp4_logic_fabric.c -o fp4_logic_fabric
+          ./fp4_logic_fabric --target-ms 5 --repeats 3
