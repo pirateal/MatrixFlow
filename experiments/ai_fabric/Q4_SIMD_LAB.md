@@ -16,7 +16,9 @@ The implementation is standalone and does not patch or replace llama.cpp. This a
 
 Each architecture-specific kernel is checked against the scalar reference before timing. Seven repetitions are measured and the median is reported. The workflow runs on Ubuntu 24.04 x86-64 and ARM64.
 
-## GitHub Actions run 53082634487
+## Initial integer-core result (run 53082634487)
+
+This first run isolated the integer dot core with unit scales. Its measurements are retained as a diagnostic only; the scaled benchmark below is the more representative result.
 
 Both architecture jobs compiled, passed exact output comparison over 16,384 blocks (524,288 scalar products), and uploaded artifacts.
 
@@ -29,6 +31,19 @@ Both architecture jobs compiled, passed exact output comparison over 16,384 bloc
 
 These are short, cache-resident integer microbenchmarks on virtualized GitHub runners. They are encouraging evidence that packed SIMD is a more productive direction than the earlier software PE loop simulation, but they are not transformer speedups. The numbers do not include quantization scale multiplication, weight/activation preparation, matrix scheduling, memory traffic, threading, or full graph execution.
 
+## Full block-scale benchmark (run 53083068179)
+
+The benchmark now converts each Q4_0 and Q8_0 FP16 block scale and applies their product to the block dot result before accumulation. Each result is checked against a scalar reference using a tight floating-point tolerance. This includes real scale handling, though it still uses deterministic synthetic block data rather than blocks quantized from a model tensor.
+
+| Runner | Kernel | Median | Throughput | Relative to scalar |
+|---|---|---:|---:|---:|
+| x86-64 | Scalar scaled reference | 0.2016 ms | 2.600 G elements/s | 1.00× |
+| x86-64 | AVX2 scaled dot | 0.0530 ms | 9.892 G elements/s | 3.80× |
+| ARM64 | Scalar scaled reference | 0.1905 ms | 2.753 G elements/s | 1.00× |
+| ARM64 | NEON scaled dot | 0.0678 ms | 7.735 G elements/s | 2.81× |
+
+Both jobs passed over 16,384 blocks (524,288 products). The x86 job initially exposed a missing math-library link; the workflow was corrected to link `-lm`, and the subsequent run passed on both architectures.
+
 ## Relation to llama.cpp
 
 The upstream GGML CPU implementation already has architecture-specific Q4_0 × Q8_0 dot-product kernels. Relevant source locations inspected:
@@ -37,12 +52,14 @@ The upstream GGML CPU implementation already has architecture-specific Q4_0 × Q
 - `ggml/src/ggml-cpu/quants.h`
 - `ggml/src/ggml-cpu/ggml-cpu.c` (type-trait dispatch maps Q4_0 to `ggml_vec_dot_q4_0_q8_0` and Q8_0 activation blocks).
 
-The next qualification step is a same-data comparison against the exact upstream functions, including the FP16 block scales, then a Q4_K/Q4_K_M investigation. The current microbenchmark does not compare its throughput directly with llama.cpp's kernels and must not be presented as outperforming llama.cpp.
+The upstream x86 function uses the same nibble unpacking, -8 offset, signed-byte multiply-add and per-block FP16 combined scale, then accumulates scaled partial dots in vector lanes. The ARM implementation includes NEON, SVE and (when available) I8MM paths. Our current AVX2/NEON kernels are independent implementations of the same mathematical operation, not direct calls to the upstream functions. A fair speed comparison still requires building a pinned llama.cpp revision and invoking its exact `ggml_vec_dot_q4_0_q8_0` implementation on identical buffers. No claim of outperforming llama.cpp is made.
+
+Q4_K is a different 256-value super-block format with two FP16 super-scales (`d`, `dmin`), packed 6-bit sub-block scales/minima, and 4-bit values. Q4_K_M is a model quantization preset containing a mix of tensor types, not one uniform Q4_K tensor encoding. We will implement Q4_K only against the actual GGML layout and reference behavior.
 
 ## Reproduction
 
 ```sh
-cc -O3 -std=c11 -Wall -Wextra -Werror -march=native q4_simd_bench.c -o q4_simd_bench
+cc -O3 -std=c11 -Wall -Wextra -Werror -march=native q4_simd_bench.c -o q4_simd_bench -lm
 ./q4_simd_bench 16384 > q4-dot.json
 python3 validate_q4_simd.py q4-dot.json
 ```
