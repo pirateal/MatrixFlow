@@ -73,6 +73,54 @@ class PlannerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicit COPY/spider"):
             optimal_plan(tensors)
 
+    def test_exact_plan_matches_exhaustive_sequence_oracle(self):
+        # Differentially validate the subset-DP objective against every
+        # pairwise contraction sequence for several small deterministic graphs.
+        from contraction_planner import TensorSpec, _merge_spec, _result_shape
+
+        def brute(specs):
+            if len(specs) == 1:
+                return (specs[0].size, 0)
+            best = None
+            initial_peak = max(spec.size for spec in specs)
+            for i in range(len(specs)):
+                for j in range(i + 1, len(specs)):
+                    _, size, work = _result_shape(specs[i], specs[j])
+                    merged = _merge_spec(specs[i], specs[j])
+                    rest = [s for k, s in enumerate(specs) if k not in (i, j)]
+                    rest.append(merged)
+                    tail_peak, tail_work = brute(rest)
+                    score = (max(initial_peak, size, tail_peak), work + tail_work)
+                    if best is None or score < best:
+                        best = score
+            return best
+
+        families = [
+            [("a", "x"), ("x", "b"), ("b", "c"), ("c", "d")],
+            [("a", "x"), ("b", "x"), ("b", "y"), ("c", "y")],
+            [("a", "b"), ("b", "c"), ("c", "d"), ("d", "a")],
+        ]
+        shapes = [
+            [(2, 16), (16, 2), (2, 8), (8, 2)],
+            [(2, 32), (2, 2), (2, 16), (2, 2)],
+            [(2, 8), (8, 4), (4, 16), (16, 2)],
+        ]
+        for indices, dimensions in zip(families, shapes):
+            tensors = [
+                Tensor(np.ones(shape), index_names)
+                for index_names, shape in zip(indices, dimensions)
+            ]
+            exact = optimal_plan(tensors)
+            oracle = brute([
+                TensorSpec(t.indices, tuple(t.data.shape)) for t in tensors
+            ])
+            self.assertEqual(
+                (exact.peak_intermediate_elements, exact.estimated_multiply_adds),
+                oracle,
+            )
+            result = execute_plan(tensors, exact)
+            self.assertEqual(len(result.indices), 2)
+
     def test_exact_plan_bounds_search_size(self):
         tensors = [Tensor(np.ones((2, 2)), (f"x{i}", f"x{i+1}")) for i in range(8)]
         with self.assertRaises(ValueError):
