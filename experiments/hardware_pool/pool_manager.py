@@ -77,8 +77,8 @@ class HardwarePool:
             for key,value in settings.items():
                 db.execute("INSERT OR REPLACE INTO pool_settings(key,value,updated_at) VALUES(?,?,?)",
                            (key,str(value),time.time()))
-        # Reconcile persisted worker roles with the desired target after restart.
-        self.set_active_capacity(self.active_capacity)
+        # Existing worker roles are reconciled on the first pool operation,
+        # using that operation's clock (important for deterministic test clocks).
 
     def _connect(self):
         db=sqlite3.connect(self.database,timeout=15,isolation_level=None)
@@ -106,6 +106,20 @@ class HardwarePool:
                 db.execute("UPDATE workers SET role='standby',promoted_at=NULL WHERE worker_id=?",(wid,))
                 self._event(db,"worker_drain_completed",wid,
                             detail={"reason":"all_leases_finished"},now=now)
+        active_rows=db.execute("""SELECT worker_id,promoted_at,registered_at FROM workers
+          WHERE status='online' AND role='active'
+          ORDER BY CASE WHEN promoted_at IS NULL THEN 1 ELSE 0 END,
+                   promoted_at DESC,registered_at DESC,worker_id DESC""").fetchall()
+        excess=max(0,len(active_rows)-self.active_capacity)
+        for row in active_rows[:excess]:
+            wid=row["worker_id"]
+            leased=db.execute("SELECT 1 FROM tasks WHERE worker_id=? AND status='leased' LIMIT 1",
+                              (wid,)).fetchone()
+            role="draining" if leased else "standby"
+            db.execute("UPDATE workers SET role=?,promoted_at=CASE WHEN ?='standby' THEN NULL ELSE promoted_at END WHERE worker_id=?",
+                       (role,role,wid))
+            event="worker_draining" if leased else "worker_demoted"
+            self._event(db,event,wid,detail={"reason":"persisted_active_target","target_active":self.active_capacity},now=now)
         active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
         slots=max(0,self.active_capacity-active)
         candidates=db.execute("""SELECT worker_id,role FROM workers
