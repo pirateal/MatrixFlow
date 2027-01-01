@@ -139,7 +139,7 @@ static int run_compact_tiles(const uint8_t *input,const tconst *pc,uint64_t (*ip
     pack_input(ip,input,n);
     for(unsigned p=0;p<TN;p++){
         unsigned d=order[p],dst=slots[d];
-        if(nt<2048){
+        if(nt<8192){
             for(size_t q=0;q<nt;q++){
                 tile *t=&buf[(size_t)dst*nt+q];const tconst *c=&pc[(size_t)d*nt+q];
                 if(graph[d].a==TIN)memcpy(t->a,ip[q],sizeof(t->a));
@@ -205,9 +205,9 @@ int main(int argc,char **argv){
     else if(argc!=1)return 2;
     if(reps<3||reps>15||!(reps&1u))return 2;
     if(!check_gates()||!check_cpu())return 1;
-    printf("{\"type\":\"tile_pool_header\",\"workers\":%d,\"tile_chunk\":%d,\"parallel_threshold_tiles\":2048,"
+    printf("{\"type\":\"tile_pool_header\",\"workers\":%d,\"tile_chunk\":%d,\"parallel_threshold_tiles\":8192,"
       "\"strategy\":\"cyclic static tile chunks within each node; preserve compact 3-slot graph storage\"}\n",WORKERS,MF_TILE_CHUNK);
-    const size_t sizes[]={65536,262144,1048576};
+    const size_t sizes[]={65536,262144,524288,1048576};
     for(size_t i=0;i<sizeof(sizes)/sizeof(sizes[0]);i++)if(!run_case(sizes[i],reps))return 1;
     return 0;
 }
