@@ -38,7 +38,12 @@ chmod 0755 "$ROOTFS/init"
 sudo chown -R root:root "$ROOTFS"
 (cd "$ROOTFS"; sudo find . -print0 | sudo cpio --null -o --format=newc 2>/dev/null | gzip -1) > "$WORK_DIR/initramfs.cpio.gz"
 sudo chown "$(id -u):$(id -g)" "$WORK_DIR/initramfs.cpio.gz"
-QEMU_ARGS=(-machine "$MACHINE,accel=tcg" -cpu max -m 256M -smp 1 -kernel "$KERNEL" -initrd "$WORK_DIR/initramfs.cpio.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
+# The hosted runner keeps /boot kernel images root-readable only. Copy the
+# selected same-architecture kernel into the disposable work directory.
+sudo cp "$KERNEL" "$WORK_DIR/guest-kernel"
+sudo chown "$(id -u):$(id -g)" "$WORK_DIR/guest-kernel"
+chmod 0644 "$WORK_DIR/guest-kernel"
+QEMU_ARGS=(-nodefaults -machine "$MACHINE,accel=tcg" -cpu max -m 256M -smp 1 -kernel "$WORK_DIR/guest-kernel" -initrd "$WORK_DIR/initramfs.cpio.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
 echo "Starting isolated $ARCH Linux guest under QEMU TCG."
 echo "Host kernel image used as same-architecture guest kernel: $KERNEL"
 set +e
