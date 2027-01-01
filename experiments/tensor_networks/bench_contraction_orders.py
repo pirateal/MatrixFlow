@@ -51,7 +51,7 @@ def _median_ms(fn, repeats: int) -> float:
 def run_case(family: str, size: int, repeats: int) -> dict:
     tensors = make_network(family, size)
     greedy = greedy_plan(tensors)
-    exact = optimal_plan(tensors, max_tensors=6)
+    exact = optimal_plan(tensors, max_tensors=8)
     greedy_ms = _median_ms(lambda: greedy_plan(tensors), repeats)
     exact_ms = _median_ms(lambda: optimal_plan(tensors, max_tensors=6), repeats)
     return {
