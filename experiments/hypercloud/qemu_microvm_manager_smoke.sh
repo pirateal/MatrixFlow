@@ -57,9 +57,15 @@ with open(path, "w", encoding="utf-8") as stream:
     json.dump(spec, stream, indent=2)
 PY
 
+mkdir -p "$WORK_DIR/images/ci-minimal"
+cp "$WORK_DIR/guest-kernel" "$WORK_DIR/images/ci-minimal/kernel"
+cp "$WORK_DIR/initramfs.cpio.gz" "$WORK_DIR/images/ci-minimal/initramfs"
+cp "$WORK_DIR/guest-disk.raw" "$WORK_DIR/images/ci-minimal/disk.raw"
 PYTHONPATH="experiments/hypercloud" python3 - "$WORK_DIR/vm-spec.json" "$WORK_DIR" <<'PY'
 import json, sys, time
 from pathlib import Path
+from vm_control import VmCommandQueue
+from vm_worker import VmWorkerExecutor
 from microvm_manager import MicroVmManager
 
 spec_path, work = sys.argv[1:]
@@ -67,28 +73,57 @@ root = Path(work)
 spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
 database = root / "pool.sqlite3"
 logs = root / "logs"
+image_root = root / "images"
+state_root = root / "vm-state"
+queue = VmCommandQueue(database, lease_seconds=30)
+executor = VmWorkerExecutor(image_root, state_root, database, logs,
+                            max_vcpus=2, max_memory_mb=1024)
+architecture = spec["architecture"]
+
+# Queue a typed create request exactly as the controller does. The worker
+# resolves the immutable image ID locally and creates a private writable disk.
+queued = queue.enqueue_create(
+    "e2e-create-" + architecture, "ci-minimal", architecture,
+    vcpus=1, memory_mb=256, acceleration="tcg", timeout_seconds=60,
+)
+lease = queue.claim("e2e-worker-" + architecture, architecture)
+if not lease or lease["command_id"] != queued["command_id"]:
+    raise SystemExit("worker did not claim the queued VM create request")
+result = executor.execute(lease)
+queue.finish(lease["command_id"], "e2e-worker-" + architecture,
+              lease["lease_token"], result)
+vm_id = result["vm_id"]
 manager = MicroVmManager(database, logs, max_total_vcpus=2, max_total_memory_mb=1024)
-started = manager.start(spec)
+started = manager.status(vm_id)
 if started["state"] != "running":
-    raise SystemExit("manager did not report running after start")
+    raise SystemExit("worker executor did not report running after start")
 log = Path(started["log_path"])
 deadline = time.monotonic() + 30
 while time.monotonic() < deadline:
     if log.exists() and "MATRIXFLOW_HYPERCLOUD_MANAGER_GUEST_RUNNING" in log.read_text(errors="replace"):
         break
-    if not manager.status(spec["vm_id"])["running"]:
+    if not manager.status(vm_id)["running"]:
         raise SystemExit("QEMU guest exited before emitting its running marker")
     time.sleep(0.1)
 else:
     raise SystemExit("guest running marker was not observed")
-# Simulate a manager process restart: construct a fresh manager over the same
-# HardwarePool-compatible SQLite database and recover the live VM by PID/name.
+
+# Recreate both the worker executor and manager, then deliver a leased stop
+# command. This verifies the same durable command path can stop a recovered VM.
+reopened_executor = VmWorkerExecutor(image_root, state_root, database, logs,
+                                     max_vcpus=2, max_memory_mb=1024)
 reopened = MicroVmManager(database, logs, max_total_vcpus=2, max_total_memory_mb=1024)
-recovered = reopened.status(spec["vm_id"])
-if not recovered["running"]:
+if not reopened.status(vm_id)["running"]:
     raise SystemExit("fresh manager could not recover running VM metadata")
-stopped = reopened.stop(spec["vm_id"])
-if stopped["state"] != "stopped":
-    raise SystemExit("fresh manager did not stop the VM")
-print("MATRIXFLOW_HYPERCLOUD_MICROVM_MANAGER_START_RECOVER_STOP_PASS", flush=True)
+stop_request = queue.enqueue_stop("e2e-stop-" + architecture, vm_id,
+                                  "e2e-worker-" + architecture)
+stop_lease = queue.claim("e2e-worker-" + architecture, architecture)
+if not stop_lease or stop_lease["command_id"] != stop_request["command_id"]:
+    raise SystemExit("worker did not claim the queued VM stop request")
+stop_result = reopened_executor.execute(stop_lease)
+queue.finish(stop_lease["command_id"], "e2e-worker-" + architecture,
+              stop_lease["lease_token"], stop_result)
+if stop_result["state"] != "stopped":
+    raise SystemExit("worker executor did not stop recovered VM")
+print("MATRIXFLOW_HYPERCLOUD_REMOTE_VM_COMMAND_START_GUEST_RECOVER_STOP_PASS", flush=True)
 PY
