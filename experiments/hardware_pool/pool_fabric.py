@@ -169,6 +169,11 @@ def qualify_swarm_storage(controller, manager, args):
             raise AssertionError("standby storage readback differs from uploaded model fixture")
         if readback["sha256"] != receipt["sha256"]:
             raise AssertionError("standby readback SHA-256 differs from upload receipt")
+        materialized = clients[replicas[0]].materialize(blob_id, source.name)
+        if (not materialized.get("verified")
+                or materialized.get("sha256") != receipt["sha256"]
+                or materialized.get("size_bytes") != receipt["size_bytes"]):
+            raise AssertionError("standby failed to materialize the verified model-cache file")
         record = {
             "primary": primary, "replicas": replicas,
             "replica_count": receipt["replica_count"],
@@ -177,7 +182,10 @@ def qualify_swarm_storage(controller, manager, args):
             "chunks": (receipt["size_bytes"] + args.storage_chunk_size - 1)
                 // args.storage_chunk_size,
             "replica_acks": len(receipt["replica_acknowledgements"]),
-            "recovered_from": readback["source_node"], "verified": readback["verified"],
+            "recovered_from": readback["source_node"],
+            "materialized_on": materialized["node_id"],
+            "materialized_path": materialized["path"],
+            "verified": readback["verified"] and materialized["verified"],
         }
         print("MATRIXFLOW_SWARM_STORAGE_PASS", json.dumps(record, sort_keys=True), flush=True)
         return record
