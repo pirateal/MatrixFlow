@@ -3,7 +3,10 @@ import unittest
 
 import numpy as np
 
-from graph_inference import (\n    _Factor, _factor_product, _factor_product_reference,\n    count_boolean_network_models,\n)
+from graph_inference import (
+    _Factor, _factor_product, _factor_product_reference,
+    count_boolean_network_models,
+)
 from mftn_compiler import evaluate_boolean_circuit
 
 
