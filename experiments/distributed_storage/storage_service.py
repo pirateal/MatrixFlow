@@ -16,6 +16,11 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Callable, Mapping
+import sys
+
+_STORAGE_DIR = str(Path(__file__).resolve().parent)
+if _STORAGE_DIR not in sys.path:
+    sys.path.insert(0, _STORAGE_DIR)
 
 from blob_store import BlobStore, BlobStoreError, IncompleteBlobError, IntegrityError
 
