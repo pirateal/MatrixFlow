@@ -6,7 +6,7 @@ MuxTunnel session and a single bounded control stream. No new public listener,
 arbitrary shell, or worker-to-host port forwarding is introduced.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, socket, struct, threading, time
+import argparse, hashlib, json, os, socket, struct, tempfile, threading, time
 from pathlib import Path
 
 from pool_manager import HardwarePool
@@ -17,6 +17,10 @@ from reverse_tcp_bridge import (
 )
 from secure_tls_stream import TLSByteStream, certificate_sha256
 from tcp_mux import MuxTunnel
+from storage_service import (
+    STORAGE_OPEN, DistributedStorageVolume, StorageClient, StorageNode,
+)
+from blob_store import BlobStore
 
 CONTROL_KIND = "pool-control"
 MAX_FRAME = 65536
@@ -112,6 +116,68 @@ def task_vectors(seed):
     packed=bytes((values[i]<<4)|(values[i+1] if i+1<len(values) else 0)
                  for i in range(0,len(values),2))
     return {"a":a,"b":b,"expected_sha256":hashlib.sha256(packed).hexdigest()}
+
+
+def qualify_swarm_storage(controller, manager, args):
+    """Exercise controller-to-worker storage, replica ACKs and standby recovery."""
+    snapshot = manager.snapshot()
+    online = [w["worker_id"] for w in snapshot["workers"] if w["status"] == "online"]
+    active = [w["worker_id"] for w in snapshot["workers"]
+              if w["status"] == "online" and w["role"] == "active"]
+    standby = [w["worker_id"] for w in snapshot["workers"]
+               if w["status"] == "online" and w["role"] == "standby"]
+    if len(online) < 3 or not active or len(standby) < 2:
+        raise RuntimeError("swarm storage qualification requires one active and two standby nodes")
+
+    clients = {}
+    for worker_id in online:
+        mux = controller.muxes.get(worker_id)
+        if mux is None or mux._closed.is_set():
+            raise ConnectionError(f"storage worker {worker_id} has no live MuxTunnel")
+        clients[worker_id] = StorageClient(
+            worker_id,
+            lambda mux=mux: mux.open_stream(STORAGE_OPEN, timeout=25),
+            timeout=180,
+        )
+    primary = active[0]
+    replicas = standby[:2]
+    volume = DistributedStorageVolume(clients, replica_count=3)
+
+    with tempfile.TemporaryDirectory(prefix="matrixflow-swarm-storage-") as tempdir:
+        source = Path(tempdir) / "synthetic-model-cache.bin"
+        remaining = args.storage_test_size
+        block = bytes((i * 37 + 11) & 255 for i in range(64 * 1024))
+        with source.open("wb") as handle:
+            while remaining:
+                part = block[:min(len(block), remaining)]
+                handle.write(part)
+                remaining -= len(part)
+        blob_id = "swarm-model-cache-qualification-v1"
+        receipt = volume.upload_file(
+            source, blob_id, primary_node=primary, replica_nodes=replicas,
+            metadata={"kind": "model-cache-fixture", "qualification": True},
+            chunk_size=args.storage_chunk_size,
+        )
+        recovered = Path(tempdir) / "recovered" / source.name
+        # Deliberately read from replicas only: this is the worker-loss path.
+        readback = volume.download_file(blob_id, recovered, node_order=replicas)
+        if recovered.read_bytes() != source.read_bytes():
+            raise AssertionError("standby storage readback differs from uploaded model fixture")
+        if readback["sha256"] != receipt["sha256"]:
+            raise AssertionError("standby readback SHA-256 differs from upload receipt")
+        record = {
+            "primary": primary, "replicas": replicas,
+            "replica_count": receipt["replica_count"],
+            "size_bytes": receipt["size_bytes"], "sha256": receipt["sha256"],
+            "chunk_size": args.storage_chunk_size,
+            "chunks": len(receipt["replica_acknowledgements"][0].get("replicated_chunks", []))
+                if isinstance(receipt["replica_acknowledgements"][0].get("replicated_chunks"), list)
+                else None,
+            "replica_acks": len(receipt["replica_acknowledgements"]),
+            "recovered_from": readback["source_node"], "verified": readback["verified"],
+        }
+        print("MATRIXFLOW_SWARM_STORAGE_PASS", json.dumps(record, sort_keys=True), flush=True)
+        return record
 
 
 def run_controller(args):
@@ -227,6 +293,7 @@ def run_controller(args):
             "tasks":[{"task_id":t["task_id"],"attempts":t["attempts"],"executed_by":t["worker_id"],
                       "sha256":t["result"]["output"]["sha256"]} for t in results],
             "dropped_worker":drop_worker,"promoted_workers":[w["worker_id"] for w in promoted]},sort_keys=True),flush=True)
+        qualify_swarm_storage(controller, manager, args)
         return 0
     finally:
         controller.close()
@@ -237,6 +304,10 @@ def run_controller(args):
 
 def run_worker_session(args, record):
     runtime=WorkerRuntime(args.worker_id)
+    storage_root = Path(args.storage_root).expanduser() / args.worker_id
+    storage_node = StorageNode(
+        args.worker_id, BlobStore(storage_root, chunk_size=args.storage_chunk_size)
+    )
     expected=set(x.strip() for x in args.workers.split(",") if x.strip())
     if set(record.get("workers",[]))!=expected or args.worker_id not in expected:
         raise PermissionError("pool rendezvous roster mismatch")
@@ -256,8 +327,7 @@ def run_worker_session(args, record):
         if welcome.get("type")!="welcome" or welcome.get("worker")!=args.worker_id:
             raise PermissionError("controller did not authorize this worker")
         stream.settimeout(None)
-        mux=MuxTunnel(stream,on_open=lambda metadata: (_ for _ in ()).throw(
-            PermissionError("worker accepts no inbound service streams")),stream_id_start=2)
+        mux=MuxTunnel(stream,on_open=storage_node.route_open,stream_id_start=2)
         control=mux.open_stream({"kind":CONTROL_KIND},timeout=25)
         role=rpc(control,"register",inventory=runtime.inventory,capabilities=runtime.capabilities)["role"]
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
@@ -328,6 +398,8 @@ def main():
     c.add_argument("--generation",type=int,default=1)
     c.add_argument("--phase",choices=("initial","takeover"),default="initial")
     c.add_argument("--checkpoint",action="store_true")
+    c.add_argument("--storage-test-size",type=int,default=5*1024*1024)
+    c.add_argument("--storage-chunk-size",type=int,default=1024*1024)
     w=sub.add_parser("worker")
     w.add_argument("--worker-id",choices=DEFAULT_WORKERS,required=True)
     w.add_argument("--github-token",default=os.getenv("GITHUB_TOKEN"))
@@ -342,11 +414,20 @@ def main():
     w.add_argument("--max-generations",type=int,default=1)
     w.add_argument("--reconnect-poll",type=float,default=4)
     w.add_argument("--enable-fault-injection",action="store_true")
+    w.add_argument("--storage-root",default=os.getenv("MATRIXFLOW_STORAGE_ROOT","matrixflow-storage"))
+    w.add_argument("--storage-chunk-size",type=int,default=1024*1024)
     args=parser.parse_args()
     if not all((args.github_token,args.repo,args.run_id)):
         parser.error("GitHub token, repository and run ID are required")
     if args.mode=="controller":
         if not all((args.branch,args.head_sha)): parser.error("controller requires branch and head SHA")
+        if args.storage_test_size <= 0 or args.storage_test_size > 128 * 1024 * 1024:
+            parser.error("storage test size must be between 1 byte and 128 MiB")
+        if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
+            parser.error("storage chunk size must be between 1 byte and 16 MiB")
+    else:
+        if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
+            parser.error("storage chunk size must be between 1 byte and 16 MiB")
         raise SystemExit(run_controller(args))
     last_generation=0
     completed=0
