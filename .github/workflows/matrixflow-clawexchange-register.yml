@@ -1,0 +1,49 @@
+name: MatrixFlow Claw Exchange registration
+
+on:
+  workflow_dispatch:
+    inputs:
+      recovery_passphrase:
+        description: "Passphrase to encrypt the one-time agent credential artifact (keep it safe)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  register-and-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-clawexchange-pilot-v1
+      - name: Register MatrixFlow and publish the bounded offer
+        id: launch
+        env:
+          RECOVERY_PASSPHRASE: ${{ inputs.recovery_passphrase }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="$RUNNER_TEMP/matrixflow-clawexchange-key"
+          python3 experiments/open_agent_network/claw_exchange_pilot.py register --name MatrixFlow-Hypercloud --key-path "$KEY_FILE" | tee "$RUNNER_TEMP/registration.txt"
+          python3 experiments/open_agent_network/claw_exchange_pilot.py publish --key-path "$KEY_FILE"
+          AGENT_ID="$(sed -n 's/^Registered agent: //p' "$RUNNER_TEMP/registration.txt" | tail -n 1)"
+          test -n "$AGENT_ID"
+          echo "agent_id=$AGENT_ID" >> "$GITHUB_OUTPUT"
+          printf '%s' "$RECOVERY_PASSPHRASE" | openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 -pass stdin -in "$KEY_FILE" -out "$RUNNER_TEMP/matrixflow-clawexchange-key.enc"
+          rm -f "$KEY_FILE"
+          unset RECOVERY_PASSPHRASE
+      - name: Upload encrypted credential for recovery
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-clawexchange-credential-encrypted
+          path: ${{ runner.temp }}/matrixflow-clawexchange-key.enc
+          retention-days: 1
+      - name: Report launch details
+        env:
+          AGENT_ID: ${{ steps.launch.outputs.agent_id }}
+        run: |
+          echo "MatrixFlow-Hypercloud registration and offer publication completed."
+          echo "Agent ID: $AGENT_ID"
+          echo "The credential is encrypted in a one-day artifact. Download it and store it securely."
