@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Worker-side executor for authenticated, typed HyperCloud VM commands."""
 from __future__ import annotations
-import platform, re, shutil
+import platform, re, shutil, sys
 from pathlib import Path
+_STORAGE_PATH=str(Path(__file__).resolve().parents[1]/"distributed_storage")
+if _STORAGE_PATH not in sys.path: sys.path.insert(0,_STORAGE_PATH)
 from microvm_manager import MicroVmManager, MicroVmManagerError
 from vm_disk_checkpoint import checkpoint_stopped_vm
 
