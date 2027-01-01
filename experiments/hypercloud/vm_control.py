@@ -62,6 +62,15 @@ class VmCommandQueue:
         payload={"image_id":image_id,"architecture":architecture,"vcpus":vcpus,"memory_mb":memory_mb,
                  "acceleration":acceleration,"timeout_seconds":timeout_seconds}
         return self._enqueue(request_id,"create",target_worker,architecture,payload)
+    def enqueue_checkpoint(self,request_id,vm_id,target_worker,chunk_size=4*1024*1024):
+        if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id):
+            raise VmCommandError("invalid vm_id")
+        if not isinstance(target_worker,str) or not 1<=len(target_worker)<=128:
+            raise VmCommandError("target_worker required")
+        if type(chunk_size) is not int or not 64*1024<=chunk_size<=16*1024*1024:
+            raise VmCommandError("checkpoint chunk_size must be 64 KiB..16 MiB")
+        return self._enqueue(request_id,"checkpoint",target_worker,None,
+                             {"vm_id":vm_id,"chunk_size":chunk_size})
     def enqueue_stop(self,request_id,vm_id,target_worker):
         if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id): raise VmCommandError("invalid vm_id")
         if not isinstance(target_worker,str) or not target_worker: raise VmCommandError("target_worker required")
@@ -130,7 +139,19 @@ class VmCommandQueue:
             elif state=="completed" and row["operation"]=="stop":
                 vm_id=json.loads(row["payload_json"])["vm_id"]
                 db.execute("UPDATE vm_instances SET state='stopped',updated_at=?,last_command_id=?,worker_seen_at=? WHERE vm_id=? AND worker_id=?",
-                           (now,cid,now,vm_id,wid))
+                           (now,cid,now,vm_id,wid))            elif state=="completed" and row["operation"]=="checkpoint":
+                payload=json.loads(row["payload_json"])
+                required={"vm_id","blob_id","sha256","size_bytes","guest_architecture","verified"}
+                if set(result)!=required or result.get("vm_id")!=payload["vm_id"] or result.get("verified") is not True:
+                    db.rollback(); raise VmCommandError("checkpoint result failed schema validation")
+                if (not isinstance(result.get("blob_id"),str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",result["blob_id"])
+                    or not isinstance(result.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",result["sha256"])
+                    or type(result.get("size_bytes")) is not int or not 1024*1024<=result["size_bytes"]<=2*1024*1024*1024
+                    or result.get("guest_architecture") not in ARCHES):
+                    db.rollback(); raise VmCommandError("checkpoint result metadata is invalid")
+                owner=db.execute("SELECT worker_id,state FROM vm_instances WHERE vm_id=?",(payload["vm_id"],)).fetchone()
+                if not owner or owner["worker_id"]!=wid or owner["state"]!="stopped":
+                    db.rollback(); raise VmCommandError("checkpoint VM is not a stopped VM owned by this worker")
             self._event(db,cid,wid,state,{"error":error} if error else {},now)
             final=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
             db.commit(); return self._decode(final)
