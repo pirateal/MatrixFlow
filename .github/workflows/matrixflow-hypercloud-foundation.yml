@@ -13,6 +13,8 @@ on:
     paths:
       - "experiments/hypercloud/**"
       - "experiments/hardware_pool/pool_manager.py"
+      - "experiments/hardware_pool/elastic_scaler.py"
+      - "experiments/hardware_pool/test_elastic_scaler.py"
       - ".github/workflows/matrixflow-hypercloud-foundation.yml"
   workflow_dispatch:
 
