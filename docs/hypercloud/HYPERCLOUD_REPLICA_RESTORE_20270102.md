@@ -103,3 +103,19 @@ A stopped guest after a previously observed boot is deliberately ambiguous: the 
 The current change adds the worker-local inspection primitive and focused unit tests. It does not yet resolve the durable controller queue's `uncertain` rows or expose a new network RPC. That integration is the next step; no caller-supplied boolean or unauthenticated assertion is accepted as proof.
 
 The evidence is local process/disk/serial evidence, not a physical host fence. It does not authorize lost-worker failover or prove a partitioned host cannot resume.
+
+
+## Authenticated controller reconciliation path
+
+The evidence-first create reconciliation primitive is now connected to the existing authenticated HardwarePool control stream. Workers can request a bounded list of uncertain commands pinned to their own worker identity, inspect local state, and return evidence through the same MuxTunnel control session. The controller derives the worker identity from the authenticated stream; the RPC does not accept a caller-supplied worker ID.
+
+Controller resolution currently supports **create**:
+- A completed result must name the deterministic VM ID derived from the command ID and pass the normal create-result validation before the command is marked completed and the VM inventory is updated.
+- A worker-proven not-executed result can return a create command to the queue, still pinned to the same worker.
+- Ambiguous evidence leaves the command quarantined.
+- Repeated ambiguous inspections are rate-limited by a 30-second cooldown to avoid event/log churn.
+- Polling is bounded to eight uncertain commands per RPC by default and only returns commands owned by the authenticated worker.
+
+Stop, checkpoint and restore remain quarantined when uncertain. Restore additionally needs checkpoint manifest and disk digest verification; stop needs a stronger lifecycle proof; checkpoint needs storage-manifest verification. This integration is not a cryptographic attestation of worker state and does not establish physical fencing against a partitioned or compromised host. It is a trusted-worker recovery mechanism over the already authenticated session, not permission for lost-worker failover.
+
+Qualification run #53149241360 / #53149241432 passed the preceding worker-local evidence collector on both x86-64 and ARM64, including real QEMU guest create/stop. The controller RPC integration is under a new full x86-64 + ARM64 qualification run; do not treat that run as passed until both jobs complete successfully.
