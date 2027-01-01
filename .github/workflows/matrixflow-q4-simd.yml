@@ -27,8 +27,10 @@ jobs:
             experiments/ai_fabric
       - name: Build pinned upstream GGML CPU backend
         run: |
-          git clone --filter=blob:none --no-checkout https://github.com/ggml-org/llama.cpp.git llama.cpp
-          git -C llama.cpp checkout 9965d267ddb48a24f3031691528c0a02b622bd99
+          git init llama.cpp
+          git -C llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama.cpp fetch --depth=1 origin 9965d267ddb48a24f3031691528c0a02b622bd99
+          git -C llama.cpp checkout --detach FETCH_HEAD
           cmake -S llama.cpp -B llama.cpp/build -DGGML_NATIVE=ON -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF -DGGML_OPENMP=OFF
           cmake --build llama.cpp/build --target ggml-cpu -j2
       - name: Compile native packed kernel
