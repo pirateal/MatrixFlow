@@ -102,15 +102,89 @@ static int run_levels(const uint8_t *input,const node_const *pc,uint64_t (*ip)[4
     }
     unpack_node(&nodes[(size_t)6*nt],out,n);return 1;
 }
+
+typedef struct worker_pool worker_pool;
+typedef struct { worker_pool *pool; unsigned id; } pool_arg;
+struct worker_pool {
+    pthread_mutex_t mutex;
+    pthread_cond_t work_cv,done_cv;
+    pthread_t threads[3]; pool_arg args[3]; unsigned created;
+    unsigned generation,task_count,pending; int stop;
+    node_task tasks[3];
+};
+static void *pool_worker(void *arg){
+    pool_arg *a=(pool_arg*)arg;worker_pool *p=a->pool;unsigned seen=0;
+    pthread_mutex_lock(&p->mutex);
+    for(;;){
+        while(p->generation==seen&&!p->stop)pthread_cond_wait(&p->work_cv,&p->mutex);
+        if(p->stop)break;
+        seen=p->generation;
+        if(a->id<p->task_count){
+            node_task task=p->tasks[a->id];
+            pthread_mutex_unlock(&p->mutex);
+            node_worker_body(&task);
+            pthread_mutex_lock(&p->mutex);
+            if(--p->pending==0)pthread_cond_signal(&p->done_cv);
+        }
+    }
+    pthread_mutex_unlock(&p->mutex);return NULL;
+}
+static int pool_init(worker_pool *p){
+    memset(p,0,sizeof(*p));
+    if(pthread_mutex_init(&p->mutex,NULL))return 0;
+    if(pthread_cond_init(&p->work_cv,NULL)){pthread_mutex_destroy(&p->mutex);return 0;}
+    if(pthread_cond_init(&p->done_cv,NULL)){
+        pthread_cond_destroy(&p->work_cv);pthread_mutex_destroy(&p->mutex);return 0;
+    }
+    for(unsigned i=0;i<3;i++){
+        p->args[i]=(pool_arg){p,i};
+        if(pthread_create(&p->threads[i],NULL,pool_worker,&p->args[i])!=0){
+            pthread_mutex_lock(&p->mutex);p->stop=1;pthread_cond_broadcast(&p->work_cv);pthread_mutex_unlock(&p->mutex);
+            for(unsigned j=0;j<p->created;j++)pthread_join(p->threads[j],NULL);
+            pthread_cond_destroy(&p->done_cv);pthread_cond_destroy(&p->work_cv);pthread_mutex_destroy(&p->mutex);return 0;
+        }
+        p->created++;
+    }
+    return 1;
+}
+static int pool_dispatch(worker_pool *p,const node_task *tasks,unsigned count){
+    if(count>3)return 0;
+    pthread_mutex_lock(&p->mutex);
+    for(unsigned i=0;i<count;i++)p->tasks[i]=tasks[i];
+    p->task_count=count;p->pending=count;p->generation++;
+    pthread_cond_broadcast(&p->work_cv);
+    while(p->pending)pthread_cond_wait(&p->done_cv,&p->mutex);
+    pthread_mutex_unlock(&p->mutex);return 1;
+}
+static void pool_destroy(worker_pool *p){
+    pthread_mutex_lock(&p->mutex);p->stop=1;pthread_cond_broadcast(&p->work_cv);pthread_mutex_unlock(&p->mutex);
+    for(unsigned i=0;i<p->created;i++)pthread_join(p->threads[i],NULL);
+    pthread_cond_destroy(&p->done_cv);pthread_cond_destroy(&p->work_cv);pthread_mutex_destroy(&p->mutex);
+}
+static int run_levels_pool(const uint8_t *input,const node_const *pc,uint64_t (*ip)[4],
+                           tile *nodes,size_t nt,size_t n,uint8_t *out,worker_pool *pool){
+    node_task tasks[3];pack_input_planes(ip,input,n);
+    for(unsigned l=0;l<4;l++){
+        unsigned count=level_count[l];
+        for(unsigned j=0;j<count;j++){
+            unsigned d=level_nodes[l][j];
+            tasks[j]=(node_task){d,nt,n,(const uint64_t (*)[4])ip,pc,nodes};
+        }
+        if(count==1)node_worker_body(&tasks[0]);
+        else if(!pool_dispatch(pool,tasks,count))return 0;
+    }
+    unpack_node(&nodes[(size_t)6*nt],out,n);return 1;
+}
+
 static int run_case(size_t n,unsigned reps){
     size_t nt=(n+63u)/64u,bytes=(size_t)GN*n;
     uint8_t *input=malloc(n),*bs=malloc(bytes),*ops=malloc(bytes),*out=malloc(n),*scratch=malloc(n);
     uint8_t *scalar[GN];for(unsigned d=0;d<GN;d++)scalar[d]=malloc(n);
     node_const *pc=calloc((size_t)GN*nt,sizeof(*pc));
     tile *compact=calloc((size_t)3*nt,sizeof(tile)),*full_serial=calloc((size_t)GN*nt,sizeof(tile));
-    tile *parallel=calloc((size_t)GN*nt,sizeof(tile));
+    tile *parallel=calloc((size_t)GN*nt,sizeof(tile)),*pooled=calloc((size_t)GN*nt,sizeof(tile));
     uint64_t (*ip)[4]=calloc(nt,sizeof(*ip));
-    if(!input||!bs||!ops||!out||!scratch||!pc||!compact||!full_serial||!parallel||!ip)return 0;
+    if(!input||!bs||!ops||!out||!scratch||!pc||!compact||!full_serial||!parallel||!pooled||!ip)return 0;
     for(unsigned d=0;d<GN;d++)if(!scalar[d])return 0;
     uint64_t seed=UINT64_C(0x6a09e667f3bcc909);
     for(size_t i=0;i<n;i++)input[i]=(uint8_t)(prng(&seed)&15u);
@@ -119,7 +193,8 @@ static int run_case(size_t n,unsigned reps){
         ops[(size_t)d*n+i]=(uint8_t)(prng(&seed)&3u);
     }
     double t=now_ns();pack_constants(pc,bs,ops,n);double prep=now_ns()-t;
-    double st[15],ct[15],ft[15],pt[15];uint64_t sum=0;
+    worker_pool pool;double pool_init_start=now_ns();if(!pool_init(&pool))return 0;double pool_init_ns=now_ns()-pool_init_start;
+    double st[15],ct[15],ft[15],pt[15],poolt[15];uint64_t sum=0;
     for(unsigned r=0;r<reps;r++){
         t=now_ns();scalar_graph(input,bs,ops,scalar,n);st[r]=now_ns()-t;
         t=now_ns();run_compact(input,pc,ip,compact,nt,n,out);ct[r]=now_ns()-t;
@@ -134,21 +209,30 @@ static int run_case(size_t n,unsigned reps){
                 fprintf(stderr,"parallel node mismatch %u lanes=%zu\n",d,n);return 0;
             }
         }
+                t=now_ns();if(!run_levels_pool(input,pc,ip,pooled,nt,n,out,&pool))return 0;poolt[r]=now_ns()-t;
+        if(memcmp(out,scalar[6],n))return 0;
+        for(unsigned d=0;d<GN;d++){
+            unpack_node(&pooled[(size_t)d*nt],scratch,n);
+            if(memcmp(scratch,scalar[d],n)){
+                fprintf(stderr,"pool node mismatch %u lanes=%zu\n",d,n);return 0;
+            }
+        }
         sum=hash8(out,n);
     }
+    pool_destroy(&pool);
     qsort(st,reps,sizeof(double),cmpd);qsort(ct,reps,sizeof(double),cmpd);
-    qsort(ft,reps,sizeof(double),cmpd);qsort(pt,reps,sizeof(double),cmpd);
-    double sm=st[reps/2],cm=ct[reps/2],fm=ft[reps/2],pm=pt[reps/2];
+    qsort(ft,reps,sizeof(double),cmpd);qsort(pt,reps,sizeof(double),cmpd);qsort(poolt,reps,sizeof(double),cmpd);
+    double sm=st[reps/2],cm=ct[reps/2],fm=ft[reps/2],pm=pt[reps/2],ppm=poolt[reps/2];
     printf("{\"type\":\"parallel_graph\",\"lanes\":%zu,\"prep_ns\":%.0f,"
       "\"scalar_ns\":%.0f,\"compact_3slot_ns\":%.0f,\"full_serial_7slot_ns\":%.0f,"
       "\"parallel_7slot_ns\":%.0f,\"parallel_vs_full_serial\":%.6f,"
       "\"parallel_vs_compact\":%.6f,\"compact_bytes\":%zu,\"parallel_bytes\":%zu,"
       "\"checksum\":\"%016" PRIx64 "\",\"status\":\"PASS\"}\n",
-      n,prep,sm,cm,fm,pm,fm/pm,cm/pm,
+      n,prep,sm,cm,fm,pm,fm/pm,cm/pm,pool_init_ns,ppm,fm/ppm,cm/ppm,
       (size_t)3*nt*sizeof(tile),(size_t)GN*nt*sizeof(tile),sum);
     for(unsigned d=0;d<GN;d++)free(scalar[d]);
     free(input);free(bs);free(ops);free(out);free(scratch);free(pc);
-    free(compact);free(full_serial);free(parallel);free(ip);return 1;
+    free(compact);free(full_serial);free(parallel);free(pooled);free(ip);return 1;
 }
 int main(int argc,char **argv){
     unsigned reps=7;(void)benchmark;
