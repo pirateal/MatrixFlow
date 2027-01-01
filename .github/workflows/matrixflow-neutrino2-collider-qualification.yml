@@ -1,0 +1,191 @@
+name: MatrixFlow Neutrino-2 Fermion Collider Qualification
+
+on:
+  push:
+    branches: [matrixflow-neutrino2-collider-qualification-v1]
+    paths:
+      - '.github/workflows/matrixflow-neutrino2-collider-qualification.yml'
+      - 'experiments/agent_harness_qualification/neutrino2/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  neutrino2-collider:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    name: "Neutrino-2 / Fermion Collider / CPU"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare runner
+        run: |
+          mkdir -p results workspace
+          lscpu > results/cpu.txt
+          free -h > results/memory-before.txt
+          df -h > results/disk-before.txt
+          python3 --version | tee results/python-version.txt
+          sudo apt-get update
+          sudo apt-get install -y curl jq python3 python3-venv
+
+      - name: Install Fermion runtime and Collider
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install --upgrade fermion-research
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          .venv/bin/fermion --version | tee results/fermion-version.txt
+          .venv/bin/collider --version | tee results/collider-version.txt
+          .venv/bin/fermion doctor 2>&1 | tee results/fermion-doctor.txt
+          .venv/bin/collider doctor --json 2>&1 | tee results/collider-doctor.json
+
+      - name: Inspect Collider tool registry
+        run: |
+          .venv/bin/collider tools --all-tools --json > results/collider-tools.json
+          python3 - <<'PY'
+          import json
+          d=json.load(open("results/collider-tools.json"))
+          text=json.dumps(d).lower()
+          required=["write_file","terminal","web_search","web_fetch"]
+          missing=[x for x in required if x not in text]
+          print("required_tools_present=", not missing, "missing=", missing)
+          if missing: raise SystemExit(1)
+          PY
+
+      - name: Start Neutrino-2 local API on CPU
+        run: |
+          set -o pipefail
+          nohup .venv/bin/fermion serve neutrino-2 --backend cpu --ctx 8k > results/fermion-server.log 2>&1 &
+          echo $! > results/fermion-server.pid
+          ready=0
+          for i in $(seq 1 240); do
+            if curl -fsS http://127.0.0.1:8000/v1/models > results/models.json; then ready=1; break; fi
+            if ! kill -0 "$(cat results/fermion-server.pid)" 2>/dev/null; then break; fi
+            sleep 5
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Neutrino-2 server did not become ready"
+            tail -200 results/fermion-server.log || true
+            exit 1
+          fi
+          .venv/bin/collider status --json | tee results/collider-status.json
+
+      - name: Verify native OpenAI-compatible tool calling
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          payload={
+            "model":"neutrino-2",
+            "messages":[
+              {"role":"user","content":"Call the write_file tool now. Create native-tool-proof.txt with exactly the text: NEUTRINO2_TOOL_CALL_CONFIRMED"}
+            ],
+            "tools":[{
+              "type":"function",
+              "function":{
+                "name":"write_file",
+                "description":"Write text to a file in the current workspace.",
+                "parameters":{
+                  "type":"object",
+                  "properties":{"path":{"type":"string"},"content":{"type":"string"}},
+                  "required":["path","content"],
+                  "additionalProperties":False
+                }
+              }
+            }],
+            "tool_choice":"required",
+            "max_tokens":1024,
+            "temperature":0,
+            "reasoning_effort":"low"
+          }
+          req=urllib.request.Request(
+            "http://127.0.0.1:8000/v1/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type":"application/json","Authorization":"Bearer fermion-local"}
+          )
+          try:
+            with urllib.request.urlopen(req, timeout=900) as r: data=json.load(r)
+          except Exception as e:
+            open("results/native-toolcall-error.txt","w").write(repr(e))
+            raise
+          open("results/native-toolcall-response.json","w").write(json.dumps(data,indent=2))
+          msg=data["choices"][0]["message"]
+          calls=msg.get("tool_calls") or []
+          ok=any(c.get("function",{}).get("name")=="write_file" for c in calls)
+          print("native_tool_call_emitted=",ok)
+          print("finish_reason=",data["choices"][0].get("finish_reason"))
+          if not ok: raise SystemExit("Model did not emit the required tool call")
+          PY
+
+      - name: Run Fermion Collider real-work task
+        run: |
+          cd workspace
+          set +e
+          timeout 70m ../.venv/bin/collider --effort low --max-tokens 3072 --max-steps 14 --all-tools --approval edits "Perform the complete task using your actual tools; do not just describe it. First inspect the workspace. Create agent_task.py that calculates the sum of squares from 1 through 1000, writes task-result.json containing {\"sum_squares\":333833500}, and prints the result. Use your terminal tool to run python3 agent_task.py and verify its output. Next use the web_search tool to search the web for the Python programming language. Save a JSON file web-search-proof.json containing the actual top result title and URL returned by web_search. Then use web_fetch on that actual result URL and save a short excerpt of the fetched page to web-fetch-proof.txt. Do not invent or fabricate any search or fetch content. Finally create summary.md containing the computed sum, the actual search result title, the URL, and a brief factual description based on the fetched page. Read all created files back and report completion." 2>&1 | tee ../results/collider-agent.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/collider-exit-code.txt
+          exit "$rc"
+
+      - name: Independently verify agent work
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re, sys
+          root=pathlib.Path("workspace")
+          checks={}
+          script=root/"agent_task.py"
+          result=root/"task-result.json"
+          search=root/"web-search-proof.json"
+          fetched=root/"web-fetch-proof.txt"
+          summary=root/"summary.md"
+          checks["python_script_created"]=script.is_file()
+          checks["result_file_created"]=result.is_file()
+          checks["sum_is_exact"]=False
+          if result.is_file():
+              try: checks["sum_is_exact"]=json.loads(result.read_text()).get("sum_squares")==333833500
+              except Exception: pass
+          checks["search_proof_created"]=search.is_file()
+          title=url=""
+          if search.is_file():
+              try:
+                  d=json.loads(search.read_text())
+                  title=d.get("title","")
+                  url=d.get("url","")
+              except Exception: pass
+          checks["search_title_present"]=bool(title and len(title)>5)
+          checks["search_url_is_http"]=url.startswith("http://") or url.startswith("https://")
+          checks["fetched_page_saved"]=fetched.is_file() and fetched.stat().st_size>80 if fetched.exists() else False
+          checks["summary_created"]=summary.is_file()
+          if summary.is_file():
+              s=summary.read_text()
+              checks["summary_has_sum"]="333833500" in s
+              checks["summary_has_actual_title"]=bool(title and title in s)
+              checks["summary_has_actual_url"]=bool(url and url in s)
+          else:
+              checks["summary_has_sum"]=False
+              checks["summary_has_actual_title"]=False
+              checks["summary_has_actual_url"]=False
+          pathlib.Path("results/verification.json").write_text(json.dumps(checks,indent=2))
+          for k,v in checks.items(): print(f"{k}={v}")
+          ok=all(checks.values())
+          pathlib.Path("results/verification-status.txt").write_text("PASS" if ok else "FAIL")
+          free=pathlib.Path("results/memory-after.txt")
+          import subprocess
+          free.write_text(subprocess.run(["free","-h"],capture_output=True,text=True).stdout)
+          if not ok: sys.exit(1)
+          PY
+
+      - name: Capture server diagnostics
+        if: always()
+        run: |
+          ps aux --sort=-rss | head -20 > results/top-processes.txt
+          df -h > results/disk-after.txt
+          tail -300 results/fermion-server.log > results/fermion-server-tail.log 2>/dev/null || true
+
+      - name: Upload Neutrino-2 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neutrino2-fermi​​on-collider-qualification
+          path: results/
+          retention-days: 30
