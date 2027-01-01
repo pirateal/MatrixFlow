@@ -191,7 +191,7 @@ static int run_case(size_t n,unsigned reps){
     pool_destroy(&pool);
     qsort(st,reps,sizeof(double),cmpd);qsort(sq,reps,sizeof(double),cmpd);qsort(pq,reps,sizeof(double),cmpd);
     double sm=st[reps/2],qm=sq[reps/2],pm=pq[reps/2];
-    printf("{\"type\":\"tile_pool\",\"lanes\":%zu,\"tiles\":%zu,\"prep_ns\":%.0f,"
+    printf("{\"type\":\"tile_pool\",\"workers\":%d,\"tile_chunk\":%d,\"lanes\":%zu,\"tiles\":%zu,\"prep_ns\":%.0f,"
       "\"pool_init_ns\":%.0f,\"scalar_ns\":%.0f,\"compact_seq_3slot_ns\":%.0f,"
       "\"compact_tile_pool_3slot_ns\":%.0f,\"tile_pool_speedup\":%.6f,"
       "\"compact_bytes\":%zu,\"parallel_bytes\":%zu,\"checksum\":\"%016" PRIx64 "\",\"status\":\"PASS\"}\n",
@@ -205,8 +205,8 @@ int main(int argc,char **argv){
     else if(argc!=1)return 2;
     if(reps<3||reps>15||!(reps&1u))return 2;
     if(!check_gates()||!check_cpu())return 1;
-    puts("{\"type\":\"tile_pool_header\",\"workers\":3,\"parallel_threshold_tiles\":2048,"
-      "\"strategy\":\"parallelize tile ranges within each node; preserve compact 3-slot graph storage\"}");
+    printf("{\"type\":\"tile_pool_header\",\"workers\":%d,\"tile_chunk\":%d,\"parallel_threshold_tiles\":2048,"
+      "\"strategy\":\"cyclic static tile chunks within each node; preserve compact 3-slot graph storage\"}\n",WORKERS,MF_TILE_CHUNK);
     const size_t sizes[]={65536,262144,1048576};
     for(size_t i=0;i<sizeof(sizes)/sizeof(sizes[0]);i++)if(!run_case(sizes[i],reps))return 1;
     return 0;
