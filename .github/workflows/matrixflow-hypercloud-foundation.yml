@@ -6,6 +6,8 @@ on:
     paths:
       - "experiments/hypercloud/**"
       - "experiments/hardware_pool/pool_manager.py"
+      - "experiments/hardware_pool/elastic_scaler.py"
+      - "experiments/hardware_pool/test_elastic_scaler.py"
       - ".github/workflows/matrixflow-hypercloud-foundation.yml"
   pull_request:
     paths:
@@ -41,7 +43,13 @@ jobs:
           python -m py_compile \
             experiments/hypercloud/control_plane.py \
             experiments/hypercloud/test_control_plane.py \
-            experiments/hardware_pool/pool_manager.py
+            experiments/hardware_pool/pool_manager.py \
+            experiments/hardware_pool/elastic_scaler.py \
+            experiments/hardware_pool/test_elastic_scaler.py
+      - name: Run elastic HardwarePool tests
+        run: |
+          python -m unittest discover \
+            -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
       - name: Run Hypercloud facade tests
         run: |
           python -m unittest discover \
