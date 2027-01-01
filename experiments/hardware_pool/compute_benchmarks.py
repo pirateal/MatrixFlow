@@ -658,6 +658,9 @@ def build_compute_suite() -> list[dict[str, Any]]:
         add(f"campaign-fp4-xor-{length}", "compute.fp4_vector",
             {"length": length, "seed": 31 + index, "operation": "xor"})
 
+    add("campaign-fp8-add-1048576", "compute.fp8_vector",
+        {"length": 1_048_576, "seed": 73, "operation": "add"})
+
     for size in (48, 96, 160, 192):
         add(f"campaign-gemm-int32-{size}", "compute.int32_gemm",
             {"size": size, "seed": size * 3 + 1})
