@@ -37,18 +37,29 @@ The focused suite covers:
 
 The full x86-64/ARM64 qualification workflow compiled the module and ran the focused tests on both architectures. All seven focused restore tests passed on each architecture (14/14 total). The complete workflow passed on both jobs, including existing HardwarePool/authenticated-fabric regressions, real QEMU guest create/stop, dashboard launch-control checks, and evidence upload.\n\n**Qualification:** GitHub Actions run [#53146086799](https://github.com/pirateal/MatrixFlow/actions/runs/53146086799), commit `f8838d4351aba55ad7625be6160ee69eb89e8200`. Both `Full VM qualification / x86_64` and `Full VM qualification / aarch64` concluded successfully. The real guest boot in this workflow validates the existing queued create/stop path; it does not yet exercise restore of a replicated disk through the controller.
 
+## Durable restore-command integration
+
+The next integration increment now adds a typed `restore` operation to the existing SQLite VM command queue and worker executor.
+
+- `enqueue_restore` pins the command to a different destination worker and guest architecture.
+- Queue admission currently requires the source VM to be controller-recorded as **stopped**. A VM merely missing from a heartbeat is not considered safely fenced.
+- The worker receives a `StorageClient` attached by its authenticated Mux session; restore does not create a second network path.
+- The worker downloads and independently verifies the checkpoint, starts a new VM identity with guest networking disabled, and returns the checkpoint digest and source identity.
+- The controller accepts only the exact verified-running result schema before inserting the destination VM into inventory. The source inventory record remains stopped.
+
+This provides a controlled stopped-VM replica restore path. It is intentionally **not** lost-worker automatic failover: a stopped inventory state is not proof that a partitioned or unreachable host cannot still execute a guest. Strong failover still needs an authoritative worker/session fencing mechanism and recovery tests proving that the old guest cannot continue running.
+
 ## Deliberate boundary
 
 This is a worker-local restore-and-start primitive, not yet automatic failover. The controller does not yet select a replica holder, fence the old worker, enqueue a restore lease, or atomically replace the old VM inventory record. Those are the next integration tasks. Do not claim automatic failover until the controller workflow proves that sequence under a simulated worker loss and controller restart.
 
 ## Next steps
 
-1. Add a typed `restore` command to the existing durable VM command queue, pinned to a verified replica-holder worker.
-2. Have the worker command adapter call this primitive using the authenticated storage client already attached to its session.
-3. Validate the restore result and update VM inventory only after the guest has emitted its boot marker.
-4. Add source-worker fencing / lease expiry so two copies of one logical VM cannot run concurrently.
-5. Add controller-restart and replica-holder-loss tests, then run the full x86-64 and ARM64 workflow.
-6. Only after those pass, expose operator-controlled failover in the dashboard.
+1. Complete qualification of the durable `restore` queue and worker-adapter integration on x86-64 and ARM64.
+2. Add an authenticated replica-placement lookup so a restore can only target a worker that has acknowledged the exact checkpoint digest.
+3. Add an authoritative source-worker/session fence; do not infer fencing from missed heartbeats.
+4. Add a guest boot marker and controller-restart / replica-holder-loss tests.
+5. Only after those pass, expose operator-controlled failover in the dashboard.
 
 ## Operational reality
 
