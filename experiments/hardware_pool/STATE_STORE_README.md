@@ -8,3 +8,6 @@ The feature branch `matrixflow-github-state-network-v1` adds a two-branch GitHub
 
 
 The current hosted qualification is rerun after the exact-key-path fix and the generation-1-only state smoke test. It also exercises controller takeover and the existing eight-worker failover workflow.
+
+
+Workflow command cleanup: the duplicate timeout invocation has been removed; the next hosted run will validate both controller generations and all eight worker exits.
