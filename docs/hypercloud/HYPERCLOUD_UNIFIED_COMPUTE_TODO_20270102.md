@@ -14,7 +14,7 @@ Owns FP4 and multidimensional workloads, tensor contraction experiments, CPU-onl
 Both directors share the hardware profile, kernel interface, benchmark schema and evidence rules. These are workstream directories/ownership boundaries, not claims that separate autonomous agents or persistent VMs have been launched.
 
 ## Priority 0 — trustworthy baseline
-- [ ] Record OS, kernel, architecture, CPU model, core visibility, CPU flags, RAM, NUMA, cache topology and virtualization permissions.
+- [x] Record OS, kernel, architecture, CPU model where exposed, core visibility, CPU flags, RAM, NUMA/cache topology and virtualization permissions (initial x86-64/ARM64 inventory captured; KVM unavailable on both hosted runners).
 - [ ] Record compiler versions and exact flags.
 - [ ] Separate native-host execution from QEMU guest execution.
 - [ ] Detect KVM; do not require it. Record TCG when used.
@@ -22,18 +22,18 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [ ] Keep x86-64 and ARM64 results separate unless conditions are controlled.
 
 ## Priority 1 — native kernel laboratory
-- [ ] Build a portable C11 correctness-first GEMM microbenchmark.
-- [ ] Compare scalar reference and cache-blocked implementations on identical deterministic inputs.
+- [x] Build a portable C11 correctness-first GEMM microbenchmark (`experiments/hypercloud/kernel_lab/gemm_kernel_lab.c`).
+- [x] Compare scalar reference and cache-blocked implementations on identical deterministic inputs; all checksums matched for 128/256/512 matrices and 16/32/64 tiles.
 - [ ] Verify exact checksums before reporting speedup.
-- [ ] Sweep matrix sizes and tile sizes across cache- and RAM-resident working sets.
+- [x] Initial 128/256/512 matrix and 16/32/64 tile sweep completed on x86-64 and ARM64; larger cache/RAM working-set sweeps remain open.
 - [ ] Add memory bandwidth/latency, sequential scan and pointer-chase diagnostics.
 - [ ] Capture compiler vectorization reports and inspect generated code.
 - [ ] Add SIMD only after runtime feature detection.
 - [ ] Record hardware counters only when unprivileged access is available.
 
 ## Priority 2 — MatrixFlow fabric
-- [ ] Re-run exhaustive FP4 SIMD correctness tests.
-- [ ] Re-run MatrixFlow Cache Compute Engine: flat, blocked, fused and 4D lattice.
+- [x] Re-ran exhaustive FP4 SIMD correctness tests: 65,536 byte-pairs per backend passed on both architectures (x86 scalar/AVX2/AVX-512; ARM scalar/NEON/SVE).
+- [x] Re-ran MatrixFlow Cache Compute Engine across five profiles through 64 MiB input arrays; report validators passed on x86-64 and ARM64.
 - [ ] Compare scalar, runtime-selected SIMD and fused/blocked FP4 kernels.
 - [ ] Add deterministic tensor contraction with independent reference.
 - [ ] Measure data movement, working set and exact output equality.
@@ -55,12 +55,23 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [ ] Defer arbitrary JIT execution until isolation and validation are designed.
 
 ## Priority 5 — distributed and VM
-- [ ] Re-run VM lifecycle, checkpoint and restore tests.
+- [x] Existing HyperCloud full virtualization qualification passed on x86-64 and ARM64 during this campaign; continue targeted recovery/failure drills.
 - [ ] Re-run authenticated worker campaign after verifying workflow branch/ref assumptions.
 - [ ] Compare one worker and multiple workers, including transfer/serialization overhead.
 - [ ] Test worker loss, lease expiry, checkpoint integrity and recovery.
 - [ ] Distinguish simulated control-plane tests from real remote CPU execution.
 - [ ] Preserve architecture-specific reports.
+
+## Initial campaign evidence — run 53170082719
+
+- [x] Cross-architecture native kernel lab completed successfully: [GitHub Actions run 53170082719](https://github.com/pirateal/MatrixFlow/actions/runs/53170082719).
+- x86-64 runner: 4 logical CPUs, about 15.6 GiB RAM, AMD EPYC 9V45 96-Core Processor, visible L1 data 48 KiB, L2 1 MiB and L3 32 MiB; /dev/kvm unavailable.
+- ARM64 runner: 4 logical CPUs, about 15.6 GiB RAM, visible L1 data 64 KiB, L2 3 MiB and L3 96 MiB; /dev/kvm unavailable. CPU model string was not identified by the initial inventory pattern.
+- Native GEMM: all 128/256/512 sizes and 16/32/64 tiles returned exact matching checksums. Initial native-optimized 512x512 best results: x86-64 tile 64 about 21.62 GOPS; ARM64 tile 64 about 6.33 GOPS. These are short-run measurements, not controlled cross-vendor comparisons or stable speedup claims.
+- FP4: 65,536 exhaustive byte pairs per backend passed on each architecture.
+- MCCE: all five working-set profiles through 64 MiB passed validation on both architectures.
+- Unit tests: 171 HyperCloud tests and 39 HardwarePool tests passed on each architecture.
+- Artifacts: `hypercloud-kernel-lab-x86-64` and `hypercloud-kernel-lab-ARM64`, retained for 30 days.
 
 ## Deliverables
 - Hardware inventory per architecture.
