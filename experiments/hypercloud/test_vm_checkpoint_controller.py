@@ -90,8 +90,8 @@ class VmCheckpointControllerReplicationTests(unittest.TestCase):
         controller=FakeController({"worker-a":self.controller.muxes["worker-a"],
                                    "worker-b":self.controller.muxes["worker-b"]})
         self.assertEqual(replicate_ready_vm_checkpoints(controller,pool,self.queue),[])
-        self.assertIsNone(self.stores["worker-b"].manifest(self.blob_id) if
-                          self.stores["worker-b"].manifest(self.blob_id) else None)
+        with self.assertRaises(KeyError):
+            self.stores["worker-b"].manifest(self.blob_id)
 
 
 if __name__=="__main__":
