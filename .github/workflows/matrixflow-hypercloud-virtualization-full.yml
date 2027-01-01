@@ -1,0 +1,90 @@
+name: MatrixFlow HyperCloud Virtualization Full Qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/**"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/test_pool_fabric.py"
+      - "docs/hypercloud/**"
+      - ".github/workflows/matrixflow-hypercloud-virtualization-full.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-hypercloud-virtualization-full
+  cancel-in-progress: false
+
+jobs:
+  full-qualification:
+    name: Full VM qualification / ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+            qemu_package: qemu-system-x86
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+            qemu_package: qemu-system-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/distributed_storage:experiments/network_node
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU guest qualification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
+      - name: Compile all virtualization and transport modules
+        run: |
+          python3 -m py_compile \
+            experiments/hypercloud/qemu_microvm.py \
+            experiments/hypercloud/microvm_manager.py \
+            experiments/hypercloud/vm_control.py \
+            experiments/hypercloud/vm_worker.py \
+            experiments/hypercloud/server.py \
+            experiments/hardware_pool/pool_fabric.py
+      - name: Run typed VM profile and local lifecycle tests
+        run: |
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_qemu_microvm.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_microvm_manager.py' -v
+      - name: Run durable command queue and worker adapter tests
+        run: |
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_control.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
+      - name: Run dashboard telemetry and bearer API tests
+        run: |
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_server.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_api.py' -v
+      - name: Run existing HardwarePool and authenticated fabric tests
+        run: python3 -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+      - name: Boot real guest through queued VM create and stop commands
+        env:
+          KEEP_WORK_DIR: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/hypercloud-full-${{ matrix.architecture }}"
+          bash experiments/hypercloud/qemu_microvm_manager_smoke.sh \
+            ${{ matrix.architecture }} "$RUNNER_TEMP/hypercloud-full-${{ matrix.architecture }}"
+      - name: Verify dashboard launch controls
+        run: |
+          grep -q 'id="vmCreateForm"' experiments/hypercloud/web/index.html
+          grep -q 'id="vmToken"' experiments/hypercloud/web/index.html
+          grep -q 'id="vmCommandTable"' experiments/hypercloud/web/index.html
+          grep -q '/api/vms/create' experiments/hypercloud/web/index.html
+      - name: Upload complete qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-virtualization-full-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/hypercloud-full-${{ matrix.architecture }}/logs/*.serial.log
+            ${{ runner.temp }}/hypercloud-full-${{ matrix.architecture }}/vm-spec.json
+          if-no-files-found: ignore
+          retention-days: 14
