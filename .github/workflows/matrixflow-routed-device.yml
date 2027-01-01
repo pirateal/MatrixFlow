@@ -7,6 +7,9 @@ on:
     paths:
       - "experiments/network_node/routed_device.py"
       - "experiments/network_node/routed_device_test.py"
+      - "experiments/network_node/routed_device_fabric_test.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/secure_tls_stream.py"
       - "experiments/network_node/virtual_port_map.py"
       - "experiments/network_node/virtual_port_map_test.py"
       - "experiments/network_node/tcp_mux.py"
@@ -59,6 +62,7 @@ jobs:
       - name: Run routed-device control-plane qualification
         run: |
           python experiments/network_node/routed_device_test.py
+          python experiments/network_node/routed_device_fabric_test.py
           python experiments/network_node/virtual_port_map_test.py
           python experiments/network_node/tcp_mux_test.py
       - name: Capture worker architecture and test result
