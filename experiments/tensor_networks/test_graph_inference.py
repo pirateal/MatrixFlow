@@ -11,9 +11,8 @@ def reconvergent_netlist():
         "outputs": ["z", "q"],
         "gates": [
             {"op": "COPY", "inputs": ["a"], "outputs": ["a0", "a1"]},
-            {"op": "COPY", "inputs": ["b"], "outputs": ["b0", "b1"]},
             {"op": "COPY", "inputs": ["c"], "outputs": ["c0", "c1"]},
-            {"op": "XOR", "inputs": ["a0", "b0"], "output": "x"},
+            {"op": "XOR", "inputs": ["a0", "b"], "output": "x"},
             {"op": "AND", "inputs": ["a1", "c0"], "output": "y"},
             {"op": "COPY", "inputs": ["x"], "outputs": ["x0", "x1"]},
             {"op": "OR", "inputs": ["x0", "y"], "output": "z"},
@@ -34,7 +33,7 @@ class GraphInferenceTests(unittest.TestCase):
             for q in (0, 1):
                 result = count_boolean_network_models(net, {"z": z, "q": q})
                 self.assertEqual(result.count, reference[(z, q)])
-                self.assertEqual(len(result.elimination_order), 13)
+                self.assertEqual(len(result.elimination_order), 11)
                 self.assertGreaterEqual(result.peak_intermediate_elements, 1)
 
     def test_single_output_condition_matches_scalar_enumeration(self):
