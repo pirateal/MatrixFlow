@@ -2,7 +2,7 @@ name: MatrixFlow Cloud Linux Desktop with Audio
 on:
   workflow_dispatch:
   push:
-    branches: [main, embodied-live-url-auth]
+    branches: [main, embodied-live-url-auth, matrixflow-cloud-desktop-ssh-bridge-v1]
     paths:
       - '.github/workflows/matrixflow-cloud-desktop-audio.yml'
 permissions:
@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - name: Install XFCE, VNC, browser bridge, audio and graphics diagnostics
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -22,15 +25,18 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal dbus-x11 at-spi2-core xvfb x11vnc novnc websockify nginx apache2-utils \
+            xfce4 xfce4-terminal xfce4-clipman dbus-x11 at-spi2-core xvfb x11vnc novnc websockify nginx apache2-utils \
             pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo xterm fonts-liberation fonts-noto-color-emoji \
-            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps
+            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps \
+            openssh-server xclip xsel
           python3 -m venv /tmp/matrixflow-audio-venv
-          /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check websockets
+          /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check 'websockets>=14,<16'
 
       - name: Start protected desktop, PulseAudio and browser audio bridge
         id: desktop
         shell: bash
+        env:
+          MATRIXFLOW_SSH_PUBLIC_KEY: ${{ secrets.MATRIXFLOW_SSH_PUBLIC_KEY }}
         run: |
           set -Eeuo pipefail
           trap 'status=$?; echo "Desktop startup failed (exit $status). Diagnostics:"; for f in /tmp/xfce.log /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout /tmp/xvfb.log; do if [ -f "$f" ]; then echo "--- $f ---"; tail -n 100 "$f"; fi; done; exit "$status"' ERR
