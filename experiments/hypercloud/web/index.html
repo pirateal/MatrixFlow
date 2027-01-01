@@ -14,7 +14,17 @@ main{max-width:1500px;margin:auto;padding:30px clamp(16px,4vw,56px) 60px}.hero{d
 .grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,.8fr);gap:14px}.panel{padding:18px;margin-bottom:14px}.panel h2{font-size:14px;margin:0 0 4px;letter-spacing:.02em}.sub{font-size:12px;color:var(--muted);margin-bottom:14px}.topology{width:100%;height:auto;min-height:300px;display:block;background:radial-gradient(ellipse at center,#122941 0,transparent 70%);border-radius:12px}.edge{stroke:#3d6880;stroke-width:1.5;stroke-dasharray:5 6;opacity:.8}.edge.active{stroke:var(--green);stroke-dasharray:none}.node rect{fill:#14283d;stroke:#3b657d;stroke-width:1.4}.node text{fill:var(--text);font-size:12px;text-anchor:middle}.node .small{fill:var(--muted);font-size:10px}.node .dot{fill:var(--amber)}.node .dot.ok{fill:var(--green)}.node .dot.bad{fill:var(--red)}
 .components{display:grid;gap:9px}.component{border:1px solid var(--line);border-radius:11px;padding:12px;display:flex;justify-content:space-between;gap:12px;align-items:center}.component b{display:block;font-size:13px}.component small{color:var(--muted)}.state{font-size:11px;color:var(--amber);white-space:nowrap}.state.ok{color:var(--green)}.state.bad{color:var(--red)}
 table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:var(--muted);font-weight:500;padding:9px;border-bottom:1px solid var(--line)}td{padding:10px 9px;border-bottom:1px solid #1c2b40}tbody tr:last-child td{border:0}.empty{color:var(--muted);text-align:center;padding:24px}
-.events{display:grid;gap:8px;max-height:330px;overflow:auto}.event{border-left:2px solid #3c8297;padding:3px 10px;color:var(--muted);font-size:12px}.event b{color:var(--text);font-weight:600}.notice{border:1px solid #725b36;background:#30271955;border-radius:10px;padding:11px 13px;color:#e6c68e;font-size:12px;margin-top:12px}
+.events{display:grid;gap:8px;max-height:330px;overflow:auto}
+.vm-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}
+.vm-field{display:grid;gap:4px;color:var(--muted);font-size:11px}
+.vm-field input,.vm-field select{width:100%;min-width:0;background:#091625;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}
+.vm-actions{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.vm-button{background:#16465a;color:#e8f0fa;border:1px solid #39738b;border-radius:8px;padding:9px 13px;font:inherit;cursor:pointer}
+.vm-button.stop{background:#38232a;border-color:#75424d}
+.vm-button:disabled{opacity:.5;cursor:not-allowed}
+.vm-api-status{min-height:20px;color:var(--muted);font-size:12px;margin:8px 0}
+.vm-token{max-width:460px;margin:10px 0 16px}
+@media(max-width:700px){.vm-form{grid-template-columns:repeat(2,minmax(0,1fr))}}.event{border-left:2px solid #3c8297;padding:3px 10px;color:var(--muted);font-size:12px}.event b{color:var(--text);font-weight:600}.notice{border:1px solid #725b36;background:#30271955;border-radius:10px;padding:11px 13px;color:#e6c68e;font-size:12px;margin-top:12px}
 .elastic-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
 .elastic-cell{border:1px solid var(--line);border-radius:10px;padding:10px;background:#0b1726}
 .elastic-cell b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
@@ -43,7 +53,24 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:18px;border-t
 </svg><div class="notice">Topology is evidence-based: workers appear only after pool registration; storage nodes appear only when their storage indexes are found. Network and AI links remain unconnected until live telemetry adapters are implemented.</div>
 </section>
 <section class="panel"><h2>Registered compute workers</h2><div class="sub">Hardware pool registry · heartbeat age is evaluated by the dashboard</div><div style="overflow:auto"><table><thead><tr><th>Worker</th><th>Architecture</th><th>Role</th><th>Status</th><th>Last heartbeat</th></tr></thead><tbody id="workerTable"><tr><td colspan="5" class="empty">Waiting for live pool data…</td></tr></tbody></table></div></section>
-<section class="panel"><h2>Virtual machines</h2><div class="sub">Worker-local QEMU registry · metadata is read from the shared HardwarePool SQLite database</div><div style="overflow:auto"><table><thead><tr><th>VM</th><th>Architecture</th><th>Resources</th><th>Acceleration</th><th>State</th><th>Updated</th></tr></thead><tbody id="vmTable"><tr><td colspan="6" class="empty">No VM registry available…</td></tr></tbody></table></div></section>
+<section class="panel"><h2>Virtual machines</h2><div class="sub">Controller registry · worker-reported VM lifecycle and resource allocation</div><div style="overflow:auto"><table><thead><tr><th>VM</th><th>Worker</th><th>Architecture</th><th>Resources</th><th>Acceleration</th><th>State</th><th>Action</th></tr></thead><tbody id="vmTable"><tr><td colspan="7" class="empty">No VM instances registered.</td></tr></tbody></table></div></section>
+<section class="panel"><h2>Launch a virtual machine</h2><div class="sub">Authenticated controller request · worker must have the selected image installed in its local VM image catalogue</div>
+<label class="vm-field vm-token">Control API bearer token<input id="vmToken" type="password" autocomplete="off" placeholder="Enter MATRIXFLOW_VM_API_TOKEN"></label>
+<form id="vmCreateForm">
+<div class="vm-form">
+<label class="vm-field">Image ID<input id="vmImage" required value="ubuntu-minimal" maxlength="64"></label>
+<label class="vm-field">Guest architecture<select id="vmArch"><option value="x86_64">x86-64</option><option value="aarch64">ARM64</option></select></label>
+<label class="vm-field">vCPUs<select id="vmVcpus"><option value="1">1</option><option value="2">2</option></select></label>
+<label class="vm-field">Memory (MiB)<select id="vmMemory"><option value="256">256</option><option value="512">512</option><option value="1024">1024</option></select></label>
+<label class="vm-field">Acceleration<select id="vmAccel"><option value="tcg">TCG software emulation</option><option value="kvm">KVM (requires accessible /dev/kvm)</option></select></label>
+<label class="vm-field">Lifetime (seconds)<select id="vmTimeout"><option value="60">60</option><option value="300" selected>300</option></select></label>
+<label class="vm-field">Target worker (optional)<input id="vmWorker" maxlength="128" placeholder="Any matching worker"></label>
+<div class="vm-actions"><button class="vm-button" id="vmCreateButton" type="submit">Queue VM creation</button></div>
+</div></form>
+<div id="vmApiStatus" class="vm-api-status" role="status">VM controls are disabled until a server token is configured and entered.</div>
+<h2>Recent VM commands</h2><div class="sub">Durable command queue · accepted requests are not shown as running until a worker confirms launch</div>
+<div style="overflow:auto"><table><thead><tr><th>Operation</th><th>Command</th><th>Worker</th><th>State</th><th>Attempts</th><th>Details</th></tr></thead><tbody id="vmCommandTable"><tr><td colspan="6" class="empty">No VM commands yet.</td></tr></tbody></table></div>
+</section>
 <section class="panel"><h2>Recent control-plane events</h2><div class="sub">Most recent events recorded by the hardware-pool event log</div><div class="events" id="events"><div class="empty">No event feed available.</div></div></section>
 </div><aside>
 <section class="panel"><h2>Subsystem status</h2><div class="sub">Actual adapter and data-source availability</div><div class="components" id="components"></div></section>
@@ -66,14 +93,15 @@ function stateClass(s){return s==="online"?"ok":s==="error"?"bad":""}
 function component(name,obj){const s=obj?.state||"unavailable";return '<div class="component"><div><b>'+safe(name)+'</b><small>'+safe(obj?.reason||"Live source: "+s)+'</small></div><span class="state '+stateClass(s)+'">'+safe(s.replaceAll("_"," "))+'</span></div>'}
 function node(x,y,title,detail,status){const cls=status?"ok":"";return '<g class="node" transform="translate('+x+' '+y+')"><rect width="150" height="58" rx="10"/><text x="75" y="22">'+safe(title.slice(0,20))+'</text><text class="small" x="75" y="40">'+safe(detail)+'</text><circle class="dot '+cls+'" cx="136" cy="11" r="4"/></g>'}
 function render(d){
- const c=d.components||{},p=c.hardware_pool||{},workers=p.workers||[],s=c.distributed_storage||{},stores=s.nodes||[],elastic=c.elastic_scaling||{},vms=c.virtual_machines?.instances||[];
+ const c=d.components||{},p=c.hardware_pool||{},workers=p.workers||[],s=c.distributed_storage||{},stores=s.nodes||[],elastic=c.elastic_scaling||{},vms=c.virtual_machines?.instances||[],vmCommands=c.virtual_machines?.commands||[];
  $("connection").innerHTML='<i class="led '+(p.state==="online"?"ok":"bad")+'"></i>'+(p.state==="online"?"API connected":"API degraded");
  $("updated").textContent=new Date(d.observed_at*1000).toLocaleTimeString();
  $("workers").textContent=d.summary?.workers_online??0;$("known").textContent=workers.length;$("storage").textContent=stores.length;
  $("completed").textContent=p.tasks?.completed??0;$("vms").textContent=d.summary?.vms_running??0;
  $("components").innerHTML=component("Hardware pool",p)+component("Routed virtual network",c.routed_network)+component("Distributed storage",s)+component("Virtual machine registry",c.virtual_machines)+component("AI / agent services",c.agent_services);
  $("workerTable").innerHTML=workers.length?workers.map(w=>'<tr><td>'+safe(w.worker_id)+'</td><td>'+safe(w.architecture)+'</td><td>'+safe(w.role)+'</td><td><span class="state '+(w.online?"ok":"bad")+'">'+(w.online?"online":"stale / offline")+'</span></td><td>'+safe(w.age_seconds)+'s ago</td></tr>').join(""):'<tr><td colspan="5" class="empty">No workers registered in the live pool database.</td></tr>';
- $("vmTable").innerHTML=vms.length?vms.map(vm=>'<tr><td>'+safe(vm.vm_id)+'</td><td>'+safe(vm.architecture)+'</td><td>'+safe(vm.vcpus)+' vCPU / '+safe(vm.memory_mb)+' MiB</td><td>'+safe(vm.acceleration)+'</td><td><span class="state '+(vm.state==="running"?"ok":vm.state==="failed"?"bad":"")+'">'+safe(vm.state)+'</span></td><td>'+safe(Math.max(0,Math.round(d.observed_at-vm.updated_at)))+'s ago</td></tr>').join(""):'<tr><td colspan="6" class="empty">No VM instances registered on this host.</td></tr>';
+ $("vmTable").innerHTML=vms.length?vms.map(vm=>'<tr><td>'+safe(vm.vm_id)+'</td><td>'+safe(vm.worker_id)+'</td><td>'+safe(vm.guest_architecture)+'</td><td>'+safe(vm.vcpus)+' vCPU / '+safe(vm.memory_mb)+' MiB</td><td>'+safe(vm.acceleration)+'</td><td><span class="state '+(vm.state==="running"?"ok":vm.state==="failed"?"bad":"")+'">'+safe(vm.state)+'</span></td><td>'+(vm.state==="running"?'<button class="vm-button stop" data-stop-vm="'+safe(vm.vm_id)+'" data-stop-worker="'+safe(vm.worker_id)+'" type="button">Stop</button>':'—')+'</td></tr>').join(""):'<tr><td colspan="7" class="empty">No VM instances registered on this controller.</td></tr>';
+ $("vmCommandTable").innerHTML=vmCommands.length?vmCommands.map(cmd=>'<tr><td>'+safe(cmd.operation)+'</td><td>'+safe(cmd.command_id)+'</td><td>'+safe(cmd.target_worker||"unassigned")+'</td><td><span class="state '+(cmd.state==="completed"?"ok":cmd.state==="failed"?"bad":"")+'">'+safe(cmd.state)+'</span></td><td>'+safe(cmd.attempts)+'</td><td>'+safe(cmd.error||cmd.result?.vm_id||cmd.payload?.image_id||"—")+'</td></tr>').join(""):'<tr><td colspan="6" class="empty">No VM commands yet.</td></tr>';
  $("workerNodes").innerHTML=workers.slice(0,4).map((w,i)=>node(i%2?535:75,105+Math.floor(i/2)*105,w.worker_id,w.architecture,w.online)).join("");
  $("edges").innerHTML=workers.slice(0,4).map((w,i)=>w.online?'<path class="edge active" d="M380 90 L'+(i%2?610:150)+' '+(105+Math.floor(i/2)*105)+'"/>':'').join("");
  $("storageNodes").innerHTML=stores.slice(0,4).map((n,i)=>node(i%2?535:75,285+Math.floor(i/2)*68,n.node_id,n.complete_blobs+" complete blobs",n.state==="online")).join("");
@@ -92,5 +120,37 @@ function render(d){
  $("controlDot").setAttribute("class","dot "+(p.state==="online"?"ok":"bad"));$("networkDot").setAttribute("class","dot "+(c.routed_network?.state==="online"?"ok":""));$("agentDot").setAttribute("class","dot "+(c.agent_services?.state==="online"?"ok":""));
 }
 async function refresh(){try{const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);render(await r.json())}catch(e){$("connection").innerHTML='<i class="led bad"></i>API unavailable';$("updated").textContent="Cannot reach telemetry API";}}
+let vmApiToken="";
+$("vmToken").addEventListener("input",e=>{vmApiToken=e.target.value});
+async function vmPost(path,payload){
+ if(!vmApiToken){$("vmApiStatus").textContent="Enter the VM API bearer token first.";return null}
+ const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","Authorization":"Bearer "+vmApiToken},body:JSON.stringify(payload)});
+ const data=await response.json().catch(()=>({error:"Invalid API response"}));
+ if(!response.ok)throw Error(data.error||("HTTP "+response.status));
+ return data;
+}
+$("vmCreateForm").addEventListener("submit",async e=>{
+ e.preventDefault();const button=$("vmCreateButton");button.disabled=true;
+ try{
+  const payload={request_id:"dashboard-create-"+crypto.randomUUID(),image_id:$("vmImage").value.trim(),
+   architecture:$("vmArch").value,vcpus:Number($("vmVcpus").value),memory_mb:Number($("vmMemory").value),
+   acceleration:$("vmAccel").value,timeout_seconds:Number($("vmTimeout").value)};
+  if($("vmWorker").value.trim())payload.target_worker=$("vmWorker").value.trim();
+  const result=await vmPost("/api/vms/create",payload);
+  if(result)$("vmApiStatus").textContent="VM command queued: "+result.command.command_id+". Waiting for an eligible worker.";
+  await refresh();
+ }catch(error){$("vmApiStatus").textContent="VM create failed: "+error.message}
+ finally{button.disabled=false}
+});
+$("vmTable").addEventListener("click",async e=>{
+ const button=e.target.closest("[data-stop-vm]");if(!button)return;
+ button.disabled=true;
+ try{
+  const result=await vmPost("/api/vms/stop",{request_id:"dashboard-stop-"+crypto.randomUUID(),
+   vm_id:button.dataset.stopVm,target_worker:button.dataset.stopWorker});
+  if(result)$("vmApiStatus").textContent="Stop command queued: "+result.command.command_id;
+  await refresh();
+ }catch(error){$("vmApiStatus").textContent="VM stop failed: "+error.message;button.disabled=false}
+});
 refresh();setInterval(refresh,3000);
 </script></body></html>
