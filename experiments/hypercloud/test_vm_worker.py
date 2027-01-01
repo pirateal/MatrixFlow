@@ -12,6 +12,8 @@ class FakeManager:
     def stop(self,vm_id):
         self.stopped.append(vm_id)
         return {"vm_id":vm_id,"state":"stopped"}
+    def list(self):
+        return [{"vm_id":"vm-live","running":True,"spec":{"disk_path":str(self.disk_path)}}]
 
 class VmWorkerExecutorTests(unittest.TestCase):
     def setUp(self):
@@ -20,7 +22,9 @@ class VmWorkerExecutorTests(unittest.TestCase):
         (image/"kernel").write_bytes(b"kernel")
         (image/"initramfs").write_bytes(b"initramfs")
         (image/"disk.raw").write_bytes(b"x"*(1024*1024))
-        self.fake=FakeManager()
+        self.fake=FakeManager(); self.fake.disk_path=self.root/"state"/"vm-live.raw"
+        (self.root/"state").mkdir(exist_ok=True)
+        self.fake.disk_path.write_bytes(b"x"*4096)
         self.patch=patch("vm_worker.MicroVmManager",return_value=self.fake); self.patch.start()
         self.executor=VmWorkerExecutor(self.root/"images",self.root/"state",
             self.root/"db.sqlite",self.root/"logs")
@@ -35,6 +39,10 @@ class VmWorkerExecutorTests(unittest.TestCase):
         self.assertTrue(Path(spec["disk_path"]).is_file())
         self.assertNotEqual(spec["disk_path"],str(self.root/"images"/"test-image"/"disk.raw"))
         self.assertEqual(spec["network"],"none")
+    def test_inventory_reports_only_safe_vm_state(self):
+        result=self.executor.inventory()
+        self.assertEqual(result,[{"vm_id":"vm-live","state":"running","disk_bytes":4096}])
+        self.assertNotIn("disk_path",result[0])
     def test_create_does_not_accept_host_paths(self):
         with self.assertRaises(ValueError):
             self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"create",
