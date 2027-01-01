@@ -1,0 +1,41 @@
+name: MatrixFlow Claw Exchange Hypercloud Pilot
+
+on:
+  push:
+    branches:
+      - matrixflow-hypercloud-clawexchange-pilot-v1
+    paths:
+      - "experiments/open_agent_network/**"
+      - "docs/open_agent_network/**"
+      - ".github/workflows/matrixflow-clawexchange-hypercloud-pilot.yml"
+  pull_request:
+    paths:
+      - "experiments/open_agent_network/**"
+      - "docs/open_agent_network/**"
+      - ".github/workflows/matrixflow-clawexchange-hypercloud-pilot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pilot-client-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python runtime
+        run: python3 --version
+      - name: Run mocked API and credential-safety tests
+        run: |
+          python3 -m unittest discover \
+            -s experiments/open_agent_network \
+            -p 'test_*.py' -v
