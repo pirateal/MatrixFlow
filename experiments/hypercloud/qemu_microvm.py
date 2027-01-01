@@ -142,6 +142,7 @@ def build_command(
 
     args = [
         str(resolved_binary),
+        "-name", vm["vm_id"],
         "-nodefaults",
         "-machine", f"{machine},accel={vm['acceleration']}",
         "-cpu", "max",
