@@ -8,6 +8,7 @@ from chain_tensor_train import (
     compile_boolean_chain_to_tt,
     reconstruct_chain_truth_tensor,
     evaluate_chain_tt,
+    count_chain_models_via_tt,
 )
 from contraction_planner import execute_plan, greedy_plan
 from mftn_compiler import compile_boolean_circuit, evaluate_boolean_circuit
@@ -52,6 +53,17 @@ class DirectChainTTTests(unittest.TestCase):
             expected = evaluate_boolean_circuit(net, values)[net["outputs"][0]]
             self.assertEqual(evaluate_chain_tt(tt, bits, expected), 1)
             self.assertEqual(evaluate_chain_tt(tt, bits, 1 ^ expected), 0)
+
+    def test_direct_tt_model_counts_match_scalar_enumeration(self):
+        from model_counting import count_models
+        for width in range(2, 17):
+            net = make_chain(width)
+            for expected in (0, 1):
+                direct = count_chain_models_via_tt(net, expected)
+                generic = count_models(
+                    net, net["outputs"][0], expected_value=expected
+                ).satisfying_assignments
+                self.assertEqual(direct, generic)
 
     def test_non_chain_topology_rejected(self):
         net = {
