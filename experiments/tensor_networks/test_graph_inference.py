@@ -4,9 +4,9 @@ import unittest
 import numpy as np
 
 from graph_inference import (
-    _Factor, _build_primal_adjacency, _eliminate_from_adjacency,
-    _factor_product, _factor_product_reference, _min_fill_variable,
-    count_boolean_network_models,
+    IntermediateLimitExceeded, _Factor, _build_primal_adjacency,
+    _eliminate_from_adjacency, _factor_product, _factor_product_reference,
+    _min_fill_variable, count_boolean_network_models,
 )
 from mftn_compiler import evaluate_boolean_circuit
 from graph_families import make_pairwise_or_clique
@@ -125,6 +125,15 @@ class GraphInferenceTests(unittest.TestCase):
             ).induced_width,
             3,
         )
+
+    def test_high_treewidth_contraction_respects_memory_guard(self):
+        net = make_pairwise_or_clique(6)
+        with self.assertRaises(IntermediateLimitExceeded) as caught:
+            count_boolean_network_models(
+                net, {net["outputs"][0]: 1}, max_intermediate_elements=16
+            )
+        self.assertGreater(caught.exception.estimated_elements, 16)
+        self.assertTrue(caught.exception.variable)
 
     def test_unconstrained_primary_input_contributes_factor_two(self):
         net = {
