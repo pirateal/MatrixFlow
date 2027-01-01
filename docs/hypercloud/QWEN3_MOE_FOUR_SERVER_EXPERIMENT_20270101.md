@@ -6,7 +6,7 @@ Workflow: `.github/workflows/matrixflow-hypercloud-qwen3-moe.yml`
 
 ## Objective
 
-Test a materially different model family from the earlier Petals BLOOM runs: Qwen3-30B-A3B, a mixture-of-experts (MoE) model with approximately 30B total parameters and approximately 3B active parameters per token. The target is four Ubuntu x86 runners, each expected to provide roughly four CPU threads and 16 GB RAM. The workflow records actual CPU affinity, cgroup CPU quota, effective cpuset, memory and disk instead of assuming the advertised runner size.
+Test a materially different model family from the earlier Petals BLOOM runs: Qwen3-30B-A3B, a mixture-of-experts (MoE) model with approximately 30B total parameters and approximately 3B active parameters per token. The target is four Ubuntu x86 runners, each expected to provide roughly four CPU threads and 16 GB RAM. The workflow records actual CPU affinity, cgroup CPU quota, effective cpuset, memory and disk instead of assuming the advertised runner size. Important thread distinction: the client is explicitly set to four threads, but the remote RPC server has its own thread setting. This first pass leaves the server default unchanged; llama.cpp currently defaults that server to half the detected hardware concurrency, so a four-logical-CPU runner is expected to use two RPC CPU threads. The next tuning pass must set `ggml-rpc-server -t 4` on each remote worker.
 
 ## Model and quantization
 
@@ -55,7 +55,7 @@ The existing four-worker Gemma 3 1B Q4_K_M llama.cpp RPC workflow provides a sma
 
 - Run ID: 53132200968
 - URL: https://github.com/pirateal/MatrixFlow/actions/runs/53132200968
-- Status at report creation: queued.
+- Status at last check: in progress; all four runners had completed hardware inventory and were compiling llama.cpp.
 - No speed result is claimed until the run finishes and the uploaded artifacts have been inspected.
 
 ## Safety and lifecycle
@@ -64,3 +64,4 @@ The existing four-worker Gemma 3 1B Q4_K_M llama.cpp RPC workflow provides a sma
 - Worker processes have a bounded 70-minute overlay lifetime.
 - RPC ports bind to private overlay addresses only.
 - No model or workflow changes are made on `main`; no merge is performed.
+\n\n## Thread-tuning follow-up\n\nThe official llama.cpp RPC server implementation exposes `-t/--threads`; the first pass intentionally records the default rather than assuming the client `--threads 4` setting propagates to remote workers. A follow-up run should explicitly use `ggml-rpc-server -t 4`, then compare identical model, prompt, output-token count and runner class. This separates a client-thread setting from the actual remote CPU worker setting.\n
