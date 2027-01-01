@@ -75,3 +75,42 @@ each runner VM, but the four test worker sessions are local processes. It is
 not yet a claim that four separate GitHub runner VMs have formed one live
 network. The next remote stage needs an internal reachable controller relay;
 Cloudflare public ingress remains deferred.
+
+## Remote four-runner data-plane qualification
+
+GitHub Actions run
+[53119813775](https://github.com/pirateal/MatrixFlow/actions/runs/53119813775)
+completed successfully on four separate hosted runner VMs:
+
+| Worker | Hosted architecture | Peer |
+|---|---|---|
+| farm-a-x86 | Ubuntu x86-64 | farm-b-x86 |
+| farm-a-arm | Ubuntu ARM64 | farm-b-arm |
+| farm-b-x86 | Ubuntu x86-64 | farm-a-x86 |
+| farm-b-arm | Ubuntu ARM64 | farm-a-arm |
+
+All four independently authenticated worker jobs passed. The controller recorded
+eight routed stream reports: two in each direction for each paired worker.
+Every response was 262,181 bytes and matched its expected transformed payload
+and SHA-256 digest. The controller's logs recorded all eight virtual-port
+opens and all eight reports; the complete workflow and all five execution jobs
+finished successfully.
+
+This is the first demonstrated cross-runner routed data plane for this branch.
+The worker VMs were genuinely separate GitHub-hosted runners. Their connections
+were outbound TLS-pinned WebSocket reverse links to one temporary controller;
+the controller relayed the streams between worker sessions. The temporary
+Cloudflare Quick Tunnel was created only as a short-lived CI ingress so hosted
+runners could reach that controller. It is not a production Cloudflare
+deployment, persistent endpoint, or public MatrixFlow service.
+
+The experiment validates authenticated identity checks, run/job authorization,
+the shared virtual-address registry, route allowlists, controller-mediated
+cross-farm stream forwarding, bidirectional payload integrity, and clean worker
+completion. It does **not** validate direct UDP peer paths, kernel TUN routing,
+independent controller failover, or traffic that bypasses the relay. Those
+remain separate qualification stages.
+
+A subsequent run on commit `ef3fa2c` includes explicit routed-device session
+cleanup on worker disconnect and controller shutdown; its workflow is tracked
+separately from the initial passing data-plane result.
