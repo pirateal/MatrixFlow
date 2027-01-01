@@ -7,7 +7,7 @@ _STORAGE_PATH=str(Path(__file__).resolve().parents[1]/"distributed_storage")
 if _STORAGE_PATH not in sys.path: sys.path.insert(0,_STORAGE_PATH)
 from microvm_manager import MicroVmManager, MicroVmManagerError
 from vm_disk_checkpoint import checkpoint_stopped_vm
-from vm_replica_restore import restore_and_start
+from vm_replica_restore import restore_and_start, GUEST_READY_MARKER
 
 IMAGE_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 VM_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
