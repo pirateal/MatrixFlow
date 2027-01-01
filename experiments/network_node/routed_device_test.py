@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import unittest
 
+from virtual_port_map import VirtualPortRegistry
+
 from routed_device import (MatrixFlowRoutedDevice, ReverseLinkMuxAdapter, RouteError, TransportSelector)
 
 
@@ -148,7 +150,7 @@ class RoutedDeviceTests(unittest.TestCase):
             list(addresses), {24000: "overlay"},
             network="10.239.0.0/24", run_id="overlay-run",
             lease_seconds=60, clock=self.clock,
-            registry=__import__("virtual_port_map").VirtualPortRegistry(
+            registry=VirtualPortRegistry(
                 list(addresses), network="10.239.0.0/24",
                 port_services={24000: "overlay"}, addresses=addresses,
             ),
