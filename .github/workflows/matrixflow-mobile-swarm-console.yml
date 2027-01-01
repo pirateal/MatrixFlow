@@ -113,8 +113,8 @@ jobs:
             DASH_URL=""
             RELAY_URL=""
             for attempt in $(seq 1 90); do
-              DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
-              RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
+              DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
+              RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
               if [ -n "$DASH_URL" ] && [ -n "$RELAY_URL" ]; then break; fi
               sleep 1
             done
