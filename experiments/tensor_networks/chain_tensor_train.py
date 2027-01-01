@@ -29,6 +29,7 @@ def _validate_chain_netlist(netlist: dict):
 
     previous_wire = None
     operations = []
+    produced = set()
     for position, gate_spec in enumerate(gates):
         op = str(gate_spec["op"]).upper()
         if op not in {"AND", "OR", "XOR", "NAND"}:
@@ -47,8 +48,9 @@ def _validate_chain_netlist(netlist: dict):
         output = gate_spec.get("output")
         if not isinstance(output, str) or not output:
             raise ValueError("each chain gate must have one named output")
-        if output in inputs or output == previous_wire or output in operations:
+        if output in inputs or output in produced:
             raise ValueError(f"wire {output!r} has multiple drivers")
+        produced.add(output)
         operations.append(op)
         previous_wire = output
 
