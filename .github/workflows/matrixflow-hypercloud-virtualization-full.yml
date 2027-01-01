@@ -69,6 +69,7 @@ jobs:
         run: |
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_control.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_execution_lease.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_lease_fault_injection.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_lease_supervisor.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_fencing.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
