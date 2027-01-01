@@ -1,0 +1,241 @@
+name: MatrixFlow DeepSeek OpenCode — Four Independent CPU Workers
+
+on:
+  push:
+    branches:
+      - matrixflow-deepseek-opencode-v1
+    paths:
+      - ".github/workflows/matrixflow-opencode-deepseek-worker.yml"
+      - "runner-opencode/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-deepseek-opencode-workers
+  cancel-in-progress: false
+
+env:
+  LLAMA_CPP_COMMIT: "3c13a6e30951f860e91391cc898ed1407daa3c73"
+  MODEL_REPO: "ggml-org/DeepSeek-R1-Distill-Qwen-1.5B-Q4_0-GGUF"
+  MODEL_FILE: "deepseek-r1-distill-qwen-1.5b-q4_0.gguf"
+  MODEL_MIN_BYTES: "1000000000"
+  MODEL_URL: "https://huggingface.co/ggml-org/DeepSeek-R1-Distill-Qwen-1.5B-Q4_0-GGUF/resolve/main/deepseek-r1-distill-qwen-1.5b-q4_0.gguf?download=true"
+
+jobs:
+  independent-worker:
+    name: OpenCode CPU worker ${{ matrix.worker }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [0, 1, 2, 3]
+
+    steps:
+      - name: Checkout experiment
+        uses: actions/checkout@v4
+
+      - name: Inventory CPU and memory
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 - <<'PY'
+          import json, os, platform, subprocess
+          mem = {}
+          for line in open("/proc/meminfo"):
+              if line.startswith(("MemTotal:", "MemAvailable:")):
+                  k, v = line.split(":", 1)
+                  mem[k] = int(v.strip().split()[0]) * 1024
+          data = {
+              "worker": int("${{ matrix.worker }}"),
+              "platform": platform.platform(),
+              "machine": platform.machine(),
+              "logical_cpus": os.cpu_count(),
+              "cpu_model": next((x.split(":",1)[1].strip() for x in open("/proc/cpuinfo") if x.startswith("model name")), "unknown"),
+              "memory": mem,
+              "requested_threads": 4,
+              "gpu_disabled": True
+          }
+          json.dump(data, open("results/hardware.json","w"), indent=2)
+          print(json.dumps(data, indent=2))
+          PY
+          free -h
+          nproc
+
+      - name: Install CPU build dependencies and OpenCode
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl git libcurl4-openssl-dev nodejs npm
+          npm install --global opencode-ai
+          opencode --version
+
+      - name: Build pinned llama.cpp CPU server (no CUDA)
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git /tmp/llama.cpp
+          git -C /tmp/llama.cpp checkout "$LLAMA_CPP_COMMIT"
+          test "$(git -C /tmp/llama.cpp rev-parse HEAD)" = "$LLAMA_CPP_COMMIT"
+          cmake -S /tmp/llama.cpp -B /tmp/llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON \
+            -DGGML_CUDA=OFF \
+            -DGGML_VULKAN=OFF \
+            -DGGML_METAL=OFF \
+            -DGGML_BUILD_TESTS=OFF \
+            -DGGML_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
+            -DLLAMA_BUILD_SERVER=ON \
+            -DLLAMA_BUILD_APP=OFF \
+            -DLLAMA_BUILD_UI=OFF \
+            -DLLAMA_USE_PREBUILT_UI=OFF
+          cmake --build /tmp/llama.cpp/build --target llama-server --config Release -j4
+          test -x /tmp/llama.cpp/build/bin/llama-server
+          /tmp/llama.cpp/build/bin/llama-server --help > results/llama-server-help.txt 2>&1
+          grep -q -- "--threads" results/llama-server-help.txt
+          grep -q -- "--ctx-size" results/llama-server-help.txt
+
+      - name: Download and verify DeepSeek 1.5B Q4 model
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          mkdir -p model-cache
+          curl -fL --retry 8 --retry-all-errors --retry-delay 3 \
+            "$MODEL_URL" -o model-cache/"$MODEL_FILE"
+          SIZE=$(stat -c %s model-cache/"$MODEL_FILE")
+          echo "MODEL_BYTES=$SIZE"
+          test "$SIZE" -ge "$MODEL_MIN_BYTES"
+          sha256sum model-cache/"$MODEL_FILE" | tee results/model.sha256
+
+      - name: Start local OpenAI-compatible CPU inference endpoint
+        run: |
+          set -euo pipefail
+          export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 MKL_NUM_THREADS=4
+          nohup /tmp/llama.cpp/build/bin/llama-server \
+            --model "model-cache/$MODEL_FILE" \
+            --alias deepseek-r1-1_5b \
+            --host 127.0.0.1 --port 8080 \
+            --ctx-size 2048 --threads 4 --threads-batch 4 \
+            --parallel 1 --no-webui \
+            > results/llama-server.log 2>&1 &
+          echo $! > results/llama-server.pid
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8080/health >/dev/null; then
+              break
+            fi
+            if ! kill -0 "$(cat results/llama-server.pid)" 2>/dev/null; then
+              cat results/llama-server.log
+              exit 1
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/health
+          curl -fsS http://127.0.0.1:8080/v1/models | tee results/models.json
+          echo "LOCAL_CPU_MODEL_READY=PASS worker=${{ matrix.worker }} threads=4"
+
+      - name: Configure OpenCode against this worker's local model
+        run: |
+          set -euo pipefail
+          mkdir -p opencode-project
+          cat > opencode-project/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "local/deepseek-r1-1_5b",
+            "providers": {
+              "local": {
+                "name": "MatrixFlow local DeepSeek worker",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {
+                  "baseURL": "http://127.0.0.1:8080/v1",
+                  "apiKey": "matrixflow-local"
+                },
+                "models": {
+                  "deepseek-r1-1_5b": {
+                    "name": "DeepSeek R1 Distill Qwen 1.5B Q4_0",
+                    "modelID": "deepseek-r1-1_5b",
+                    "limit": { "context": 2048, "output": 256 },
+                    "capabilities": {
+                      "tools": true,
+                      "input": ["text"],
+                      "output": ["text"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          opencode models local | tee results/opencode-models.txt
+
+      - name: OpenCode plain inference smoke test
+        timeout-minutes: 12
+        working-directory: opencode-project
+        run: |
+          set -euo pipefail
+          timeout 600 opencode run --model local/deepseek-r1-1_5b --format json \
+            "In one short paragraph, explain why network latency matters when splitting a language model across CPU workers." \
+            > ../results/opencode-inference.jsonl 2> ../results/opencode-inference.stderr
+          test -s ../results/opencode-inference.jsonl
+          echo "OPENCODE_INFERENCE=PASS worker=${{ matrix.worker }}"
+
+      - name: OpenCode file-tool qualification
+        timeout-minutes: 12
+        working-directory: opencode-project
+        run: |
+          set -euo pipefail
+          set +e
+          timeout 600 opencode run --model local/deepseek-r1-1_5b --format json \
+            "Use your file editing tools to create worker-proof.txt containing exactly MATRIXFLOW_OPENCODE_TOOL_PASS. Do not merely describe the action." \
+            > ../results/opencode-tool-test.jsonl 2> ../results/opencode-tool-test.stderr
+          RC=$?
+          set -e
+          if [ -f worker-proof.txt ] && [ "$(cat worker-proof.txt)" = "MATRIXFLOW_OPENCODE_TOOL_PASS" ]; then
+            echo "OPENCODE_FILE_TOOL=PASS" | tee ../results/tool-test-status.txt
+          else
+            echo "OPENCODE_FILE_TOOL=FAIL exit_code=$RC" | tee ../results/tool-test-status.txt
+            echo "The plain inference test may still pass; inspect tool logs to determine model/tool compatibility."
+          fi
+
+      - name: Collect worker benchmark metrics
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess, time
+          p=pathlib.Path("results")
+          data={"worker":int("${{ matrix.worker }}"),"requested_threads":4,"backend":"CPU-only llama.cpp","opencode":"opencode run"}
+          try:
+              models=json.load(open(p/"models.json"))
+              data["served_models"]=models.get("data",[])
+          except Exception: pass
+          try:
+              data["model_sha256"]=(p/"model.sha256").read_text().split()[0]
+          except Exception: pass
+          try:
+              data["inference_log_bytes"]=(p/"opencode-inference.jsonl").stat().st_size
+          except Exception: data["inference_log_bytes"]=0
+          try:
+              data["tool_file_pass"]=(p/"tool-test-status.txt").read_text().startswith("OPENCODE_FILE_TOOL=PASS")
+          except Exception: data["tool_file_pass"]=False
+          try:
+              data["server_log_tail"]=(p/"llama-server.log").read_text(errors="replace")[-5000:]
+          except Exception: pass
+          json.dump(data,open(p/"benchmark.json","w"),indent=2)
+          print(json.dumps(data,indent=2))
+          PY
+
+      - name: Upload individual worker evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-opencode-worker-${{ matrix.worker }}
+          path: |
+            results/
+            opencode-project/worker-proof.txt
+          if-no-files-found: warn
+          retention-days: 30
