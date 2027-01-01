@@ -7,6 +7,7 @@ an estimate, not measured hardware performance.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import prod
 
 from mftn import Tensor, contract
 
@@ -27,6 +28,27 @@ class ContractionPlan:
     estimated_multiply_adds: int
 
 
+@dataclass(frozen=True)
+class TensorSpec:
+    """Shape-only tensor metadata used during planning without data movement."""
+    indices: tuple[str, ...]
+    shape: tuple[int, ...]
+
+    def __post_init__(self) -> None:
+        if len(self.indices) != len(self.shape):
+            raise ValueError("tensor spec rank must equal number of indices")
+        if len(set(self.indices)) != len(self.indices):
+            raise ValueError("tensor spec indices must be unique")
+
+    @property
+    def dimensions(self) -> dict[str, int]:
+        return dict(zip(self.indices, self.shape))
+
+    @property
+    def size(self) -> int:
+        return prod(self.shape)
+
+
 def _result_shape(left: Tensor, right: Tensor):
     shared = tuple(i for i in left.indices if i in right.indices)
     for idx in shared:
@@ -43,13 +65,25 @@ def _result_shape(left: Tensor, right: Tensor):
     return shared, result_elements, result_elements * reduction
 
 
+
+def _merge_spec(left: TensorSpec, right: TensorSpec) -> TensorSpec:
+    shared = tuple(i for i in left.indices if i in right.indices)
+    indices = tuple(i for i in left.indices if i not in shared) + tuple(
+        i for i in right.indices if i not in shared
+    )
+    shape = tuple(left.dimensions[i] for i in left.indices if i not in shared) + tuple(
+        right.dimensions[i] for i in right.indices if i not in shared
+    )
+    return TensorSpec(indices, shape)
+
+
 def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
     """Choose the pair with the smallest result tensor, then lowest work."""
     if not tensors:
         raise ValueError("at least one tensor is required")
-    active = list(tensors)
+    active = [TensorSpec(t.indices, tuple(t.data.shape)) for t in tensors]
     steps: list[ContractionStep] = []
-    peak = max(t.data.size for t in active)
+    peak = max(t.size for t in active)
     total_work = 0
     while len(active) > 1:
         candidates = []
@@ -62,7 +96,7 @@ def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
                 disconnected_penalty = 0 if shared else 1
                 candidates.append((disconnected_penalty, size, work, i, j, shared))
         _, size, work, i, j, shared = min(candidates)
-        result = contract(active[i], active[j])
+        result = _merge_spec(active[i], active[j])
         steps.append(ContractionStep(i, j, shared, size, work))
         total_work += work
         peak = max(peak, size)
@@ -85,14 +119,15 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
         raise ValueError(f"exact planner is limited to {max_tensors} tensors")
 
     count = len(tensors)
-    # Each subset stores its canonical contracted tensor, best objective, and
+    specs = [TensorSpec(t.indices, tuple(t.data.shape)) for t in tensors]
+    # Each subset stores its canonical contracted tensor metadata, objective, and
     # the two smaller subsets selected for its final contraction.
     states = {}
     for i, tensor in enumerate(tensors):
         mask = 1 << i
         states[mask] = {
-            "tensor": tensor,
-            "peak": tensor.data.size,
+            "tensor": specs[i],
+            "peak": specs[i].size,
             "work": 0,
             "split": None,
         }
@@ -111,7 +146,7 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
                     shared, size, work = _result_shape(
                         left_state["tensor"], right_state["tensor"]
                     )
-                    merged = contract(left_state["tensor"], right_state["tensor"])
+                    merged = _merge_spec(left_state["tensor"], right_state["tensor"])
                     peak = max(left_state["peak"], right_state["peak"], size)
                     total_work = left_state["work"] + right_state["work"] + work
                     score = (peak, total_work, left_mask, right_mask)
@@ -131,7 +166,7 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
 
     # Reconstruct a valid sequence using the same active-list convention as
     # execute_plan. The chosen tree is independent of the temporary list order.
-    active = [(1 << i, tensor) for i, tensor in enumerate(tensors)]
+    active = [(1 << i, spec) for i, spec in enumerate(specs)]
     steps: list[ContractionStep] = []
 
     def emit(mask: int) -> None:
@@ -148,7 +183,7 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
         i, j = sorted((left_pos, right_pos))
         left_tensor, right_tensor = active[i][1], active[j][1]
         shared, size, work = _result_shape(left_tensor, right_tensor)
-        merged = contract(left_tensor, right_tensor)
+        merged = _merge_spec(left_tensor, right_tensor)
         steps.append(ContractionStep(i, j, shared, size, work))
         active[:] = [
             item for k, item in enumerate(active) if k not in (i, j)
