@@ -4,7 +4,7 @@ import numpy as np
 
 from mftn import Tensor, contract_all
 from mftn_compiler import compile_boolean_circuit
-from contraction_planner import execute_plan, greedy_plan
+from contraction_planner import execute_plan, greedy_plan, optimal_plan
 
 
 class PlannerTests(unittest.TestCase):
@@ -26,6 +26,33 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(set(got.indices), set(expected.indices))
         self.assertGreaterEqual(plan.peak_intermediate_elements, 4)
         self.assertGreater(plan.estimated_multiply_adds, 0)
+
+    def test_exact_plan_is_no_worse_than_greedy(self):
+        tensors = [
+            Tensor(np.ones((2, 32)), ("a", "x")),
+            Tensor(np.ones((32, 2)), ("x", "b")),
+            Tensor(np.ones((2, 2)), ("b", "c")),
+            Tensor(np.ones((2, 16)), ("c", "d")),
+        ]
+        greedy = greedy_plan(tensors)
+        exact = optimal_plan(tensors)
+        self.assertLessEqual(
+            exact.peak_intermediate_elements, greedy.peak_intermediate_elements
+        )
+        self.assertLessEqual(
+            exact.estimated_multiply_adds, greedy.estimated_multiply_adds
+        )
+        got = execute_plan(tensors, exact)
+        expected = contract_all(tensors)
+        permutation = [got.indices.index(name) for name in expected.indices]
+        np.testing.assert_array_equal(
+            np.transpose(got.data, axes=permutation), expected.data
+        )
+
+    def test_exact_plan_bounds_search_size(self):
+        tensors = [Tensor(np.ones((2, 2)), (f"x{i}", f"x{i+1}")) for i in range(8)]
+        with self.assertRaises(ValueError):
+            optimal_plan(tensors, max_tensors=7)
 
     def test_greedy_plan_rejects_empty(self):
         with self.assertRaises(ValueError):
