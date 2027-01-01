@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 
-from routed_device import MatrixFlowRoutedDevice, RouteError, TransportSelector
+from routed_device import (MatrixFlowRoutedDevice, ReverseLinkMuxAdapter, RouteError, TransportSelector)
 
 
 class FakeClock:
@@ -106,6 +106,36 @@ class RoutedDeviceTests(unittest.TestCase):
                 "farm-a-arm", self.device.registry.address_for("farm-b-x86"),
                 6817, self.selector
             )
+
+    def test_reverse_link_adapter_emits_existing_virtual_port_frame(self):
+        class FakeMux:
+            def __init__(self): self.calls = []
+            def open_stream(self, metadata, timeout=10):
+                self.calls.append((metadata, timeout))
+                return "stream"
+        mux = FakeMux()
+        adapter = ReverseLinkMuxAdapter(
+            mux,
+            {"farm-b-arm": "10.64.0.4"},
+            {19391: "echo", 6817: "slurmctld"},
+        )
+        self.assertEqual(adapter.open_stream("farm-b-arm", "echo", 7), "stream")
+        self.assertEqual(mux.calls, [
+            ({"kind": "vport", "address": "10.64.0.4", "port": 19391}, 7)
+        ])
+
+    def test_reverse_link_adapter_rejects_unknown_target_and_service(self):
+        class FakeMux:
+            def open_stream(self, metadata, timeout=10): return "stream"
+        adapter = ReverseLinkMuxAdapter(FakeMux(), {}, {19391: "echo"})
+        with self.assertRaises(RouteError):
+            adapter.open_stream("unknown", "echo")
+        adapter = ReverseLinkMuxAdapter(
+            FakeMux(), {"worker": "10.64.0.2"},
+            {19391: "echo", 19392: "echo"},
+        )
+        with self.assertRaises(RouteError):
+            adapter.open_stream("worker", "echo")
 
 
 if __name__ == "__main__":
