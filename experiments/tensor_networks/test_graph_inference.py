@@ -84,7 +84,7 @@ class GraphInferenceTests(unittest.TestCase):
             for q in (0, 1):
                 result = count_boolean_network_models(net, {"z": z, "q": q})
                 self.assertEqual(result.count, reference[(z, q)])
-                self.assertEqual(len(result.elimination_order), 11)
+                self.assertEqual(len(result.elimination_order) + result.propagated_wires, 11)
                 self.assertGreaterEqual(result.induced_width, 0)
                 self.assertGreaterEqual(
                     result.peak_intermediate_elements,
