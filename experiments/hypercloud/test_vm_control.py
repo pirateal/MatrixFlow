@@ -222,4 +222,25 @@ class VmCommandQueueTests(unittest.TestCase):
         with self.assertRaises(VmCommandError):
             self.queue.finish(queued["command_id"],"worker-b",lease["lease_token"],invalid)
         self.assertEqual(self.queue.get(queued["command_id"])["state"],"leased")
+
+    def test_expired_side_effect_remains_quarantined_after_controller_restart(self):
+        queued=self.queue.enqueue_create("restart-expired-create","ubuntu-minimal","x86_64",
+                                         target_worker="worker-a")
+        self.queue.claim("worker-a","x86_64")
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET lease_until=? WHERE command_id=?",
+                       (time.time()-1,queued["command_id"]))
+
+        # A fresh queue object models controller process restart against the same durable DB.
+        restarted=VmCommandQueue(self.queue.database,lease_seconds=5,max_attempts=2)
+        self.assertIsNone(restarted.claim("worker-a","x86_64"))
+        after_restart=restarted.get(queued["command_id"])
+        self.assertEqual(after_restart["state"],"uncertain")
+        self.assertEqual(after_restart["attempts"],1)
+
+        # Reopening the controller again must not replay the side effect.
+        second_restart=VmCommandQueue(self.queue.database,lease_seconds=5,max_attempts=2)
+        self.assertIsNone(second_restart.claim("worker-a","x86_64"))
+        self.assertEqual(second_restart.get(queued["command_id"])["state"],"uncertain")
+
 if __name__=="__main__": unittest.main(verbosity=2)
