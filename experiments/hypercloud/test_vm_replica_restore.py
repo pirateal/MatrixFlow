@@ -7,7 +7,7 @@ from pathlib import Path
 from blob_store import BlobStore
 from storage_service import StorageClient, StorageNode
 from vm_disk_checkpoint import CHECKPOINT_KIND
-from vm_replica_restore import restore_and_start, VmReplicaRestoreError
+from vm_replica_restore import restore_and_start, VmReplicaRestoreError, GUEST_READY_MARKER
 import socket
 import threading
 
@@ -20,7 +20,13 @@ class FakeManager:
         self.specs.append(spec)
         if self.fail:
             raise RuntimeError("synthetic QEMU launch failure")
-        return {"state": "running", "running": True}
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.write_text(GUEST_READY_MARKER + "\\n")
+        return {"state": "running", "running": True, "log_path": str(self.log_path)}
+    def status(self, vm_id):
+        return {"vm_id": vm_id, "running": True, "state": "running"}
+    def stop(self, vm_id):
+        return {"vm_id": vm_id, "running": False, "state": "stopped"}
 
 
 class VmReplicaRestoreTests(unittest.TestCase):
@@ -51,6 +57,7 @@ class VmReplicaRestoreTests(unittest.TestCase):
         self.client.upload_file(source, self.blob_id, metadata=self.metadata, chunk_size=65536)
         self.state = self.root / "state"
         self.manager = FakeManager()
+        self.manager.log_path = self.root / "logs" / "restore.serial.log"
 
     def tearDown(self):
         self.temp.cleanup()
