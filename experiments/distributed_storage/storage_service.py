@@ -600,6 +600,27 @@ def replicate_blob(source: StorageClient, target: StorageClient, blob_id: str) -
     Data is piped in bounded chunks; the controller never stages the full model.
     The target acknowledges only after final whole-file verification.
     """
+    try:
+        existing = target.head(blob_id)
+    except StorageRemoteError as exc:
+        if "KeyError" not in str(exc):
+            raise
+        existing = None
+    if existing and existing.get("complete"):
+        source_verified = source.verify(blob_id)
+        target_verified = target.verify(blob_id)
+        if (source_verified.get("sha256") != target_verified.get("sha256")
+                or source_verified.get("size_bytes") != target_verified.get("size_bytes")
+                or existing.get("metadata") != source.head(blob_id).get("metadata")):
+            raise IntegrityError("existing replica does not match the source blob")
+        return {
+            "source_node": source.node_id, "replica_node": target.node_id,
+            "blob_id": blob_id, "size_bytes": target_verified["size_bytes"],
+            "sha256": target_verified["sha256"], "verified": True,
+            "replicated_chunks": existing["total_chunks"],
+            "already_replicated": True,
+        }
+
     src = source._open_stream()
     dst = target._open_stream()
     try:
