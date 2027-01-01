@@ -216,8 +216,8 @@ class VmCommandQueue:
         if type(limit) is not int or not 1<=limit<=32:
             raise VmCommandError("reconciliation limit must be 1..32")
         with self._connect() as db:
-            rows=db.execute("SELECT * FROM vm_commands WHERE state='uncertain' AND target_worker=? ORDER BY updated_at,command_id LIMIT ?",
-                            (worker_id,limit)).fetchall()
+            rows=db.execute("SELECT * FROM vm_commands WHERE state='uncertain' AND target_worker=? AND updated_at<? ORDER BY updated_at,command_id LIMIT ?",
+                            (worker_id,time.time()-30,limit)).fetchall()
         return [self._decode(row) for row in rows]
 
     def resolve_uncertain(self,command_id,worker_id,evidence):
@@ -243,6 +243,7 @@ class VmCommandQueue:
             if evidence["outcome"]=="ambiguous":
                 self._event(db,command_id,worker_id,"reconciliation_ambiguous",
                             {"reason":str(evidence.get("reason",""))[:256]},now)
+                db.execute("UPDATE vm_commands SET updated_at=? WHERE command_id=?",(now,command_id))
                 db.commit(); return self.get(command_id)
             if operation!="create":
                 db.rollback(); raise VmCommandError("only create commands currently support controller resolution")
