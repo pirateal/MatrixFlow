@@ -137,13 +137,15 @@ Unknown/unavailable must be shown explicitly; never infer that a VM exists from 
 
 **Exit criteria:** deterministic tests pass; CI artifacts show actual per-architecture capabilities; existing HyperCloud tests remain unaffected.
 
-### Phase 1 — QEMU TCG smoke test
+### Phase 1 — QEMU TCG smoke test — QUALIFIED
 1. Install QEMU packages only inside a disposable workflow job.
-2. Boot a tiny, trusted, architecture-matched Linux cloud image under TCG with strict timeout, memory and CPU limits.
-3. Verify guest boot/serial marker and clean shutdown.
+2. Boot a bounded same-architecture Linux guest kernel plus BusyBox initramfs under TCG.
+3. Verify guest boot/serial marker and guest-initiated clean poweroff.
 4. Keep this as a test-only job; no persistent guest service.
 
-**Exit criteria:** repeatable x86 and ARM emulation smoke tests, with measured boot time and clear TCG labeling.
+**Qualification:** workflow run [53136108838](https://github.com/pirateal/MatrixFlow/actions/runs/53136108838) passed on both Ubuntu x86-64 and ARM64 runners. Guest boot markers and shutdown were verified. See [QEMU TCG qualification report](HYPERCLOUD_QEMU_TCG_QUALIFICATION.md).
+
+**Scope limitation:** this proves a minimal kernel/initramfs guest, not a complete distro install, persistent virtual disk, libvirt lifecycle, KVM acceleration or production VM hosting.
 
 ### Phase 2 — KVM qualification
 1. On any worker that actually exposes accessible `/dev/kvm`, run `kvm-ok` or an equivalent direct open/ioctl probe.
