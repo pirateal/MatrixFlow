@@ -205,4 +205,4 @@ jobs:
             --node-id "${{ matrix.node_id }}" \
             --virtual-ip "${{ matrix.virtual_ip }}" \
             --issue-number 526 --timeout 240 --test-timeout 50 \
-            --probe-delay "${{ matrix.probe_delay }}" --max-generations 1 --lattice-test
+            --probe-delay "${{ matrix.probe_delay }}" --test-timeout 20 --max-generations 1 --lattice-test
