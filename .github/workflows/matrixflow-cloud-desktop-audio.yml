@@ -22,7 +22,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify nginx apache2-utils \
+            xfce4 xfce4-terminal dbus-x11 at-spi2-core xvfb x11vnc novnc websockify nginx apache2-utils \
             pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo xterm fonts-liberation fonts-noto-color-emoji \
             python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps
           python3 -m venv /tmp/matrixflow-audio-venv
@@ -106,17 +106,33 @@ jobs:
           done
           pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1 || { cat /tmp/xfce.log; exit 1; }
           DBUS_ADDRESS="$(sudo -u "$ALEX_USER" cat "$ALEX_RUNTIME/matrixflow-dbus-address")"
-          sudo -u "$ALEX_USER" env XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
-            DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
-            PULSE_SERVER="unix:$ALEX_RUNTIME/pulse/native" pactl info
-          sudo -u "$ALEX_USER" env XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
-            DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
-            dbus-send --session --print-reply --dest=org.freedesktop.DBus \
-            /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/tmp/dbus-smoke.txt
+          test -n "$DBUS_ADDRESS"
+          echo "Checking PulseAudio virtual sink..."
+          sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_CONFIG_HOME="/home/$ALEX_USER/.config" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+            DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" PULSE_SERVER="unix:$ALEX_RUNTIME/pulse/native" pactl info
+          echo "Checking the D-Bus session bus directly..."
+          for i in $(seq 1 15); do
+            if sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_CONFIG_HOME="/home/$ALEX_USER/.config" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+              DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
+              timeout 5 dbus-send --address="$DBUS_ADDRESS" --print-reply --dest=org.freedesktop.DBus \
+              /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/tmp/dbus-smoke.txt 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/dbus-smoke.txt
           grep -q org.freedesktop.DBus /tmp/dbus-smoke.txt
-          sudo -u "$ALEX_USER" env DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
-            DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
-            xfconf-query -c xfce4-session -lv >/tmp/xfconf-smoke.txt
+          echo "Checking XFCE configuration service..."
+          for i in $(seq 1 15); do
+            if sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_CONFIG_HOME="/home/$ALEX_USER/.config" DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+              DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
+              timeout 5 xfconf-query -c xfce4-session -lv >/tmp/xfconf-smoke.txt 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/xfconf-smoke.txt
+          test -s /tmp/xfconf-smoke.txt
           xwd -root -silent -display :99 -out /tmp/matrixflow-desktop-smoke.xwd
           test -s /tmp/matrixflow-desktop-smoke.xwd
           echo "Xvfb, XFCE, per-user D-Bus, xfconf and desktop framebuffer checks passed."
