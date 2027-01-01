@@ -1,0 +1,48 @@
+name: MatrixFlow Vector Fabric CPU benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: Run the short smoke benchmark
+        required: false
+        default: "false"
+        type: choice
+        options: ["true", "false"]
+  push:
+    branches: [matrixflow-vector-fabric-cpu-v1]
+    paths: ["experiments/vector_fabric/**", ".github/workflows/matrixflow-vector-fabric-cpu.yml"]
+permissions:
+  contents: read
+jobs:
+  cpu-benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: ubuntu-x86_64
+            runner: ubuntu-24.04
+          - arch: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify CPU
+        run: |
+          uname -a
+          lscpu || true
+      - name: Compile and test
+        run: |
+          g++ --version
+          python3 -m unittest experiments/vector_fabric/test_vector_fabric.py -v
+      - name: Run benchmark
+        env:
+          QUICK: \${{ inputs.quick || 'false' }}
+        run: |
+          g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric.cpp -o /tmp/vector_fabric
+          if [ "$QUICK" = "true" ]; then /tmp/vector_fabric --quick; else /tmp/vector_fabric; fi | tee vector-fabric-results-\${{ matrix.arch }}.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vector-fabric-results-\${{ matrix.arch }}
+          path: vector-fabric-results-\${{ matrix.arch }}.csv
+          if-no-files-found: error
