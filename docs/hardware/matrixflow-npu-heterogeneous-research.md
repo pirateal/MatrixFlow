@@ -78,6 +78,17 @@ The tests establish:
 
 This is an interface/planning test, not an accelerator benchmark.
 
+## Fused MatrixFlow operation proof (CPU reference stage)
+
+Added `experiments/npu_backend/matrixflow_fp4_fused_alu.c` with a stable, allocation-free C ABI for one fused array operation: four-bit ADD modulo 16, XOR, AND or OR selected per element. It includes a separate implementation whose adder is built from the project's LUT2 truth-table primitive. This gives a concrete kernel boundary that can later be wrapped by a QNN HTP UDO / Op Package.
+
+Validation run: GitHub Actions run [53164536861](https://github.com/pirateal/MatrixFlow/actions/runs/53164536861).
+- x86_64: passed; exhaustive 1,024 input/op combinations, 65,536 deterministic random elements, and ABI null/empty cases.
+- AArch64: passed the same tests.
+- The first randomized run caught a defect in the *test oracle*: its reference arithmetic had not masked random input bytes to four bits. The oracle was corrected; both architectures then passed. The kernel's exhaustive check had already passed before this harness correction.
+
+This is a CPU-compiled semantic/ABI proof only. It is not an HTP build or NPU performance result.
+
 ## Experimental sequence
 
 ### Stage 1 — Interface and mapping (this branch)
