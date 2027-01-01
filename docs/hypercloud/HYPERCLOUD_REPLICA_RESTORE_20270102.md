@@ -43,12 +43,13 @@ The integration now adds a typed `restore` operation to the existing SQLite VM c
 
 - `enqueue_restore` pins the command to a different destination worker and guest architecture.
 - Queue admission currently requires the source VM to be controller-recorded as **stopped**. A VM merely missing from a heartbeat is not considered safely fenced.
-- The worker receives a `StorageClient` attached by its authenticated Mux session; restore does not create a second network path.
+- The worker receives a `StorageClient` backed by its own local `StorageNode` and BlobStore. The checkpoint was already replicated to that worker over the existing authenticated Mux fabric; restore reads the local replica through the bounded storage protocol over an in-process socketpair. No new network listener or second transport is created.
 - The worker downloads and independently verifies the checkpoint, starts a new VM identity with guest networking disabled, and returns the checkpoint digest and source identity.
-- The controller accepts only the exact verified-running result schema before inserting the destination VM into inventory. The source inventory record remains stopped.
+- The worker waits for `MATRIXFLOW_HYPERCLOUD_MANAGER_GUEST_RUNNING` in the guest serial log. A guest that exits or fails to emit the marker is stopped and its destination disk is removed.
+- The worker returns `guest_boot_verified: true`; the controller requires this explicit proof in the exact result schema before inserting the destination VM into inventory. The source inventory record remains stopped.
 - `POST /api/vms/restore` requires a stopped source VM, an online active destination worker with matching architecture, and a completed replication receipt whose checkpoint command belongs to that exact source VM and whose replica list includes the target worker.
 
-**Qualification passed:** full workflow [#53146982820](https://github.com/pirateal/MatrixFlow/actions/runs/53146982820) completed successfully on x86-64 and ARM64. Both jobs passed compilation, queue/worker tests, dashboard API tests, existing HardwarePool/authenticated-fabric regression tests, and real QEMU guest create/stop. The focused restore queue, worker and API tests passed on both architectures. The dashboard/API workflow [#53146982789](https://github.com/pirateal/MatrixFlow/actions/runs/53146982789) also passed on x86-64 and ARM64.
+**Qualification passed:** latest full workflow [#53147673194](https://github.com/pirateal/MatrixFlow/actions/runs/53147673194) completed successfully on x86-64 and ARM64 after local-replica wiring and guest boot-marker enforcement. Both jobs passed compilation, queue/worker tests, dashboard API tests, existing HardwarePool/authenticated-fabric regression tests, and real QEMU guest create/stop. The focused restore queue, worker, API and missing-boot-marker tests passed on both architectures. The preceding dashboard/API workflow [#53146982789](https://github.com/pirateal/MatrixFlow/actions/runs/53146982789) also passed on x86-64 and ARM64.
 
 This provides a controlled stopped-VM replica restore path. It is intentionally **not** lost-worker automatic failover: a stopped inventory state is not proof that a partitioned or unreachable host cannot still execute a guest. Strong failover still needs an authoritative worker/session fencing mechanism and recovery tests proving that the old guest cannot continue running.
 
@@ -59,9 +60,8 @@ This is a worker-local restore-and-start primitive, not yet automatic failover. 
 ## Next steps
 
 1. Add an authoritative source-worker/session fence; do not infer fencing from missed heartbeats.
-2. Add a guest boot marker so inventory changes only after the guest is responsive, not merely after the QEMU process starts.
-3. Add controller-restart / replica-holder-loss tests and idempotent restore reconciliation.
-4. Only after those pass, expose operator-controlled lost-worker failover in the dashboard.
+2. Add controller-restart / replica-holder-loss tests and idempotent restore reconciliation.
+3. Only after those pass, expose operator-controlled lost-worker failover in the dashboard.
 
 ## Operational reality
 
