@@ -1,0 +1,46 @@
+name: MatrixFlow Model Cache Range Resume
+on:
+  push:
+    branches:
+      - matrixflow-model-cache-range-resume-v1
+    paths:
+      - "experiments/distributed_storage/**"
+      - "experiments/network_node/tcp_mux.py"
+      - ".github/workflows/matrixflow-model-cache-range-resume.yml"
+  pull_request:
+    paths:
+      - "experiments/distributed_storage/**"
+      - "experiments/network_node/tcp_mux.py"
+      - ".github/workflows/matrixflow-model-cache-range-resume.yml"
+permissions:
+  contents: read
+jobs:
+  storage-range-resume:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile storage and network code
+        env:
+          PYTHONPATH: experiments/distributed_storage:experiments/network_node:experiments/hardware_pool
+        run: |
+          python3 -c "import platform; print(platform.machine(), platform.platform())"
+          python3 -m py_compile experiments/distributed_storage/*.py
+          python3 -m py_compile experiments/hardware_pool/pool_fabric.py
+      - name: Run complete distributed storage and model cache suite
+        env:
+          PYTHONPATH: experiments/distributed_storage:experiments/network_node:experiments/hardware_pool
+        run: python3 -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
