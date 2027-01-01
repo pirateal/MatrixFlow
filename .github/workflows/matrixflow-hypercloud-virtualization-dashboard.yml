@@ -1,0 +1,46 @@
+name: MatrixFlow HyperCloud Virtualization Dashboard
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/server.py"
+      - "experiments/hypercloud/test_server.py"
+      - "experiments/hypercloud/web/index.html"
+      - "experiments/hypercloud/microvm_manager.py"
+      - ".github/workflows/matrixflow-hypercloud-virtualization-dashboard.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dashboard:
+    name: VM telemetry dashboard on ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile telemetry and manager modules
+        run: |
+          python3 -m py_compile \
+            experiments/hypercloud/server.py \
+            experiments/hypercloud/test_server.py \
+            experiments/hypercloud/microvm_manager.py \
+            experiments/hypercloud/qemu_microvm.py
+      - name: Test read-only VM telemetry
+        run: python3 -m unittest discover -s experiments/hypercloud -p 'test_server.py' -v
+      - name: Verify dashboard VM inventory view
+        run: |
+          grep -q 'Virtual machines' experiments/hypercloud/web/index.html
+          grep -q 'id="vmTable"' experiments/hypercloud/web/index.html
+          grep -q 'id="vms"' experiments/hypercloud/web/index.html
+          grep -q 'Virtual machine registry' experiments/hypercloud/web/index.html
