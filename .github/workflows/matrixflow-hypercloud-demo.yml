@@ -41,4 +41,4 @@ jobs:
         run: |
           test -s experiments/hypercloud/web/index.html
           grep -q '/api/status' experiments/hypercloud/web/index.html
-          grep -q 'No synthetic telemetry' experiments/hypercloud/web/index.html
+          grep -q 'No synthetic workers' experiments/hypercloud/web/index.html
