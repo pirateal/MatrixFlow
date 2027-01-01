@@ -350,7 +350,8 @@ def main():
         raise SystemExit(run_controller(args))
     last_generation=0
     completed=0
-    deadline=time.monotonic()+args.duration
+    # Include rendezvous startup delay outside the requested live session.
+    deadline=time.monotonic()+args.duration+args.timeout+60
     while completed<args.max_generations and time.monotonic()<deadline:
         try:
             record=find_rendezvous(args.github_token,args.repo,args.run_id,args.issue_number,

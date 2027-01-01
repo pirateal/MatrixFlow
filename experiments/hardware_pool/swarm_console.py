@@ -19,6 +19,56 @@ from secure_tls_stream import certificate_sha256
 INDEX = ROOT / "docs" / "swarm" / "index.html"
 SERVICE_STARTED_AT = time.time()
 SERVICE_ENDS_AT = None
+SERVICE_STATE_LOCK = threading.Lock()
+SERVICE_STATE = {
+    "phase": "starting", "http_ready": False, "relay_ready": False,
+    "rendezvous_ready": False, "workers_ready": False,
+    "tasks_verified": False, "boot_ready": False,
+    "expected_workers": 8, "last_error": None,
+}
+
+
+def update_service_state(**values):
+    with SERVICE_STATE_LOCK:
+        SERVICE_STATE.update(values)
+
+
+def service_health(manager: HardwarePool, snapshot=None) -> dict:
+    """Separate process liveness from end-to-end swarm boot readiness."""
+    snap = snapshot if snapshot is not None else manager.snapshot()
+    with SERVICE_STATE_LOCK:
+        state = dict(SERVICE_STATE)
+    pool = snap["pool"]
+    registered = len(snap["workers"])
+    online = sum(worker["status"] == "online" for worker in snap["workers"])
+    control_plane_ready = bool(state["relay_ready"] and state["rendezvous_ready"])
+    boot_ready = bool(state["boot_ready"])
+    degraded = boot_ready and (
+        online < int(state["expected_workers"]) or
+        pool["active_online"] < pool["active_capacity"]
+    )
+    return {
+        "ok": state["phase"] != "failed",
+        "service": "matrixflow-swarm-deck",
+        "phase": state["phase"],
+        "ready": boot_ready,
+        "control_plane_ready": control_plane_ready,
+        "degraded": degraded,
+        "checks": {
+            "http": bool(state["http_ready"]),
+            "relay_listener": bool(state["relay_ready"]),
+            "rendezvous_published": bool(state["rendezvous_ready"]),
+            "worker_fabric": bool(state["workers_ready"]),
+            "startup_tasks": bool(state["tasks_verified"]),
+        },
+        "workers": {
+            "expected": int(state["expected_workers"]),
+            "registered": registered,
+            "online": online,
+        },
+        "pool": pool,
+        "last_error": state["last_error"],
+    }
 
 
 def public_snapshot(manager: HardwarePool) -> dict:
@@ -59,6 +109,7 @@ def public_snapshot(manager: HardwarePool) -> dict:
     return {
         "generated_at": time.time(),
         "controller": {"started_at": SERVICE_STARTED_AT, "ends_at": SERVICE_ENDS_AT, "generation": int(os.getenv("MATRIXFLOW_GENERATION", "1")), "rotation_seconds": int(os.getenv("MATRIXFLOW_ROTATION_SECONDS", "3600"))},
+        "health": service_health(manager, snap),
         "pool": snap["pool"],
         "workers": workers,
         "tasks": snap["tasks"],
@@ -90,8 +141,7 @@ def make_handler(manager: HardwarePool):
             path = urlsplit(self.path).path.rstrip("/") or "/"
             if path in ("/api/v1/status", "/api/v1/health"):
                 try:
-                    data = public_snapshot(manager) if path.endswith("status") else {
-                        "ok": True, "service": "matrixflow-swarm-deck", "read_only": True}
+                    data = public_snapshot(manager) if path.endswith("status") else service_health(manager)
                     raw = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
                     self._headers(200)
                     self.wfile.write(raw)
@@ -132,72 +182,137 @@ def run_service(args) -> int:
     workers = tuple(x.strip() for x in args.workers.split(",") if x.strip())
     if len(workers) != 8 or len(set(workers)) != 8:
         raise ValueError("the live swarm console requires exactly eight unique worker IDs")
+
+    with SERVICE_STATE_LOCK:
+        SERVICE_STATE.clear()
+        SERVICE_STATE.update({
+            "phase": "starting", "http_ready": False, "relay_ready": False,
+            "rendezvous_ready": False, "workers_ready": False,
+            "tasks_verified": False, "boot_ready": False,
+            "expected_workers": len(workers), "last_error": None,
+        })
+
     manager = HardwarePool(args.database, active_capacity=4, standby_capacity=4,
                            heartbeat_timeout=args.heartbeat_timeout,
                            lease_seconds=args.lease_seconds)
     httpd = ThreadingHTTPServer((args.bind, args.web_port), make_handler(manager))
     httpd.daemon_threads = True
-    threading.Thread(target=httpd.serve_forever, name="swarm-web", daemon=True).start()
-
-    routes = {worker: next(other for other in workers if other != worker) for worker in workers}
-    controller = PoolBridgeController(
-        list(workers), args.repo, args.run_id, args.branch, args.head_sha,
-        certfile=args.tls_cert, keyfile=args.tls_key, source_workers=list(workers),
-        routes=routes, expected_reports=1, auth_validator=None, bind="127.0.0.1",
-        port=args.relay_port, manager=manager, registered_event=threading.Event(),
-        registration_lock=threading.Lock())
-    controller.start()
-    publish_rendezvous(
-        args.relay_url, args.github_token, args.repo, args.run_id, args.issue_number,
-        list(workers), args.duration + 180, args.branch, args.head_sha,
-        tls_fingerprint=certificate_sha256(args.tls_cert), generation=args.generation)
-    print("MATRIXFLOW_SWARM_DASHBOARD_READY", json.dumps({
-        "web_port": args.web_port, "relay_port": args.relay_port,
-        "workers": list(workers), "active_capacity": 4, "standby_capacity": 4,
-        "read_only_web_api": True, "duration_seconds": args.duration
-    }), flush=True)
+    http_thread = threading.Thread(target=httpd.serve_forever, name="swarm-web", daemon=True)
+    controller = None
 
     try:
+        http_thread.start()
+        update_service_state(phase="http_ready", http_ready=True)
+        print("MATRIXFLOW_SWARM_HTTP_READY", json.dumps({
+            "bind": args.bind, "port": args.web_port
+        }), flush=True)
+
+        routes = {worker: next(other for other in workers if other != worker) for worker in workers}
+        controller = PoolBridgeController(
+            list(workers), args.repo, args.run_id, args.branch, args.head_sha,
+            certfile=args.tls_cert, keyfile=args.tls_key, source_workers=list(workers),
+            routes=routes, expected_reports=1, auth_validator=None, bind="127.0.0.1",
+            port=args.relay_port, manager=manager, registered_event=threading.Event(),
+            registration_lock=threading.Lock())
+        controller.start()
+        update_service_state(phase="relay_ready", relay_ready=True)
+        print("MATRIXFLOW_SWARM_RELAY_LISTENER_READY", json.dumps({
+            "bind": "127.0.0.1", "port": controller.port
+        }), flush=True)
+
+        publish_rendezvous(
+            args.relay_url, args.github_token, args.repo, args.run_id, args.issue_number,
+            list(workers), args.duration + args.timeout + 180, args.branch, args.head_sha,
+            tls_fingerprint=certificate_sha256(args.tls_cert), generation=args.generation)
+        update_service_state(phase="rendezvous_ready", rendezvous_ready=True)
+        print("MATRIXFLOW_SWARM_RENDEZVOUS_PUBLISHED", json.dumps({
+            "generation": args.generation, "expected_workers": len(workers)
+        }), flush=True)
+
         deadline = time.monotonic() + args.timeout
         while time.monotonic() < deadline:
             snap = manager.snapshot()
-            if (len(snap["workers"]) == 8 and
+            if (len(snap["workers"]) == len(workers) and
                 snap["pool"]["active_online"] == 4 and
                 snap["pool"]["standby_online"] == 4):
                 break
             time.sleep(.5)
         else:
-            raise TimeoutError("all eight authenticated workers did not register")
+            raise TimeoutError(
+                "worker fabric did not reach eight registered workers with 4 active + 4 standby")
+
+        update_service_state(phase="workers_ready", workers_ready=True)
         print("MATRIXFLOW_SWARM_EIGHT_WORKERS_ONLINE", json.dumps(manager.snapshot()["pool"]), flush=True)
 
-        # Submit four bounded FP4 vector-add jobs through the real SQLite lease
-        # manager. The authenticated workers claim and execute these normally.
+        # Prove authenticated worker RPC, queue leasing, execution and result
+        # return before the public dashboard is advertised as ready.
         prefix = "swarm-" + str(args.run_id)
+        startup_tasks = []
         for index in range(4):
             payload = task_vectors(index + 31)
-            manager.submit(f"{prefix}-fp4-{index + 1}", "fp4.vector_add", payload, max_attempts=3)
+            task_id = f"{prefix}-fp4-{index + 1}"
+            manager.submit(task_id, "fp4.vector_add", payload, max_attempts=3)
+            startup_tasks.append((task_id, payload["expected_sha256"]))
+
+        task_deadline = time.monotonic() + args.startup_task_timeout
+        while time.monotonic() < task_deadline:
+            observed = [manager.task(task_id) for task_id, _ in startup_tasks]
+            failed = [task["task_id"] for task in observed if task["status"] == "failed"]
+            if failed:
+                raise RuntimeError("startup FP4 tasks exhausted retries: " + ", ".join(failed))
+            if all(task["status"] == "completed" for task in observed):
+                for task, (_, expected_sha256) in zip(observed, startup_tasks):
+                    actual = (task["result"] or {}).get("output", {}).get("sha256")
+                    if actual != expected_sha256:
+                        raise AssertionError(
+                            f"startup task {task['task_id']} digest mismatch: {actual} != {expected_sha256}")
+                break
+            time.sleep(.25)
+        else:
+            summary = {task["task_id"]: task["status"] for task in
+                       [manager.task(task_id) for task_id, _ in startup_tasks]}
+            raise TimeoutError("startup FP4 task verification timed out: " + json.dumps(summary))
+
+        update_service_state(phase="ready", tasks_verified=True, boot_ready=True)
+        print("MATRIXFLOW_SWARM_BOOT_PASS", json.dumps({
+            "pool": manager.snapshot()["pool"],
+            "startup_tasks": [task_id for task_id, _ in startup_tasks],
+            "verified_sha256": [digest for _, digest in startup_tasks],
+        }, sort_keys=True), flush=True)
 
         end = time.monotonic() + args.duration
         next_report = 0.0
         while time.monotonic() < end:
             now = time.monotonic()
             state = manager.snapshot()
+            health = service_health(manager, state)
             if now >= next_report:
                 print("MATRIXFLOW_SWARM_HEARTBEAT", json.dumps({
+                    "phase": health["phase"], "degraded": health["degraded"],
                     "pool": state["pool"], "tasks": state["tasks"],
                     "workers": [{"id": w["worker_id"], "role": w["role"], "status": w["status"]}
                                 for w in state["workers"]]
                 }), flush=True)
                 next_report = now + 30
             time.sleep(2)
+
         final = manager.snapshot()
         print("MATRIXFLOW_SWARM_CONSOLE_FINISHED", json.dumps({
             "pool": final["pool"], "tasks": final["tasks"]
         }), flush=True)
         return 0
+    except Exception as exc:
+        update_service_state(phase="failed", boot_ready=False,
+                             last_error=f"{type(exc).__name__}: {str(exc)[:240]}")
+        print("MATRIXFLOW_SWARM_BOOT_FAILED", json.dumps({
+            "error": type(exc).__name__, "detail": str(exc)[:512]
+        }), flush=True)
+        raise
     finally:
-        controller.close()
+        if controller is not None:
+            controller.close()
         httpd.shutdown()
+        http_thread.join(timeout=5)
         httpd.server_close()
 
 
@@ -220,6 +335,7 @@ def main():
     parser.add_argument("--workers", default=",".join(f"pool-worker-{i}" for i in range(1, 9)))
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--duration", type=int, default=1800)
+    parser.add_argument("--startup-task-timeout", type=int, default=180)
     parser.add_argument("--heartbeat-timeout", type=float, default=18)
     parser.add_argument("--lease-seconds", type=float, default=45)
     args = parser.parse_args()

@@ -5,6 +5,7 @@ on:
     paths:
       - "docs/swarm/**"
       - "experiments/hardware_pool/swarm_console.py"
+      - "experiments/hardware_pool/swarm_bootstrap.py"
       - "experiments/hardware_pool/pool_fabric.py"
       - "experiments/hardware_pool/pool_manager.py"
       - "experiments/network_node/reverse_tcp_bridge.py"
@@ -76,7 +77,8 @@ jobs:
           python-version: "3.12"
       - name: Install Cloudflare Quick Tunnel
         run: |
-          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          # Pin the known-good runner binary to avoid moving-latest changes.
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
       - name: Start public read-only dashboard and authenticated worker relay
         env:
@@ -99,7 +101,23 @@ jobs:
 
           DASH_TUNNEL_PID=""
           RELAY_TUNNEL_PID=""
+          CONTROLLER_PID=""
           NAMED_TUNNEL=0
+
+          cleanup() {
+            local rc=$?
+            trap - EXIT INT TERM
+            for pid in "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID"; do
+              if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                kill -TERM "$pid" 2>/dev/null || true
+              fi
+            done
+            for pid in "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID"; do
+              if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
+            done
+            exit "$rc"
+          }
+          trap cleanup EXIT INT TERM
           if [ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ] && [ -n "${SWARM_DASHBOARD_URL:-}" ] && [ -n "${SWARM_RELAY_URL:-}" ]; then
             # Named tunnel: two Cloudflare public-hostname routes must target
             # localhost:8080 (dashboard) and localhost:8765 (relay).
@@ -118,7 +136,7 @@ jobs:
             RELAY_TUNNEL_PID=$!
             RELAY_URL=""
             for attempt in $(seq 1 120); do
-              RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
+              RELAY_URL="$(python -c 'import sys; from pathlib import Path; from swarm_bootstrap import extract_quick_tunnel_url; print(extract_quick_tunnel_url(Path(sys.argv[1]).read_text(errors="replace")) or "")' "$RUNNER_TEMP/relay-tunnel.log")"
               if [ -n "$RELAY_URL" ]; then break; fi
               if ! kill -0 "$RELAY_TUNNEL_PID" 2>/dev/null; then
                 cat "$RUNNER_TEMP/relay-tunnel.log"
@@ -133,12 +151,6 @@ jobs:
             fi
             DASH_URL=""
           fi
-          cleanup() {
-            [ -z "$DASH_TUNNEL_PID" ] || kill "$DASH_TUNNEL_PID" 2>/dev/null || true
-            [ -z "$RELAY_TUNNEL_PID" ] || kill "$RELAY_TUNNEL_PID" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-
           # Start the controller and verify its local health before creating
           # the public dashboard tunnel. This avoids publishing a URL while
           # the origin is still starting.
@@ -153,17 +165,13 @@ jobs:
             --head-sha "$GITHUB_SHA" \
             --issue-number 526 \
             --database "$RUNNER_TEMP/matrixflow-swarm.sqlite3" \
-            --timeout 300 --duration 1800 \
+            --timeout 300 --duration 1800 --startup-task-timeout 180 \
             > "$RUNNER_TEMP/swarm-controller.log" 2>&1 &
           CONTROLLER_PID=$!
-          cleanup() {
-            kill "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-
           LOCAL_READY=0
           for attempt in $(seq 1 120); do
-            if curl --connect-timeout 3 --max-time 5 -fsS http://127.0.0.1:8080/api/v1/health 2>/dev/null | grep -q '"ok": true\|"ok":true'; then
+            if curl --connect-timeout 3 --max-time 5 -fsS http://127.0.0.1:8080/api/v1/health -o "$RUNNER_TEMP/local-health.json" 2>/dev/null &&
+               python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("control_plane_ready") else 1)' "$RUNNER_TEMP/local-health.json"; then
               LOCAL_READY=1
               break
             fi
@@ -186,7 +194,7 @@ jobs:
             DASH_TUNNEL_PID=$!
             DASH_URL=""
             for attempt in $(seq 1 120); do
-              DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
+              DASH_URL="$(python -c 'import sys; from pathlib import Path; from swarm_bootstrap import extract_quick_tunnel_url; print(extract_quick_tunnel_url(Path(sys.argv[1]).read_text(errors="replace")) or "")' "$RUNNER_TEMP/dashboard-tunnel.log")"
               if [ -n "$DASH_URL" ]; then break; fi
               if ! kill -0 "$DASH_TUNNEL_PID" 2>/dev/null; then
                 cat "$RUNNER_TEMP/dashboard-tunnel.log"
@@ -204,11 +212,11 @@ jobs:
           # Public edge propagation can lag behind tunnel creation. Retry
           # with useful diagnostics, and publish nothing until both checks pass.
           PUBLIC_READY=0
-          for attempt in $(seq 1 90); do
+          for attempt in $(seq 1 180); do
             if curl --connect-timeout 5 --max-time 12 -fsS "$DASH_URL/" -o "$RUNNER_TEMP/public-home.html" 2>"$RUNNER_TEMP/public-home.err" &&
                grep -q 'MATRIXFLOW / SWARM DECK' "$RUNNER_TEMP/public-home.html" &&
                curl --connect-timeout 5 --max-time 12 -fsS "$DASH_URL/api/v1/health" -o "$RUNNER_TEMP/public-health.json" 2>"$RUNNER_TEMP/public-health.err" &&
-               grep -q '"ok": true\|"ok":true' "$RUNNER_TEMP/public-health.json"; then
+               python -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("ready") is True else 1)' "$RUNNER_TEMP/public-health.json"; then
               PUBLIC_READY=1
               break
             fi
@@ -235,18 +243,71 @@ jobs:
 
           **Phone dashboard:** $DASH_URL
 
-          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML and the public health endpoint reports healthy. This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a 30-minute feature preview, with four active and four standby workers.
+          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML; relay rendezvous is published; all eight workers are registered (four active and four standby); and four startup FP4 tasks returned their expected SHA-256 results through the worker fabric. This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a 30-minute feature preview, with four active and four standby workers.
 
           Open the link in Chrome and use the tabs for Servers, AI Lab, Tools, Arcade and Network. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
 
+
+          # Monitor controller/tunnel PIDs and the local control plane for the
+          # whole preview. Worker loss is reported as degraded, not hidden.
+          while kill -0 "$CONTROLLER_PID" 2>/dev/null; do
+            for item in "dashboard:$DASH_TUNNEL_PID" "relay:$RELAY_TUNNEL_PID"; do
+              label="$(printf '%s' "$item" | cut -d: -f1)"
+              pid="$(printf '%s' "$item" | cut -d: -f2)"
+              if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+                echo "MATRIXFLOW_SWARM_SUPERVISOR_FAILURE child=$label pid=$pid"
+                [ ! -f "$RUNNER_TEMP/$label-tunnel.log" ] || tail -n 80 "$RUNNER_TEMP/$label-tunnel.log"
+                exit 1
+              fi
+            done
+            if ! curl --connect-timeout 3 --max-time 5 -fsS http://127.0.0.1:8080/api/v1/health -o "$RUNNER_TEMP/monitor-health.json"; then
+              echo "MATRIXFLOW_SWARM_SUPERVISOR_FAILURE component=controller_health"
+              tail -n 120 "$RUNNER_TEMP/swarm-controller.log"
+              exit 1
+            fi
+            python - "$RUNNER_TEMP/monitor-health.json" "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" <<'PY'
+          import json, sys, time
+          from pathlib import Path
+          health = json.loads(Path(sys.argv[1]).read_text())
+          if not health.get("ok") or not health.get("control_plane_ready"):
+              raise SystemExit("controller health/control plane check failed: " + json.dumps(health))
+          event = {
+              "at": int(time.time()), "phase": health.get("phase"),
+              "ready": health.get("ready"), "degraded": health.get("degraded"),
+              "workers": health.get("workers"), "pool": health.get("pool"),
+              "pids": {"controller": sys.argv[2], "dashboard_tunnel": sys.argv[3], "relay_tunnel": sys.argv[4]},
+          }
+          print("MATRIXFLOW_SWARM_SUPERVISOR_HEARTBEAT " + json.dumps(event, sort_keys=True), flush=True)
+          if health.get("degraded"):
+              print("MATRIXFLOW_SWARM_SUPERVISOR_DEGRADED " + json.dumps(event, sort_keys=True), flush=True)
+          PY
+            sleep 10
+          done
+
+          set +e
           wait "$CONTROLLER_PID"
+          CONTROLLER_RC=$?
+          set -e
+          if [ "$CONTROLLER_RC" -ne 0 ]; then
+            echo "MATRIXFLOW_SWARM_SUPERVISOR_FAILURE component=controller exit_code=$CONTROLLER_RC"
+            tail -n 160 "$RUNNER_TEMP/swarm-controller.log"
+            exit "$CONTROLLER_RC"
+          fi
+
 
       - name: Preserve controller report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-swarm-console-controller-report
-          path: ${{ runner.temp }}/swarm-controller.log
+          path: |
+            ${{ runner.temp }}/swarm-controller.log
+            ${{ runner.temp }}/relay-tunnel.log
+            ${{ runner.temp }}/dashboard-tunnel.log
+            ${{ runner.temp }}/named-tunnel.log
+            ${{ runner.temp }}/local-health.json
+            ${{ runner.temp }}/public-health.json
+            ${{ runner.temp }}/monitor-health.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -295,4 +356,13 @@ jobs:
             --issue-number 526 \
             --timeout 240 \
             --duration 1800 \
-            --max-generations 1
+            --max-generations 1 2>&1 | tee "$RUNNER_TEMP/${{ matrix.worker_id }}.log"
+
+      - name: Preserve worker diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-${{ matrix.worker_id }}-report
+          path: ${{ runner.temp }}/${{ matrix.worker_id }}.log
+          if-no-files-found: ignore
+          retention-days: 7
