@@ -6,7 +6,7 @@ from pathlib import Path
 _STORAGE_PATH=str(Path(__file__).resolve().parents[1]/"distributed_storage")
 if _STORAGE_PATH not in sys.path: sys.path.insert(0,_STORAGE_PATH)
 from microvm_manager import MicroVmManager, MicroVmManagerError
-from vm_disk_checkpoint import checkpoint_stopped_vm
+from vm_disk_checkpoint import CHECKPOINT_KIND, MAX_DISK_BYTES, MIN_DISK_BYTES, checkpoint_stopped_vm
 from vm_replica_restore import restore_and_start, GUEST_READY_MARKER
 
 IMAGE_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -94,6 +94,13 @@ class VmWorkerExecutor:
                            "timeout_seconds":payload.get("timeout_seconds"),"network":"none"}
             if any(spec.get(key)!=value for key,value in expected_spec.items()):
                 return {"outcome":"ambiguous","reason":"restored VM specification differs from command"}
+            try:
+                image_files=self._image_files(payload["image_id"])
+            except (OSError,ValueError):
+                return {"outcome":"ambiguous","reason":"restored VM image is no longer verifiable"}
+            if (spec.get("kernel_path")!=str(image_files["kernel"])
+                or spec.get("initramfs_path")!=str(image_files["initramfs"])):
+                return {"outcome":"ambiguous","reason":"restored VM boot image differs from installed allowlisted image"}
             disk_path=spec.get("disk_path")
             if not isinstance(disk_path,str) or Path(disk_path).resolve()!=disk.resolve() or not disk.is_file():
                 return {"outcome":"ambiguous","reason":"restored disk identity or file is not verifiable"}
@@ -102,9 +109,11 @@ class VmWorkerExecutor:
                 metadata=manifest.get("metadata") or {}
                 size=manifest.get("total_size")
                 digest=metadata.get("disk_sha256")
-                if (not manifest.get("complete") or metadata.get("source_vm_id")!=payload["source_vm_id"]
+                if (not manifest.get("complete") or metadata.get("kind")!=CHECKPOINT_KIND
+                    or metadata.get("source_vm_id")!=payload["source_vm_id"]
                     or metadata.get("guest_architecture")!=payload["architecture"]
                     or metadata.get("size_bytes")!=size or type(size) is not int
+                    or not MIN_DISK_BYTES<=size<=MAX_DISK_BYTES
                     or type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}",digest)):
                     return {"outcome":"ambiguous","reason":"checkpoint manifest identity or digest is invalid"}
                 verified=self.storage_client.verify(payload["blob_id"])
