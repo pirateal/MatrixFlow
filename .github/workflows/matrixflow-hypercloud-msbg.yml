@@ -35,7 +35,6 @@ jobs:
     steps:
       - name: Checkout MatrixFlow experiment harness
         uses: actions/checkout@v4
-
       - name: Record runner limits
         run: |
           mkdir -p artifacts
@@ -54,29 +53,25 @@ jobs:
             echo "--- disk ---"
             df -h .
           } | tee artifacts/runner-inventory.txt
-
       - name: Install native build and headless-render dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential g++ make libtbb-dev libpng-dev libjpeg-dev \
             zlib1g-dev libx11-dev libxext-dev xvfb time
-
       - name: Clone upstream MSBG at pinned revision
         run: |
           git clone --depth 1 https://github.com/tum-pbs/MSBG.git upstream/MSBG
           git -C upstream/MSBG rev-parse HEAD | tee artifacts/msbg-revision.txt
           cp upstream/MSBG/LICENSE artifacts/MSBG-LICENSE.txt
-
       - name: Build upstream MSBG demo
         working-directory: upstream/MSBG
         run: |
           mkdir -p build
           cd build
-          ../mk 2>&1 | tee "${GITHUB_WORKSPACE}/artifacts/build.log"
+          bash ../mk 2>&1 | tee "${GITHUB_WORKSPACE}/artifacts/build.log"
           test -x msbg_demo
           ./msbg_demo -h | tee "${GITHUB_WORKSPACE}/artifacts/demo-help.txt"
-
       - name: Run bounded bunny-of-bunnies particle reconstruction and PDE demo
         working-directory: upstream/MSBG/build
         env:
@@ -102,7 +97,6 @@ jobs:
           grep -E "nMaxParticles|nActParticles|nActiveBlocks|CPU \(|Mean Curvature|Rendering final|Output images" \
             "${GITHUB_WORKSPACE}/artifacts/run.log" > "${GITHUB_WORKSPACE}/artifacts/summary.txt" || true
           test -s "${GITHUB_WORKSPACE}/artifacts/summary.txt"
-
       - name: Upload MSBG build, logs and visualization
         if: always()
         uses: actions/upload-artifact@v4
