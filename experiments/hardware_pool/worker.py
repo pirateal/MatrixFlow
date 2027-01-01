@@ -126,6 +126,8 @@ class WorkerRuntime:
             task=validate_task(raw_task)
             if task["capability"]=="system.inspect":
                 output={"inventory":self.inventory}
+            elif task["capability"]=="mandelbrot.tile":
+                output=mandelbrot_tile(task["payload"])
             else:
                 left=task["payload"].get("a"); right=task["payload"].get("b")
                 if not isinstance(left,list) or not isinstance(right,list):
