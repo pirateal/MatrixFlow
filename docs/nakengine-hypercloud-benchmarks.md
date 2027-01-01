@@ -97,3 +97,30 @@ The affinity-pinned eight-worker stage reached **95.4% of ideal linear 8-worker 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/53133737097
 
 The 1024² result is the stronger current scale-out signal. A further identical 1024² run is being used to check whether this result repeats.
+
+### 1024 × 1024 repeatability run — run 53134149326
+
+**Result: PASS.** All eight worker jobs and both architecture preflights passed. All 256 tiles in every stage were verified with no affinity fallbacks.
+
+| Active workers | Wall time | Throughput | Speedup vs 1 |
+|---:|---:|---:|---:|
+| 1 | 58.623 s | 17,887 px/s | 1.00× |
+| 2 | 34.011 s | 30,831 px/s | 1.72× |
+| 4 | 17.543 s | 59,772 px/s | 3.34× |
+| 8 | 8.772 s | 119,532 px/s | 6.68× |
+| 8, unpinned | 5.398 s | 194,252 px/s | 10.86× |
+
+The one-worker baseline was repeatable (17,755 vs 17,887 px/s). The unpinned eight-worker result was also highly repeatable (194,401 vs 194,252 px/s, about 0.08% difference). The affinity-pinned eight-worker result varied more (135,481 vs 119,532 px/s), showing sensitivity to runner contention and task placement. On this repeat, unpinned scheduling was 62.5% faster than pinned eight-worker scheduling.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53134149326
+
+### Current measured range
+
+Across the two 1024² runs:
+- 1 worker: 17.76–17.89 kpx/s.
+- 2 workers: 30.83–34.75 kpx/s.
+- 4 workers: 59.77–69.93 kpx/s.
+- 8 workers, pinned: 119.53–135.48 kpx/s.
+- 8 workers, unpinned: 194.25–194.40 kpx/s.
+
+The stable unpinned result is the clearest current indication that the MatrixFlow scheduler can spread independent simulation tiles effectively across the mixed x86_64/ARM64 pool. This is still a bounded synthetic workload, not a complete universe simulation or a GPU-rendering benchmark.
