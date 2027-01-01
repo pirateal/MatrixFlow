@@ -75,6 +75,32 @@ class VmCommandQueue:
         if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id): raise VmCommandError("invalid vm_id")
         if not isinstance(target_worker,str) or not target_worker: raise VmCommandError("target_worker required")
         return self._enqueue(request_id,"stop",target_worker,None,{"vm_id":vm_id})
+    def enqueue_restore(self,request_id,source_vm_id,blob_id,image_id,architecture,target_worker,
+                        vcpus=1,memory_mb=256,acceleration="tcg",timeout_seconds=300):
+        """Queue a replica restore only from a controller-recorded stopped VM.
+
+        This deliberately does not treat a missing heartbeat as proof of fencing.
+        Lost-worker failover requires a separate, authoritative source fence.
+        """
+        if not isinstance(request_id,str) or not 1<=len(request_id)<=96: raise VmCommandError("invalid request_id")
+        if not isinstance(source_vm_id,str) or not VM_ID_RE.fullmatch(source_vm_id): raise VmCommandError("invalid source_vm_id")
+        if not isinstance(blob_id,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}",blob_id): raise VmCommandError("invalid checkpoint blob_id")
+        if not isinstance(image_id,str) or not IMAGE_ID_RE.fullmatch(image_id): raise VmCommandError("invalid image_id")
+        if architecture not in ARCHES: raise VmCommandError("unsupported guest architecture")
+        if not isinstance(target_worker,str) or not 1<=len(target_worker)<=128: raise VmCommandError("target_worker required")
+        if type(vcpus) is not int or not 1<=vcpus<=2: raise VmCommandError("vcpus must be 1..2")
+        if type(memory_mb) is not int or not 128<=memory_mb<=1024: raise VmCommandError("memory_mb must be 128..1024")
+        if acceleration not in ACCELS: raise VmCommandError("invalid acceleration")
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=300: raise VmCommandError("timeout_seconds must be 1..300")
+        with self._connect() as db:
+            owner=db.execute("SELECT worker_id,state,guest_architecture FROM vm_instances WHERE vm_id=?",(source_vm_id,)).fetchone()
+        if not owner or owner["state"]!="stopped": raise VmCommandError("restore source must be a controller-recorded stopped VM")
+        if owner["guest_architecture"]!=architecture: raise VmCommandError("restore architecture differs from source VM")
+        if owner["worker_id"]==target_worker: raise VmCommandError("restore target must differ from source worker")
+        payload={"source_vm_id":source_vm_id,"blob_id":blob_id,"image_id":image_id,
+                 "architecture":architecture,"vcpus":vcpus,"memory_mb":memory_mb,
+                 "acceleration":acceleration,"timeout_seconds":timeout_seconds}
+        return self._enqueue(request_id,"restore",target_worker,architecture,payload)
     def _enqueue(self,request_id,operation,target,arch,payload):
         now=time.time(); cid="vmcmd-"+secrets.token_hex(12)
         with self._connect() as db:
@@ -140,6 +166,29 @@ class VmCommandQueue:
                 vm_id=json.loads(row["payload_json"])["vm_id"]
                 db.execute("UPDATE vm_instances SET state='stopped',updated_at=?,last_command_id=?,worker_seen_at=? WHERE vm_id=? AND worker_id=?",
                            (now,cid,now,vm_id,wid))
+            elif state=="completed" and row["operation"]=="restore":
+                payload=json.loads(row["payload_json"])
+                required={"vm_id","source_vm_id","blob_id","worker_architecture","guest_architecture",
+                          "disk_bytes","sha256","verified","state","network"}
+                if set(result)!=required or result.get("source_vm_id")!=payload["source_vm_id"] or result.get("blob_id")!=payload["blob_id"]:
+                    db.rollback(); raise VmCommandError("restore result failed schema validation")
+                vm_id=result.get("vm_id")
+                if (not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id) or result.get("state")!="running"
+                    or result.get("verified") is not True or result.get("network")!="none"
+                    or result.get("worker_architecture")!=payload["architecture"]
+                    or result.get("guest_architecture")!=payload["architecture"]
+                    or not isinstance(result.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",result["sha256"])
+                    or type(result.get("disk_bytes")) is not int or not 1024*1024<=result["disk_bytes"]<=2*1024*1024*1024):
+                    db.rollback(); raise VmCommandError("restore result metadata is invalid")
+                source=db.execute("SELECT state,guest_architecture,image_id FROM vm_instances WHERE vm_id=?",
+                                  (payload["source_vm_id"],)).fetchone()
+                if not source or source["state"]!="stopped" or source["guest_architecture"]!=payload["architecture"]:
+                    db.rollback(); raise VmCommandError("restore source is no longer recorded stopped")
+                db.execute("""INSERT INTO vm_instances(vm_id,worker_id,image_id,guest_architecture,vcpus,
+                  memory_mb,acceleration,state,disk_bytes,created_at,updated_at,last_command_id,worker_seen_at)
+                  VALUES(?,?,?,?,?,?,?,'running',?,?,?,?,?)""",
+                  (vm_id,wid,payload["image_id"],payload["architecture"],payload["vcpus"],
+                   payload["memory_mb"],payload["acceleration"],result["disk_bytes"],now,now,cid,now))
             elif state=="completed" and row["operation"]=="checkpoint":
                 payload=json.loads(row["payload_json"])
                 required={"vm_id","blob_id","sha256","size_bytes","guest_architecture","verified"}
