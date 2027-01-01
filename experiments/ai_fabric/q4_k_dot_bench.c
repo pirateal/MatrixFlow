@@ -6,6 +6,7 @@
 #include <math.h>
 #include <time.h>
 #include "quants.h"
+#include "ggml-quants.h"
 
 #define KQ 256
 #define REPS 9
@@ -79,11 +80,18 @@ static __attribute__((noinline)) float matrixflow_dot_q4k_q8k(const block_q4_K *
     return total;
 }
 static __attribute__((noinline)) float ggml_dot_q4k_q8k(const block_q4_K *x, const block_q8_K *y, int nb) {
-    float result = 0.0f;
-    ggml_vec_dot_q4_K_q8_K_generic(nb * KQ, &result, sizeof(float),
-                                  x, sizeof(block_q4_K), y, sizeof(block_q8_K), 1);
-    return result;
+    const int64_t n = (int64_t)nb * KQ;
+    float *dx = malloc((size_t)n * sizeof(float));
+    float *dy = malloc((size_t)n * sizeof(float));
+    if (!dx || !dy) { free(dx); free(dy); return NAN; }
+    dequantize_row_q4_K(x, dx, n);
+    dequantize_row_q8_K(y, dy, n);
+    double sum = 0.0;
+    for (int64_t i = 0; i < n; ++i) sum += (double)dx[i] * (double)dy[i];
+    free(dx); free(dy);
+    return (float)sum;
 }
+
 int main(int argc, char **argv) {
     int nb = argc > 1 ? atoi(argv[1]) : 2048;
     if (nb < 1 || nb > 65536) return 2;
