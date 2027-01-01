@@ -224,18 +224,19 @@ A new exact tree backend compiles fan-out-free binary Boolean expression trees i
 
 The compiler deliberately accepts a strict tree only: each declared input is used once, each internal gate output has one parent, and the root output is unique. It rejects implicit fan-out, shared subexpressions, cycles, disconnected gates and undefined wires. Those cases need explicit COPY/spider semantics or a broader graph algorithm and are not silently coerced into a tree.
 
-The representation stores eight local truth-tensor entries per binary gate and performs bottom-up model counting in O(number of gates) time and O(tree depth) recursive message state. This is an exact #model-counting path for tree circuits, not a general-purpose arbitrary-network TTN optimizer. Exhaustive tests compare balanced trees through eight inputs and an unbalanced tree against the exact assignment evaluator. Workflow run [#53095312972](https://github.com/pirateal/MatrixFlow/actions/runs/53095312972) passed on both x86-64 and ARM64; every benchmark count matched brute force through 16 inputs, and larger trees were counted without enumerating their full assignment spaces.
+The representation stores eight local truth-tensor entries per binary gate and performs bottom-up model counting in O(number of gates) time and O(tree depth) recursive message state. This is an exact #model-counting path for tree circuits, not a general-purpose arbitrary-network TTN optimizer. Exhaustive tests compare balanced trees through eight inputs and an unbalanced tree against the exact assignment evaluator. Workflow run [#53095431456](https://github.com/pirateal/MatrixFlow/actions/runs/53095431456) passed on both x86-64 and ARM64; every benchmark count matched brute force through 16 inputs, and larger trees were counted without enumerating their full assignment spaces.
 
-| Inputs | Gates | Local tensor elements | Models (output=1) | Count x86-64 | Count ARM64 |
-|---:|---:|---:|---:|---:|---:|
-| 4 | 3 | 24 | 7 | 0.0111 ms | 0.0060 ms |
-| 8 | 7 | 56 | 178 | 0.0222 ms | 0.0117 ms |
-| 12 | 11 | 88 | 624 | 0.0346 ms | 0.0184 ms |
-| 16 | 15 | 120 | 64,996 | 0.0470 ms | 0.0254 ms |
-| 32 | 31 | 248 | 4,070,982,808 | 0.0675 ms | 0.0526 ms |
-| 64 | 63 | 504 | 15,144,320,962,129,299,456 | 0.1382 ms | 0.1034 ms |
+| Inputs | Gates | Local tensor elements | Count x86-64 | Count ARM64 |
+|---:|---:|---:|---:|---:|
+| 16 | 15 | 120 | 0.0459 ms | 0.0386 ms |
+| 32 | 31 | 248 | 0.0631 ms | 0.0791 ms |
+| 64 | 63 | 504 | 0.1213 ms | 0.1603 ms |
+| 128 | 127 | 1,016 | 0.2392 ms | 0.3257 ms |
+| 256 | 255 | 2,040 | 0.4720 ms | 0.6470 ms |
+| 512 | 511 | 4,088 | 0.9448 ms | 1.2927 ms |
+| 1,024 | 1,023 | 8,184 | 1.9047 ms | 2.6048 ms |
 
-At 16 inputs, the independent recursive scalar enumerator took 462.53 ms on x86-64 and 370.43 ms on ARM64, compared with 0.0470 ms and 0.0254 ms for the tree-message count. This is a comparison with a Python assignment-by-assignment reference, not an optimized native solver. The 64-input count exceeds signed 64-bit range and was returned exactly using Python arbitrary-precision integers. Compile time at 64 inputs was 0.428 ms x86-64 and 0.313 ms ARM64.
+The 1,024-input result is an exact count with arbitrary-precision integers; no (2^{1024})-assignment enumeration or dense global truth tensor was constructed. Compile time at 1,024 inputs was 27.43 ms x86-64 and 31.33 ms ARM64. At 16 inputs, the independent assignment-by-assignment Python reference took 375.76 ms x86-64 and 537.23 ms ARM64, compared with 0.0459 ms and 0.0386 ms for the tree-message count. This is a comparison with a Python reference, not an optimized native solver. The local tensor storage grows linearly with gate count.
 
 
 
