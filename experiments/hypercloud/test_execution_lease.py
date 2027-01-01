@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import tempfile
 import unittest
+import threading
 from pathlib import Path
 
 from execution_lease import ExecutionLeaseError, ExecutionLeaseGuard
@@ -70,6 +71,27 @@ class ExecutionLeaseGuardTests(unittest.TestCase):
             restarted.accept(self.grant(), authenticated_worker_id="worker-a")
         restarted.accept(self.grant(sequence=2), authenticated_worker_id="worker-a")
         self.assertTrue(restarted.status()["authorized"])
+
+    def test_watchdog_thread_runs_expiry_callback(self):
+        fired = threading.Event()
+        guard = ExecutionLeaseGuard(self.db, "worker-a", lambda reason: (self.expired.append(reason), fired.set()),
+                                    clock=self.clock)
+        guard.accept(self.grant(ttl=5), authenticated_worker_id="worker-a")
+        guard.start_watchdog(interval_seconds=0.05)
+        self.clock.advance(6)
+        self.assertTrue(fired.wait(1))
+        self.assertEqual(self.expired, ["execution lease expired"])
+        guard.stop_watchdog()
+
+    def test_superseded_guard_cannot_stop_guests_for_newer_epoch(self):
+        old = self.guard
+        old.accept(self.grant(epoch=1), authenticated_worker_id="worker-a")
+        newer = ExecutionLeaseGuard(self.db, "worker-a", self.expired.append, clock=self.clock)
+        newer.accept(self.grant(epoch=2, lease_id="lease-identity-0002"), authenticated_worker_id="worker-a")
+        self.clock.advance(11)
+        self.assertTrue(old.tick())
+        self.assertEqual(self.expired, [])
+        self.assertTrue(newer.status()["authorized"])
 
     def test_revoke_is_bound_to_current_lease(self):
         self.guard.accept(self.grant(), authenticated_worker_id="worker-a")
