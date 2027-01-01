@@ -67,6 +67,7 @@ jobs:
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_disk_checkpoint.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_checkpoint_replication.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_checkpoint_controller.py' -v
           python3 -m unittest discover -s experiments/distributed_storage -p 'test_blob_store.py' -v
       - name: Run dashboard telemetry and bearer API tests
         run: |
