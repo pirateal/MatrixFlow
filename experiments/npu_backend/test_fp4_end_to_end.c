@@ -54,6 +54,7 @@ static int run_case(size_t n, unsigned repeats) {
 }
 
 int main(int argc,char **argv) {
+    (void)benchmark; /* This translation unit reuses helpers from the included source. */
     unsigned repeats=7;
     if(argc==3 && !strcmp(argv[1],"--repeats")) repeats=(unsigned)strtoul(argv[2],0,10);
     else if(argc!=1) return 2;
