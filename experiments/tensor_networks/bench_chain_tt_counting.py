@@ -8,7 +8,7 @@ import statistics
 import time
 
 from bench_mftn import make_chain
-from chain_tensor_train import count_chain_models_via_tt
+from chain_tensor_train import (compile_boolean_chain_to_tt, count_chain_models_via_tt, count_tt_models)
 from model_counting import count_models
 from mftn_compiler import evaluate_boolean_circuit
 
@@ -34,7 +34,8 @@ def median_ms(fn, repeats: int) -> float:
 def run_case(width: int, repeats: int) -> dict:
     netlist = make_chain(width)
     output = netlist["outputs"][0]
-    direct = count_chain_models_via_tt(netlist, 1)
+    train = compile_boolean_chain_to_tt(netlist)
+    direct = count_tt_models(train, 1)
     generic_result = count_models(netlist, output, expected_value=1)
     scalar = scalar_count(netlist, output, 1)
     if direct != generic_result.satisfying_assignments or direct != scalar:
@@ -43,7 +44,10 @@ def run_case(width: int, repeats: int) -> dict:
         "input_width": width,
         "gate_count": len(netlist["gates"]),
         "satisfying_assignments": direct,
-        "direct_tt_count_median_ms": round(
+        "precompiled_tt_contract_median_ms": round(
+            median_ms(lambda: count_tt_models(train, 1), repeats), 6
+        ),
+        "tt_compile_plus_count_median_ms": round(
             median_ms(lambda: count_chain_models_via_tt(netlist, 1), repeats), 6
         ),
         "generic_tensor_network_count_median_ms": round(
