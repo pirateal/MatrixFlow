@@ -38,6 +38,20 @@ class PoolManagerTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.pool.complete("a","once",lease["lease_token"],{"status":"success","output":{"sha256":"different"}},now=105)
 
+    def test_affinity_falls_back_only_after_target_is_offline(self):
+        self.add("a",now=100)
+        self.add("b",now=100)
+        self.pool.submit("affinity","fp4.vector_add",{},
+            {"initial_worker_id":"a","fallback_worker_ids":["b"]},now=101)
+        # While the target is healthy, another worker cannot steal its task.
+        self.assertIsNone(self.pool.claim("b",now=102))
+        # The target's heartbeat expires; the approved fallback can now claim.
+        self.pool.heartbeat("b",now=112)
+        lease=self.pool.claim("b",now=112)
+        self.assertEqual(lease["task_id"],"affinity")
+        self.assertTrue(lease["affinity_fallback"])
+        self.assertEqual(self.pool.worker("a")["status"],"offline")
+
     def test_requirements_select_matching_worker(self):
         self.add("x86","x86_64",32*1024*1024)
         self.add("arm","aarch64",128*1024*1024)
