@@ -4,6 +4,7 @@ from __future__ import annotations
 import platform, re, shutil
 from pathlib import Path
 from microvm_manager import MicroVmManager, MicroVmManagerError
+from vm_disk_checkpoint import checkpoint_stopped_vm
 
 IMAGE_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 VM_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
@@ -13,10 +14,12 @@ def host_arch():
 
 class VmWorkerExecutor:
     """Resolve immutable local image IDs; never accept caller-supplied host paths."""
-    def __init__(self,image_root,state_root,database,log_root,*,max_vcpus=4,max_memory_mb=4096):
+    def __init__(self,image_root,state_root,database,log_root,*,storage_root=None,max_vcpus=4,max_memory_mb=4096):
         self.image_root=Path(image_root).expanduser().resolve()
         self.state_root=Path(state_root).expanduser().resolve()
         self.state_root.mkdir(parents=True,exist_ok=True)
+        self.storage_root=Path(storage_root).expanduser().resolve() if storage_root is not None else self.state_root.parent / "storage"
+        self.storage_root.mkdir(parents=True,exist_ok=True)
         self.manager=MicroVmManager(database,log_root,max_total_vcpus=max_vcpus,
                                     max_total_memory_mb=max_memory_mb)
     def _image_files(self,image_id):
@@ -85,5 +88,15 @@ class VmWorkerExecutor:
             vm_id=payload.get("vm_id")
             if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id): raise ValueError("invalid vm_id")
             vm=self.manager.stop(vm_id)
-            return {"vm_id":vm_id,"state":vm["state"]}
+            return {"vm_id":vm_id,"state":vm["state"]}        if operation=="checkpoint":
+            if set(payload)!={"vm_id","chunk_size"}: raise ValueError("checkpoint payload contains missing or unsupported fields")
+            vm_id=payload.get("vm_id")
+            chunk_size=payload.get("chunk_size")
+            if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id): raise ValueError("invalid vm_id")
+            if type(chunk_size) is not int or not 64*1024<=chunk_size<=16*1024*1024:
+                raise ValueError("checkpoint chunk_size must be 64 KiB..16 MiB")
+            result=checkpoint_stopped_vm(self.manager,vm_id,self.state_root,self.storage_root,chunk_size=chunk_size)
+            return {"vm_id":vm_id,"blob_id":result["blob_id"],"sha256":result["sha256"],
+                    "size_bytes":result["size_bytes"],"guest_architecture":result["guest_architecture"],
+                    "verified":result["verified"]}
         raise ValueError("unsupported VM command operation")
