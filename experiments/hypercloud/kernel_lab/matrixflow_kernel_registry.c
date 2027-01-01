@@ -14,7 +14,7 @@ static void add_unrolled4(const uint32_t *a,const uint32_t *b,uint32_t *out,size
 }
 static const mf_kernel_descriptor registry[] = {
     {"add-u32-scalar-v1","add_u32","portable",0,0,add_scalar},
-    {"add-u32-unrolled4-x86-v1","add_u32","x86_64",0,4096,add_unrolled4}
+    {"add-u32-unrolled4-x86-v1","add_u32","x86_64",0,1048576,add_unrolled4}
 };
 size_t mf_kernel_registry_count(void) { return sizeof(registry)/sizeof(registry[0]); }
 const mf_kernel_descriptor *mf_kernel_registry_at(size_t i) {
