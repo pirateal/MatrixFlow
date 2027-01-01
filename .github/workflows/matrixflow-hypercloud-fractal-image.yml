@@ -1,0 +1,225 @@
+name: MatrixFlow Hypercloud Distributed Fractal Image Campaign
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_width:
+        description: Output image width (pixels)
+        required: true
+        default: "2048"
+        type: string
+      image_height:
+        description: Output image height (pixels)
+        required: true
+        default: "2048"
+        type: string
+      max_iterations:
+        description: Mandelbrot iteration limit
+        required: true
+        default: "180"
+        type: string
+      image_timeout:
+        description: Maximum seconds for distributed image rendering
+        required: true
+        default: "900"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-hypercloud-fractal-image
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Image and worker protocol preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-image-generation-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile image campaign and worker runtime
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile \
+            experiments/hardware_pool/worker.py \
+            experiments/hardware_pool/pool_manager.py \
+            experiments/hardware_pool/pool_fabric.py \
+            experiments/hardware_pool/compute_benchmarks.py \
+            experiments/hardware_pool/image_generation_campaign.py \
+            experiments/hardware_pool/test_image_generation_campaign.py
+      - name: Run image and full HardwarePool tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+          python -m unittest discover -s experiments/network_node -p 'test_reverse_tcp_bridge_auth.py' -v
+
+  controller:
+    name: Eight-worker image controller
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-image-generation-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Create ephemeral pinned TLS certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/hypercloud-image.key" \
+            -out "$RUNNER_TEMP/hypercloud-image.crt" \
+            -subj "/CN=matrixflow-hypercloud-fractal-image" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/hypercloud-image.key"
+      - name: Run distributed fractal rendering
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+          IMAGE_WIDTH: ${{ inputs.image_width }}
+          IMAGE_HEIGHT: ${{ inputs.image_height }}
+          IMAGE_ITERATIONS: ${{ inputs.max_iterations }}
+          IMAGE_TIMEOUT: ${{ inputs.image_timeout }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+            > "$RUNNER_TEMP/hypercloud-image-tunnel.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/hypercloud-image-tunnel.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/hypercloud-image-tunnel.log"
+            exit 1
+          fi
+          WSS_URL="$(printf '%s' "$URL" | sed 's#^https:#wss:#')/mfrpc"
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --public-url "$WSS_URL" \
+            --tls-cert "$RUNNER_TEMP/hypercloud-image.crt" \
+            --tls-key "$RUNNER_TEMP/hypercloud-image.key" \
+            --database "$RUNNER_TEMP/hypercloud-image-pool.sqlite3" \
+            --issue-number 526 \
+            --timeout 360 \
+            --failover-timeout 360 \
+            --heartbeat-timeout 20 \
+            --lease-seconds 180 \
+            --storage-test-size 16777216 \
+            --image-suite \
+            --image-timeout "$IMAGE_TIMEOUT" \
+            --image-width "$IMAGE_WIDTH" \
+            --image-height "$IMAGE_HEIGHT" \
+            --image-max-iter "$IMAGE_ITERATIONS" \
+            --image-output "$RUNNER_TEMP/matrixflow-fractal.png" \
+            --image-report "$RUNNER_TEMP/matrixflow-fractal-report.json" \
+            | tee "$RUNNER_TEMP/hypercloud-image-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-hypercloud-fractal-image
+          path: |
+            $RUNNER_TEMP/matrixflow-fractal.png
+            $RUNNER_TEMP/matrixflow-fractal-report.json
+            $RUNNER_TEMP/hypercloud-image-controller.log
+            $RUNNER_TEMP/hypercloud-image-tunnel.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  workers:
+    name: fractal worker (${{ matrix.worker_id }}, ${{ matrix.arch }})
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker_id: pool-worker-1
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-2
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-3
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-4
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-5
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-6
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-7
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-8
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-image-generation-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record actual worker inventory
+        env:
+          MATRIXFLOW_WORKER_ID: ${{ matrix.worker_id }}
+        run: |
+          mkdir -p hypercloud-worker-output
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.worker_id }}" --inventory-only \
+            > "hypercloud-worker-output/${{ matrix.worker_id }}-inventory.json"
+          cat "hypercloud-worker-output/${{ matrix.worker_id }}-inventory.json"
+      - name: Join authenticated Hypercloud and render image tiles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --timeout 360 \
+            --duration 1800 \
+            --heartbeat-interval 1.0 \
+            --poll-interval 0.20 \
+            --shutdown-wait 600 \
+            --max-generations 1 \
+            --enable-fault-injection \
+            --storage-root "$RUNNER_TEMP/hypercloud-storage"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-fractal-worker-${{ matrix.worker_id }}
+          path: hypercloud-worker-output/
+          if-no-files-found: error
+          retention-days: 30
