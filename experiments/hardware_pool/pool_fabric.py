@@ -303,7 +303,7 @@ def run_controller(args):
             if len(active)!=8:
                 raise AssertionError(f"benchmark requires eight active workers, found {len(active)}")
             stages=[]
-            full_width=512; full_height=512; tile_size=64; max_iter=80
+            full_width=1024; full_height=1024; tile_size=64; max_iter=80
             for worker_count in (1,2,4,8):
                 selected=active[:worker_count]
                 task_specs=[]
