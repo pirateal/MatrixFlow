@@ -68,7 +68,6 @@ jobs:
         run: |
           set -euo pipefail
           HASH="$(caddy hash-password --plaintext "$MAC_DESKTOP_PASSWORD")"
-          unset MAC_DESKTOP_PASSWORD
           cat > "$RUNNER_TEMP/Caddyfile" <<EOF
           :8080 {
             basic_auth {
@@ -85,7 +84,8 @@ jobs:
             if curl -fsS http://127.0.0.1:8080/vnc.html -o /dev/null; then break; fi
             sleep 2
           done
-          curl -fsS -u "matrixflow:$HASH" http://127.0.0.1:8080/vnc.html -o /dev/null
+          curl -fsS -u "matrixflow:$MAC_DESKTOP_PASSWORD" http://127.0.0.1:8080/vnc.html -o /dev/null
+          unset MAC_DESKTOP_PASSWORD
           echo "Authenticated browser gateway is ready."
 
       - name: Publish temporary HTTPS desktop address
