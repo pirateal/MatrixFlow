@@ -348,6 +348,14 @@ class StorageClient:
             "whole_sha256": whole_sha256, "metadata": metadata or {},
         })
 
+    def head(self, blob_id: str) -> dict:
+        """Fetch bounded blob metadata without transferring its chunk list."""
+        page = self._request({
+            "op": "manifest", "blob_id": blob_id, "offset": 0, "limit": 1,
+        })
+        return {key: value for key, value in page.items()
+                if key not in {"chunks", "next_offset"}}
+
     def manifest(self, blob_id: str) -> dict:
         offset = 0
         combined = None
