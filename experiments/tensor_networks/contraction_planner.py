@@ -56,8 +56,12 @@ def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
         for i in range(len(active)):
             for j in range(i + 1, len(active)):
                 shared, size, work = _result_shape(active[i], active[j])
-                candidates.append((size, work, i, j, shared))
-        size, work, i, j, shared = min(candidates)
+                # Finish connected contractions before forming outer products
+                # between disconnected components. This avoids growing a
+                # Cartesian product while useful local reductions remain.
+                disconnected_penalty = 0 if shared else 1
+                candidates.append((disconnected_penalty, size, work, i, j, shared))
+        _, size, work, i, j, shared = min(candidates)
         result = contract(active[i], active[j])
         steps.append(ContractionStep(i, j, shared, size, work))
         total_work += work
