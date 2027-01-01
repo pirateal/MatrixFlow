@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import sqlite3
 import sys
 import threading
@@ -24,6 +25,7 @@ if str(EXPERIMENTS_ROOT) not in sys.path:
 
 from hardware_pool.pool_manager import HardwarePool
 from hardware_pool.elastic_scaler import ElasticScaler
+from hypercloud.vm_control import VmCommandQueue
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POOL_DB = Path(os.environ.get("MATRIXFLOW_POOL_DB", ROOT / "var" / "hypercloud" / "pool.sqlite3"))
@@ -65,31 +67,27 @@ def read_pool(path: Path) -> dict:
         except sqlite3.Error:
             pass
         virtual_machines = []
+        vm_commands = []
         virtualization_registry = {"state": "not_configured",
-                                   "reason": "virtual_machines table not found"}
+                                   "reason": "controller VM command tables not found"}
         try:
             vm_rows = db.execute(
-                "SELECT vm_id,spec_json,state,pid,created_at,updated_at,last_exit_code "
-                "FROM virtual_machines ORDER BY created_at,vm_id"
+                "SELECT vm_id,worker_id,image_id,guest_architecture,vcpus,memory_mb,acceleration,"
+                "state,disk_bytes,created_at,updated_at,last_command_id "
+                "FROM vm_instances ORDER BY created_at,vm_id"
             ).fetchall()
+            virtual_machines = [dict(vm) for vm in vm_rows]
+            command_rows = db.execute(
+                "SELECT command_id,request_id,operation,target_worker,guest_architecture,payload_json,"
+                "state,attempts,error,created_at,updated_at,result_json "
+                "FROM vm_commands ORDER BY created_at DESC LIMIT 50"
+            ).fetchall()
+            for command in command_rows:
+                item = dict(command)
+                item["payload"] = json.loads(item.pop("payload_json"))
+                item["result"] = json.loads(item.pop("result_json")) if item.get("result_json") else None
+                vm_commands.append(item)
             virtualization_registry = {"state": "configured", "reason": None}
-            for vm in vm_rows:
-                try:
-                    spec = json.loads(vm["spec_json"])
-                except (TypeError, ValueError):
-                    spec = {}
-                virtual_machines.append({
-                    "vm_id": vm["vm_id"],
-                    "state": vm["state"],
-                    "pid": vm["pid"],
-                    "architecture": spec.get("architecture"),
-                    "vcpus": spec.get("vcpus"),
-                    "memory_mb": spec.get("memory_mb"),
-                    "acceleration": spec.get("acceleration"),
-                    "created_at": vm["created_at"],
-                    "updated_at": vm["updated_at"],
-                    "last_exit_code": vm["last_exit_code"],
-                })
         except sqlite3.Error:
             pass
         roles = [worker["role"] for worker in workers if worker["online"]]
@@ -106,6 +104,7 @@ def read_pool(path: Path) -> dict:
         return {"state": "online", "workers": workers, "tasks": task_counts,
                 "events": events, "elastic": elastic,
                 "virtual_machines": virtual_machines,
+                "vm_commands": vm_commands,
                 "virtualization_registry": virtualization_registry}
     except (sqlite3.Error, OSError) as exc:
         return {"state": "error", "reason": str(exc), "workers": [], "tasks": {}}
@@ -151,6 +150,7 @@ def snapshot(pool_db: Path, storage_root: Path, elastic_scaling_enabled: bool = 
                 "state": pool.get("virtualization_registry", {}).get("state", "not_configured"),
                 "reason": pool.get("virtualization_registry", {}).get("reason"),
                 "instances": pool.get("virtual_machines", []),
+                "commands": pool.get("vm_commands", []),
             },
             "agent_services": {"state": "not_connected",
                 "reason": "No live agent-service telemetry adapter is configured"},
@@ -171,6 +171,7 @@ class Handler(BaseHTTPRequestHandler):
     pool_db: Path
     storage_root: Path
     elastic_scaling_enabled: bool = False
+    vm_api_token: str | None = None
 
     def _send(self, status: int, content_type: str, data: bytes) -> None:
         self.send_response(status)
@@ -187,11 +188,60 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(snapshot(self.pool_db, self.storage_root, self.elastic_scaling_enabled), separators=(",", ":")).encode()
             self._send(200, "application/json; charset=utf-8", body)
             return
+        if path == "/api/vms":
+            data = read_pool(self.pool_db)
+            body = json.dumps({"instances": data.get("virtual_machines", []),
+                               "commands": data.get("vm_commands", [])}, separators=(",", ":")).encode()
+            self._send(200, "application/json; charset=utf-8", body)
+            return
         if path in ("/", "/index.html"):
             page = (WEB_ROOT / "index.html").read_bytes()
             self._send(200, "text/html; charset=utf-8", page)
             return
         self._send(404, "text/plain; charset=utf-8", b"Not found")
+
+    def do_POST(self) -> None:
+        path = urlparse(self.path).path
+        if path not in ("/api/vms/create", "/api/vms/stop"):
+            self._send(404, "text/plain; charset=utf-8", b"Not found")
+            return
+        token = self.vm_api_token
+        supplied = self.headers.get("Authorization", "")
+        if not token:
+            self._send(503, "application/json; charset=utf-8", b'{"error":"VM control API is disabled; configure MATRIXFLOW_VM_API_TOKEN"}')
+            return
+        if not supplied.startswith("Bearer ") or not secrets.compare_digest(supplied[7:], token):
+            self._send(401, "application/json; charset=utf-8", b'{"error":"unauthorized"}')
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 2 or length > 8192:
+                raise ValueError("request body must be between 2 and 8192 bytes")
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError("request body must be a JSON object")
+            queue = VmCommandQueue(self.pool_db)
+            if path == "/api/vms/create":
+                allowed = {"request_id", "image_id", "architecture", "vcpus", "memory_mb",
+                           "acceleration", "timeout_seconds", "target_worker"}
+                if set(body) - allowed:
+                    raise ValueError("unsupported VM create request fields")
+                if not {"request_id", "image_id", "architecture"} <= set(body):
+                    raise ValueError("request_id, image_id and architecture are required")
+                command = queue.enqueue_create(**body)
+            else:
+                if set(body) != {"request_id", "vm_id", "target_worker"}:
+                    raise ValueError("stop requires request_id, vm_id and target_worker only")
+                command = queue.enqueue_stop(**body)
+            response = json.dumps({"accepted": True, "command": command},
+                                  separators=(",", ":")).encode()
+            self._send(202, "application/json; charset=utf-8", response)
+        except (ValueError, TypeError, KeyError) as exc:
+            response = json.dumps({"error": str(exc)}, separators=(",", ":")).encode()
+            self._send(400, "application/json; charset=utf-8", response)
+        except Exception as exc:
+            response = json.dumps({"error": type(exc).__name__}, separators=(",", ":")).encode()
+            self._send(500, "application/json; charset=utf-8", response)
 
     def log_message(self, fmt: str, *args: object) -> None:
         print("hypercloud-http:", fmt % args)
@@ -214,6 +264,7 @@ def main() -> None:
     Handler.pool_db = args.pool_db
     Handler.storage_root = args.storage_root
     Handler.elastic_scaling_enabled = args.enable_elastic_scaling
+    Handler.vm_api_token = os.environ.get("MATRIXFLOW_VM_API_TOKEN")
     stop_event = threading.Event()
     if args.enable_elastic_scaling:
         if args.base_active_workers < 1 or args.max_active_workers < args.base_active_workers:
