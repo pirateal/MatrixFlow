@@ -47,6 +47,11 @@ jobs:
         run: |
           cc -O3 -march=native -Wall -Wextra -Werror experiments/ai_fabric/cache_working_set_bench.c -o cache_probe
           taskset -c 0 ./cache_probe 268435456 > out/working-set.jsonl
+          echo "=== Working-set measurements ==="
+          cat out/working-set.jsonl
+          echo "=== CPU topology ==="
+          cat out/lscpu-cache.txt
+          cat out/sysfs-cache.txt
       - uses: actions/upload-artifact@v4
         with:
           name: cache-probe-${{ matrix.label }}
