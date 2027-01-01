@@ -110,3 +110,23 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror -pthread \
             test_fp4_graph_tile_pool.c -o test_fp4_graph_tile_pool
           ./test_fp4_graph_tile_pool --repeats 7
+
+      - name: Sweep FP4 graph tile-pool worker counts
+        working-directory: experiments/npu_backend
+        run: |
+          for workers in 1 2 3 4; do
+            cc -O3 -std=c11 -Wall -Wextra -Werror -pthread \
+              -DMF_WORKERS=$workers -DMF_TILE_CHUNK=256 \
+              test_fp4_graph_tile_pool.c -o tile_pool_workers
+            ./tile_pool_workers --repeats 7
+          done
+
+      - name: Sweep FP4 graph tile chunk sizes
+        working-directory: experiments/npu_backend
+        run: |
+          for chunk in 64 128 256 512 1024 2048; do
+            cc -O3 -std=c11 -Wall -Wextra -Werror -pthread \
+              -DMF_WORKERS=3 -DMF_TILE_CHUNK=$chunk \
+              test_fp4_graph_tile_pool.c -o tile_pool_chunks
+            ./tile_pool_chunks --repeats 7
+          done
