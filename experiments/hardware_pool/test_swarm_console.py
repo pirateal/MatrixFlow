@@ -209,7 +209,9 @@ class SwarmConsoleTests(unittest.TestCase):
         workflow = workflow_path.read_text(encoding="utf-8")
         self.assertIn('RUNNER_USER="alex"', workflow)
         self.assertIn('x11vnc -display :1 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw', workflow)
-        self.assertIn('websockify --web=/usr/share/novnc', workflow)
+        self.assertIn('websockify --web="$NOVNC_WEB_ROOT"', workflow)
+        self.assertIn('url=/vnc.html?autoconnect=true&resize=remote&path=websockify', workflow)
+        self.assertIn('http://127.0.0.1:6081/vnc.html?autoconnect=true&resize=remote&path=websockify', workflow)
         self.assertNotIn('BasicHTTPAuth', workflow)
         self.assertNotIn('--auth-source="matrixflow:$OPERATOR_TOKEN"', workflow)
 
