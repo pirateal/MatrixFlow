@@ -1,0 +1,22 @@
+[Unit]
+Description=MatrixFlow HyperCloud host-level VM execution lease supervisor
+Documentation=https://github.com/pirateal/MatrixFlow
+After=local-fs.target
+Before=matrixflow-hypercloud-worker.service
+
+[Service]
+Type=simple
+User=matrixflow
+Group=matrixflow
+EnvironmentFile=/etc/matrixflow/hypercloud-worker.env
+WorkingDirectory=/opt/matrixflow
+ExecStart=/usr/bin/python3 /opt/matrixflow/experiments/hypercloud/lease_supervisor.py --worker-id ${MATRIXFLOW_WORKER_ID} --lease-database ${MATRIXFLOW_EXECUTION_LEASE_DB} --vm-database ${MATRIXFLOW_VM_DB} --log-root ${MATRIXFLOW_VM_LOG_ROOT} --interval 0.5
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
