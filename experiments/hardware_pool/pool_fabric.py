@@ -203,6 +203,7 @@ def run_controller(args):
         raise ValueError("the qualification requires exactly eight unique worker IDs")
     manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
                          heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds)
+    vm_queue=VmCommandQueue(args.database,lease_seconds=args.lease_seconds)
     registered=threading.Event()
     registration_lock=threading.Lock()
     routes={worker:next(other for other in workers if other!=worker) for worker in workers}
