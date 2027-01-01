@@ -12,7 +12,7 @@ This is the working checklist for HyperCloud recovery. Status changes only when 
 |---|---|---|---|
 | HC-R1 | Define restore evidence contract | **Complete** | Exact restore result schema; command-derived VM identity; source/blob identity; architecture; disk size/SHA-256; verified and guest-ready flags; network disabled. |
 | HC-R2 | Worker-side read-only restore reconciliation | **Complete** | Inspects durable manager record, exact VM spec, allowlisted boot image, deterministic disk, complete authenticated checkpoint manifest, replica verification, local disk digest, current running state and guest serial marker. Restore absence remains ambiguous. |
-| HC-R3 | Controller-side uncertain restore resolution | **Complete — hardening in progress** | Authenticated worker identity and pinned command; deterministic VM ID; source remains controller-recorded stopped; digest/size must match a completed checkpoint receipt; ordinary completion updates inventory. Close the same validation gap for normal leased restore completion before marking fully complete. |
+| HC-R3 | Controller-side restore completion and uncertain restore resolution | **Complete** | Authenticated worker identity and pinned command; deterministic VM ID; source remains controller-recorded stopped; digest/size must match a completed checkpoint receipt; ordinary completion updates inventory. Close the same validation gap for normal leased restore completion before marking fully complete. |
 | HC-R4 | Restore failure-injection coverage | **In progress** | Wrong digest/size, wrong VM identity, wrong source/blob, missing checkpoint receipt, missing manifest, corrupt local disk, missing guest marker, stopped guest, mismatched manager spec, and controller restart all remain fail-closed. |
 | HC-R5 | Full x86-64 + ARM64 qualification | **Previously passed; rerun after hardening** | Full workflow passes both architecture jobs, including queue/worker, API, authenticated fabric, and real QEMU create/stop regressions. |
 | HC-R6 | Recovery runbook and evidence record | **In progress** | Document operator inspection, safe resolution conditions, ambiguous-state handling, and explicit non-goals. |
@@ -32,8 +32,9 @@ This is the working checklist for HyperCloud recovery. Status changes only when 
 ## Current execution order
 
 - [x] Implement worker-side restore inspection and controller reconciliation.
-- [ ] Harden the ordinary (non-reconciliation) restore completion path to enforce the same checkpoint digest, size, and deterministic identity checks.
-- [ ] Expand adversarial restore result and worker-state tests.
-- [ ] Run the full x86-64 and ARM64 qualification workflow.
+- [x] Harden the ordinary (non-reconciliation) restore completion path to enforce checkpoint digest, size, deterministic identity, and a stopped source on a different worker.
+- [x] Add controller tests for ordinary restore completion with valid checkpoint evidence, wrong digest, and wrong command-derived VM identity; add worker tests for mismatched VM specs and symlinked restored disks.
+- [ ] Expand remaining adversarial restore result and worker-state tests.
+- [ ] Run the full x86-64 and ARM64 qualification workflow after the latest hardening commits.
 - [ ] Update this checklist and the replica-restore milestone document with exact commit/run evidence.
 - [ ] Design and test authoritative worker fencing as a separate gated workstream.
