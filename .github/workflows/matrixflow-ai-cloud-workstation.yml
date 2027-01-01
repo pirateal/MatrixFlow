@@ -41,7 +41,7 @@ jobs:
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
       - name: Start local model and download weights
         env:
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -55,8 +55,8 @@ jobs:
           ollama list
       - name: Start authenticated workstation and temporary HTTPS tunnel
         env:
-          SESSION_MINUTES: ${{ inputs.session_minutes }}
-          OLLAMA_MODEL: ${{ inputs.model }}
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+          OLLAMA_MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
         shell: bash
         run: |
           set -euo pipefail
