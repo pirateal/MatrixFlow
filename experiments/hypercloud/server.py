@@ -316,6 +316,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not instance or instance["state"] != "stopped":
                     raise ValueError("only a controller-confirmed stopped VM can be restored")
                 pool_state = read_pool(self.pool_db)
+                source_worker = next((item for item in pool_state.get("workers", [])
+                                      if item["worker_id"] == instance["worker_id"]), None)
+                source_seen = instance.get("worker_seen_at")
+                if (not source_worker or not source_worker.get("online")
+                    or source_seen is None or time.time() - float(source_seen) > 90):
+                    raise ValueError("restore requires a live source worker with a recent VM-state heartbeat; unreachable-source failover is fenced off")
                 worker = next((item for item in pool_state.get("workers", [])
                                if item["worker_id"] == body["target_worker"]), None)
                 if not worker or not worker.get("online") or worker.get("role") != "active":
