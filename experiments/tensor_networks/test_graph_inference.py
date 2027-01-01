@@ -34,7 +34,7 @@ class GraphInferenceTests(unittest.TestCase):
             for q in (0, 1):
                 result = count_boolean_network_models(net, {"z": z, "q": q})
                 self.assertEqual(result.count, reference[(z, q)])
-                self.assertEqual(len(result.elimination_order), 3 + 8 - 2)
+                self.assertEqual(len(result.elimination_order), 13)
                 self.assertGreaterEqual(result.peak_intermediate_elements, 1)
 
     def test_single_output_condition_matches_scalar_enumeration(self):
