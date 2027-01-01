@@ -182,3 +182,16 @@ two bounded Conway Life lattice workloads. These characterize software access
 patterns and working-set scaling; they do not claim hardware cache-miss
 counters. See
 `docs/hypercloud/HYPERCLOUD_DISTRIBUTED_COMPUTE_CAMPAIGN.md`.
+
+
+## Image generation pilot
+
+Hypercloud now has an experimental distributed mathematical fractal renderer
+and an optional single-GPU Stable Diffusion smoke test. The fractal campaign
+uses the existing authenticated eight-worker HardwarePool and assembles
+independently verified Mandelbrot tiles into a PNG. The diffusion pilot uses a
+separately registered self-hosted NVIDIA GPU runner; the standard hosted
+x86-64/ARM64 CPU workers are not assumed to have GPUs.
+
+See `docs/hypercloud/HYPERCLOUD_IMAGE_GENERATION.md` for architecture,
+workflow instructions, hardware requirements, output artifacts and limits.
