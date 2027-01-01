@@ -2,9 +2,13 @@
 import sqlite3
 import tempfile
 import unittest
+import subprocess
+import sys
+import time
 from pathlib import Path
 
-from lease_supervisor import HostLeaseSupervisor
+from lease_supervisor import HostLeaseSupervisor, boottime, host_boot_id
+from microvm_manager import MicroVmManager
 
 
 class FakeManager:
