@@ -113,6 +113,19 @@ jobs:
           assert a["selected_order"] == "A*(B*C)"
           assert b["selected_order"] == "(A*B)*C"
           PY
+      - name: Test dynamic-programming tensor-chain planner
+        run: |
+          set -euo pipefail
+          python experiments/hypercloud/kernel_lab/test_tensor_chain_planner.py
+          python experiments/hypercloud/kernel_lab/tensor_chain_planner.py \
+            30 35 15 5 10 20 25 \
+            | tee hypercloud-kernel-results/tensor-chain-plan.json
+          python - <<'PY'
+          import json
+          result=json.load(open("hypercloud-kernel-results/tensor-chain-plan.json"))
+          assert result["minimum_multiply_accumulate_cost"] == 15125
+          assert result["minimum_flops_estimate"] == 30250
+          PY
       - name: Test safe precompiled kernel registry
         run: |
           set -euo pipefail
