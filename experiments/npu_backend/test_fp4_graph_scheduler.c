@@ -25,11 +25,14 @@ static int build_plan(graph_plan *p){
         }
     }
     for(unsigned pos=0;pos<GRAPH_NODES;pos++){
-        int pick=-1;unsigned best_live_inputs=0;
-        /* Prefer ready nodes that consume the most existing intermediates.
-         * This releases long-lived branches earlier and reduces peak storage. */
+        int pick=-1;unsigned best_live_inputs=0,has_ready_root=0;
+        for(unsigned n=0;n<GRAPH_NODES;n++)
+            if(!done[n]&&indegree[n]==0&&graph[n].a==INPUT_NODE&&graph[n].b==INPUT_NODE)has_ready_root=1;
+        /* Materialize independent roots first; then prefer ready joins with
+         * more live parents, which shortens the lifetime of branch values. */
         for(unsigned n=0;n<GRAPH_NODES;n++)if(!done[n]&&indegree[n]==0){
             unsigned parents=(graph[n].a>=0)+(graph[n].b>=0);
+            if(has_ready_root&&parents!=0)continue;
             if(pick<0||parents>best_live_inputs){pick=(int)n;best_live_inputs=parents;}
         }
         if(pick<0)return 0;
