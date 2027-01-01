@@ -143,13 +143,21 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - ARM64 sequential scan bandwidth: about 14.56 GB/s at 4 KiB and 13.20 GB/s at 16 MiB; 16 MiB allocation range 12.10–13.21 GB/s.
 - Interpretation: the cache working-set transitions are visible and the allocation-to-allocation spread is material, especially for large pointer-chase sets. These are virtualized runner diagnostics, not calibrated physical memory specifications.
 
+## Native versus QEMU guest compute — run 53174778017
+
+- [x] Built the same statically linked, baseline-ISA 64×64 INT64 GEMM benchmark for host and guest. The initramfs guest executed 50 repetitions (26,214,400 estimated operations); native and guest checksums matched exactly on both architectures.
+- [x] x86-64: native 6.385 Gops/s (4.106 ms); QEMU TCG guest 0.169 Gops/s (155.432 ms), approximately 37.86× slower.
+- [x] ARM64: native 6.029 Gops/s (4.348 ms); QEMU TCG guest 0.639 Gops/s (40.996 ms), approximately 9.43× slower.
+- [x] Both guests booted through the queued VM create command and stopped through the durable VM stop command; serial logs and JSON benchmark reports are retained in [run 53174778017](https://github.com/pirateal/MatrixFlow/actions/runs/53174778017).
+- Interpretation: TCG guest execution is functionally correct but substantially slower than native execution. This does not test KVM; hosted runners report no usable `/dev/kvm`. A KVM comparison requires a host that exposes hardware virtualization.
+
 ## Remaining high-value work
 - [x] Add exact three-tensor contraction-order tests and a dynamic-programming dense matrix-chain planner; cross-architecture tests pass.
 - [x] Add six-allocation memory bandwidth and dependent pointer-chase repeatability tests across x86-64 and ARM64.
 - [x] Capture GCC vectorization reports, generated assembly and native disassembly for both architectures.
 - [x] Prototype a bounded C ABI registry and measured precompiled-kernel selection; no arbitrary JIT or downloaded code execution.
 - [x] Qualify CPU-only Qwen2.5-0.5B Q4_K_M inference on x86-64 and ARM64 with accelerator backends disabled; record memory and generation throughput.
-- [ ] Compare host-native and QEMU guest compute throughput. QEMU guest lifecycle passes, but hosted runners have no usable /dev/kvm, so current guest execution is emulated and not yet benchmarked against native execution.
+- [x] Compare identical host-native and QEMU TCG guest compute workloads on x86-64 and ARM64. KVM remains unavailable on hosted runners; these are TCG emulation measurements.
 
 ## Deliverables
 - Hardware inventory per architecture.
