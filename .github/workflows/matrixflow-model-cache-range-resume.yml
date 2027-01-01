@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - matrixflow-model-cache-range-resume-v1
+      - matrixflow-model-cache-safe-eviction-v1
     paths:
       - "experiments/distributed_storage/**"
       - "experiments/network_node/tcp_mux.py"
