@@ -145,7 +145,15 @@ Unknown/unavailable must be shown explicitly; never infer that a VM exists from 
 
 **Qualification:** workflow run [53136108838](https://github.com/pirateal/MatrixFlow/actions/runs/53136108838) passed on both Ubuntu x86-64 and ARM64 runners. Guest boot markers and shutdown were verified. See [QEMU TCG qualification report](HYPERCLOUD_QEMU_TCG_QUALIFICATION.md).
 
-**Scope limitation:** this proves a minimal kernel/initramfs guest, not a complete distro install, persistent virtual disk, libvirt lifecycle, KVM acceleration or production VM hosting.
+**Scope limitation:** this proves a minimal kernel/initramfs guest, not a complete distro install or libvirt lifecycle. KVM acceleration remains unavailable on the qualified hosted runners.
+
+### Phase 1b — Virtio disk persistence — QUALIFIED
+1. Attach a 16 MiB raw virtual disk using the architecture-appropriate virtio block device.
+2. Write a guest marker to a known disk sector and shut down QEMU.
+3. Start a fresh QEMU process with the same disk image.
+4. Read the marker from inside the guest and verify persistence.
+
+**Qualification:** workflow run [53136395467](https://github.com/pirateal/MatrixFlow/actions/runs/53136395467) passed on x86-64 and ARM64. This proves local disk persistence across guest process restarts within one runner job. It is a raw-sector test, not yet a filesystem or runner-recycling persistence qualification. See [virtio disk qualification report](HYPERCLOUD_QEMU_DISK_QUALIFICATION.md).
 
 ### Phase 2 — KVM qualification
 1. On any worker that actually exposes accessible `/dev/kvm`, run `kvm-ok` or an equivalent direct open/ioctl probe.
