@@ -123,6 +123,18 @@ jobs:
             -o hypercloud-kernel-results/kernel-registry-test
           hypercloud-kernel-results/kernel-registry-test \
             | tee hypercloud-kernel-results/kernel-registry-results.json
+      - name: Benchmark safe kernel registry variants
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -pedantic -march=native \
+            -Iexperiments/hypercloud/kernel_lab \
+            experiments/hypercloud/kernel_lab/matrixflow_kernel_registry.c \
+            experiments/hypercloud/kernel_lab/bench_kernel_registry.c \
+            -o hypercloud-kernel-results/kernel-registry-bench
+          hypercloud-kernel-results/kernel-registry-bench \
+            | tee hypercloud-kernel-results/kernel-registry-benchmark.json
+          python -m json.tool hypercloud-kernel-results/kernel-registry-benchmark.json \
+            > hypercloud-kernel-results/kernel-registry-benchmark.pretty.json
       - name: Capture compiler vectorization diagnostics and assembly
         run: |
           set -euo pipefail
