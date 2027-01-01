@@ -75,3 +75,10 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror \
             test_fp4_pipeline.c -o test_fp4_pipeline
           ./test_fp4_pipeline --repeats 7
+
+      - name: Benchmark mixed-operation FP4 pipeline (conversion vs resident)
+        working-directory: experiments/npu_backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            test_fp4_mixed_pipeline.c -o test_fp4_mixed_pipeline
+          ./test_fp4_mixed_pipeline --repeats 7
