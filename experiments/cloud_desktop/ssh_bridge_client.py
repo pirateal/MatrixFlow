@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import socket
 import socketserver
 import sys
@@ -117,7 +118,7 @@ def main() -> int:
     except ValueError as exc:
         parser.error(str(exc))
 
-    token = args.token or getpass.getpass("MatrixFlow SSH bridge ticket: ")
+    token = args.token or os.environ.get("MATRIXFLOW_SSH_BRIDGE_TOKEN") or getpass.getpass("MatrixFlow SSH bridge ticket: ")
     if len(token) < 32:
         parser.error("The bridge ticket looks too short.")
 
