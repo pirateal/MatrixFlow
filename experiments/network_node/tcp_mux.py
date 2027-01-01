@@ -64,17 +64,18 @@ class MuxTunnel:
             print("MUX_FAILURE_CALLBACK_ERROR", type(callback_error).__name__,
                   str(callback_error)[:160], flush=True)
 
-    def _send_packet(self, packet):
+    def _send_packet(self, packet, allow_closing=False):
         with self._send_lock:
-            if self._closed.is_set() or self._closing.is_set():
+            if self._closed.is_set() or (self._closing.is_set() and not allow_closing):
                 raise ConnectionError("tunnel is closing or closed")
             self.transport.sendall(packet)
 
-    def _send(self, message):
+    def _send(self, message, allow_closing=False):
         raw = json.dumps(message, separators=(",", ":")).encode("utf-8")
         if not raw or len(raw) > MAX_FRAME:
             raise ValueError("invalid multiplex frame size")
-        self._send_packet(struct.pack("!I", len(raw)) + raw)
+        self._send_packet(struct.pack("!I", len(raw)) + raw,
+                          allow_closing=allow_closing)
 
     def _send_data(self, stream_id, data):
         # Binary DATA avoids base64 expansion and JSON work on the hot path.
@@ -204,7 +205,11 @@ class MuxTunnel:
                             state["error"] = str(msg.get("error", "remote open failed"))
                         state["ready"].set()
                 elif typ == "PING":
-                    self._send({"t": "PONG", "id": 0, "ts": msg.get("ts")})
+                    # A PONG is no longer useful once our local shutdown has
+                    # started. Sending it would raise from _send_packet and
+                    # abort the reader before it can consume SHUTDOWN_ACK.
+                    if not self._closing.is_set():
+                        self._send({"t": "PONG", "id": 0, "ts": msg.get("ts")})
                 elif typ == "PONG":
                     continue
                 elif typ == "SHUTDOWN":
@@ -212,7 +217,9 @@ class MuxTunnel:
                         raise ValueError("invalid transport shutdown frame")
                     # Acknowledge before closing so the sender knows the
                     # orderly shutdown marker was consumed by the peer.
-                    self._send({"t": "SHUTDOWN_ACK", "id": 0})
+                    # The peer may be shutting down simultaneously.
+                    # Permit this final protocol acknowledgement while closing.
+                    self._send({"t": "SHUTDOWN_ACK", "id": 0}, allow_closing=True)
                     print("MUX_SHUTDOWN_ACK_SENT", flush=True)
                     print("MUX_SHUTDOWN_RECEIVED", flush=True)
                     self._closed.set()
