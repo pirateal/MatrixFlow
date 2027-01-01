@@ -8,7 +8,7 @@ import statistics
 import time
 
 from bench_mftn import make_chain
-from chain_tensor_train import (compile_boolean_chain_to_tt, count_chain_models_via_tt, count_tt_models)
+from chain_tensor_train import (compile_boolean_chain_to_tt, count_chain_models_via_tt, count_tt_models, count_chain_models_dp)
 from model_counting import count_models
 from mftn_compiler import evaluate_boolean_circuit
 
@@ -38,14 +38,18 @@ def run_case(width: int, repeats: int) -> dict:
     direct = count_tt_models(train, 1)
     generic_result = count_models(netlist, output, expected_value=1)
     scalar = scalar_count(netlist, output, 1)
-    if direct != generic_result.satisfying_assignments or direct != scalar:
-        raise AssertionError("direct TT, generic TN and scalar counts differ")
+    dp_result = count_chain_models_dp(netlist, 1)
+    if direct != generic_result.satisfying_assignments or direct != scalar or direct != dp_result:
+        raise AssertionError("TT, DP, generic TN and scalar counts differ")
     return {
         "input_width": width,
         "gate_count": len(netlist["gates"]),
         "satisfying_assignments": direct,
         "precompiled_tt_contract_median_ms": round(
             median_ms(lambda: count_tt_models(train, 1), repeats), 6
+        ),
+        "chain_dp_count_median_ms": round(
+            median_ms(lambda: count_chain_models_dp(netlist, 1), repeats), 6
         ),
         "tt_compile_plus_count_median_ms": round(
             median_ms(lambda: count_chain_models_via_tt(netlist, 1), repeats), 6
