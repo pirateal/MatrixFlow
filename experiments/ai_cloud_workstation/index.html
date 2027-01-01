@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow AI Workstation</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;background:#10151d;color:#e8eef7}*{box-sizing:border-box}body{margin:0}
+header{padding:14px 18px;background:#182331;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}h1{font-size:18px;margin:0}
+.muted{color:#9eacbd;font-size:13px}.wrap{max-width:1100px;margin:auto;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.panel{background:#182331;border:1px solid #2a3a4c;border-radius:12px;padding:14px;min-width:0}h2{font-size:16px;margin:0 0 12px}
+textarea,input{width:100%;background:#0e1620;color:#eef;border:1px solid #394b60;border-radius:8px;padding:11px;font:inherit}textarea{min-height:90px;resize:vertical}
+button{border:0;border-radius:8px;padding:10px 14px;background:#2878c7;color:white;font-weight:600;margin:5px 4px 5px 0}button.secondary{background:#35485d}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}#chat,#terminal{height:330px;overflow:auto;background:#0d141d;border-radius:8px;padding:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px ui-monospace,monospace}
+.msg{padding:9px;margin:7px 0;border-radius:8px;background:#1c2a39}.user{border-left:3px solid #3998ed}.assistant{border-left:3px solid #4ab68c}
+label{font-size:13px;color:#bac7d6}.status{font-size:12px;color:#a9c7e5}@media(max-width:760px){.wrap{grid-template-columns:1fr}#chat,#terminal{height:260px}}
+</style></head><body>
+<header><div><h1>MatrixFlow AI Workstation</h1><div class="muted">Single-runner Linux computer · voice · local model · terminal</div></div><div id="status" class="status">Connecting…</div></header>
+<main class="wrap">
+<section class="panel"><h2>Connect securely</h2><input id="token" type="password" autocomplete="off" placeholder="Paste session access token"><div class="row"><button onclick="connect()">Connect</button><button class="secondary" onclick="forget()">Forget token</button></div><p class="muted">Token is held only in this browser tab. Do not share the session URL or token.</p></section>
+<section class="panel"><h2>Talk to your AI</h2><div id="chat" aria-live="polite"></div><textarea id="message" placeholder="Tell the AI what you want to accomplish…"></textarea>
+<div class="row"><button onclick="sendMessage()">Send</button><button class="secondary" onclick="listen()">🎙 Speak</button><button class="secondary" onclick="stopListen()">Stop mic</button><button class="secondary" onclick="speakLast()">🔊 Speak reply</button></div><label><input id="autoSpeak" type="checkbox" style="width:auto"> Read AI replies aloud</label></section>
+<section class="panel"><h2>Linux terminal</h2><div id="terminal"></div><textarea id="command" placeholder="Enter a Linux command, e.g. lscpu && free -h"></textarea><label><input id="approve" type="checkbox" style="width:auto"> I approve executing this command on the temporary runner</label>
+<div class="row"><button onclick="runCommand()">Run approved command</button><button class="secondary" onclick="quick('pwd && ls -la && lscpu && free -h')">Inspect system</button></div><p class="muted">Each command requires approval. Selected destructive and privileged commands are blocked.</p></section>
+<section class="panel"><h2>Session</h2><div id="details" class="muted">Connect to view runner status.</div><p class="muted">Speech uses browser speech recognition and synthesis where supported. Model inference runs locally on the GitHub runner.</p></section>
+</main>
+<script>
+let token="",lastReply="",recognition=null;const el=id=>document.getElementById(id);
+function add(target,who,text){const d=document.createElement("div");d.className="msg "+who;d.textContent=who.toUpperCase()+": "+text;el(target).appendChild(d);el(target).scrollTop=el(target).scrollHeight}
+async function api(path,data){const r=await fetch(path,{method:data?"POST":"GET",headers:{"Authorization":"Bearer "+token,...(data?{"Content-Type":"application/json"}:{})},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j}
+async function connect(){token=el("token").value.trim();try{const s=await api("/api/status");el("status").textContent="● Connected · "+Math.ceil(s.remaining_seconds/60)+" min remaining";el("details").textContent="Model: "+s.model+"\nWorkspace: "+s.workspace+"\nOllama: "+(s.ollama?"ready":"starting");add("chat","assistant","Connected. What would you like to accomplish?")}catch(e){el("status").textContent="Not connected: "+e.message;token=""}}
+function forget(){token="";el("token").value="";el("status").textContent="Disconnected"}
+async function sendMessage(){const m=el("message").value.trim();if(!m)return;if(!token){add("chat","assistant","Connect with your session token first.");return}el("message").value="";add("chat","user",m);try{const r=await api("/api/chat",{message:m});lastReply=r.reply;add("chat","assistant",r.reply);if(el("autoSpeak").checked)speakLast()}catch(e){add("chat","assistant","Error: "+e.message)}}
+async function runCommand(){const c=el("command").value.trim();if(!c)return;if(!el("approve").checked){add("terminal","assistant","Tick the approval checkbox before running a command.");return}el("command").value="";add("terminal","user","$ "+c);try{const r=await api("/api/command",{command:c,approved:true});add("terminal","assistant","exit="+r.exit_code+"\n"+r.output)}catch(e){add("terminal","assistant","Error: "+e.message)}el("approve").checked=false}
+function quick(c){el("command").value=c;el("approve").checked=true}
+function listen(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR){add("chat","assistant","Speech recognition is not supported by this browser. Try Chrome.");return}recognition=new SR();recognition.lang="en-AU";recognition.interimResults=false;recognition.onresult=e=>{el("message").value=e.results[0][0].transcript};recognition.onerror=e=>add("chat","assistant","Microphone: "+e.error);recognition.start()}
+function stopListen(){if(recognition)recognition.stop()}
+function speakLast(){if(!lastReply||!window.speechSynthesis)return;speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(lastReply))}
+el("message").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage()}});
+el("command").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();runCommand()}});
+</script></body></html>
