@@ -7,6 +7,7 @@ This is a SAN-style distributed file volume, not an iSCSI block device.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -80,6 +81,23 @@ def _error(sock: socket.socket, exc: Exception) -> None:
     })
 
 
+def _blob_summary(manifest: dict) -> dict:
+    """Small bounded metadata record; chunk lists are paginated separately."""
+    return {key: manifest.get(key) for key in (
+        "blob_id", "filename", "total_size", "chunk_size", "total_chunks",
+        "whole_sha256", "metadata", "complete", "verified_at",
+    )}
+
+
+def _raise_remote(response: dict, fallback: str) -> dict:
+    if not response.get("ok"):
+        raise StorageRemoteError(
+            f"{response.get('error', 'StorageError')}: "
+            f"{response.get('message', fallback)}"
+        )
+    return response.get("data") or {}
+
+
 class StorageNode:
     """Named storage endpoint backed by one worker's local content store."""
 
@@ -115,9 +133,133 @@ class StorageNode:
                         request.get("total_size"), request.get("chunk_size"),
                         request.get("whole_sha256"), request.get("metadata"),
                     )
-                    _ok(sock, data)
+                    _ok(sock, _blob_summary(data))
                 elif op == "manifest":
-                    _ok(sock, self.store.manifest(request.get("blob_id")))
+                    manifest = self.store.manifest(request.get("blob_id"))
+                    offset = request.get("offset", 0)
+                    limit = request.get("limit", 256)
+                    if type(offset) is not int or offset < 0:
+                        raise ValueError("manifest offset must be a non-negative integer")
+                    if type(limit) is not int or not 1 <= limit <= 512:
+                        raise ValueError("manifest page size must be between 1 and 512")
+                    data = _blob_summary(manifest)
+                    data["chunks"] = manifest["chunks"][offset:offset + limit]
+                    next_offset = offset + len(data["chunks"])
+                    data["next_offset"] = next_offset if next_offset < manifest["total_chunks"] else None
+                    _ok(sock, data)
+                elif op == "put_blob_stream":
+                    blob_id = request.get("blob_id")
+                    total_size = request.get("total_size")
+                    chunk_size = request.get("chunk_size")
+                    manifest = self.store.begin_blob(
+                        blob_id, request.get("filename"), total_size, chunk_size,
+                        request.get("whole_sha256"), request.get("metadata"),
+                    )
+                    if manifest["complete"]:
+                        _ok(sock, {
+                            "complete": True,
+                            "verification": self.store.verify_blob(blob_id),
+                        })
+                    else:
+                        missing = manifest["missing_chunks"]
+                        total_chunks = manifest["total_chunks"]
+                        if len(missing) == total_chunks:
+                            mode, bitmap_text = "all", ""
+                        elif not missing:
+                            mode, bitmap_text = "none", ""
+                        else:
+                            bitmap = bytearray((total_chunks + 7) // 8)
+                            for index in missing:
+                                bitmap[index // 8] |= 1 << (index % 8)
+                            bitmap_text = base64.b64encode(bitmap).decode("ascii")
+                            if len(bitmap_text) > 48 * 1024:
+                                mode, bitmap_text = "all", ""
+                            else:
+                                mode = "bitmap"
+                        _ok(sock, {
+                            "complete": False, "missing_mode": mode,
+                            "missing_bitmap_b64": bitmap_text,
+                            "total_chunks": total_chunks,
+                        })
+                        missing_set = set(missing)
+                        for index in range(total_chunks):
+                            should_receive = mode == "all" or (
+                                mode == "bitmap" and index in missing_set
+                            )
+                            if should_receive:
+                                expected_size = min(
+                                    chunk_size, total_size - index * chunk_size
+                                )
+                                chunk = _recv_exact(sock, expected_size)
+                                self.store.put_chunk(blob_id, index, chunk)
+                        self.store.finalize(blob_id)
+                        verification = self.store.verify_blob(blob_id)
+                        _ok(sock, {
+                            "complete": True,
+                            "summary": _blob_summary(self.store.manifest(blob_id)),
+                            "verification": verification,
+                        })
+                elif op == "export_blob":
+                    blob_id = request.get("blob_id")
+                    manifest = self.store.manifest(blob_id)
+                    if not manifest["complete"]:
+                        raise IncompleteBlobError("only completed blobs may be exported")
+                    _ok(sock, {
+                        "node_id": self.node_id,
+                        "summary": _blob_summary(manifest),
+                    })
+                    for chunk in manifest["chunks"]:
+                        data = self.store.read_chunk(blob_id, chunk["index"])
+                        _send_frame(sock, {
+                            "index": chunk["index"], "size_bytes": len(data),
+                            "sha256": hashlib.sha256(data).hexdigest(),
+                        })
+                        sock.sendall(data)
+                    _ok(sock, {
+                        "exported": manifest["total_chunks"],
+                        "sha256": manifest["whole_sha256"],
+                    })
+                elif op == "import_blob":
+                    incoming = request.get("manifest")
+                    if not isinstance(incoming, dict):
+                        raise ValueError("import manifest must be an object")
+                    blob_id = incoming.get("blob_id")
+                    manifest = self.store.begin_blob(
+                        blob_id, incoming.get("filename"), incoming.get("total_size"),
+                        incoming.get("chunk_size"), incoming.get("whole_sha256"),
+                        incoming.get("metadata"),
+                    )
+                    if manifest["complete"]:
+                        _ok(sock, {
+                            "already_complete": True,
+                            "verification": self.store.verify_blob(blob_id),
+                        })
+                    else:
+                        _ok(sock, {"ready": True, "total_chunks": manifest["total_chunks"]})
+                        for index in range(manifest["total_chunks"]):
+                            chunk_info = _recv_frame(sock)
+                            if chunk_info.get("index") != index:
+                                raise ValueError("replica chunk sequence is out of order")
+                            expected_size = min(
+                                manifest["chunk_size"],
+                                manifest["total_size"] - index * manifest["chunk_size"],
+                            )
+                            size = chunk_info.get("size_bytes")
+                            digest = chunk_info.get("sha256")
+                            if type(size) is not int or size != expected_size:
+                                raise ValueError("replica chunk size does not match manifest")
+                            if not isinstance(digest, str) or len(digest) != 64:
+                                raise ValueError("replica chunk digest is invalid")
+                            chunk = _recv_exact(sock, size)
+                            self.store.put_chunk(blob_id, index, chunk, digest)
+                        self.store.finalize(blob_id)
+                        verification = self.store.verify_blob(blob_id)
+                        _ok(sock, {
+                            "already_complete": False,
+                            "summary": _blob_summary(self.store.manifest(blob_id)),
+                            "verification": verification,
+                            "node_id": self.node_id,
+                        })
                 elif op == "put_chunk":
                     size = request.get("data_size")
                     if type(size) is not int or not 0 < size <= MAX_CHUNK_BYTES:
@@ -207,7 +349,25 @@ class StorageClient:
         })
 
     def manifest(self, blob_id: str) -> dict:
-        return self._request({"op": "manifest", "blob_id": blob_id})
+        offset = 0
+        combined = None
+        chunks = []
+        while True:
+            page = self._request({
+                "op": "manifest", "blob_id": blob_id,
+                "offset": offset, "limit": 256,
+            })
+            if combined is None:
+                combined = {key: value for key, value in page.items()
+                            if key not in {"chunks", "next_offset"}}
+            chunks.extend(page.get("chunks", []))
+            next_offset = page.get("next_offset")
+            if next_offset is None:
+                combined["chunks"] = chunks
+                return combined
+            if type(next_offset) is not int or next_offset <= offset:
+                raise StorageProtocolError("remote manifest pagination did not advance")
+            offset = next_offset
 
     def put_chunk(self, blob_id: str, index: int, data: bytes) -> dict:
         if not isinstance(data, bytes) or not 0 < len(data) <= MAX_CHUNK_BYTES:
@@ -246,6 +406,104 @@ class StorageClient:
     def verify(self, blob_id: str) -> dict:
         return self._request({"op": "verify", "blob_id": blob_id})
 
+    def upload_stream(
+        self, reader, blob_id: str, filename: str, total_size: int,
+        metadata: dict | None = None, chunk_size: int = 4 * 1024 * 1024,
+        expected_sha256: str | None = None,
+    ) -> dict:
+        """Stream a large file into the node without staging it on the controller disk.
+
+        A resumable bitmap tells the client which chunks the node still needs.
+        The reader is consumed in order; already-present chunks are hashed but
+        not sent over MuxTunnel again.
+        """
+        if type(total_size) is not int or total_size <= 0:
+            raise ValueError("total_size must be a positive integer")
+        if type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES:
+            raise ValueError("chunk_size must be between 1 byte and 16 MiB")
+        if expected_sha256 is not None and (
+            not isinstance(expected_sha256, str) or len(expected_sha256) != 64
+            or any(ch not in "0123456789abcdef" for ch in expected_sha256)
+        ):
+            raise ValueError("expected_sha256 must be lowercase SHA-256 hex")
+        sock = self._open_stream()
+        whole = hashlib.sha256()
+        try:
+            sock.settimeout(self.timeout)
+            _send_frame(sock, {
+                "op": "put_blob_stream", "blob_id": blob_id,
+                "filename": filename, "total_size": total_size,
+                "chunk_size": chunk_size, "whole_sha256": expected_sha256,
+                "metadata": metadata or {},
+            })
+            ready = _raise_remote(_recv_frame(sock), "remote upload was rejected")
+            total_chunks = (total_size + chunk_size - 1) // chunk_size
+            if ready.get("complete"):
+                verification = ready.get("verification") or {}
+                remaining = total_size
+                while remaining:
+                    data = reader.read(min(chunk_size, remaining))
+                    if not data:
+                        raise OSError("source stream ended before the declared size")
+                    whole.update(data)
+                    remaining -= len(data)
+                if reader.read(1):
+                    raise ValueError("source stream exceeds its declared size")
+                digest = whole.hexdigest()
+                if digest != verification.get("sha256"):
+                    raise IntegrityError("existing cached blob differs from the supplied stream")
+                return {
+                    "manifest": {"blob_id": blob_id, "complete": True},
+                    "verification": verification, "uploaded_chunks": 0,
+                    "already_cached": True,
+                }
+            if ready.get("total_chunks") != total_chunks:
+                raise StorageProtocolError("remote node prepared a different chunk count")
+            mode = ready.get("missing_mode")
+            if mode not in {"all", "none", "bitmap"}:
+                raise StorageProtocolError("remote node returned an invalid missing-chunk mode")
+            missing_bits = b""
+            if mode == "bitmap":
+                try:
+                    missing_bits = base64.b64decode(
+                        ready.get("missing_bitmap_b64", ""), validate=True
+                    )
+                except (ValueError, TypeError) as exc:
+                    raise StorageProtocolError("remote missing-chunk bitmap is invalid") from exc
+                if len(missing_bits) != (total_chunks + 7) // 8:
+                    raise StorageProtocolError("remote missing-chunk bitmap has an invalid size")
+            uploaded_chunks = 0
+            for index in range(total_chunks):
+                expected_size = min(chunk_size, total_size - index * chunk_size)
+                data = reader.read(expected_size)
+                if not isinstance(data, bytes) or len(data) != expected_size:
+                    raise OSError(f"source stream ended at chunk {index}")
+                whole.update(data)
+                should_send = mode == "all" or (
+                    mode == "bitmap" and
+                    bool(missing_bits[index // 8] & (1 << (index % 8)))
+                )
+                if should_send:
+                    sock.sendall(data)
+                    uploaded_chunks += 1
+            if reader.read(1):
+                raise ValueError("source stream exceeds its declared size")
+            digest = whole.hexdigest()
+            if expected_sha256 is not None and digest != expected_sha256:
+                raise IntegrityError("source stream does not match the expected SHA-256")
+            result = _raise_remote(_recv_frame(sock), "remote upload finalization failed")
+            verification = result.get("verification") or {}
+            if verification.get("sha256") != digest:
+                raise IntegrityError("remote upload verification digest mismatch")
+            return {
+                "manifest": result.get("summary", {}),
+                "verification": verification,
+                "uploaded_chunks": uploaded_chunks,
+                "already_cached": False,
+            }
+        finally:
+            sock.close()
+
     def upload_file(
         self, source: str | Path, blob_id: str, filename: str | None = None,
         metadata: dict | None = None, chunk_size: int = 4 * 1024 * 1024,
@@ -254,93 +512,144 @@ class StorageClient:
         total_size = path.stat().st_size
         if total_size <= 0:
             raise ValueError("empty files are not supported")
-        if type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES:
-            raise ValueError("chunk_size must be between 1 byte and 16 MiB")
         whole = hashlib.sha256()
         with path.open("rb") as handle:
             for part in iter(lambda: handle.read(1024 * 1024), b""):
                 whole.update(part)
-        digest = whole.hexdigest()
-        self.begin_blob(
-            blob_id, filename or path.name, total_size, chunk_size, digest, metadata,
-        )
-        current = self.manifest(blob_id)
-        missing = set(current["missing_chunks"])
+        expected = whole.hexdigest()
         with path.open("rb") as handle:
-            for index in range(current["total_chunks"]):
-                expected_size = min(chunk_size, total_size - index * chunk_size)
-                if index in missing:
-                    handle.seek(index * chunk_size)
-                    data = handle.read(expected_size)
-                    if len(data) != expected_size:
-                        raise OSError("source file changed during upload")
-                    self.put_chunk(blob_id, index, data)
-        finalized = self.finalize(blob_id)
-        verified = self.verify(blob_id)
-        if verified.get("sha256") != digest:
-            raise IntegrityError("remote upload verification digest mismatch")
-        return {"manifest": finalized, "verification": verified}
+            return self.upload_stream(
+                handle, blob_id, filename or path.name, total_size,
+                metadata=metadata, chunk_size=chunk_size,
+                expected_sha256=expected,
+            )
 
     def download_file(self, blob_id: str, destination: str | Path) -> dict:
-        manifest = self.manifest(blob_id)
-        if not manifest.get("complete"):
-            raise IncompleteBlobError("remote blob is not complete")
+        """Stream a large blob through one authenticated storage tunnel."""
+        sock = self._open_stream()
         dest = Path(destination)
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=".matrixflow-download-", dir=dest.parent)
         whole = hashlib.sha256()
         total = 0
         try:
+            sock.settimeout(self.timeout)
+            _send_frame(sock, {"op": "export_blob", "blob_id": blob_id})
+            response = _raise_remote(_recv_frame(sock), "remote export failed")
+            summary = response.get("summary") or {}
+            if response.get("node_id") != self.node_id:
+                raise StorageProtocolError("export node identity mismatch")
+            if not summary.get("complete"):
+                raise IncompleteBlobError("remote blob is not complete")
+            total_size = summary.get("total_size")
+            chunk_size = summary.get("chunk_size")
+            total_chunks = summary.get("total_chunks")
+            expected_whole = summary.get("whole_sha256")
+            if (type(total_size) is not int or total_size <= 0
+                    or type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES
+                    or type(total_chunks) is not int or total_chunks != (total_size + chunk_size - 1) // chunk_size):
+                raise StorageProtocolError("remote export manifest is invalid")
             with os.fdopen(fd, "wb") as output:
-                for chunk in manifest["chunks"]:
-                    data = self.get_chunk(blob_id, chunk["index"])
-                    if len(data) != chunk["size_bytes"] or hashlib.sha256(data).hexdigest() != chunk["sha256"]:
-                        raise IntegrityError(f"downloaded chunk {chunk['index']} failed verification")
+                for index in range(total_chunks):
+                    chunk_info = _raise_remote(_recv_frame(sock), "remote chunk export failed")
+                    if chunk_info.get("index") != index:
+                        raise StorageProtocolError("remote chunk sequence is out of order")
+                    expected_size = min(chunk_size, total_size - index * chunk_size)
+                    size = chunk_info.get("size_bytes")
+                    if type(size) is not int or size != expected_size:
+                        raise StorageProtocolError("remote chunk size differs from manifest")
+                    data = _recv_exact(sock, size)
+                    digest = hashlib.sha256(data).hexdigest()
+                    if digest != chunk_info.get("sha256"):
+                        raise IntegrityError(f"exported chunk {index} failed verification")
                     output.write(data)
                     whole.update(data)
-                    total += len(data)
+                    total += size
+                final = _raise_remote(_recv_frame(sock), "remote export did not finish cleanly")
                 output.flush()
                 os.fsync(output.fileno())
-            if total != manifest["total_size"] or whole.hexdigest() != manifest["whole_sha256"]:
+            digest = whole.hexdigest()
+            if (total != total_size or digest != expected_whole
+                    or final.get("sha256") != expected_whole
+                    or final.get("exported") != total_chunks):
                 raise IntegrityError("downloaded file failed whole-file verification")
             os.replace(temporary, dest)
         finally:
+            sock.close()
             if os.path.exists(temporary):
                 os.unlink(temporary)
         return {
             "blob_id": blob_id, "path": str(dest), "size_bytes": total,
-            "sha256": whole.hexdigest(), "verified": True, "source_node": self.node_id,
+            "sha256": digest, "verified": True, "source_node": self.node_id,
         }
 
 
 def replicate_blob(source: StorageClient, target: StorageClient, blob_id: str) -> dict:
-    """Copy missing chunks and return only after the replica verifies end-to-end."""
-    manifest = source.manifest(blob_id)
-    if not manifest.get("complete"):
-        raise IncompleteBlobError("only completed blobs may be replicated")
-    target.begin_blob(
-        blob_id, manifest["filename"], manifest["total_size"],
-        manifest["chunk_size"], manifest["whole_sha256"], manifest["metadata"],
-    )
-    target_manifest = target.manifest(blob_id)
-    missing = set(target_manifest["missing_chunks"])
-    for chunk in manifest["chunks"]:
-        index = chunk["index"]
-        if index in missing:
-            data = source.get_chunk(blob_id, index)
-            if hashlib.sha256(data).hexdigest() != chunk["sha256"]:
-                raise IntegrityError(f"source chunk {index} failed verification")
-            target.put_chunk(blob_id, index, data)
-    target.finalize(blob_id)
-    verified = target.verify(blob_id)
-    if verified.get("sha256") != manifest["whole_sha256"]:
-        raise IntegrityError("replica digest does not match primary")
-    return {
-        "source_node": source.node_id, "replica_node": target.node_id,
-        "blob_id": blob_id, "size_bytes": manifest["total_size"],
-        "sha256": verified["sha256"], "verified": True,
-        "replicated_chunks": manifest["total_chunks"],
-    }
+    """Copy a blob through one source and one target MuxTunnel stream.
+
+    Data is piped in bounded chunks; the controller never stages the full model.
+    The target acknowledges only after final whole-file verification.
+    """
+    src = source._open_stream()
+    dst = target._open_stream()
+    try:
+        src.settimeout(source.timeout)
+        dst.settimeout(target.timeout)
+        _send_frame(src, {"op": "export_blob", "blob_id": blob_id})
+        exported = _raise_remote(_recv_frame(src), "source export failed")
+        if exported.get("node_id") != source.node_id:
+            raise StorageProtocolError("source storage identity mismatch")
+        manifest = exported.get("summary") or {}
+        if not manifest.get("complete"):
+            raise IncompleteBlobError("only completed blobs may be replicated")
+        _send_frame(dst, {"op": "import_blob", "manifest": manifest})
+        ready = _raise_remote(_recv_frame(dst), "target import was rejected")
+        if ready.get("already_complete"):
+            verified = ready.get("verification") or {}
+        else:
+            total_chunks = manifest.get("total_chunks")
+            total_size = manifest.get("total_size")
+            chunk_size = manifest.get("chunk_size")
+            if (type(total_chunks) is not int or total_chunks <= 0
+                    or type(total_size) is not int or total_size <= 0
+                    or type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES
+                    or total_chunks != (total_size + chunk_size - 1) // chunk_size):
+                raise StorageProtocolError("source replication manifest is invalid")
+            if ready.get("total_chunks") != total_chunks:
+                raise StorageProtocolError("replica prepared a different chunk count")
+            for index in range(total_chunks):
+                chunk_info = _raise_remote(_recv_frame(src), "source chunk export failed")
+                if chunk_info.get("index") != index:
+                    raise StorageProtocolError("source chunk sequence is out of order")
+                expected_size = min(chunk_size, total_size - index * chunk_size)
+                size = chunk_info.get("size_bytes")
+                if type(size) is not int or size != expected_size:
+                    raise StorageProtocolError("source chunk size differs from manifest")
+                data = _recv_exact(src, size)
+                if hashlib.sha256(data).hexdigest() != chunk_info.get("sha256"):
+                    raise IntegrityError(f"source chunk {index} failed verification")
+                _send_frame(dst, chunk_info)
+                dst.sendall(data)
+            exported_done = _raise_remote(_recv_frame(src), "source export did not finish")
+            if exported_done.get("sha256") != manifest.get("whole_sha256"):
+                raise IntegrityError("source stream whole-file digest changed")
+            imported = _raise_remote(_recv_frame(dst), "target import finalization failed")
+            if imported.get("node_id") != target.node_id:
+                raise StorageProtocolError("replica storage identity mismatch")
+            verified = imported.get("verification") or {}
+        if verified.get("sha256") != manifest.get("whole_sha256"):
+            raise IntegrityError("replica digest does not match primary")
+        if verified.get("size_bytes") != manifest.get("total_size"):
+            raise IntegrityError("replica size does not match primary")
+        return {
+            "source_node": source.node_id, "replica_node": target.node_id,
+            "blob_id": blob_id, "size_bytes": manifest["total_size"],
+            "sha256": verified["sha256"], "verified": True,
+            "replicated_chunks": manifest["total_chunks"],
+        }
+    finally:
+        src.close()
+        dst.close()
 
 
 class DistributedStorageVolume:
