@@ -1,0 +1,112 @@
+name: MatrixFlow Eight-Node Sharded Memory Exchange
+
+on:
+  push:
+    branches:
+      - matrixflow-unified-resource-fabric-v1
+    paths:
+      - "experiments/distributed_resource_fabric/sharded_memory_exchange.py"
+      - ".github/workflows/matrixflow-eight-node-memory-exchange.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-eight-node-memory-exchange
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    name: Allocate memory shard ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        node: [node-01, node-02, node-03, node-04, node-05, node-06, node-07, node-08]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allocate and write deterministic local shard
+        run: |
+          python experiments/distributed_resource_fabric/sharded_memory_exchange.py prepare \
+            --worker "${{ matrix.node }}" --size-mib 16 --output "${{ matrix.node }}.bin"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-memory-shard-${{ matrix.node }}
+          path: |
+            ${{ matrix.node }}.bin
+            ${{ matrix.node }}.bin.json
+          retention-days: 2
+
+  receive:
+    name: Remote shard reads on ${{ matrix.node }}
+    needs: shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        node: [node-01, node-02, node-03, node-04, node-05, node-06, node-07, node-08]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download all eight independent memory shards
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mf-memory-shard-node-*
+          path: incoming
+          merge-multiple: true
+      - name: Verify local and remote shard contents
+        run: |
+          python experiments/distributed_resource_fabric/sharded_memory_exchange.py receive \
+            --worker "${{ matrix.node }}" --directory incoming --expected 8 \
+            --output "${{ matrix.node }}-receipt.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-memory-receipt-${{ matrix.node }}
+          path: "${{ matrix.node }}-receipt.json"
+          retention-days: 7
+
+  aggregate:
+    name: Aggregate eight-node memory exchange results
+    needs: receive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-memory-receipt-node-*
+          path: receipts
+          merge-multiple: true
+      - name: Validate all eight receivers and publish report
+        run: |
+          python - <<'PY'
+          import glob, json
+          from pathlib import Path
+          rows=[json.loads(Path(p).read_text()) for p in glob.glob("receipts/*.json")]
+          if len(rows)!=8: raise SystemExit(f"Expected 8 receiver reports, found {len(rows)}")
+          if not all(r["all_integrity_checks_passed"] and r["shards_verified"]==8 for r in rows):
+              raise SystemExit("One or more receiver integrity checks failed")
+          report={
+            "schema":"matrixflow.eight_node_memory_exchange.v1",
+            "receivers":len(rows),
+            "shards_per_receiver":8,
+            "total_remote_bytes_read":sum(r["remote_bytes_read"] for r in rows),
+            "total_bytes_verified":sum(r["total_bytes_verified"] for r in rows),
+            "mean_remote_read_mib_s":sum(r["effective_remote_read_mib_s"] for r in rows)/len(rows),
+            "receiver_remote_read_mib_s":[r["effective_remote_read_mib_s"] for r in rows],
+            "all_integrity_checks_passed":True,
+            "transport":"GitHub Actions artifact exchange; follow-up required for persistent direct peer transport"
+          }
+          Path("eight-node-memory-exchange-report.json").write_text(json.dumps(report,indent=2)+"\n")
+          print(json.dumps(report,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-eight-node-memory-exchange-report
+          path: eight-node-memory-exchange-report.json
+          retention-days: 30
