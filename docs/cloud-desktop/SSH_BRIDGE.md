@@ -11,14 +11,14 @@ A small WebSocket bridge forwards binary frames to that loopback socket through
 the same HTTPS Cloudflare Quick Tunnel used by the browser desktop.
 
 SSH itself remains end-to-end encrypted between PuTTY and OpenSSH. The WebSocket
-bridge does not parse or decrypt the SSH protocol. The bridge has a separate
-random per-run bearer ticket, while SSH login requires the operator's Ed25519
-public key. A separate operator-generated bearer token authenticates the WebSocket
-bridge. Password login, root login, agent forwarding, X11 forwarding, tunnels
-and direct public TCP port 22 are disabled.
+bridge does not parse or decrypt the SSH protocol. SSH login requires the operator's Ed25519 public key, and a separate
+operator-generated bearer token authenticates the WebSocket bridge. Password
+login, root login, agent forwarding, X11 forwarding, tunnels and direct public
+TCP port 22 are disabled.
 
-The runner, Quick Tunnel URL, SSH host key and bridge ticket are temporary.
-They expire when the GitHub Actions job ends.
+The runner, Quick Tunnel URL and SSH host key are temporary and expire when
+the GitHub Actions job ends. The bridge token remains in your GitHub Actions
+secret until you rotate or remove it.
 
 ## One-time SSH key setup
 
@@ -63,8 +63,8 @@ desktop can still start and its Actions summary explains what needs configuring.
 4. Double-click `run_matrixflow_ssh_bridge.cmd`. It installs the small
    WebSocket client library and asks for the desktop URL. Paste the exact URL
    from the Actions summary.
-5. Paste the one-run bridge ticket when prompted; input is hidden. Keep the
-   launcher window open while PuTTY is connected.
+5. Paste the value you saved for `MATRIXFLOW_SSH_BRIDGE_TOKEN` when prompted;
+   input is hidden. Keep the launcher window open while PuTTY is connected.
 6. In PuTTY, connect to:
    - Host Name: `127.0.0.1`
    - Port: `2222`
