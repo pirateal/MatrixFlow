@@ -13,9 +13,11 @@ import threading
 
 
 class FakeManager:
-    def __init__(self, fail=False):
+    def __init__(self, fail=False, ready=True):
         self.specs = []
         self.fail = fail
+        self.ready = ready
+        self.stopped = []
     def start(self, spec):
         self.specs.append(spec)
         if self.fail:
@@ -26,6 +28,7 @@ class FakeManager:
     def status(self, vm_id):
         return {"vm_id": vm_id, "running": True, "state": "running"}
     def stop(self, vm_id):
+        self.stopped.append(vm_id)
         return {"vm_id": vm_id, "running": False, "state": "stopped"}
 
 
@@ -116,5 +119,12 @@ class VmReplicaRestoreTests(unittest.TestCase):
         with self.assertRaises(VmReplicaRestoreError):
             self.run_restore(blob_id=bad_id)
 
+    def test_does_not_report_success_until_guest_boot_marker_and_stops_failed_guest(self):
+        manager = FakeManager(ready=False)
+        manager.log_path = self.root / "logs" / "missing-marker.serial.log"
+        with self.assertRaises(VmReplicaRestoreError):
+            self.run_restore(manager=manager, boot_timeout_seconds=0.15, new_vm_id="vm-no-marker")
+        self.assertEqual(manager.stopped, ["vm-no-marker"])
+        self.assertFalse((self.state / "vm-no-marker.raw").exists())
 if __name__ == "__main__":
     unittest.main(verbosity=2)
