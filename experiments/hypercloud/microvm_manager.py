@@ -141,6 +141,8 @@ class MicroVmManager:
     def start(self, raw_spec: dict[str, Any]) -> dict[str, Any]:
         spec = validate_spec(raw_spec)
         vm_id = spec["vm_id"]
+        # Reconcile all old reservations before enforcing host-wide limits.
+        self.list()
         # Reconcile a previous row before deciding whether this VM already exists.
         previous = self._row(vm_id)
         if previous:
@@ -174,13 +176,13 @@ class MicroVmManager:
             )
             db.commit()
 
-        argv = build_command(
-            spec,
-            qemu_binary=self.qemu_binary,
-            host_architecture=self.host_architecture,
-            kvm_device=self.kvm_device,
-        )
         try:
+            argv = build_command(
+                spec,
+                qemu_binary=self.qemu_binary,
+                host_architecture=self.host_architecture,
+                kvm_device=self.kvm_device,
+            )
             log_handle = log_path.open("ab", buffering=0)
             try:
                 child = subprocess.Popen(
