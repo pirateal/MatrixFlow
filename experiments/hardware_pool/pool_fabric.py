@@ -90,6 +90,17 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock, vm_queue=None):
                         request.get("lease_token"),request.get("error","VM command failed"))
                 elif op=="vm_heartbeat" and vm_queue is not None:
                     data=vm_queue.report_worker_state(worker_id,request.get("instances"))
+                elif op=="vm_lease_acquire" and vm_queue is not None:
+                    manager.worker(worker_id)
+                    data=vm_queue.acquire_execution_lease(worker_id,request.get("ttl_seconds",10))
+                elif op=="vm_lease_renew" and vm_queue is not None:
+                    manager.worker(worker_id)
+                    data=vm_queue.renew_execution_lease(worker_id,request.get("epoch"),
+                        request.get("lease_id"),request.get("ttl_seconds",10))
+                elif op=="vm_lease_revoke" and vm_queue is not None:
+                    manager.worker(worker_id)
+                    data=vm_queue.revoke_execution_lease(worker_id,request.get("epoch"),
+                        request.get("lease_id"))
                 elif op=="vm_reconcile_poll" and vm_queue is not None:
                     data=vm_queue.uncertain_for_worker(worker_id)
                 elif op=="vm_reconcile_result" and vm_queue is not None:
