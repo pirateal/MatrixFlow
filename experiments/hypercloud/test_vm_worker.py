@@ -40,6 +40,18 @@ class VmWorkerExecutorTests(unittest.TestCase):
         self.executor=VmWorkerExecutor(self.root/"images",self.root/"state",
             self.root/"db.sqlite",self.root/"logs")
     def tearDown(self): self.patch.stop(); self.temp.cleanup()
+    def test_lease_expiry_stops_all_running_guests_and_reports_failures(self):
+        result=self.executor.stop_all_for_lease_expiry()
+        self.assertEqual(result["stopped"],["vm-live"])
+        self.assertTrue(result["complete"])
+        self.assertEqual(self.fake.stopped,["vm-live"])
+
+        self.fake.stopped.clear()
+        self.fake.stop=lambda vm_id: (_ for _ in ()).throw(RuntimeError("stop failed"))
+        failed=self.executor.stop_all_for_lease_expiry()
+        self.assertFalse(failed["complete"])
+        self.assertEqual(failed["failures"][0]["vm_id"],"vm-live")
+
     def test_reconcile_create_requires_running_guest_and_serial_proof(self):
         command={"command_id":"vmcmd-0123456789abcdef","operation":"create",
             "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,
