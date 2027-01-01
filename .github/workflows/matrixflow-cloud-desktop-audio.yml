@@ -2,7 +2,7 @@ name: MatrixFlow Cloud Linux Desktop with Audio
 on:
   workflow_dispatch:
   push:
-    branches: [main, embodied-live-url-auth]
+    branches: [main, embodied-live-url-auth, matrixflow-cloud-desktop-ssh-bridge-v1]
     paths:
       - '.github/workflows/matrixflow-cloud-desktop-audio.yml'
 permissions:
@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - name: Install XFCE, VNC, browser bridge, audio and graphics diagnostics
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -22,15 +25,26 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal dbus-x11 at-spi2-core xvfb x11vnc novnc websockify nginx apache2-utils \
+            xfce4 xfce4-terminal xfce4-clipman dbus-x11 at-spi2-core xvfb x11vnc novnc websockify nginx apache2-utils \
             pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo xterm fonts-liberation fonts-noto-color-emoji \
-            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps
+            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps \
+            openssh-server xclip xsel
           python3 -m venv /tmp/matrixflow-audio-venv
-          /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check websockets
+          /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check 'websockets>=14,<16' websocket-client
+
+      - name: Validate SSH bridge helpers
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/cloud_desktop/ssh_websocket_bridge.py experiments/cloud_desktop/ssh_bridge_client.py experiments/cloud_desktop/test_ssh_bridge.py
+          cd experiments/cloud_desktop
+          /tmp/matrixflow-audio-venv/bin/python -m unittest -v test_ssh_bridge
 
       - name: Start protected desktop, PulseAudio and browser audio bridge
         id: desktop
         shell: bash
+        env:
+          MATRIXFLOW_SSH_PUBLIC_KEY: ${{ secrets.MATRIXFLOW_SSH_PUBLIC_KEY }}
+          MATRIXFLOW_SSH_BRIDGE_TOKEN: ${{ secrets.MATRIXFLOW_SSH_BRIDGE_TOKEN }}
         run: |
           set -Eeuo pipefail
           trap 'status=$?; echo "Desktop startup failed (exit $status). Diagnostics:"; for f in /tmp/xfce.log /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout /tmp/xvfb.log; do if [ -f "$f" ]; then echo "--- $f ---"; tail -n 100 "$f"; fi; done; exit "$status"' ERR
@@ -41,6 +55,88 @@ jobs:
           printf "%s\n" "$ALEX_USER ALL=(ALL:ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/matrixflow-alex >/dev/null
           sudo chmod 440 /etc/sudoers.d/matrixflow-alex
           sudo visudo -cf /etc/sudoers.d/matrixflow-alex
+
+          # SSH requires the operator's own public key. The matching private
+          # key remains on the operator's computer and is never put in Actions.
+          SSH_ENABLED=false
+          SSH_HOST_FINGERPRINT=""
+          if [ -n "$MATRIXFLOW_SSH_PUBLIC_KEY" ] && [ -n "$MATRIXFLOW_SSH_BRIDGE_TOKEN" ]; then
+            if ! [[ "$MATRIXFLOW_SSH_BRIDGE_TOKEN" =~ ^[A-Za-z0-9+/=_-]{32,}$ ]]; then
+              echo "MATRIXFLOW_SSH_BRIDGE_TOKEN must be at least 32 characters using URL/base64-safe characters."
+              exit 1
+            fi
+            SSH_KEY_FILE="$(mktemp)"
+            printf '%s\n' "$MATRIXFLOW_SSH_PUBLIC_KEY" | tr -d '\r' > "$SSH_KEY_FILE"
+            if ! awk 'NF { if ($1 != "ssh-ed25519") exit 1; count++ } END { if (count == 0) exit 1 }' "$SSH_KEY_FILE"; then
+              echo "MATRIXFLOW_SSH_PUBLIC_KEY must contain OpenSSH-format ssh-ed25519 public-key lines."
+              exit 1
+            fi
+            ssh-keygen -lf "$SSH_KEY_FILE" >/tmp/matrixflow-authorized-key-fingerprints.txt
+            sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" -m 0700 "/home/$ALEX_USER/.ssh"
+            sudo install -o "$ALEX_USER" -g "$ALEX_USER" -m 0600 "$SSH_KEY_FILE" "/home/$ALEX_USER/.ssh/authorized_keys"
+            rm -f "$SSH_KEY_FILE"
+
+            # Set a random unreported account password so PAM does not reject
+            # the locked user. SSH authentication is public-key-only below.
+            RANDOM_ACCOUNT_PASSWORD="$(openssl rand -hex 48)"
+            printf 'alex:%s\n' "$RANDOM_ACCOUNT_PASSWORD" | sudo chpasswd
+            unset RANDOM_ACCOUNT_PASSWORD
+
+            sudo ssh-keygen -A
+            sudo tee /etc/ssh/sshd_config.d/00-matrixflow-desktop.conf >/dev/null <<'SSHD'
+          Port 22
+          AddressFamily inet
+          ListenAddress 127.0.0.1
+          PermitRootLogin no
+          PubkeyAuthentication yes
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitEmptyPasswords no
+          AllowUsers alex
+          AllowTcpForwarding no
+          AllowAgentForwarding no
+          X11Forwarding no
+          PermitTunnel no
+          PermitTTY yes
+          MaxAuthTries 3
+          LoginGraceTime 30
+          ClientAliveInterval 60
+          ClientAliveCountMax 2
+          SSHD
+            sudo sshd -t
+            sudo systemctl stop ssh.socket 2>/dev/null || true
+            sudo systemctl disable ssh.socket 2>/dev/null || true
+            sudo systemctl enable --now ssh.service
+            sudo systemctl restart ssh.service
+            SSH_SMOKE_DIR="$(mktemp -d)"
+            cp "/home/$ALEX_USER/.ssh/authorized_keys" "$SSH_SMOKE_DIR/authorized_keys.original"
+            ssh-keygen -q -t ed25519 -N "" -f "$SSH_SMOKE_DIR/id_ed25519"
+            sudo tee -a "/home/$ALEX_USER/.ssh/authorized_keys" < "$SSH_SMOKE_DIR/id_ed25519.pub" >/dev/null
+            sudo chown "$ALEX_USER:$ALEX_USER" "/home/$ALEX_USER/.ssh/authorized_keys"
+            sudo chmod 0600 "/home/$ALEX_USER/.ssh/authorized_keys"
+            sudo sshd -T | grep -Fx 'listenaddress 127.0.0.1:22'
+            sudo sshd -T | grep -Fx 'passwordauthentication no'
+            sudo sshd -T | grep -Fx 'authenticationmethods publickey'
+            sudo sshd -T | grep -Fx 'permitrootlogin no'
+            sudo sshd -T | grep -Fx 'allowusers alex'
+            if ! ss -lnt | grep -q '127.0.0.1:22'; then
+              echo "OpenSSH did not bind exclusively to 127.0.0.1:22"
+              sudo systemctl status ssh.service --no-pager || true
+              exit 1
+            fi
+            SSH_HOST_FINGERPRINT="$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+            SSH_TOKEN="$MATRIXFLOW_SSH_BRIDGE_TOKEN"
+            echo "::add-mask::$SSH_TOKEN"
+            echo "SSH_ENABLED=true" >> "$GITHUB_ENV"
+            echo "MATRIXFLOW_SSH_HOST_FINGERPRINT=$SSH_HOST_FINGERPRINT" >> "$GITHUB_ENV"
+            SSH_ENABLED=true
+          else
+            echo "SSH_ENABLED=false" >> "$GITHUB_ENV"
+            echo "MATRIXFLOW_SSH_HOST_FINGERPRINT=" >> "$GITHUB_ENV"
+            echo "::notice::SSH is disabled. Add repository Actions secrets MATRIXFLOW_SSH_PUBLIC_KEY and MATRIXFLOW_SSH_BRIDGE_TOKEN, then rerun the workflow."
+          fi
+
           echo "::add-mask::$AUDIO_TOKEN"
           
           export DISPLAY=:99
@@ -192,13 +288,37 @@ jobs:
           sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
             PULSE_SERVER="unix:$ALEX_RUNTIME/pulse/native" MATRIXFLOW_AUDIO_TOKEN="$AUDIO_TOKEN" \
             /tmp/matrixflow-audio-venv/bin/python /tmp/matrixflow-audio-server.py >/tmp/matrixflow-audio.log 2>&1 &
+          if [[ "$SSH_ENABLED" == true ]]; then
+            MATRIXFLOW_SSH_BRIDGE_TOKEN="$SSH_TOKEN" nohup /tmp/matrixflow-audio-venv/bin/python \
+              "$GITHUB_WORKSPACE/experiments/cloud_desktop/ssh_websocket_bridge.py" \
+              >/tmp/matrixflow-ssh-bridge.log 2>&1 </dev/null &
+            for i in $(seq 1 20); do
+              ss -lnt | grep -q '127.0.0.1:8092' && break
+              sleep 1
+            done
+            if ! ss -lnt | grep -q '127.0.0.1:8092'; then
+              cat /tmp/matrixflow-ssh-bridge.log || true
+              echo "SSH WebSocket bridge did not start"
+              exit 1
+            fi
+          fi
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
             listen 127.0.0.1:8080;
             server_name _;
             location = / {
               default_type text/html;
-              return 200 '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Linux Desktop</title><style>body{margin:0;background:#17191d;color:#eee;font:14px system-ui}header{height:auto;padding:10px 14px;background:#252a32;display:flex;gap:14px;align-items:center;flex-wrap:wrap}button{padding:9px 14px;border:0;border-radius:6px;background:#3978c6;color:white;font-weight:700}#status{opacity:.8}iframe{width:100%;height:calc(100vh - 58px);border:0}</style></head><body><header><b>MatrixFlow Ubuntu 24.04</b><button id="audio">Enable desktop audio</button><span id="status">Audio starts after you click Enable (browser autoplay protection).</span><span id="gpu">Checking client graphics…</span></header><iframe src="/vnc.html?autoconnect=true&resize=scale" title="Linux desktop"></iframe><script>const token="__AUDIO_TOKEN__";let ctx,ws,next=0;document.getElementById("audio").onclick=async()=>{try{ctx=new AudioContext({sampleRate:48000});await ctx.resume();ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/audio/"+token);ws.binaryType="arraybuffer";ws.onmessage=e=>{const v=new Int16Array(e.data),b=ctx.createBuffer(2,v.length/2,48000),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<l.length;i++){l[i]=v[i*2]/32768;r[i]=v[i*2+1]/32768}const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);const t=Math.max(ctx.currentTime+.03,next);s.start(t);next=t+b.duration};ws.onopen=()=>document.getElementById("status").textContent="Audio connected. Linux desktop sound is being streamed to this browser.";ws.onerror=()=>document.getElementById("status").textContent="Audio bridge error; check workflow logs.";ws.onclose=()=>document.getElementById("status").textContent="Audio stream closed.";document.getElementById("audio").textContent="Audio enabled"}catch(e){document.getElementById("status").textContent="Audio error: "+e}};let gl=document.createElement("canvas").getContext("webgl");let renderer="WebGL unavailable";if(gl){let ext=gl.getExtension("WEBGL_debug_renderer_info");renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)}document.getElementById("gpu").textContent="Browser/client GPU: "+renderer;</script></body></html>';
+              return 200 '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Linux Desktop</title><style>body{margin:0;background:#17191d;color:#eee;font:14px system-ui}header{height:auto;padding:10px 14px;background:#252a32;display:flex;gap:14px;align-items:center;flex-wrap:wrap}#clip{opacity:.88;max-width:560px}button{padding:9px 14px;border:0;border-radius:6px;background:#3978c6;color:white;font-weight:700}#status{opacity:.8}iframe{width:100%;height:calc(100vh - 58px);border:0}</style></head><body><header><b>MatrixFlow Ubuntu 24.04</b><button id="audio">Enable desktop audio</button><span id="status">Audio starts after you click Enable (browser autoplay protection).</span><span id="clip">Clipboard: open the left noVNC sidebar → Clipboard to send or retrieve text.</span><span id="gpu">Checking client graphics…</span></header><iframe src="/vnc.html?autoconnect=true&resize=scale" title="Linux desktop"></iframe><script>const token="__AUDIO_TOKEN__";let ctx,ws,next=0;document.getElementById("audio").onclick=async()=>{try{ctx=new AudioContext({sampleRate:48000});await ctx.resume();ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/audio/"+token);ws.binaryType="arraybuffer";ws.onmessage=e=>{const v=new Int16Array(e.data),b=ctx.createBuffer(2,v.length/2,48000),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<l.length;i++){l[i]=v[i*2]/32768;r[i]=v[i*2+1]/32768}const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);const t=Math.max(ctx.currentTime+.03,next);s.start(t);next=t+b.duration};ws.onopen=()=>document.getElementById("status").textContent="Audio connected. Linux desktop sound is being streamed to this browser.";ws.onerror=()=>document.getElementById("status").textContent="Audio bridge error; check workflow logs.";ws.onclose=()=>document.getElementById("status").textContent="Audio stream closed.";document.getElementById("audio").textContent="Audio enabled"}catch(e){document.getElementById("status").textContent="Audio error: "+e}};let gl=document.createElement("canvas").getContext("webgl");let renderer="WebGL unavailable";if(gl){let ext=gl.getExtension("WEBGL_debug_renderer_info");renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)}document.getElementById("gpu").textContent="Browser/client GPU: "+renderer;</script></body></html>';
+            }
+            location /ssh/ {
+              proxy_pass http://127.0.0.1:8092/;
+              proxy_http_version 1.1;
+              proxy_set_header Host $host;
+              proxy_set_header Authorization $http_authorization;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_buffering off;
+              proxy_read_timeout 3600s;
             }
             location /audio/ {
               proxy_pass http://127.0.0.1:8091/;
@@ -236,6 +356,51 @@ jobs:
           fi
           curl -fsS http://127.0.0.1:8080/vnc.html >/dev/null
           curl -fsS http://127.0.0.1:8080/ | grep -q 'Enable desktop audio'
+          if [[ "$SSH_ENABLED" == true ]]; then
+            ssh-keyscan -T 5 -t ed25519 127.0.0.1 >/tmp/matrixflow-ssh-host-key.txt 2>/dev/null
+            test -s /tmp/matrixflow-ssh-host-key.txt
+
+            # Full local integration: PuTTY-compatible client TCP -> Nginx
+            # WebSocket route -> bridge -> loopback sshd -> alex shell.
+            MATRIXFLOW_SSH_BRIDGE_TOKEN="$SSH_TOKEN" /tmp/matrixflow-audio-venv/bin/python \
+              "$GITHUB_WORKSPACE/experiments/cloud_desktop/ssh_bridge_client.py" \
+              --url http://127.0.0.1:8080 --listen 127.0.0.1:2222 \
+              >/tmp/matrixflow-ssh-client-smoke.log 2>&1 &
+            LOCAL_SSH_BRIDGE_PID=$!
+            for i in $(seq 1 20); do
+              ss -lnt | grep -q '127.0.0.1:2222' && break
+              sleep 1
+            done
+            if ! ss -lnt | grep -q '127.0.0.1:2222'; then
+              cat /tmp/matrixflow-ssh-client-smoke.log || true
+              cat /tmp/matrixflow-ssh-bridge.log || true
+              exit 1
+            fi
+            if ! timeout 15 ssh -p 2222 \
+              -o BatchMode=yes -o PreferredAuthentications=publickey \
+              -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+              -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              -o IdentitiesOnly=yes -o IdentityAgent=none -o LogLevel=ERROR \
+              -i "$SSH_SMOKE_DIR/id_ed25519" alex@127.0.0.1 'id -un' >/tmp/matrixflow-ssh-smoke-result.txt; then
+              cat /tmp/matrixflow-ssh-client-smoke.log || true
+              cat /tmp/matrixflow-ssh-bridge.log || true
+              sudo tail -n 60 /var/log/auth.log || true
+              kill "$LOCAL_SSH_BRIDGE_PID" 2>/dev/null || true
+              sudo install -o "$ALEX_USER" -g "$ALEX_USER" -m 0600 "$SSH_SMOKE_DIR/authorized_keys.original" "/home/$ALEX_USER/.ssh/authorized_keys"
+              exit 1
+            fi
+            grep -Fx alex /tmp/matrixflow-ssh-smoke-result.txt
+            kill "$LOCAL_SSH_BRIDGE_PID" 2>/dev/null || true
+            wait "$LOCAL_SSH_BRIDGE_PID" 2>/dev/null || true
+            sudo install -o "$ALEX_USER" -g "$ALEX_USER" -m 0600 "$SSH_SMOKE_DIR/authorized_keys.original" "/home/$ALEX_USER/.ssh/authorized_keys"
+            rm -rf "$SSH_SMOKE_DIR"
+            echo "SSH daemon and local WebSocket-to-SSH end-to-end smoke test: PASS" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Start the XFCE clipboard manager in alex's already-running session.
+          if ! pgrep -u "$ALEX_USER" -x xfce4-clipman >/dev/null 2>&1; then
+            sudo -u "$ALEX_USER" env DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
+              xfce4-clipman >/tmp/matrixflow-clipman.log 2>&1 &
+          fi
           echo "AUDIO_TOKEN=$AUDIO_TOKEN" >> "$GITHUB_ENV"
 
           {
@@ -285,6 +450,22 @@ jobs:
             echo
             echo "The URL and credentials are temporary. Keep them private; anyone with them can administer this runner."
             echo
+            echo "**Clipboard:** open the small noVNC sidebar tab at the left edge of the display, then select Clipboard. Paste host text there and send it to Linux; use Ctrl+Shift+C in a terminal and the sidebar to retrieve selected text."
+            echo
+            if [[ "$SSH_ENABLED" == "true" ]]; then
+              echo "**SSH:** enabled. OpenSSH is bound to 127.0.0.1 only; password authentication is disabled and public-key login as alex is required."
+              echo
+              echo "**SSH WebSocket endpoint:** $URL/ssh/"
+              echo
+              echo "**SSH server host-key fingerprint:** $MATRIXFLOW_SSH_HOST_FINGERPRINT"
+              echo
+              echo "The bridge ticket is not printed here. Enter the locally saved value of repository secret MATRIXFLOW_SSH_BRIDGE_TOKEN when the Windows launcher prompts."
+              echo
+              echo "Download both experiments/cloud_desktop/ssh_bridge_client.py and experiments/cloud_desktop/run_matrixflow_ssh_bridge.cmd from branch matrixflow-cloud-desktop-ssh-bridge-v1. Run the CMD launcher with this desktop URL, then connect PuTTY to 127.0.0.1:2222 as alex using the matching private key."
+            else
+              echo "**SSH:** not enabled. Add repository Actions secrets MATRIXFLOW_SSH_PUBLIC_KEY (OpenSSH-format Ed25519 public key) and MATRIXFLOW_SSH_BRIDGE_TOKEN (32+ character random token), then start this workflow again."
+            fi
+            echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Tunnel ready: $URL"
@@ -303,6 +484,7 @@ jobs:
           pulseaudio -k || true
           pkill -f 'cloudflared tunnel' || true
           pkill -f matrixflow-audio-server.py || true
+          pkill -f ssh_websocket_bridge.py || true
           pkill -f websockify || true
           pkill -f x11vnc || true
           pkill -f 'Xvfb :99' || true
