@@ -137,7 +137,9 @@ def count_boolean_network_models(
         output_variables = (
             combined.variables[:axis] + combined.variables[axis + 1:]
         )
-        reduced = np.sum(combined.values, axis=axis, dtype=object)
+        reduced = np.asarray(
+            np.sum(combined.values, axis=axis, dtype=object), dtype=object
+        )
         factors = [factor for factor in factors if variable not in factor.variables]
         factors.append(_Factor(output_variables, reduced))
         remaining.remove(variable)
