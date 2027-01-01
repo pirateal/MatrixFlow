@@ -1,0 +1,23 @@
+name: MFNF Session Lifecycle Audit
+on:
+  push:
+    branches: [mfnf-session-lifecycle-audit-v1]
+    paths:
+      - "experiments/network_node/mfnf_session_lifecycle_audit.py"
+      - "experiments/network_node/test_mfnf_session_lifecycle_audit.py"
+      - ".github/workflows/mfnf-session-lifecycle-audit.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test
+        run: |
+          python -m py_compile experiments/network_node/mfnf_session_lifecycle_audit.py
+          python -m unittest discover -s experiments/network_node -p "test_mfnf_session_lifecycle_audit.py" -v
