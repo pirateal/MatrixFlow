@@ -1,0 +1,48 @@
+name: MatrixFlow Hypercloud foundation
+
+on:
+  push:
+    branches: [matrixflow-hypercloud-foundation-v1]
+    paths:
+      - "experiments/hypercloud/**"
+      - "experiments/hardware_pool/pool_manager.py"
+      - ".github/workflows/matrixflow-hypercloud-foundation.yml"
+  pull_request:
+    paths:
+      - "experiments/hypercloud/**"
+      - "experiments/hardware_pool/pool_manager.py"
+      - ".github/workflows/matrixflow-hypercloud-foundation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hypercloud-control-plane:
+    name: Hypercloud facade tests (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86-64
+          - runner: ubuntu-24.04-arm
+            arch: ARM64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-foundation-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile Hypercloud and pool modules
+        run: |
+          python -m py_compile \
+            experiments/hypercloud/control_plane.py \
+            experiments/hypercloud/test_control_plane.py \
+            experiments/hardware_pool/pool_manager.py
+      - name: Run Hypercloud facade tests
+        run: |
+          python -m unittest discover \
+            -s experiments/hypercloud -p 'test_*.py' -v
