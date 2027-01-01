@@ -1,0 +1,144 @@
+name: MatrixFlow Eight-Node Authenticated TCP Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-unified-resource-fabric-v1
+    paths:
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/secure_tls_stream.py"
+      - ".github/workflows/matrixflow-eight-node-tcp-fabric.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-eight-node-tcp-fabric
+  cancel-in-progress: false
+
+jobs:
+  controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-unified-resource-fabric-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start authenticated eight-worker reverse-link controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python experiments/network_node/reverse_tcp_bridge.py controller \
+            --bind 127.0.0.1 --port 8765 \
+            --workers worker-01,worker-02,worker-03,worker-04,worker-05,worker-06,worker-07,worker-08 \
+            --source-workers worker-01,worker-02,worker-03,worker-04,worker-05,worker-06,worker-07,worker-08 \
+            --routes worker-01:worker-02,worker-02:worker-01,worker-03:worker-04,worker-04:worker-03,worker-05:worker-06,worker-06:worker-05,worker-07:worker-08,worker-08:worker-07 \
+            --expected-reports 32 \
+            --public-url "$WS_URL" \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-number 526 \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --timeout 300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-eight-node-fabric-controller
+          path: ${{ runner.temp }}/cloudflared.log
+          retention-days: 7
+
+  workers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - node_id: worker-01
+            target_worker: worker-02
+            target_address: "10.254.0.2"
+          - node_id: worker-02
+            target_worker: worker-01
+            target_address: "10.254.0.1"
+          - node_id: worker-03
+            target_worker: worker-04
+            target_address: "10.254.0.4"
+          - node_id: worker-04
+            target_worker: worker-03
+            target_address: "10.254.0.3"
+          - node_id: worker-05
+            target_worker: worker-06
+            target_address: "10.254.0.6"
+          - node_id: worker-06
+            target_worker: worker-05
+            target_address: "10.254.0.5"
+          - node_id: worker-07
+            target_worker: worker-08
+            target_address: "10.254.0.8"
+          - node_id: worker-08
+            target_worker: worker-07
+            target_address: "10.254.0.7"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-unified-resource-fabric-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Open authenticated reverse link and run four concurrent streams
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py
+          python experiments/network_node/reverse_tcp_bridge.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --role peer \
+            --target-worker "${{ matrix.target_worker }}" \
+            --target-address "${{ matrix.target_address }}" \
+            --streams 4 \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-number 526 \
+            --timeout 300
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mf-eight-node-peer-${{ matrix.node_id }}
+          path: "*.json"
+          if-no-files-found: ignore
+          retention-days: 7
