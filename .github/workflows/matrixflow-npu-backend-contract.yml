@@ -89,3 +89,10 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror \
             test_fp4_branching_graph.c -o test_fp4_branching_graph
           ./test_fp4_branching_graph --repeats 7
+
+      - name: Benchmark DAG scheduling and bit-plane lifetime reuse
+        working-directory: experiments/npu_backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            test_fp4_graph_scheduler.c -o test_fp4_graph_scheduler
+          ./test_fp4_graph_scheduler --repeats 7
