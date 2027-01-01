@@ -1,0 +1,190 @@
+# MatrixFlow HyperCloud Virtualization Architecture
+
+**Track:** `matrixflow-hypercloud-virtualization-v1`  
+**Status:** design + host capability qualification  
+**Deployment choice:** run virtualization inside existing HyperCloud Ubuntu workers  
+**Base:** `matrixflow-hypercloud-distributed-ai-v1`
+
+## Goals
+
+Add VM capability to existing HyperCloud workers without replacing the current HardwarePool, authenticated transport, controller, distributed storage, or dashboard.
+
+The first milestone is deliberately non-invasive: detect and report host virtualization capability. It must not install packages, load kernel modules, change sysctls, create bridges, open ports, or start guests automatically.
+
+## Reality check: hosted-runner constraints
+
+GitHub-hosted runners are themselves VMs. GitHub documents nested virtualization as technically possible but unsupported and experimental. A job cannot manufacture KVM access by installing QEMU: the underlying host must expose `/dev/kvm` and permit access to it.
+
+Consequently:
+- KVM is an optional per-worker capability, never assumed.
+- x86-64 and ARM64 are probed independently.
+- QEMU TCG software emulation is a fallback for small compatibility tests, not a performance substitute for KVM.
+- A worker with neither usable KVM nor an installed QEMU system emulator remains a valid HyperCloud compute worker, but is not VM-capable.
+- CI qualification records capability; it must not fail merely because GitHub does not expose nested virtualization.
+- No claim of production VM hosting or persistent VM availability is made for ephemeral GitHub-hosted runners.
+
+## Component architecture
+
+```text
+HyperCloud dashboard / operator
+            |
+            v
+HyperCloud control plane (existing)
+            |
+            +---- HardwarePool worker registry + leases
+            |
+            +---- authenticated routed transport (existing)
+            |
+            v
+Virtualization capability adapter (new, read-only first)
+            |
+            +---- host inventory: architecture, CPU flags, memory
+            +---- KVM probe: /dev/kvm type + access
+            +---- QEMU probe: architecture-specific system binaries
+            +---- libvirt probe: client, daemon/socket availability
+            |
+            v
+Host execution adapter (later, explicit opt-in)
+            |
+            +---- libvirt API (preferred lifecycle boundary)
+            +---- QEMU/KVM (hardware acceleration when available)
+            +---- QEMU TCG (software emulation when explicitly allowed)
+            |
+            v
+Guest VM (isolated guest OS)
+            |
+            +---- bounded virtual CPU and RAM
+            +---- per-VM disk image
+            +---- isolated virtual network
+            +---- cloud-init image provisioning
+```
+
+The HyperCloud controller remains the scheduler and source of truth. Each worker reports a versioned capability record. The scheduler places a VM only on a worker whose architecture, accelerator, memory, CPU, disk and network capabilities satisfy the VM request.
+
+## Execution modes
+
+| Mode | Qualification | Permitted use |
+|---|---|---|
+| `kvm` | Character device exists and current process can access it | Hardware-assisted same-architecture guests |
+| `tcg` | Matching QEMU system emulator exists, KVM unavailable | Small, bounded software-emulation tests |
+| `unavailable` | Neither usable KVM nor a usable QEMU emulator | No VM launch; ordinary HyperCloud tasks continue |
+
+KVM support is architecture-specific. An x86-64 host accelerates x86 guests; ARM64 hosts accelerate ARM guests. Cross-architecture guests require emulation and are expected to be slower. VM live migration across x86-64 and ARM64 is out of scope.
+
+## Integration boundaries
+
+### HardwarePool
+
+Do not create a second worker registry. Add a capability namespace such as:
+- `virtualization.kvm`
+- `virtualization.qemu_tcg`
+- `virtualization.libvirt`
+- `virtualization.arch.x86_64` or `virtualization.arch.aarch64`
+
+Capabilities are evidence-based and refreshed on worker registration/heartbeat. Missing probe data means unknown, not supported.
+
+### Scheduler
+
+VM requests are separate from existing compute task payloads. Validate requests against strict limits before placement:
+- allowed guest architecture and machine type;
+- maximum vCPU and memory within host allocatable capacity;
+- disk quota and storage backend;
+- accelerator policy (`kvm_required`, `tcg_allowed`, or `kvm_preferred`);
+- explicit runtime and image allowlists.
+
+Do not let VM requests become arbitrary shell commands or arbitrary QEMU argument passthrough.
+
+### Storage
+
+Use the existing content-addressed DistributedStorageVolume for immutable guest base images and verified transfer. A running VM needs a writable per-instance disk with exclusive ownership/lease semantics. Do not place a live qcow2/raw disk on a generic blob store and assume it is safe for concurrent random writes. Start with local ephemeral disks on the worker; checkpoint/export a stopped VM disk as a closed artifact, hash it, and replicate it through the existing storage path. Persistent shared disks require a separately qualified block-storage design.
+
+### Networking
+
+Do not bridge guest interfaces directly onto the public runner network. First milestone has no guest networking. Later, use an isolated per-host user-mode/NAT network with egress restrictions, then integrate with the existing authenticated overlay only after guest identity, addressing, firewall rules and teardown are tested. No public listener or inbound port exposure by default.
+
+### Dashboard
+
+Expose host capability and guest lifecycle as distinct sections:
+- host architecture and virtualization mode;
+- KVM device visibility and access;
+- QEMU/libvirt versions and availability;
+- VM count, state, assigned resources and host;
+- guest disk size and lifecycle timestamps.
+
+Unknown/unavailable must be shown explicitly; never infer that a VM exists from a requested job.
+
+## Security model
+
+- Hypervisor management is privileged. Keep the libvirt control socket local to the worker and do not expose it directly over the network.
+- The worker adapter accepts typed, schema-validated requests from the authenticated controller only.
+- Use fixed image IDs and allowlisted machine profiles; reject raw command strings and arbitrary QEMU flags.
+- Enforce per-VM CPU, memory, disk, process and lifetime limits.
+- Do not mount the host filesystem, Docker socket, GitHub credentials, SSH keys or runner token into guests.
+- Treat guest images and cloud-init user data as untrusted input.
+- Use a dedicated unprivileged service identity and narrowly scoped libvirt permissions where supported.
+- VM creation/destruction are audited control-plane actions. Require explicit operator authorization before enabling them.
+- Default deny for guest network ingress; clean up TAP devices, processes and disks on teardown.
+- Never store secrets in VM metadata, logs, artifacts or cloud-init templates.
+
+## Phased implementation plan
+
+### Phase 0 — Host qualification (this branch's first implementation)
+1. Add a read-only capability probe with stable JSON output.
+2. Detect architecture, CPU virtualization flags, `/dev/kvm` presence/type/access, QEMU system binaries, libvirt client/socket and memory.
+3. Add unit tests for x86-64, ARM64, KVM, TCG-only and unavailable cases.
+4. Run a non-blocking x86/ARM GitHub Actions matrix. Record actual hosted-runner results.
+5. Do not install or start a hypervisor in the HyperCloud worker process.
+
+**Exit criteria:** deterministic tests pass; CI artifacts show actual per-architecture capabilities; existing HyperCloud tests remain unaffected.
+
+### Phase 1 — QEMU TCG smoke test
+1. Install QEMU packages only inside a disposable workflow job.
+2. Boot a tiny, trusted, architecture-matched Linux cloud image under TCG with strict timeout, memory and CPU limits.
+3. Verify guest boot/serial marker and clean shutdown.
+4. Keep this as a test-only job; no persistent guest service.
+
+**Exit criteria:** repeatable x86 and ARM emulation smoke tests, with measured boot time and clear TCG labeling.
+
+### Phase 2 — KVM qualification
+1. On any worker that actually exposes accessible `/dev/kvm`, run `kvm-ok` or an equivalent direct open/ioctl probe.
+2. Run the same minimal guest under KVM.
+3. Compare KVM and TCG timings on the same host and guest image.
+4. If hosted runners do not expose KVM, record that as a platform limitation rather than trying to bypass it.
+
+**Exit criteria:** at least one supported existing worker proves hardware acceleration end-to-end. Otherwise retain TCG-only qualification and do not advertise KVM.
+
+### Phase 3 — Controlled VM lifecycle
+1. Add a worker-local libvirt adapter with typed create/start/stop/destroy/status operations.
+2. Implement durable VM metadata and idempotent lifecycle operations in the existing control-plane database or a clearly linked extension.
+3. Add resource reservations and leases to avoid oversubscription.
+4. Start with local ephemeral disks and no guest networking.
+5. Require explicit operator enablement and allowlisted images/profiles.
+
+### Phase 4 — Storage, network and dashboard
+1. Add closed-image import/export using DistributedStorageVolume with SHA-256 verification.
+2. Add per-host isolated guest networking and policy enforcement.
+3. Add read-only VM inventory and host capability telemetry to the dashboard.
+4. Add lifecycle controls only after authentication, audit and authorization tests pass.
+
+### Phase 5 — HyperCloud VM qualification
+1. Run multiple bounded VMs on eligible workers.
+2. Verify resource isolation, restart recovery, host-loss handling and disk integrity.
+3. Measure VM boot latency, guest CPU throughput, memory overhead, disk I/O and network throughput.
+4. Distinguish VM migration from restart-on-another-host; cross-architecture migration remains unsupported.
+
+## Initial acceptance criteria
+
+- Probe is read-only and requires only Python standard library.
+- JSON schema includes probe version, host architecture, accelerator mode, KVM evidence, QEMU binaries, libvirt evidence and reasons.
+- No KVM claim without accessible `/dev/kvm`.
+- TCG is never reported as hardware acceleration.
+- A failed VM capability probe does not mark the HyperCloud worker offline.
+- Existing worker transport, task scheduling, storage and dashboard behavior remain unchanged.
+- Main branch remains untouched; no merge without explicit approval.
+
+## References
+
+- GitHub-hosted runner limitations: https://docs.github.com/en/actions/concepts/runners/github-hosted-runners
+- QEMU/libvirt KVM prerequisites: https://www.libvirt.org/drvqemu.html
+- QEMU system emulation and accelerators: https://www.qemu.org/docs/master/system/introduction.html
+- Ubuntu QEMU/KVM guide: https://ubuntu.com/server/docs/virtualization-qemu/
