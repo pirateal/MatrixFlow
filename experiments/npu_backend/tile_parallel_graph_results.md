@@ -42,3 +42,44 @@ At 65,536 lanes, the threshold correctly avoids dispatch. At 262,144 lanes, the 
 ## Current decision and next work
 
 Keep the three-slot sequential scheduler as the fallback and use tile-parallel execution only above a measured workload threshold. Next, sweep tile chunk sizes and worker counts (1, 2, 3, 4), measure per-node staging versus ALU time, and test whether a persistent pool can adapt to the actual cache capacity and available cores. Include pool startup and repeated-invocation amortization in the policy.
+
+
+## Worker-count and tile-chunk sweep (2027-01-02)
+
+Added compile-time sweep controls to `test_fp4_graph_tile_pool.c` and CI coverage for worker counts 1–4 and cyclic static tile chunks of 64, 128, 256, 512, 1,024 and 2,048 tiles. Each configuration uses a persistent pool, validates every intermediate graph node and final output against the scalar reference, and reports median timings over seven repetitions. The full CPU-only workflow passed on both architectures: [GitHub Actions run 53169736906](https://github.com/pirateal/MatrixFlow/actions/runs/53169736906).
+
+### Worker-count sweep
+
+At 1,048,576 lanes, speedup over the compact sequential three-slot graph was:
+
+| Workers | ARM64 | x86_64 |
+|---:|---:|---:|
+| 1 | 1.013x | **1.089x** |
+| 2 | 1.052x | 1.028x |
+| 3 | **1.088x** | 1.077x |
+| 4 | 1.070x | 1.075x |
+
+At 262,144 lanes, gains were small or negative on x86_64 and modest on ARM64. This indicates the optimum is architecture- and workload-dependent; more workers do not monotonically improve throughput. The one-worker result is also a useful control for separating thread-pool dispatch/partition overhead from actual parallel benefit.
+
+### Tile-chunk sweep (three workers)
+
+At 1,048,576 lanes:
+
+| Chunk size (64-lane tiles) | ARM64 | x86_64 |
+|---:|---:|---:|
+| 64 | 1.053x | 1.050x |
+| 128 | 1.089x | 1.062x |
+| 256 | **1.103x** | **1.073x** |
+| 512 | 1.082x | 1.055x |
+| 1,024 | 1.070x | 1.057x |
+| 2,048 | 1.069x | 1.069x |
+
+Chunk 256 was strongest on ARM64; x86_64 differences among 256–2,048 were small. At smaller input sizes, parallel dispatch and synchronization commonly erased the benefit. The best configuration is therefore not a universal constant.
+
+### Interpretation and next decision
+
+- Keep compact sequential execution as the safe default for small graphs.
+- Treat worker count and chunk size as measured runtime policy parameters, not fixed hardware truths.
+- For this runner pair, three workers with a 256-tile chunk is a reasonable provisional ARM64 setting. x86_64 showed little advantage from additional workers; a one-worker pool was competitive and should be compared against a direct sequential path before adoption.
+- These are preliminary single-runner sweeps. CI noise and CPU frequency variation are visible, so repeat the best candidates in separate workflow runs before hard-coding an adaptive policy.
+- The graph still uses the same compact three-slot working set (5,505,024 bytes at 1,048,576 lanes); the sweep changes scheduling only, not intermediate storage.
