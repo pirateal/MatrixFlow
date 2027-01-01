@@ -1,49 +1,68 @@
 # MatrixFlow Distributed Storage and Model Cache
 
-**Status:** Initial local storage engine and unit tests pass on GitHub-hosted Ubuntu x86-64 and ARM64. Remote replication and failover are not yet qualified.
+**Status:** Local content-addressed storage passed on Ubuntu x86-64 and ARM64. A named storage service is now integrated with the existing authenticated hardware-pool MuxTunnel sessions. Three-node MuxTunnel replication and primary-loss retrieval are covered by tests. The eight-worker live swarm qualification is in progress; do not treat it as passed until the workflow reports success.
 
-This subsystem provides durable file/chunk semantics to the existing MatrixFlow worker pool and handover controller. It is not a new networking stack and does not make a temporary GitHub runner's local disk permanent.
+This subsystem provides a SAN-style distributed **file volume** to MatrixFlow workers and the controller. It is not a kernel-mounted block device, iSCSI target, Fibre Channel SAN, FUSE mount, or POSIX shared filesystem.
 
-## First milestone
+## Architecture
 
-blob_store.py implements a standard-library-only content-addressed store:
-- 16 MiB default chunks, independently verified by SHA-256.
-- SQLite metadata using WAL and synchronous FULL.
-- Content-addressed chunk files and deduplication.
-- Missing-chunk manifests for resumable transfers.
-- Whole-file verification before a blob is marked complete.
-- Atomic reconstruction and local primary-to-standby replication.
+1. **Storage engine — `blob_store.py`.** SQLite metadata with WAL and synchronous FULL; SHA-256 content-addressed chunks; deduplication; resumable chunk manifests; whole-file verification; atomic reconstruction; immutable completed blobs; verified chunk reads.
+2. **Storage node — `storage_service.py`.** Every hardware-pool worker serves its local BlobStore through one exact named MuxTunnel stream. The service does not create a public listener.
+3. **Controller client and volume.** The controller opens a stream to the selected authenticated worker and performs bounded storage RPCs. The volume supports an explicit primary plus one or more replicas and verified failover reads.
+4. **Replica acknowledgement.** The target receives missing chunks, finalizes the blob, and recomputes the whole-file digest. The controller receives an acknowledgement only after target verification succeeds.
+5. **Model cache gateway (next stage).** A download/cache manager will acquire upstream model bytes, make resumable chunks, and serve registered model artifacts to replacement workers without re-downloading.
 
-Run:
-    python3 -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
+## Current protocol
 
-## Target architecture
+The storage stream metadata is exactly:
 
-1. Storage engine: content-addressed chunks and manifests.
-2. Storage node service: bounded named operations over the existing authenticated MatrixFlow MuxTunnel stream.
-3. Replication manager: copies missing chunks to standby and records durable acknowledgements.
-4. Failover integration: generation/lease fencing prevents an old primary from accepting writes after promotion.
-5. Model cache gateway: resumable model acquisition and authenticated worker retrieval.
-6. Optional Squid proxy: outbound proxying and cacheable HTTP resources; MatrixFlow's explicit model cache remains authoritative for model payloads.
+```python
+{"kind": "storage-node", "protocol": "matrixflow-storage-v1"}
+```
 
-A normal Squid CONNECT tunnel does not decrypt HTTPS payloads. It therefore cannot conventionally cache encrypted Hugging Face model bodies. The MatrixFlow model-cache client must store and serve those bytes explicitly.
+Only these named operations are accepted: `ping`, `begin_blob`, `manifest`, `put_chunk`, `get_chunk`, `finalize`, and `verify`.
 
-## Persistence boundaries
+- Control frames are limited to 64 KiB.
+- Individual chunks are limited to 16 MiB.
+- Chunk and whole-file SHA-256 values are checked.
+- The transport is the existing authenticated worker TLS session and MuxTunnel.
+- Worker identity is bound by the already-authenticated session, not by a worker-supplied identity field.
+- Workers do not accept arbitrary inbound services, shell commands, or host/port forwarding through this storage API.
 
-- Runner-local data survives process replacement only while that runner's disk exists.
-- A second live runner protects against one node loss only after it has acknowledged and verified every required chunk.
-- GitHub Actions artifacts can carry bounded checkpoints between jobs, subject to retention and storage limits; they are not an unlimited permanent object store.
-- If the entire runner cohort disappears, runner-local replicas disappear too. Fleet-wide durability needs an explicit independent durable object-store adapter.
+## Tests and workflows
 
-## Security
+Run local storage tests:
 
-Reuse the existing authenticated MatrixFlow reverse-link/MuxTunnel fabric. Bind each operation to the authenticated worker identity. Use named operations only, with strict frame/chunk/blob quotas. Verify digests before acknowledging writes. Fence stale controller generations and storage leases. Never put model tokens in manifests, logs or artifacts.
+```bash
+python3 -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
+```
 
-## Next qualification
+`matrixflow-distributed-storage.yml` tests the storage engine and MuxTunnel storage service on Ubuntu 24.04 x86-64 and ARM64.
 
-Two-store replication, process restart/resume, primary-loss promotion, replacement-worker retrieval, then x86-64 and ARM64 hosted tests. Add real model acquisition only after storage and handover pass.
+`matrixflow-swarm-storage.yml` provisions four x86-64 and four ARM64 workers over the existing reverse-link controller. It first exercises the hardware pool, then writes a synthetic model-cache fixture to an active worker, replicates it to two standby workers, and reads it back from replicas only. The test intentionally uses a synthetic fixture; it is not a download of a real public or private LLM model.
 
+## Persistence and failure boundaries
 
-## Hosted foundation result
+- A worker's local cache lives on that runner's disk and is lost when the runner is destroyed.
+- A replica protects against the loss of an individual worker only after that replica has acknowledged and verified all chunks.
+- Replicas on GitHub-hosted runners are still ephemeral. If the whole runner cohort ends, those replicas disappear too.
+- GitHub Actions artifacts can transfer bounded checkpoints between jobs, within the service's retention and storage limits. They are not an unlimited permanent SAN.
+- Long-lived model caching therefore requires the next independent durable-object-store adapter, or a separately operated always-on storage pool, plus controller generation/lease fencing during failover.
 
-GitHub Actions run 53117017532 passed on both Ubuntu 24.04 x86-64 and Ubuntu 24.04 ARM64. Each architecture ran all seven unit tests successfully. This qualifies the storage primitive across the two supported runner architectures; it does not yet qualify network replication, durable handover, or model-download proxying.
+## Model download and proxying
+
+The MatrixFlow model-cache manager must explicitly download, hash, store and serve model files. A conventional Squid HTTPS CONNECT proxy cannot inspect encrypted Hugging Face model response bodies for caching. Squid can still provide outbound proxying and cache eligible plaintext/cacheable HTTP resources; the MatrixFlow chunk store remains authoritative for model payloads.
+
+No Hugging Face tokens or model credentials belong in blob metadata, manifests, logs or GitHub artifacts.
+
+## Remaining engineering work
+
+1. Finish and pass the eight-worker x86/ARM storage qualification, including active-node loss and replica-only retrieval.
+2. Fix and qualify storage placement, replica health, quorum policy, storage worker registration and controller takeover fencing using the existing pool manager / handover controller.
+3. Add a real model acquisition gateway: upstream authentication, resumable ranged downloads, model metadata/index, verified retrieval and safe credential handling.
+4. Add manifest pagination and streaming/list operations for very large models and large model collections.
+5. Add an optional durable object-store adapter so cached models survive the end of an entire GitHub runner cohort.
+6. Add cache policy: model version identity, deduplication, quota, eviction, pinning, and content-retention rules.
+7. Add measurements for transfer throughput, replication overhead, read latency, storage capacity and recovery time on mixed x86/ARM workers.
+
+The existing MatrixFlow network is reused. Do not add another overlay/VPN or expose a general-purpose file server.
