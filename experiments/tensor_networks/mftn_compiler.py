@@ -28,6 +28,7 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
     producers: dict[str, int] = {}
     consumers: dict[str, int] = {}
     compiled = []
+    available = set(inputs)
     for position, gate_spec in enumerate(gates):
         op = str(gate_spec["op"]).upper()
         wire_inputs = list(gate_spec["inputs"])
@@ -36,9 +37,13 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
         expected_arity = template.data.ndim - 1
         if len(wire_inputs) != expected_arity:
             raise ValueError(f"{op} expects {expected_arity} inputs")
+        for wire in wire_inputs:
+            if wire not in available:
+                raise ValueError(f"wire {wire!r} is used before it is produced")
         if output in producers or output in inputs:
             raise ValueError(f"wire {output!r} has multiple drivers")
         producers[output] = position
+        available.add(output)
         for wire in wire_inputs:
             consumers[wire] = consumers.get(wire, 0) + 1
         if op == "COPY":
@@ -48,11 +53,6 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
         indices = tuple(wire_inputs) + (output,)
         compiled.append(Tensor(template.data, indices))
 
-    available = set(inputs) | set(producers)
-    for gate_spec in gates:
-        for wire in gate_spec["inputs"]:
-            if wire not in available:
-                raise ValueError(f"wire {wire!r} is used before it is produced")
     for wire in outputs:
         if wire not in available:
             raise ValueError(f"output wire {wire!r} is not driven")
