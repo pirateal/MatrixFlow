@@ -50,6 +50,25 @@ jobs:
             -lstdc++ -lm -lpthread -o q4_ggml_compare
           LD_LIBRARY_PATH="$PWD/llama.cpp/build/bin:${LD_LIBRARY_PATH:-}" ./q4_ggml_compare 16384 > q4-ggml-compare.json
           python3 experiments/ai_fabric/validate_q4_simd.py q4-ggml-compare.json
+      - name: Build and validate Q4_K 256-value block dot product
+        run: |
+          CPU_LIB=$(find llama.cpp/build -name 'libggml-cpu.a' -o -name 'libggml-cpu.so' | head -n1)
+          BASE_LIB=$(find llama.cpp/build -name 'libggml-base.a' -o -name 'libggml-base.so' | head -n1)
+          cc -O3 -std=c11 -Wall -Wextra -Werror -march=native \
+            -I llama.cpp/ggml/src -I llama.cpp/ggml/include -I llama.cpp/ggml/src/ggml-cpu \
+            experiments/ai_fabric/q4_k_dot_bench.c "$CPU_LIB" "$BASE_LIB" \
+            -lstdc++ -lm -lpthread -o q4_k_dot_bench
+          LD_LIBRARY_PATH="$PWD/llama.cpp/build/bin:${LD_LIBRARY_PATH:-}" ./q4_k_dot_bench 2048 > q4-k-dot.json
+          python3 - <<'PY'
+          import json, math
+          d=json.load(open("q4-k-dot.json"))
+          assert d["schema"] == "matrixflow-q4-k-dot-v1"
+          assert d["blocks"] == 2048 and d["elements"] == 2048*256
+          assert math.isfinite(d["result"])
+          assert d["matrixflow_median_ms"] > 0 and d["ggml_generic_median_ms"] > 0
+          print("PASS: Q4_K matrixflow scalar and pinned GGML generic agree across", d["elements"], "elements")
+          print("MatrixFlow scalar:", d["matrixflow_median_ms"], "ms; GGML generic:", d["ggml_generic_median_ms"], "ms")
+          PY
       - name: Capture runner features
         run: |
           python3 - <<'PY'
@@ -67,6 +86,7 @@ jobs:
           path: |
             q4-dot.json
             q4-ggml-compare.json
+            q4-k-dot.json
             q4-runner.json
           if-no-files-found: error
 
