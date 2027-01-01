@@ -26,15 +26,19 @@ def hardware_inventory() -> dict[str, Any]:
           "size_bytes":cache_bytes(read(entry/"size")),
           "shared_cpu_list":read(entry/"shared_cpu_list") or None,
           "coherency_line_size":read(entry/"coherency_line_size") or None})
-    model="unknown"; flags=[]
+    model="unknown"; processor_fallback="unknown"; flags=[]
     for line in read(Path("/proc/cpuinfo")).splitlines():
         key,sep,value=line.partition(":")
         if not sep: continue
-        if key.strip().lower() in {"model name","hardware","processor"} and model=="unknown":
+        key=key.strip().lower()
+        if key in {"model name","hardware"} and model=="unknown" and value.strip():
             model=value.strip()
-        if key.strip().lower() in {"flags","features"}:
+        elif key=="processor" and processor_fallback=="unknown" and value.strip():
+            processor_fallback=value.strip()
+        if key in {"flags","features"}:
             flags=sorted(set(value.split()))
-            if flags: break
+    if model=="unknown":
+        model=processor_fallback
     memory={}
     for line in read(Path("/proc/meminfo")).splitlines():
         key,sep,value=line.partition(":")
