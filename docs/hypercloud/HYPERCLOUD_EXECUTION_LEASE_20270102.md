@@ -91,4 +91,6 @@ MATRIXFLOW_VM_LOG_ROOT=/var/log/matrixflow/hypercloud-vms
 
 The included unit currently assumes the repository is installed at `/opt/matrixflow` and the service account is `matrixflow`. Adjust those paths/account to the actual host before installation. Then install the unit under `/etc/systemd/system/`, reload systemd, enable it, and verify `systemctl status matrixflow-hypercloud-lease-supervisor` and its journal. Do not enable worker VM execution on a host until the supervisor is active and its paths/permissions have been verified.
 
+**Initial qualification passed:** host supervisor implementation and six unit tests passed in both architecture jobs of full run [#53156076315](https://github.com/pirateal/MatrixFlow/actions/runs/53156076315). A follow-up adds explicit migration coverage for pre-existing worker lease databases; full x86-64/ARM64 qualification is running as [#53156251229](https://github.com/pirateal/MatrixFlow/actions/runs/53156251229).
+
 This supervisor is stronger than an in-process thread because it survives worker-agent termination, but it is still a cooperative software service. If the supervisor itself is killed, the host is compromised, or QEMU is outside the manager's recorded process inventory, it cannot guarantee guest termination. It is not a Level 2 infrastructure fence and does not authorize automatic failover.
