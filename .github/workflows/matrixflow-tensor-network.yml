@@ -44,3 +44,6 @@ jobs:
       - name: Compare greedy and exhaustive contraction orders
         working-directory: experiments/tensor_networks
         run: python bench_contraction_orders.py --sizes 3 4 5 6 7 8 --repeats 3
+      - name: Benchmark exact tensor-train compression
+        working-directory: experiments/tensor_networks
+        run: python bench_tensor_train.py --widths 8 12 16 --repeats 3
