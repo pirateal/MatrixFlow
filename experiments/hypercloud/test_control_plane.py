@@ -51,6 +51,15 @@ class HypercloudControlPlaneTests(unittest.TestCase):
         self.assertEqual(claimed["capability"], "fp4.vector_add")
         self.assertEqual(self.api.task_status("hc-test-1")["task"]["status"], "leased")
 
+    def test_all_compute_capabilities_are_exposed_as_named_services(self):
+        from hardware_pool.compute_benchmarks import COMPUTE_CAPABILITIES
+        self.pool.register("compute-node", inventory(), list(COMPUTE_CAPABILITIES))
+        services = {item["capability"]: item for item in self.api.services_list()["services"]}
+        for capability in COMPUTE_CAPABILITIES:
+            with self.subTest(capability=capability):
+                self.assertTrue(services[capability]["available"])
+                self.assertIn("compute.", services[capability]["service"])
+
     def test_unknown_service_is_default_deny(self):
         with self.assertRaises(PermissionError):
             self.api.task_submit("compute.arbitrary_shell", {}, task_id="hc-denied")
