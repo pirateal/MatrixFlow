@@ -144,7 +144,7 @@ jobs:
         run: |
           MODEL="$(python3 -c 'import json;print(json.load(open("results/model.json"))["model_path"])')"
           PROJ="$(python3 -c 'import json;print(json.load(open("results/model.json")).get("projector_path") or "")')"
-          ARGS=(--model "$MODEL" --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 4 --threads-batch 4 --n-gpu-layers 0 --no-mmproj-offload)
+          ARGS=(--model "$MODEL" --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 4 --threads-batch 4 --n-gpu-layers 0 --no-mmproj-offload --allow-video)
           if [ -n "$PROJ" ]; then ARGS+=(--mmproj "$PROJ"); fi
           nohup llama.cpp/build/bin/llama-server "${ARGS[@]}" > results/server.log 2>&1 &
           echo $! > results/server.pid
