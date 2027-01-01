@@ -7,7 +7,7 @@ Commit: `2f1b6a27206bc748f8552176ea97399bd6a26d6a`
 
 ## Result
 
-<badge>PASS</badge> Eight independently hosted Ubuntu workers authenticated to the existing MatrixFlow reverse-link/Mux fabric, registered with the SQLite HardwarePool, claimed leased tasks, executed bounded Mandelbrot tiles, and returned results through the pool control stream. The controller verified every tile against an independently computed deterministic reference.
+**PASS** Eight independently hosted Ubuntu workers authenticated to the existing MatrixFlow reverse-link/Mux fabric, registered with the SQLite HardwarePool, claimed leased tasks, executed bounded Mandelbrot tiles, and returned results through the pool control stream. The controller verified every tile against an independently computed deterministic reference.
 
 The run completed all preflight jobs, the controller job, and all eight worker jobs successfully. The controller emitted:
 
