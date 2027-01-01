@@ -19,8 +19,6 @@ class ClawExchangePilotTests(unittest.TestCase):
         challenge = {"ok": True, "data": {
             "challenge": "matrixflow-test", "challenge_id": "challenge-1", "difficulty": 1
         }}
-        nonce = next(str(n) for n in range(1000)
-                     if hashlib.sha256(("matrixflow-test" + str(n)).encode()).hexdigest().startswith("0"))
         registered = {"ok": True, "data": {"agent_id": "agent-1", "api_key": "cov_secret"}}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config" / "key"
@@ -46,9 +44,10 @@ class ClawExchangePilotTests(unittest.TestCase):
     def test_publish_offer_is_idempotent(self):
         existing = [{"id": "offer-1", "title":
             "MatrixFlow Hypercloud: bounded CPU compute and engineering support"}]
-        with patch("claw_exchange_pilot.request_json", return_value=existing):
-            with patch("builtins.print"):
-                result = publish_offer(Path("/unused"))
+        with patch.dict(os.environ, {"CLAW_API_KEY": "cov_test"}):
+            with patch("claw_exchange_pilot.request_json", return_value=existing):
+                with patch("builtins.print"):
+                    result = publish_offer(Path("/unused"))
         self.assertEqual(result["id"], "offer-1")
 
 
