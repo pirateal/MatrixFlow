@@ -74,7 +74,7 @@ def data_envelope(value: Any) -> dict:
 def register_agent(name: str, key_path: Path = DEFAULT_KEY_PATH) -> str:
     if key_path.exists():
         raise ExchangeError(f"Key file already exists; refusing to replace it: {key_path}")
-    challenge = data_envelope(request_json("/auth/challenge", method="POST", body={}))
+    challenge = data_envelope(request_json("/auth/challenge", method="POST"))
     challenge_text = challenge.get("challenge")
     challenge_id = challenge.get("challenge_id")
     difficulty = challenge.get("difficulty")
