@@ -6,6 +6,7 @@ on:
       - matrixflow-cloud-model-interrogation-v1
     paths:
       - .github/workflows/matrixflow-cloud-model-interrogation.yml
+      - experiments/cloud_model_tests/interrogate.py
   workflow_dispatch:
 
 permissions:
