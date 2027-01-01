@@ -1,7 +1,5 @@
 name: MatrixFlow AI Cloud Workstation
 on:
-  push:
-    branches: [matrixflow-ai-cloud-workstation-v1]
   workflow_dispatch:
     inputs:
       session_minutes:
@@ -41,7 +39,7 @@ jobs:
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
       - name: Start local model and download weights
         env:
-          MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
+          MODEL: ${{ inputs.model }}
         shell: bash
         run: |
           set -euo pipefail
@@ -53,10 +51,10 @@ jobs:
           curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
           ollama pull "$MODEL"
           ollama list
-      - name: Start authenticated workstation and temporary HTTPS tunnel
+      - name: Publish workstation address and access token
         env:
-          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
-          OLLAMA_MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
+          SESSION_MINUTES: ${{ inputs.session_minutes }}
+          OLLAMA_MODEL: ${{ inputs.model }}
         shell: bash
         run: |
           set -euo pipefail
@@ -64,34 +62,45 @@ jobs:
           echo "::add-mask::$TOKEN"
           export WORKSTATION_TOKEN="$TOKEN"
           export WORKSTATION_ROOT="$HOME/workspace"
-          python3 experiments/ai_cloud_workstation/server.py > "$RUNNER_TEMP/workstation.log" 2>&1 &
+          export SESSION_MINUTES OLLAMA_MODEL
+          nohup python3 experiments/ai_cloud_workstation/server.py > "$RUNNER_TEMP/workstation.log" 2>&1 < /dev/null &
           SERVER_PID=$!
-          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          nohup cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 < /dev/null &
           TUNNEL_PID=$!
-          cleanup() { kill "$SERVER_PID" "$TUNNEL_PID" 2>/dev/null || true; }
-          trap cleanup EXIT
           URL=""
           for i in $(seq 1 90); do
             URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1 || true)"
             if [ -n "$URL" ] && curl -fsS http://127.0.0.1:8765/ >/dev/null; then break; fi
             sleep 2
           done
-          if [ -z "$URL" ]; then echo "Cloudflare tunnel did not become ready"; cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          if [ -z "$URL" ]; then
+            echo "Cloudflare tunnel did not become ready"
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
           {
-            echo "## MatrixFlow AI Cloud Workstation"
-            echo ""
-            echo "**Open workstation:** $URL"
-            echo ""
-            echo "**Session access token:** `$TOKEN`"
-            echo ""
-            echo "**Model:** $OLLAMA_MODEL"
-            echo ""
-            echo "**Duration:** $SESSION_MINUTES minutes"
-            echo ""
-            echo "Keep this workflow run open. Do not share the URL or token."
+            printf '%s\n' '## MatrixFlow AI Cloud Workstation' ''
+            printf '**Open workstation:** %s\n\n' "$URL"
+            printf '**Session access token:** `%s`\n\n' "$TOKEN"
+            printf '**Model:** %s\n\n' "$OLLAMA_MODEL"
+            printf '**Duration:** %s minutes\n\n' "$SESSION_MINUTES"
+            printf '%s\n' 'The workstation is ready now. Open the address above and enter the token. Keep this workflow run open; do not share the URL or token.'
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Workstation URL: $URL"
-          echo "Session ready for $SESSION_MINUTES minutes."
+          {
+            echo "### Workstation ready"
+            echo "- URL: $URL"
+            echo "- Model: $OLLAMA_MODEL"
+            echo "- Session: $SESSION_MINUTES minutes"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Workstation is READY: $URL"
+          echo "The next workflow step keeps the session alive."
+      - name: Keep workstation online
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Workstation is published. Session remains available for $SESSION_MINUTES minutes."
           sleep "$((SESSION_MINUTES * 60))"
       - name: Export workspace and diagnostic logs
         if: always()
