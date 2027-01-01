@@ -22,6 +22,13 @@ CREATE TABLE IF NOT EXISTS vm_command_events(
  event_id INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL,
  at REAL NOT NULL, worker_id TEXT NOT NULL, event TEXT NOT NULL, detail_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS vm_instances(
+ vm_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL, image_id TEXT NOT NULL,
+ guest_architecture TEXT NOT NULL, vcpus INTEGER NOT NULL, memory_mb INTEGER NOT NULL,
+ acceleration TEXT NOT NULL, state TEXT NOT NULL, disk_bytes INTEGER NOT NULL DEFAULT 0,
+ created_at REAL NOT NULL, updated_at REAL NOT NULL, last_command_id TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vm_instances_worker_state ON vm_instances(worker_id,state);
 """
 class VmCommandError(RuntimeError): pass
 class VmCommandQueue:
@@ -97,12 +104,41 @@ class VmCommandQueue:
             row=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
             if not row or row["state"]!="leased" or row["target_worker"]!=wid or not secrets.compare_digest(row["lease_token"] or "",str(token)):
                 db.rollback(); raise VmCommandError("invalid or expired VM command lease")
+            if result is not None and not isinstance(result,dict):
+                db.rollback(); raise VmCommandError("VM command result must be an object")
             db.execute("""UPDATE vm_commands SET state=?,result_json=?,error=?,lease_token=NULL,
               lease_until=NULL,updated_at=? WHERE command_id=?""",
               (state,self._json(result) if result is not None else None,error,now,cid))
+            if state=="completed" and row["operation"]=="create":
+                payload=json.loads(row["payload_json"])
+                vm_id=result.get("vm_id")
+                if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id) or result.get("state")!="running":
+                    db.rollback(); raise VmCommandError("create result lacks a valid running VM identity")
+                db.execute("""INSERT INTO vm_instances(vm_id,worker_id,image_id,guest_architecture,vcpus,
+                  memory_mb,acceleration,state,disk_bytes,created_at,updated_at,last_command_id)
+                  VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)
+                  ON CONFLICT(vm_id) DO UPDATE SET worker_id=excluded.worker_id,state='running',
+                  updated_at=excluded.updated_at,last_command_id=excluded.last_command_id""",
+                  (vm_id,wid,payload["image_id"],payload["architecture"],payload["vcpus"],
+                   payload["memory_mb"],payload["acceleration"],int(result.get("disk_bytes",0)),
+                   now,now,cid))
+            elif state=="completed" and row["operation"]=="stop":
+                vm_id=json.loads(row["payload_json"])["vm_id"]
+                db.execute("UPDATE vm_instances SET state='stopped',updated_at=?,last_command_id=? WHERE vm_id=? AND worker_id=?",
+                           (now,cid,vm_id,wid))
             self._event(db,cid,wid,state,{"error":error} if error else {},now)
             final=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
             db.commit(); return self._decode(final)
+    def list_commands(self,limit=100):
+        if type(limit) is not int or not 1<=limit<=500: raise ValueError("limit must be 1..500")
+        with self._connect() as db:
+            rows=db.execute("SELECT * FROM vm_commands ORDER BY created_at DESC LIMIT ?",(limit,)).fetchall()
+        return [self._decode(row) for row in rows]
+    def list_instances(self,limit=200):
+        if type(limit) is not int or not 1<=limit<=1000: raise ValueError("limit must be 1..1000")
+        with self._connect() as db:
+            rows=db.execute("SELECT * FROM vm_instances ORDER BY created_at DESC LIMIT ?",(limit,)).fetchall()
+        return [dict(row) for row in rows]
     def get(self,command_id):
         with self._connect() as db: row=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(command_id,)).fetchone()
         if not row: raise KeyError(command_id)
