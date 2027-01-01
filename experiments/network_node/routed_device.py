@@ -156,3 +156,28 @@ class MatrixFlowRoutedDevice:
             route["destination_worker"], route["service"], timeout
         )
         return {"route": route, "transport": transport, "stream": stream}
+
+class ReverseLinkMuxAdapter:
+    """Adapt existing reverse_tcp_bridge MuxTunnel to routed-device opens.
+
+    BridgeController.route_open already understands kind=vport, resolves the
+    destination virtual IP/port, and opens the named service over the target
+    worker's authenticated reverse link.
+    """
+
+    def __init__(self, source_mux, address_by_worker, service_ports):
+        self.source_mux = source_mux
+        self.address_by_worker = dict(address_by_worker)
+        self.service_ports = dict(service_ports)
+
+    def open_stream(self, target_worker, service, timeout=10):
+        if target_worker not in self.address_by_worker:
+            raise RouteError("target worker has no registered virtual address")
+        matching = [port for port, name in self.service_ports.items() if name == service]
+        if len(matching) != 1:
+            raise RouteError("service must map to exactly one virtual TCP port")
+        return self.source_mux.open_stream({
+            "kind": "vport", "address": self.address_by_worker[target_worker],
+            "port": matching[0],
+        }, timeout=timeout)
+
