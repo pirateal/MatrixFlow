@@ -160,13 +160,16 @@ Qualified:
 - typed worker-local create/stop;
 - durable command leases over the existing authenticated pool stream;
 - private writable disk cloning from a local image catalogue;
-- controller-side VM inventory and dashboard create/stop controls;
-- manager recovery after process recreation within a persistent worker host.
+- controller-side VM inventory and dashboard create/stop/checkpoint controls;
+- manager recovery after process recreation within a persistent worker host;
+- worker heartbeat and loss reconciliation;
+- stopped-VM checkpoint command using the worker's existing BlobStore;
+- automatic controller replication to two online storage peers through authenticated Mux storage streams, with verified acknowledgements and SQLite receipts.
 
 Not yet qualified:
 - full distribution image creation/import and cloud-init/SSH access;
 - VM disk and process survival across GitHub runner recycling;
-- live status heartbeat and automatic reconciliation after worker loss;
+- durable VM disk/process survival across full runner recycling (replication is qualified between live workers, but the worker storage lifecycle itself must persist);
 - guest networking, routed overlay integration and inbound access;
 - KVM acceleration on GitHub-hosted runners;
 - multi-VM density, hostile-guest isolation and production security hardening;
@@ -175,13 +178,14 @@ Not yet qualified:
 **Important:** CI proves the software path and guest boot under disposable QEMU TCG runners. To launch a useful VM from a long-lived HyperCloud deployment, install QEMU on an eligible persistent worker, provision a matching image directory, enable `--enable-vm-execution`, configure the shared controller database and bearer token, then verify the worker is online. A dashboard command is marked running only after the worker reports success.
 
 Main remains untouched. No merge has been made.
-\n## Stopped-VM checkpoint command and storage replication
+
+## Stopped-VM checkpoint command and storage replication
 
 The authenticated worker command queue now supports `checkpoint` for a controller-confirmed stopped VM. The dashboard exposes a Checkpoint action only for stopped instances, and the bearer-token API accepts `POST /api/vms/checkpoint` with `request_id`, `vm_id`, and `target_worker` (plus optional `chunk_size`). The API checks the registered owner and active worker before enqueueing.
 
 `VmWorkerExecutor` executes the command using `experiments/hypercloud/vm_disk_checkpoint.py`. The manager must confirm the VM is stopped; the disk must be a regular non-symlink file inside the worker's private VM state root. The exporter stores SHA-256-verified immutable chunks in that worker's existing BlobStore and returns a path-free receipt.
 
-The new `experiments/hypercloud/vm_checkpoint_replication.py` provides a controller-side `VmCheckpointReplicator`. It accepts the existing authenticated `StorageClient` instances, verifies checkpoint metadata and source integrity, replicates to two distinct storage nodes by default, waits for end-to-end SHA-256 acknowledgements, and records an idempotent receipt in SQLite.
+The new `experiments/hypercloud/vm_checkpoint_replication.py` provides a controller-side `VmCheckpointReplicator`. The `pool_fabric` controller starts a background supervisor that discovers online worker Mux storage streams, prefers standby peers, verifies checkpoint metadata and source integrity, replicates to two distinct storage nodes, waits for end-to-end SHA-256 acknowledgements, and records an idempotent receipt in the shared controller SQLite database. If there are not enough peers, it defers and retries.
 
-**Important boundary:** the worker checkpoint command currently stores its initial copy on the source worker. The replication coordinator is implemented as a reusable service component, but automatic invocation from the live controller after checkpoint completion and controller-scheduled restore/boot are still pending. A checkpoint is not runner-cycle durable until its replicas are successfully placed on other workers, and those workers' underlying storage must itself persist across runner recycling.
+**Qualification:** [full workflow 53143859075](https://github.com/pirateal/MatrixFlow/actions/runs/53143859075) passed on both architectures, including controller-driven replication to two standby storage nodes and full digest verification. The replicas are on separate worker storage nodes, but this does not yet prove persistence after all GitHub runners recycle. Automatic restore/boot and failover scheduling remain future work.
 
