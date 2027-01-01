@@ -83,6 +83,14 @@ class ExecutionLeaseGuardTests(unittest.TestCase):
         self.assertEqual(self.expired, ["execution lease expired"])
         guard.stop_watchdog()
 
+    def test_external_controller_revoke_triggers_watchdog_stop(self):
+        self.guard.accept(self.grant(), authenticated_worker_id="worker-a")
+        with self.guard._connect() as db:
+            db.execute("UPDATE worker_execution_lease SET revoked=1 WHERE worker_id='worker-a'")
+        self.assertFalse(self.guard.status()["authorized"])
+        self.assertTrue(self.guard.tick())
+        self.assertEqual(self.expired, ["execution lease revoked"])
+
     def test_superseded_guard_cannot_stop_guests_for_newer_epoch(self):
         old = self.guard
         old.accept(self.grant(epoch=1), authenticated_worker_id="worker-a")
