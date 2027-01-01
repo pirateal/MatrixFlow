@@ -9,7 +9,7 @@ from __future__ import annotations
 import base64, hashlib, json, re, urllib.error, urllib.parse, urllib.request
 from threading import RLock
 
-MAX_OBJECT_BYTES = 256 * 1024
+MAX_OBJECT_BYTES = 40 * 1024
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 
 class GitHubAPIError(RuntimeError):
