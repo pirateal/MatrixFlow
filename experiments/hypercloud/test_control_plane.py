@@ -8,11 +8,10 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-POOL = ROOT.parent / "hardware_pool"
-sys.path.insert(0, str(POOL))
+sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT))
 
-from pool_manager import HardwarePool
+from hardware_pool.pool_manager import HardwarePool
 from control_plane import HypercloudControlPlane
 
 
