@@ -21,18 +21,27 @@ jobs:
     name: TripoSR single-cube CPU reconstruction
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           sparse-checkout: experiments/3d_asset_generation
-      - name: Install TripoSR with isolated build prerequisites
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.14"
+          architecture: x64
+          cache: pip
+      - name: Install TripoSR CPU dependencies
         shell: bash
         run: |
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build libgl1 libglib2.0-0
-          python3.10 -m venv .venv
+          python -m venv .venv
           . .venv/bin/activate
           python -m pip install --upgrade pip setuptools wheel scikit-build-core cmake ninja
           python -m pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cpu
@@ -46,12 +55,10 @@ jobs:
           import torchmcubes
           print("TRIPOSR_IMPORT_OK", torch.__version__, "cuda=", torch.cuda.is_available())
           assert not torch.cuda.is_available()
+          assert torch.version.cuda is None
           PY
-      - name: Generate cube input and run TripoSR
+      - name: Generate cube input and run TripoSR on CPU
         shell: bash
-        env:
-          OMP_NUM_THREADS: "4"
-          MKL_NUM_THREADS: "4"
         run: |
           set -euxo pipefail
           . .venv/bin/activate
@@ -79,18 +86,25 @@ jobs:
     name: OpenAI Shap-E text-to-3D CPU smoke test
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           sparse-checkout: experiments/3d_asset_generation
-      - name: Install Shap-E
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10.14"
+          architecture: x64
+          cache: pip
+      - name: Install Shap-E CPU dependencies
         shell: bash
         run: |
           set -euxo pipefail
-          sudo apt-get update
-          sudo apt-get install -y build-essential
-          python3.10 -m venv .venv
+          python -m venv .venv
           . .venv/bin/activate
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cpu
@@ -100,12 +114,10 @@ jobs:
           from shap_e.models.download import load_model, load_config
           print("SHAPE_IMPORT_OK", torch.__version__, "cuda=", torch.cuda.is_available())
           assert not torch.cuda.is_available()
+          assert torch.version.cuda is None
           PY
-      - name: Generate a coarse cube mesh with Shap-E
+      - name: Generate a coarse cube mesh with Shap-E on CPU
         shell: bash
-        env:
-          OMP_NUM_THREADS: "4"
-          MKL_NUM_THREADS: "4"
         run: |
           set -euxo pipefail
           . .venv/bin/activate
@@ -117,6 +129,7 @@ jobs:
           from shap_e.models.download import load_model, load_config
           from shap_e.util.notebooks import decode_latent_mesh
           from shap_e.util.mesh import write_ply
+          assert not torch.cuda.is_available()
           device = torch.device("cpu")
           xm = load_model("transmitter", device=device)
           model = load_model("text300M", device=device)
