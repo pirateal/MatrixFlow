@@ -150,6 +150,18 @@ class CompilerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_boolean_circuit(net)
 
+    def test_output_cannot_also_be_consumed_without_copy(self):
+        net = {
+            "inputs": ["a", "b"],
+            "outputs": ["x", "z"],
+            "gates": [
+                {"op": "XOR", "inputs": ["a", "b"], "output": "x"},
+                {"op": "NOT", "inputs": ["x"], "output": "z"},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "insert COPY"):
+            compile_boolean_circuit(net)
+
     def test_fanout_without_copy_rejected(self):
         net = {
             "inputs": ["a", "b"],
