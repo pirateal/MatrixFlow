@@ -96,3 +96,10 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror \
             test_fp4_graph_scheduler.c -o test_fp4_graph_scheduler
           ./test_fp4_graph_scheduler --repeats 7
+
+      - name: Benchmark parallel graph branch execution and dispatch overhead
+        working-directory: experiments/npu_backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror -pthread \
+            test_fp4_graph_parallel.c -o test_fp4_graph_parallel
+          ./test_fp4_graph_parallel --repeats 7
