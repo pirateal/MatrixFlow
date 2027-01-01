@@ -27,7 +27,8 @@ from tcp_mux import MuxTunnel
 from storage_service import (
     STORAGE_OPEN, DistributedStorageVolume, StorageClient, StorageNode,
 )
-from blob_store import BlobStore\nfrom vm_control import VmCommandQueue
+from blob_store import BlobStore
+from vm_control import VmCommandQueue
 
 CONTROL_KIND = "pool-control"
 MAX_FRAME = 65536
