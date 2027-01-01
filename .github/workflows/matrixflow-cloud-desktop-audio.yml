@@ -47,6 +47,79 @@ jobs:
           printf "%s\n" "$ALEX_USER ALL=(ALL:ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/matrixflow-alex >/dev/null
           sudo chmod 440 /etc/sudoers.d/matrixflow-alex
           sudo visudo -cf /etc/sudoers.d/matrixflow-alex
+
+          # SSH requires the operator's own public key. The matching private
+          # key remains on the operator's computer and is never put in Actions.
+          SSH_ENABLED=false
+          SSH_HOST_FINGERPRINT=""
+          if [ -n "$MATRIXFLOW_SSH_PUBLIC_KEY" ]; then
+            SSH_KEY_FILE="$(mktemp)"
+            printf '%s\n' "$MATRIXFLOW_SSH_PUBLIC_KEY" | tr -d '\r' > "$SSH_KEY_FILE"
+            if ! awk 'NF { if ($1 != "ssh-ed25519") exit 1; count++ } END { if (count == 0) exit 1 }' "$SSH_KEY_FILE"; then
+              echo "MATRIXFLOW_SSH_PUBLIC_KEY must contain OpenSSH-format ssh-ed25519 public-key lines."
+              exit 1
+            fi
+            ssh-keygen -lf "$SSH_KEY_FILE" >/tmp/matrixflow-authorized-key-fingerprints.txt
+            sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" -m 0700 "/home/$ALEX_USER/.ssh"
+            sudo install -o "$ALEX_USER" -g "$ALEX_USER" -m 0600 "$SSH_KEY_FILE" "/home/$ALEX_USER/.ssh/authorized_keys"
+            rm -f "$SSH_KEY_FILE"
+
+            # Set a random unreported account password so PAM does not reject
+            # the locked user. SSH authentication is public-key-only below.
+            RANDOM_ACCOUNT_PASSWORD="$(openssl rand -hex 48)"
+            printf 'alex:%s\n' "$RANDOM_ACCOUNT_PASSWORD" | sudo chpasswd
+            unset RANDOM_ACCOUNT_PASSWORD
+
+            sudo ssh-keygen -A
+            sudo tee /etc/ssh/sshd_config.d/90-matrixflow-desktop.conf >/dev/null <<'SSHD'
+          Port 22
+          AddressFamily inet
+          ListenAddress 127.0.0.1
+          PermitRootLogin no
+          PubkeyAuthentication yes
+          AuthenticationMethods publickey
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitEmptyPasswords no
+          AllowUsers alex
+          AllowTcpForwarding no
+          AllowAgentForwarding no
+          X11Forwarding no
+          PermitTunnel no
+          PermitTTY yes
+          MaxAuthTries 3
+          LoginGraceTime 30
+          ClientAliveInterval 60
+          ClientAliveCountMax 2
+          SSHD
+            sudo sshd -t
+            sudo systemctl stop ssh.socket 2>/dev/null || true
+            sudo systemctl disable ssh.socket 2>/dev/null || true
+            sudo systemctl enable --now ssh.service
+            sudo systemctl restart ssh.service
+            sudo sshd -T | grep -Fx 'listenaddress 127.0.0.1:22'
+            sudo sshd -T | grep -Fx 'passwordauthentication no'
+            sudo sshd -T | grep -Fx 'authenticationmethods publickey'
+            sudo sshd -T | grep -Fx 'permitrootlogin no'
+            sudo sshd -T | grep -Fx 'allowusers alex'
+            if ! ss -lnt | grep -q '127.0.0.1:22'; then
+              echo "OpenSSH did not bind exclusively to 127.0.0.1:22"
+              sudo systemctl status ssh.service --no-pager || true
+              exit 1
+            fi
+            SSH_HOST_FINGERPRINT="$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
+            SSH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')"
+            echo "::add-mask::$SSH_TOKEN"
+            echo "SSH_ENABLED=true" >> "$GITHUB_ENV"
+            echo "MATRIXFLOW_SSH_TOKEN=$SSH_TOKEN" >> "$GITHUB_ENV"
+            echo "MATRIXFLOW_SSH_HOST_FINGERPRINT=$SSH_HOST_FINGERPRINT" >> "$GITHUB_ENV"
+            SSH_ENABLED=true
+          else
+            echo "SSH_ENABLED=false" >> "$GITHUB_ENV"
+            echo "MATRIXFLOW_SSH_HOST_FINGERPRINT=" >> "$GITHUB_ENV"
+            echo "::notice::SSH is disabled. Add the repository Actions secret MATRIXFLOW_SSH_PUBLIC_KEY to enable key-based login."
+          fi
+
           echo "::add-mask::$AUDIO_TOKEN"
           
           export DISPLAY=:99
