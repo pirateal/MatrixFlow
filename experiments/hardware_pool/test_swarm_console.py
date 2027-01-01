@@ -60,5 +60,16 @@ class SwarmConsoleTests(unittest.TestCase):
             thread.join(timeout=2)
 
 
+
+    def test_v3_dashboard_sections_and_local_only_simulation_are_present(self):
+        page_path = Path(__file__).resolve().parents[2] / "docs" / "swarm" / "index.html"
+        page = page_path.read_text(encoding="utf-8")
+        for section in ("observatory", "research", "architecture", "circuit", "cache", "distributed", "ai", "code", "academy", "roadmap", "community"):
+            self.assertIn('id="' + section + '"', page)
+        self.assertIn("SIMULATION ONLY", page)
+        self.assertIn("connect-src", page)
+        self.assertIn("allow-scripts", page)
+        self.assertIn("api/v1/status", page)
+
 if __name__ == "__main__":
     unittest.main()
