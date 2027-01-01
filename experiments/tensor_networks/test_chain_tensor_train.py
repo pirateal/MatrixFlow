@@ -9,6 +9,7 @@ from chain_tensor_train import (
     reconstruct_chain_truth_tensor,
     evaluate_chain_tt,
     count_chain_models_via_tt,
+    count_tt_models,
 )
 from contraction_planner import execute_plan, greedy_plan
 from mftn_compiler import compile_boolean_circuit, evaluate_boolean_circuit
@@ -80,11 +81,14 @@ class DirectChainTTTests(unittest.TestCase):
         from model_counting import count_models
         for width in range(2, 17):
             net = make_chain(width)
+            tt = compile_boolean_chain_to_tt(net)
             for expected in (0, 1):
                 direct = count_chain_models_via_tt(net, expected)
+                precompiled = count_tt_models(tt, expected)
                 generic = count_models(
                     net, net["outputs"][0], expected_value=expected
                 ).satisfying_assignments
+                self.assertEqual(direct, precompiled)
                 self.assertEqual(direct, generic)
 
     def test_arbitrary_precision_counts_beyond_int64(self):
