@@ -22,8 +22,9 @@ const mf_kernel_descriptor *mf_kernel_registry_at(size_t i) {
 }
 const mf_kernel_descriptor *mf_kernel_select(const char *op,const char *arch,
                                                uint64_t features,size_t n) {
-    (void)arch; (void)features;
-    if(!op || strcmp(op,"add_u32")!=0) return 0;
+    if(!op || !arch || strcmp(op,"add_u32")!=0) return 0;
+    if(strcmp(arch,"x86_64")!=0 && strcmp(arch,"aarch64")!=0 &&
+       strcmp(arch,"portable")!=0) return 0;
     const mf_kernel_descriptor *best=&registry[0];
     for(size_t i=0;i<mf_kernel_registry_count();++i) {
         const mf_kernel_descriptor *candidate=&registry[i];
