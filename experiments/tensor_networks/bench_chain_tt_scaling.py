@@ -7,7 +7,7 @@ import statistics
 import time
 
 from bench_mftn import make_chain
-from chain_tensor_train import (compile_boolean_chain_to_tt, count_chain_models_via_tt, count_tt_models)
+from chain_tensor_train import (compile_boolean_chain_to_tt, count_chain_models_via_tt, count_tt_models, count_chain_models_dp)
 
 
 def operation(op: str, left: int, right: int) -> int:
@@ -56,6 +56,10 @@ def run_case(width: int, repeats: int) -> dict:
         raise AssertionError("TT true count differs from independent DP")
     if false_count != independent_dp(netlist, 0):
         raise AssertionError("TT false count differs from independent DP")
+    if true_count != count_chain_models_dp(netlist, 1):
+        raise AssertionError("TT true count differs from optimized chain DP")
+    if false_count != count_chain_models_dp(netlist, 0):
+        raise AssertionError("TT false count differs from optimized chain DP")
     if true_count + false_count != 1 << width:
         raise AssertionError("TT counts do not cover all input assignments")
     return {
@@ -67,6 +71,9 @@ def run_case(width: int, repeats: int) -> dict:
         "true_count_bits": true_count.bit_length(),
         "precompiled_tt_count_median_ms": round(
             median_ms(lambda: count_tt_models(tt, 1), repeats), 6
+        ),
+        "chain_dp_count_median_ms": round(
+            median_ms(lambda: count_chain_models_dp(netlist, 1), repeats), 6
         ),
         "tt_compile_plus_count_median_ms": round(
             median_ms(lambda: count_chain_models_via_tt(netlist, 1), repeats), 6
