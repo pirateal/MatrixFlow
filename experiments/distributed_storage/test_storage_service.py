@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import socket
 import sys
 import tempfile
@@ -15,11 +16,19 @@ from storage_service import (
     DistributedStorageVolume, STORAGE_OPEN, StorageClient, StorageNode,
     StorageProtocolError, StorageRemoteError,
 )
+from model_cache import HuggingFaceModelFile, ModelCacheGateway
 from tcp_mux import MuxTunnel
 
 
 def deny(metadata):
     raise PermissionError("client accepts no inbound streams")
+
+
+class MemoryResponse(io.BytesIO):
+    def __init__(self, data, headers):
+        super().__init__(data)
+        self.headers = headers
+        self.status = 200
 
 
 class SwarmStorageServiceTests(unittest.TestCase):
@@ -119,6 +128,45 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(result["uploaded_chunks"], expected_chunks - 1)
         self.assertEqual(result["verification"]["sha256"], digest)
         self.assertTrue(node.verify("resume-stream-v1")["verified"])
+
+    def test_model_cache_gateway_streams_and_reuses_huggingface_files(self):
+        data = bytes((i * 41 + 9) & 255 for i in range(217_123))
+        digest = hashlib.sha256(data).hexdigest()
+        spec = HuggingFaceModelFile(
+            "matrixflow-test/tiny-model", "0123456789abcdef0123456789abcdef01234567",
+            "weights/model.safetensors", expected_sha256=digest,
+        )
+        response = MemoryResponse(data, {
+            "Content-Length": str(len(data)),
+            "X-Linked-ETag": f'"{digest}"',
+        })
+        gateway = ModelCacheGateway(self.volume)
+        receipt = gateway.cache_response(
+            spec, response, "node-primary",
+            ["node-standby-a", "node-standby-b"], chunk_size=8192,
+        )
+        self.assertEqual(receipt["sha256"], digest)
+        self.assertEqual(len(receipt["replica_acknowledgements"]), 2)
+        stored_meta = self.stores["node-primary"].manifest(spec.blob_id)["metadata"]
+        self.assertEqual(stored_meta, spec.metadata)
+        self.assertNotIn("token", json.dumps(stored_meta).lower())
+
+        def no_network(*args, **kwargs):
+            raise AssertionError("verified swarm cache should avoid another upstream download")
+
+        reuse_gateway = ModelCacheGateway(self.volume, opener=no_network)
+        reused = reuse_gateway.cache_file(
+            spec, "node-primary",
+            ["node-standby-a", "node-standby-b"], chunk_size=8192,
+        )
+        self.assertTrue(reused["already_cached"])
+        destination = self.root / "cached-model" / "model.safetensors"
+        downloaded = self.volume.download_file(
+            spec.blob_id, destination,
+            node_order=["node-standby-b", "node-standby-a"],
+        )
+        self.assertEqual(downloaded["sha256"], digest)
+        self.assertEqual(destination.read_bytes(), data)
 
     def test_corrupt_replica_is_not_accepted(self):
         source, _ = self.make_source()
