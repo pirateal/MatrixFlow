@@ -1,0 +1,222 @@
+name: MatrixFlow Hypercloud Eight-Worker Compute Campaign
+
+on:
+  workflow_dispatch:
+    inputs:
+      compute_timeout:
+        description: Maximum seconds allowed for the distributed compute phase
+        required: false
+        default: "1200"
+        type: string
+      storage_test_size:
+        description: Storage replica fixture size in bytes
+        required: false
+        default: "16777216"
+        type: string
+  push:
+    branches:
+      - matrixflow-hypercloud-foundation-v1
+    paths:
+      - "experiments/hardware_pool/compute_benchmarks.py"
+      - "experiments/hardware_pool/distributed_compute_campaign.py"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/worker.py"
+      - "experiments/hypercloud/control_plane.py"
+      - ".github/workflows/matrixflow-hypercloud-compute-campaign.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-hypercloud-eight-worker-compute
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Local protocol and workload preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker, transport and campaign code
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile \
+            experiments/hardware_pool/worker.py \
+            experiments/hardware_pool/pool_manager.py \
+            experiments/hardware_pool/pool_fabric.py \
+            experiments/hardware_pool/compute_benchmarks.py \
+            experiments/hardware_pool/distributed_compute_campaign.py \
+            experiments/hardware_pool/test_compute_benchmarks.py \
+            experiments/hypercloud/control_plane.py
+      - name: Run all HardwarePool tests and independent workload checks
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v 2>&1 | tee hardware-pool-preflight.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-compute-preflight
+          path: hardware-pool-preflight.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  controller:
+    name: Eight-worker authenticated controller and benchmark
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-foundation-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Create ephemeral pinned TLS certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/hypercloud-compute.key" \
+            -out "$RUNNER_TEMP/hypercloud-compute.crt" \
+            -subj "/CN=matrixflow-hypercloud-eight-worker-compute" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/hypercloud-compute.key"
+      - name: Publish authenticated rendezvous and run the distributed campaign
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+          MATRIXFLOW_COMPUTE_TIMEOUT: ${{ inputs.compute_timeout || '1200' }}
+          MATRIXFLOW_STORAGE_SIZE: ${{ inputs.storage_test_size || '16777216' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+            > "$RUNNER_TEMP/hypercloud-compute-tunnel.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/hypercloud-compute-tunnel.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/hypercloud-compute-tunnel.log"
+            exit 1
+          fi
+          echo "HYPERCLOUD_COMPUTE_RENDEZVOUS_READY"
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/hypercloud-compute.crt" \
+            --tls-key "$RUNNER_TEMP/hypercloud-compute.key" \
+            --database "$RUNNER_TEMP/hypercloud-compute-pool.sqlite3" \
+            --issue-number 526 \
+            --timeout 360 \
+            --failover-timeout 360 \
+            --heartbeat-timeout 20 \
+            --lease-seconds 180 \
+            --storage-test-size "$MATRIXFLOW_STORAGE_SIZE" \
+            --compute-suite \
+            --compute-timeout "$MATRIXFLOW_COMPUTE_TIMEOUT" \
+            --compute-report "$RUNNER_TEMP/hypercloud-compute-report.json" \
+            | tee "$RUNNER_TEMP/hypercloud-compute-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-eight-worker-compute-report
+          path: |
+            ${{ runner.temp }}/hypercloud-compute-report.json
+            ${{ runner.temp }}/hypercloud-compute-controller.log
+            ${{ runner.temp }}/hypercloud-compute-tunnel.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  workers:
+    name: Compute worker ${{ matrix.worker_id }} (${{ matrix.arch }})
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker_id: pool-worker-1
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-2
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-3
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-4
+            arch: x86-64
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-5
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-6
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-7
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-8
+            arch: ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-foundation-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record actual worker inventory
+        env:
+          MATRIXFLOW_WORKER_ID: ${{ matrix.worker_id }}
+        run: |
+          mkdir -p hypercloud-worker-output
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.worker_id }}" --inventory-only \
+            > "hypercloud-worker-output/${{ matrix.worker_id }}-inventory.json"
+          cat "hypercloud-worker-output/${{ matrix.worker_id }}-inventory.json"
+      - name: Join authenticated fabric and execute leased compute tasks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --timeout 360 \
+            --duration 1800 \
+            --heartbeat-interval 1.0 \
+            --poll-interval 0.20 \
+            --shutdown-wait 600 \
+            --max-generations 1 \
+            --storage-root "$RUNNER_TEMP/hypercloud-storage"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-compute-worker-${{ matrix.worker_id }}
+          path: hypercloud-worker-output/
+          if-no-files-found: error
+          retention-days: 30
