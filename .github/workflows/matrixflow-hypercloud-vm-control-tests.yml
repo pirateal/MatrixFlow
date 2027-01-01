@@ -1,0 +1,58 @@
+name: MatrixFlow HyperCloud Remote VM Control
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/vm_control.py"
+      - "experiments/hypercloud/vm_worker.py"
+      - "experiments/hypercloud/test_vm_control.py"
+      - "experiments/hypercloud/test_vm_worker.py"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/test_pool_fabric.py"
+      - ".github/workflows/matrixflow-hypercloud-vm-control-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  remote-vm-control:
+    name: Remote VM control tests on ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile remote VM control path
+        env:
+          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/distributed_storage
+        run: |
+          python3 -m py_compile \
+            experiments/hypercloud/vm_control.py \
+            experiments/hypercloud/vm_worker.py \
+            experiments/hardware_pool/pool_fabric.py \
+            experiments/hypercloud/microvm_manager.py \
+            experiments/hypercloud/qemu_microvm.py
+      - name: Test durable controller VM command queue
+        env:
+          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool
+        run: python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_control.py' -v
+      - name: Test worker image catalogue and VM adapter
+        env:
+          PYTHONPATH: experiments/hypercloud
+        run: python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
+      - name: Test authenticated pool transport and existing VM lifecycle
+        env:
+          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/distributed_storage
+        run: |
+          python3 -m unittest discover -s experiments/hardware_pool -p 'test_pool_fabric.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_microvm_manager.py' -v
