@@ -143,3 +143,33 @@ The new regression test creates and stops a source VM in the durable controller 
 Both architecture jobs passed the complete VM qualification sequence: compilation, typed VM lifecycle, durable queue and worker adapter tests, dashboard telemetry and bearer API tests, HardwarePool/authenticated-fabric regressions, real QEMU guest create/stop, dashboard launch controls, and evidence upload.
 
 This is an intentional safety boundary, not a restore-recovery implementation. Restore reconciliation still requires a worker-side proof that binds the deterministic VM identity and exact manager specification to the restored disk, independently verifies the checkpoint manifest and disk digest, and confirms current guest-ready state. Until that proof is implemented and validated by the controller, uncertain restore commands remain quarantined. No automatic failover or authoritative source-worker fencing is claimed.
+
+
+## Evidence-based restore reconciliation — implementation and qualification
+
+**Implementation branch:** `matrixflow-hypercloud-virtualization-v1`  
+**Full qualification passed:** [run #53152433574](https://github.com/pirateal/MatrixFlow/actions/runs/53152433574), both x86-64 and ARM64.
+
+The worker's read-only restore reconciliation now inspects the deterministic VM ID derived from the original command. It refuses to infer non-execution from an absent manager record; restore absence remains ambiguous because disk or temporary-file side effects may exist.
+
+For a completed restore, the worker now requires all of the following evidence to agree:
+
+1. The command payload has the exact restore schema and command-derived VM identity.
+2. The durable manager record names that VM and its exact requested architecture, vCPU, memory, acceleration, timeout, and network-disabled configuration.
+3. The recorded disk path is exactly the deterministic destination disk.
+4. Kernel and initramfs paths still resolve to the installed, allowlisted image for the command.
+5. The authenticated storage client can reopen the complete HyperCloud checkpoint manifest; checkpoint kind, source VM, architecture, size and SHA-256 metadata must be valid.
+6. The replica's storage verification agrees with the manifest, and the restored disk's size and independently computed SHA-256 agree with the checkpoint.
+7. The manager reports the VM currently running and the serial log contains the guest-ready marker.
+
+Only then does the worker return the existing strict restore-result schema. Missing storage access, missing manager records, mismatched specs, corrupt disks, missing serial proof, or stopped guests return ambiguous evidence. Restore reconciliation never returns `not_executed`.
+
+The controller now accepts completed restore reconciliation only for the authenticated command's pinned worker and deterministic VM ID. It checks the exact evidence schema, source/blob identity, architecture, disabled guest networking, verified/boot flags, digest syntax, and disk-size bounds. It also finds the controller-recorded completed checkpoint command for that source VM and blob and requires the reported digest and size to match that checkpoint receipt. The source VM must still be controller-recorded stopped. The controller then uses the ordinary completion path to atomically add the restored VM to inventory.
+
+A restore cannot be requeued based on an absence claim. The new regression test explicitly verifies that `not_executed` evidence is rejected and the restore remains quarantined. Additional tests cover a valid restored disk, local disk corruption, unavailable verification, checkpoint digest mismatch, deterministic VM identity, and controller restart quarantine.
+
+**Qualification:** run [#53152433574](https://github.com/pirateal/MatrixFlow/actions/runs/53152433574) passed both architecture jobs. The full workflow includes the durable command queue and worker adapter suites, dashboard/API tests, HardwarePool/authenticated-fabric regressions, real QEMU guest create/stop, dashboard launch checks, and evidence upload.
+
+### Current boundary
+
+This is authenticated worker evidence, not cryptographic hardware attestation. It proves consistency among the controller's checkpoint record and the worker's reported local manager, disk, storage and serial state; it does not prove a malicious or compromised worker is truthful. It does not establish authoritative source-worker fencing, protect against a partitioned old host resuming execution, or enable automatic lost-worker failover. The source-worker live/recent-heartbeat admission gate remains in place, and uncertain restore commands without complete proof remain quarantined.
