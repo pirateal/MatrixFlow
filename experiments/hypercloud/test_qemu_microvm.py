@@ -55,6 +55,10 @@ class QemuMicroVmTests(unittest.TestCase):
         with self.assertRaises(VmSpecError):
             validate_spec({**self.spec, "qemu_args": ["-netdev", "user"]})
 
+    def test_rejects_malformed_acceleration_type(self):
+        with self.assertRaises(VmSpecError):
+            validate_spec({**self.spec, "acceleration": ["tcg", "kvm"]})
+
     def test_rejects_network_enablement(self):
         with self.assertRaises(VmSpecError):
             validate_spec({**self.spec, "network": "user"})
