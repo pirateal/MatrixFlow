@@ -9,6 +9,7 @@ on:
       - "experiments/network_node/**"
       - ".github/workflows/nakengine-hypercloud-distributed-scaling.yml"
       - "experiments/nakengine_hypercloud_pilot/**"
+      - "docs/nakengine-hypercloud-benchmarks.md"
   workflow_dispatch:
 permissions:
   contents: read
