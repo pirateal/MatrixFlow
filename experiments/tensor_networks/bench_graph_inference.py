@@ -78,6 +78,7 @@ def main():
             "models_output_1": one.count,
             "elimination_variables": len(one.elimination_order),
             "induced_width": one.induced_width,
+            "propagated_wires": one.propagated_wires,
             "peak_intermediate_elements": one.peak_intermediate_elements,
             "total_table_elements": one.total_table_elements,
             "inference_median_ms": round(one_ms, 6),
