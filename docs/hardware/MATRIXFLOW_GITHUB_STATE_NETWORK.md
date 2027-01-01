@@ -14,7 +14,7 @@ The controller uses two Git branches in the configured state repository:
 - `matrixflow-state-primary`
 - `matrixflow-state-mirror`
 
-Objects are stored under `objects/<key>.json`. Each envelope contains a schema
+Objects are stored under `objects/<key>` so original configuration filenames and extensions are preserved. Each envelope contains a schema
 version, logical key, base64 payload and SHA-256 digest. The controller writes
 the primary first and then the mirror. A write is reported protected only after
 both writes succeed. `verify` compares both copies; reads prefer primary and
