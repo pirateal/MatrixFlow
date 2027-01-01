@@ -50,8 +50,13 @@ jobs:
           python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
           git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git "$RUNNER_TEMP/TripoSR"
           cd "$RUNNER_TEMP/TripoSR"
-          python -m pip install -r requirements.txt
-          python -m pip install git+https://github.com/tatsy/torchmcubes.git
+          # TripoSR lists torchmcubes in requirements.txt, but its PEP 517
+          # metadata hook needs the already-installed torch package.
+          # Install the remaining requirements first, then build torchmcubes
+          # in the active environment without build isolation.
+          grep -v -E '^[[:space:]]*git\+https://github.com/tatsy/torchmcubes([.]git)?([[:space:]]|$)' requirements.txt > requirements-matrixflow.txt
+          python -m pip install -r requirements-matrixflow.txt
+          python -m pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git
           python - <<'PY'
           import torch
           print("TORCH",torch.__version__,"CUDA",torch.cuda.is_available())
