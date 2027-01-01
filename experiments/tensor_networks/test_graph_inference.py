@@ -9,6 +9,7 @@ from graph_inference import (
     count_boolean_network_models,
 )
 from mftn_compiler import evaluate_boolean_circuit
+from graph_families import make_pairwise_or_clique
 
 
 def reconvergent_netlist():
@@ -104,6 +105,26 @@ class GraphInferenceTests(unittest.TestCase):
         net = reconvergent_netlist()
         result = count_boolean_network_models(net)
         self.assertEqual(result.count, 8)
+
+    def test_complete_pair_graph_matches_closed_form_and_brute_force(self):
+        for width in range(3, 7):
+            net = make_pairwise_or_clique(width)
+            result_one = count_boolean_network_models(net, {net["outputs"][0]: 1})
+            result_zero = count_boolean_network_models(net, {net["outputs"][0]: 0})
+            self.assertEqual(result_one.count, width + 1)
+            self.assertEqual(result_zero.count, (1 << width) - width - 1)
+            self.assertEqual(result_one.count + result_zero.count, 1 << width)
+            brute = 0
+            for bits in itertools.product((0, 1), repeat=width):
+                outputs = evaluate_boolean_circuit(net, dict(zip(net["inputs"], bits)))
+                brute += outputs[net["outputs"][0]]
+            self.assertEqual(result_one.count, brute)
+        self.assertGreater(
+            count_boolean_network_models(
+                make_pairwise_or_clique(6), {"all13": 1}
+            ).induced_width,
+            3,
+        )
 
     def test_unconstrained_primary_input_contributes_factor_two(self):
         net = {
