@@ -47,7 +47,7 @@ class VmWorkerExecutorTests(unittest.TestCase):
         kernel=root/"kernel"; kernel.write_bytes(b"kernel")
         initrd=root/"initrd"; initrd.write_bytes(b"initrd")
         disk=root/"disk.raw"; disk.write_bytes(b"x"*(1024*1024))
-        fake_qemu=root/"qemu-system-"+self._arch()
+        fake_qemu=root/("qemu-system-"+self._arch())
         fake_qemu.write_text("#!/usr/bin/env python3\\nimport time\\ntime.sleep(60)\\n")
         fake_qemu.chmod(0o755)
         with patch("vm_worker.MicroVmManager",side_effect=lambda database,log_root,**kw:
