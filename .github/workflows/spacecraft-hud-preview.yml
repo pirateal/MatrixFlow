@@ -1,0 +1,46 @@
+name: Spacecraft HUD preview
+on:
+  push:
+    branches:
+      - matrixflow-spacecraft-hud-web-v1
+    paths:
+      - "experiments/spacecraft_hud_web/**"
+      - ".github/workflows/spacecraft-hud-preview.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  deployments: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate HUD page structure
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          page = Path("experiments/spacecraft_hud_web/index.html").read_text()
+          class Check(HTMLParser):
+              def error(self, message):
+                  raise AssertionError(message)
+          Check().feed(page)
+          required = ["three.module.js", "WebGLRenderer", "Proximity radar", "THROTTLE", "CYCLE TARGET", "RESET FLIGHT"]
+          missing = [item for item in required if item not in page]
+          if missing:
+              raise SystemExit(f"Missing HUD features: {missing}")
+          print("HUD HTML parsed; required 3D and interaction markers found.")
+          PY
+  deploy-preview:
+    needs: validate
+    if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && vars.CLOUDFLARE_PAGES_PROJECT != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy Cloudflare Pages branch preview
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy experiments/spacecraft_hud_web --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }} --branch=matrixflow-spacecraft-hud-web-v1
+          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
