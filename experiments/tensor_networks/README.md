@@ -55,7 +55,37 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 ## Current implementation status
 
 - Minimal Boolean tensor primitives and exact pairwise contraction are implemented.
-- A first netlist frontend supports AND/OR/XOR/NAND/NOT gate networks with single-use internal wires. Fan-out currently requires an explicit COPY representation and is rejected rather than silently miscompiled.
-- A greedy contraction planner estimates intermediate tensor sizes and multiply-add work. These are symbolic estimates, not hardware measurements.
-- GitHub Actions CI is configured to run the unit suite on Ubuntu x86-64 and ARM64.
-- Next: add explicit wire/COPY semantics, circuit truth-table enumeration, compare contraction orders against exhaustive optima for small graphs, then implement semantics-preserving rewrite rules.
+- The netlist frontend supports AND/OR/XOR/NAND/NOT and explicit COPY fan-out (one input wire to two named output wires). Every wire is constrained to one consumer unless copied.
+- An independent scalar evaluator provides a second implementation for exhaustive truth-table equivalence checks.
+- Greedy contraction planning now completes connected contractions before forming outer products between disconnected components.
+- An exhaustive contraction-order oracle searches up to eight tensors, minimizing peak intermediate elements first and estimated multiply-add work second. It is an exponential small-network reference, not a production planner.
+- The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
+- GitHub Actions runs exact tests and benchmark sweeps on Ubuntu x86-64 and ARM64.
+
+## Verified benchmark snapshot (2027-01-01)
+
+Workflow run [#53091560927](https://github.com/pirateal/MatrixFlow/actions/runs/53091560927) passed on both architectures. Each measurement is the median of five repetitions inside one runner job; values are milliseconds. The benchmark builds a small Boolean gate chain and verifies every output assignment exactly against the independent scalar evaluator.
+
+| Width (input bits) | x86-64 end-to-end | x86-64 scalar | ARM64 end-to-end | ARM64 scalar |
+|---:|---:|---:|---:|---:|
+| 3 | 0.093 | 0.033 | 0.034 | 0.012 |
+| 4 | 0.166 | 0.079 | 0.055 | 0.029 |
+| 6 | 0.433 | 0.442 | 0.145 | 0.165 |
+| 8 | 0.896 | 2.196 | 0.301 | 0.826 |
+| 10 | 1.627 | 6.784 | 0.548 | 4.011 |
+| 12 | 1.831 | 33.437 | 0.934 | 19.007 |
+
+Interpretation and limits:
+- For this specific chain, the complete MFTN path (compile + plan + contract) becomes competitive around width 6 and is faster than the Python scalar reference at larger widths.
+- The narrow cases lose because fixed compilation/planning overhead dominates.
+- This is a proof-of-concept comparison against a Python dictionary-based scalar evaluator, not an optimized native Boolean baseline and not a general MatrixFlow speedup claim.
+- The tensor result is a dense truth table with 2**(width + 1) elements; this benchmark does not demonstrate scaling to large circuits or reduced asymptotic complexity.
+- x86-64 and ARM64 values are within-job observations and should not be interpreted as a controlled cross-architecture ranking.
+
+## Next engineering steps
+
+1. Add randomized generated circuits and stronger exhaustive equivalence tests, including multiple COPY levels and output fan-out.
+2. Add a measured contraction-order comparison (greedy vs exhaustive oracle) across small graph families, recording plan time, peak intermediate size and work.
+3. Specify a tiny, formal Boolean/phase-free rewrite subset with explicit preconditions and exhaustive equivalence checks. Keep it clearly separate from full ZH-calculus claims.
+4. Explore tree tensor networks / MPS only after the dense exact reference is stable; track approximation error explicitly if truncation is introduced.
+5. Compare against optimized native scalar and existing MatrixFlow FP4 kernels before making performance claims.
