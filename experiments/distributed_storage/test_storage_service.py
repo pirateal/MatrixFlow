@@ -634,5 +634,44 @@ class SwarmStorageServiceTests(unittest.TestCase):
         )
         self.assertEqual(materialized.read_bytes(), expected)
 
+
+    def test_health_audit_and_bounded_recovery_cycle_repair_lost_worker_copy(self):
+        source, expected = self.make_source()
+        uploaded = self.volume.upload_file(
+            source, "scheduled-recovery-test", primary_node="node-primary",
+            replica_nodes=["node-standby-a", "node-standby-b"],
+            chunk_size=4096,
+        )
+        index = ModelCacheIndex(self.root / "scheduled-recovery.sqlite3")
+        index.register({
+            "blob_id": uploaded["blob_id"], "repository": "org/model",
+            "revision": "immutable-revision", "filename": "model.gguf",
+            "size_bytes": uploaded["size_bytes"], "sha256": uploaded["sha256"],
+            "primary_node": "node-primary",
+            "replica_nodes": ["node-standby-a", "node-standby-b"],
+        })
+        # Simulate a worker disappearing; its indexed copy must be marked down.
+        self.client_muxes["node-standby-b"].close()
+        audit = index.audit_replicas(self.nodes, [uploaded["blob_id"]])
+        self.assertIn("node-standby-b", audit["unhealthy_nodes"])
+        self.assertEqual(
+            set(index.healthy_nodes(uploaded["blob_id"])),
+            {"node-primary", "node-standby-a"},
+        )
+
+        replacement = self.add_node("node-recovery-target")
+        index.set_node_policy(
+            "node-recovery-target", quota_bytes=10_000_000,
+            measured_used_bytes=0, latency_ms=4.0,
+        )
+        cycle = index.run_recovery_cycle(self.nodes)
+        self.assertEqual(cycle["planned"], 1)
+        self.assertEqual(cycle["recovered"], 1)
+        self.assertEqual(cycle["failed"], 0)
+        self.assertIn("node-recovery-target", index.healthy_nodes(uploaded["blob_id"]))
+        recovered = self.nodes["node-recovery-target"].verify(uploaded["blob_id"])
+        self.assertTrue(recovered["verified"])
+        self.assertEqual(recovered["sha256"], hashlib.sha256(expected).hexdigest())
+
 if __name__ == "__main__":
     unittest.main()
