@@ -725,7 +725,10 @@ class BridgeController:
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
             if self.ready.wait(180):
-                self.done.wait(180)
+                # A formed worker session is owned by the controller lifetime,
+                # not by a fixed handler timeout. Long benchmarks and recovery
+                # phases may legitimately exceed three minutes.
+                self.done.wait()
         except Exception as exc:
             print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
             if ws is not None and not self.ready.is_set():
