@@ -30,7 +30,14 @@ jobs:
             python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps \
             openssh-server xclip xsel
           python3 -m venv /tmp/matrixflow-audio-venv
-          /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check 'websockets>=14,<16'
+          /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check 'websockets>=14,<16' websocket-client
+
+      - name: Validate SSH bridge helpers
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/cloud_desktop/ssh_websocket_bridge.py experiments/cloud_desktop/ssh_bridge_client.py experiments/cloud_desktop/test_ssh_bridge.py
+          cd experiments/cloud_desktop
+          /tmp/matrixflow-audio-venv/bin/python -m unittest -v test_ssh_bridge
 
       - name: Start protected desktop, PulseAudio and browser audio bridge
         id: desktop
@@ -398,6 +405,20 @@ jobs:
             echo "The URL and credentials are temporary. Keep them private; anyone with them can administer this runner."
             echo
             echo "**Clipboard:** open the small noVNC sidebar tab at the left edge of the display, then select Clipboard. Paste host text there and send it to Linux; use Ctrl+Shift+C in a terminal and the sidebar to retrieve selected text."
+            echo
+            if [[ "$SSH_ENABLED" == "true" ]]; then
+              echo "**SSH:** enabled. OpenSSH is bound to 127.0.0.1 only; password authentication is disabled and public-key login as alex is required."
+              echo
+              echo "**SSH WebSocket endpoint:** $URL/ssh/"
+              echo
+              echo "**One-run SSH bridge ticket:** $MATRIXFLOW_SSH_TOKEN"
+              echo
+              echo "**SSH server host-key fingerprint:** $MATRIXFLOW_SSH_HOST_FINGERPRINT"
+              echo
+              echo "Download experiments/cloud_desktop/ssh_bridge_client.py from branch matrixflow-cloud-desktop-ssh-bridge-v1. Install websocket-client on Windows, run the bridge client with this desktop URL, then connect PuTTY to 127.0.0.1:2222 as alex using the matching private key."
+            else
+              echo "**SSH:** not enabled. Add the repository Actions secret MATRIXFLOW_SSH_PUBLIC_KEY containing your OpenSSH-format Ed25519 public key, then start this workflow again."
+            fi
             echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
