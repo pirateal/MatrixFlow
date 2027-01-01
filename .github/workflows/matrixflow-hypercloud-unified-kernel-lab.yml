@@ -18,6 +18,7 @@ on:
       - matrixflow-hypercloud-virtualization-v1
     paths:
       - "experiments/hypercloud/kernel_lab/**"
+      - "experiments/cache/cache_workset_bench.c"
       - "experiments/hypercloud/workstreams/**"
       - "docs/hypercloud/HYPERCLOUD_UNIFIED_COMPUTE_TODO_20270102.md"
       - ".github/workflows/matrixflow-hypercloud-unified-kernel-lab.yml"
@@ -86,6 +87,41 @@ jobs:
               done
             done
           done
+      - name: Run cache latency and memory bandwidth diagnostics
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror experiments/cache/cache_workset_bench.c \
+            -o hypercloud-kernel-results/cache-workset-bench
+          hypercloud-kernel-results/cache-workset-bench --accesses 250000 --repeats 3 \
+            > hypercloud-kernel-results/cache-workset-results.json
+          python -m json.tool hypercloud-kernel-results/cache-workset-results.json \
+            > hypercloud-kernel-results/cache-workset-results.pretty.json
+      - name: Compile and run exact tensor contraction-order tests
+        run: |
+          set -euo pipefail
+          SRC=experiments/hypercloud/kernel_lab/tensor_contraction_lab.c
+          cc -O3 -std=c11 -Wall -Wextra -Werror "$SRC" -o hypercloud-kernel-results/tensor-contraction-lab
+          hypercloud-kernel-results/tensor-contraction-lab 64 16 64 16 3 \
+            | tee hypercloud-kernel-results/tensor-right-cheap.json
+          hypercloud-kernel-results/tensor-contraction-lab 16 64 16 64 3 \
+            | tee hypercloud-kernel-results/tensor-left-cheap.json
+          python - <<'PY'
+          import json
+          a=json.load(open("hypercloud-kernel-results/tensor-right-cheap.json"))
+          b=json.load(open("hypercloud-kernel-results/tensor-left-cheap.json"))
+          assert a["correct"] and b["correct"]
+          assert a["selected_order"] == "A*(B*C)"
+          assert b["selected_order"] == "(A*B)*C"
+          PY
+      - name: Capture compiler vectorization diagnostics and assembly
+        run: |
+          set -euo pipefail
+          SRC=experiments/hypercloud/kernel_lab/gemm_kernel_lab.c
+          cc -O3 -std=c11 -march=native -fopt-info-vec-optimized=hypercloud-kernel-results/gemm-vectorization.txt \
+            -S "$SRC" -o hypercloud-kernel-results/gemm-kernel.s
+          cc --version > hypercloud-kernel-results/compiler-version.txt
+          objdump -d -M intel hypercloud-kernel-results/gemm-native-optimized \
+            > hypercloud-kernel-results/gemm-native-disassembly.txt || true
       - name: Run exhaustive MatrixFlow FP4 kernel tests
         run: |
           set -euo pipefail
