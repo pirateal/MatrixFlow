@@ -78,6 +78,15 @@ The tests establish:
 
 This is an interface/planning test, not an accelerator benchmark.
 
+## 64-lane bit-sliced fabric test
+
+The existing `experiments/cache_circuits/fp4_logic_fabric.c` was added to the x86_64 and aarch64 CI qualification. Both passed the 16 LUT2 truth-table checks, exhaustive 1,024-case four-bit ALU check, and MF4-0 tiny instruction-core comparison. The 1,048,576-lane compute-kernel case produced matching scalar/bit-sliced checksums on both architectures.
+
+- x86_64: 186.67 M scalar lane-results/s vs 12.35 B bit-sliced lane-results/s (66.2x compute-kernel ratio).
+- aarch64: 307.26 M scalar lane-results/s vs 21.87 B bit-sliced lane-results/s (71.2x compute-kernel ratio).
+
+These are CPU compute-kernel measurements only. Packing, unpacking, allocation, network transfer and accelerator launch are excluded; they are not NPU results or end-to-end speedups. Full measurements and caveats: [64-lane fabric results](../../experiments/npu_backend/64_lane_fabric_results.md). GitHub Actions: [run 53164682084](https://github.com/pirateal/MatrixFlow/actions/runs/53164682084).
+
 ## Fused MatrixFlow operation proof (CPU reference stage)
 
 Added `experiments/npu_backend/matrixflow_fp4_fused_alu.c` with a stable, allocation-free C ABI for one fused array operation: four-bit ADD modulo 16, XOR, AND or OR selected per element. It includes a separate implementation whose adder is built from the project's LUT2 truth-table primitive. This gives a concrete kernel boundary that can later be wrapped by a QNN HTP UDO / Op Package.
