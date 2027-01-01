@@ -547,5 +547,60 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), source.read_bytes())
 
 
+
+    def test_authenticated_delete_reclaims_only_unreferenced_chunks_and_reports_capacity(self):
+        payload = b"shared-content-addressed-chunk" * 256
+        digest = hashlib.sha256(payload).hexdigest()
+        for blob_id in ("delete-shared-a", "delete-shared-b"):
+            self.stores["node-primary"].begin_blob(
+                blob_id, blob_id + ".bin", len(payload), len(payload),
+                digest, {"kind": "delete-test"},
+            )
+            self.stores["node-primary"].put_chunk(blob_id, 0, payload)
+            self.stores["node-primary"].finalize(blob_id)
+
+        before = self.nodes["node-primary"].disk_usage()
+        self.assertEqual(before["node_id"], "node-primary")
+        self.assertGreaterEqual(before["free_bytes"], 0)
+        result = self.nodes["node-primary"].delete_blob("delete-shared-a")
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["chunks_reclaimed"], 0)
+        self.assertEqual(result["shared_chunks_retained"], 1)
+        self.assertTrue(self.nodes["node-primary"].verify("delete-shared-b")["verified"])
+
+        final = self.nodes["node-primary"].delete_blob("delete-shared-b")
+        self.assertEqual(final["chunks_reclaimed"], 1)
+        self.assertEqual(final["bytes_reclaimed"], len(payload))
+        with self.assertRaises(StorageRemoteError):
+            self.nodes["node-primary"].head("delete-shared-b")
+
+    def test_policy_evict_replica_refuses_pinned_or_last_healthy_copy(self):
+        source, _ = self.make_source()
+        receipt = self.volume.upload_file(
+            source, "policy-delete-test", primary_node="node-primary",
+            replica_nodes=["node-standby-a", "node-standby-b"],
+            chunk_size=4096,
+        )
+        index = ModelCacheIndex(self.root / "eviction-policy.sqlite3")
+        cache_receipt = {
+            "blob_id": receipt["blob_id"], "repository": "org/model",
+            "revision": "abc123", "filename": "weights.bin",
+            "size_bytes": receipt["size_bytes"], "sha256": receipt["sha256"],
+            "primary_node": "node-primary",
+            "replica_nodes": ["node-standby-a", "node-standby-b"],
+        }
+        index.register(cache_receipt)
+        index.pin(receipt["blob_id"], "node-primary", True)
+        with self.assertRaises(Exception):
+            index.evict_replica(self.nodes["node-primary"], receipt["blob_id"])
+        index.pin(receipt["blob_id"], "node-primary", False)
+        # Two healthy copies remain after this eviction; the final copy is protected.
+        removed = index.evict_replica(self.nodes["node-primary"], receipt["blob_id"])
+        self.assertEqual(removed["node"], "node-primary")
+        self.assertEqual(len(removed["remaining_healthy_nodes"]), 2)
+        index.evict_replica(self.nodes["node-standby-a"], receipt["blob_id"])
+        with self.assertRaises(Exception):
+            index.evict_replica(self.nodes["node-standby-b"], receipt["blob_id"])
+
 if __name__ == "__main__":
     unittest.main()
