@@ -8,8 +8,14 @@ existing routed-device/MuxTunnel adapters.
 from __future__ import annotations
 
 import re
+import sys
 import time
+from pathlib import Path
 from typing import Any
+
+_EXPERIMENTS_DIR = str(Path(__file__).resolve().parents[1])
+if _EXPERIMENTS_DIR not in sys.path:
+    sys.path.insert(0, _EXPERIMENTS_DIR)
 
 from hardware_pool.pool_manager import HardwarePool
 
