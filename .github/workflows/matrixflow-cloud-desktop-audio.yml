@@ -59,9 +59,18 @@ jobs:
           # Run the entire desktop inside one real per-user D-Bus session.
           # PulseAudio is also started as alex so browser audio and the capture
           # bridge use the same per-user socket and session environment.
-          sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" USER="$ALEX_USER" LOGNAME="$ALEX_USER" \
-            DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" LIBGL_ALWAYS_SOFTWARE=1 \
-            GALLIUM_DRIVER=llvmpipe dbus-run-session -- bash -lc '
+          # Start alex with a clean environment. GitHub runner XDG paths
+          # otherwise leak into PulseAudio and point at /home/runner.
+          sudo -u "$ALEX_USER" env -i \
+            HOME="/home/$ALEX_USER" USER="$ALEX_USER" LOGNAME="$ALEX_USER" \
+            PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+            XDG_CONFIG_HOME="/home/$ALEX_USER/.config" \
+            XDG_CACHE_HOME="/home/$ALEX_USER/.cache" \
+            XDG_DATA_HOME="/home/$ALEX_USER/.local/share" \
+            XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE \
+            LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            dbus-run-session -- bash -lc '
               set -euo pipefail
               export DISPLAY=:99
               export XDG_RUNTIME_DIR="'"$ALEX_RUNTIME"'"
