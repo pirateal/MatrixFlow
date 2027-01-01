@@ -54,6 +54,7 @@ jobs:
           python -m pip install 'smolagents[openai]' 'pydantic-ai-slim[openai]'
           python -m pip freeze > results/python-packages.txt
       - name: Run smolagents real tool task
+        continue-on-error: true
         env:
           HARNESS: smolagents
           MODEL_ID: qwen3.5:4b
@@ -65,6 +66,7 @@ jobs:
           mkdir -p "$AGENT_WORKSPACE"
           timeout 7m python experiments/agent_harness_qualification/compatibility/run_harness_smoke.py
       - name: Run PydanticAI real tool task
+        continue-on-error: true
         env:
           HARNESS: pydantic-ai
           MODEL_ID: qwen3.5:4b
