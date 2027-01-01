@@ -4,7 +4,8 @@ from pathlib import Path
 from blob_store import BlobStore
 from storage_service import StorageClient, StorageNode
 from vm_checkpoint_replication import VmCheckpointReplicator, VmCheckpointReplicationError
-from vm_disk_checkpoint import CHECKPOINT_KIND\nfrom vm_replica_restore import restore_and_start, GUEST_READY_MARKER
+from vm_disk_checkpoint import CHECKPOINT_KIND
+from vm_replica_restore import restore_and_start, GUEST_READY_MARKER
 
 class VmCheckpointReplicationTests(unittest.TestCase):
     def setUp(self):
