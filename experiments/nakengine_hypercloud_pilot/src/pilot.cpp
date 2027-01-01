@@ -24,7 +24,9 @@ int main(int argc,char** argv) {
   const double ax=std::sin(p.y*1.7+p.z*0.3)*0.0008, ay=std::sin(p.z*1.3+p.x*0.2)*0.0008, az=std::sin(p.x*1.1+p.y*0.4)*0.0008;
   p.vx=(p.vx+ax)*0.9999; p.vy=(p.vy+ay)*0.9999; p.vz=(p.vz+az)*0.9999;
   p.x+=p.vx; p.y+=p.vy; p.z+=p.vz;
-  if(p.x>2.0||p.x< -2.0)p.vx=-p.vx; if(p.y>2.0||p.y< -2.0)p.vy=-p.vy; if(p.z>2.0||p.z< -2.0)p.vz=-p.vz;
+  if(p.x>2.0||p.x< -2.0) p.vx=-p.vx;
+  if(p.y>2.0||p.y< -2.0) p.vy=-p.vy;
+  if(p.z>2.0||p.z< -2.0) p.vz=-p.vz;
  }
  auto end=std::chrono::steady_clock::now(); double checksum=0;
  for(const auto& p:b) checksum+=p.x*0.31+p.y*0.37+p.z*0.41;
