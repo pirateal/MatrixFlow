@@ -1,0 +1,140 @@
+name: MatrixFlow 3D Asset Generation — TripoSR CPU Qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-distributed-storage-model-cache-v1
+    paths:
+      - ".github/workflows/matrixflow-3d-asset-generation.yml"
+      - "experiments/3d_asset_generation/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-3d-assets-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  triposr-cpu:
+    name: TripoSR model download, CPU inference and Blender export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout isolated MatrixFlow branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/3d_asset_generation
+
+      - name: Record runner hardware and free disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports assets
+          {
+            echo "date_utc=$(date -u +%FT%TZ)"
+            echo "arch=$(uname -m)"
+            echo "cpu=$(nproc)"
+            echo "memory_kb=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+            echo "disk_before=$(df -Pk . | tail -1)"
+            lscpu
+          } | tee reports/runner-inventory.txt
+          if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi; else echo "NVIDIA_GPU=not_present"; fi
+
+      - name: Install Blender and Python runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y blender libgl1 libglib2.0-0
+          blender --version | head -n 2
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install numpy==1.26.4
+          python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install omegaconf==2.3.0 Pillow==10.1.0 einops==0.7.0 transformers==4.35.0 trimesh==4.0.5 rembg huggingface-hub imageio[ffmpeg]
+          python -m pip install git+https://github.com/tatsy/torchmcubes.git
+          python - <<'PY'
+          import torch, numpy
+          print("TORCH", torch.__version__, "CUDA_AVAILABLE", torch.cuda.is_available())
+          print("NUMPY", numpy.__version__)
+          assert not torch.cuda.is_available()
+          PY
+
+      - name: Download TripoSR source and create test inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git "$RUNNER_TEMP/TripoSR"
+          . .venv/bin/activate
+          python experiments/3d_asset_generation/make_inputs.py
+          du -sh "$HOME/.cache/huggingface" 2>/dev/null || true
+
+      - name: Download pretrained weights and generate three meshes on CPU
+        shell: bash
+        env:
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          cd "$RUNNER_TEMP/TripoSR"
+          python run.py \
+            "$GITHUB_WORKSPACE/3d-test-inputs/cargo_crate.png" \
+            "$GITHUB_WORKSPACE/3d-test-inputs/evergreen_tree.png" \
+            "$GITHUB_WORKSPACE/3d-test-inputs/service_robot.png" \
+            --device cpu \
+            --chunk-size 512 \
+            --mc-resolution 128 \
+            --no-remove-bg \
+            --model-save-format obj \
+            --output-dir "$GITHUB_WORKSPACE/assets/triposr"
+          test -s "$GITHUB_WORKSPACE/assets/triposr/0/mesh.obj"
+          test -s "$GITHUB_WORKSPACE/assets/triposr/1/mesh.obj"
+          test -s "$GITHUB_WORKSPACE/assets/triposr/2/mesh.obj"
+          du -sh "$HOME/.cache/huggingface" | tee "$GITHUB_WORKSPACE/reports/model-cache-size.txt"
+
+      - name: Convert generated meshes to Blender GLB and verify geometry
+        shell: bash
+        run: |
+          set -euo pipefail
+          for item in "0 cargo_crate" "1 evergreen_tree" "2 service_robot"; do
+            set -- $item
+            idx="$1"
+            name="$2"
+            blender -b --python "$GITHUB_WORKSPACE/experiments/3d_asset_generation/blender_convert.py" -- \
+              --input "$GITHUB_WORKSPACE/assets/triposr/$idx/mesh.obj" \
+              --output "$GITHUB_WORKSPACE/assets/$name.glb" \
+              | tee "$GITHUB_WORKSPACE/reports/$name-blender.log"
+            test -s "$GITHUB_WORKSPACE/assets/$name.glb"
+            test -s "$GITHUB_WORKSPACE/assets/$name.glb.json"
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path("assets")
+          rows=[]
+          for name in ("cargo_crate","evergreen_tree","service_robot"):
+              p=root/(name+".glb.json")
+              d=json.loads(p.read_text())
+              assert d["vertices"] >= 8 and d["faces"] >= 6 and d["glb_bytes"] >= 1024
+              rows.append(d)
+          pathlib.Path("reports/3d-asset-summary.json").write_text(json.dumps(rows, indent=2)+"\n")
+          print("TRIPOSR_BLENDER_3_ASSET_PASS")
+          print(json.dumps(rows, indent=2))
+          PY
+
+      - name: Upload Blender-ready assets and qualification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-triposr-blender-assets
+          path: |
+            assets/*.glb
+            assets/*.glb.json
+            reports/
+            3d-test-inputs/
+          if-no-files-found: error
+          retention-days: 14
