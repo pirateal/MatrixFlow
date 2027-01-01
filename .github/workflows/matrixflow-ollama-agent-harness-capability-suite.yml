@@ -53,6 +53,9 @@ jobs:
       - name: Install DeepSeek Harness
         if: matrix.harness == 'deepseek-harness'
         run: |
+          npm config set prefix "$HOME/.npm-global"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.npm-global/bin:$PATH"
           npm install --global @deepseek-ai/dsh@latest
           dsh --version | tee results/harness-version.txt || dsh --help | head -40 | tee results/harness-version.txt
           ollama launch dsh --model qwen3.5:4b
@@ -60,6 +63,9 @@ jobs:
       - name: Install Cline
         if: matrix.harness == 'cline'
         run: |
+          npm config set prefix "$HOME/.npm-global"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.npm-global/bin:$PATH"
           npm install --global cline
           cline --version | tee results/harness-version.txt
           ollama launch cline --model qwen3.5:4b --config
@@ -67,6 +73,9 @@ jobs:
       - name: Install OpenCode
         if: matrix.harness == 'opencode'
         run: |
+          npm config set prefix "$HOME/.npm-global"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.npm-global/bin:$PATH"
           npm install --global opencode-ai
           opencode --version | tee results/harness-version.txt
           ollama launch opencode --model qwen3.5:4b --config
