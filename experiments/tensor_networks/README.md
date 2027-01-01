@@ -58,6 +58,7 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 
 - Minimal Boolean tensor primitives and exact pairwise contraction are implemented.
 - The netlist frontend supports AND/OR/XOR/NAND/NOT and explicit COPY fan-out (one input wire to two named output wires). Every wire is constrained to one consumer unless copied.
+- A validated TensorNetwork IR records open legs and pairwise bond indices, checks global dimensions, and rejects implicit hyperedges unless represented by explicit COPY/spider tensors.
 - An independent scalar evaluator provides a second implementation for exhaustive truth-table equivalence checks, including seeded generated gate chains.
 - The compiler rejects output wires that are also consumed unless an explicit COPY node branches the signal.
 - Greedy contraction planning now completes connected contractions before forming outer products between disconnected components. The planner rejects indices appearing in more than two tensors; multiway connections must be represented explicitly with COPY or spider nodes.
