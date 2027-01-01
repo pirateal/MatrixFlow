@@ -509,3 +509,5 @@ jobs:
           path: ${{ runner.temp }}/${{ matrix.worker_id }}.log
           if-no-files-found: ignore
           retention-days: 7
+
+# V3 launch trigger: rerun the corrected Alex/noVNC desktop preflight.
