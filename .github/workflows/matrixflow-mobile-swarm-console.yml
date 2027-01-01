@@ -1,4 +1,4 @@
-name: MatrixFlow Mobile Swarm Deck — One-Hour Rotating Pool Test
+name: MatrixFlow Mobile Swarm Deck — Six-Hour Soak Test
 on:
   push:
     branches: [matrixflow-public-pool-rotation-v1, matrixflow-public-pool-rotation-hotfix-v1]
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-public-pool-rotation-v1
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -56,7 +56,7 @@ jobs:
   controller:
     needs: preflight
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 360
     permissions:
       contents: read
       issues: write
@@ -64,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-public-pool-rotation-v1
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -125,7 +125,7 @@ jobs:
             --head-sha "$GITHUB_SHA" \
             --issue-number 526 \
             --database "$RUNNER_TEMP/matrixflow-swarm.sqlite3" \
-            --timeout 300 --duration 3600 \
+            --timeout 300 --duration 21000 \
             > "$RUNNER_TEMP/swarm-controller.log" 2>&1 &
           CONTROLLER_PID=$!
 
@@ -174,7 +174,7 @@ jobs:
 
           **Phone dashboard:** $DASH_URL
 
-          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML and the public health endpoint reports healthy. This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is expected to remain available for about 60 minutes.
+          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML and the public health endpoint reports healthy. This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a six-hour soak window (approximately 5 hours 50 minutes of application runtime, within the hosted-runner six-hour job limit).
 
           Open the link in Chrome and use the tabs for Servers, AI Lab, Tools, Arcade and Network. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
 
@@ -212,7 +212,7 @@ jobs:
           - worker_id: pool-worker-8
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 66
+    timeout-minutes: 360
     permissions:
       contents: read
       issues: read
@@ -220,7 +220,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-public-pool-rotation-v1
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -233,5 +233,5 @@ jobs:
             --worker-id "${{ matrix.worker_id }}" \
             --issue-number 526 \
             --timeout 240 \
-            --duration 3600 \
+            --duration 21000 \
             --max-generations 1
