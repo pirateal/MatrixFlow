@@ -127,8 +127,25 @@ def run_service(args) -> int:
     state_store = GitHubBranchStore(args.state_token or args.github_token, args.state_repository or args.repo,
         primary=args.state_primary_branch, mirror=args.state_mirror_branch)
     state_bootstrap = state_store.bootstrap()
+    seeded = 0
+    if args.seed_config_dir:
+        seed_root = Path(args.seed_config_dir).resolve()
+        if not seed_root.is_dir():
+            raise ValueError("--seed-config-dir must name an existing directory")
+        for item in sorted(seed_root.rglob("*")):
+            if not item.is_file() or item.is_symlink():
+                continue
+            relative = item.relative_to(seed_root).as_posix()
+            lower = relative.lower()
+            if any(part in (".git", ".ssh", "__pycache__") for part in Path(relative).parts) or lower.endswith((".pem", ".key", ".p12", ".pfx")) or any(x in Path(relative).name.lower() for x in ("secret", "token", "credential")) or Path(relative).name.startswith(".env"):
+                continue
+            raw = item.read_bytes()
+            if len(raw) > 40 * 1024:
+                raise ValueError("seed configuration exceeds 40 KiB: " + relative)
+            state_store.put(args.seed_config_prefix.rstrip("/") + "/" + relative, raw)
+            seeded += 1
     storage_info = {"configured": True, "backend": "github-branches", "repository": args.state_repository or args.repo,
-                    "replicas": list(state_store.branches), "replica_count": 2, "bootstrap": state_bootstrap}
+                    "replicas": list(state_store.branches), "replica_count": 2, "seeded_files": seeded, "bootstrap": state_bootstrap}
     httpd = ThreadingHTTPServer((args.bind, args.web_port), make_handler(manager, storage_info))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, name="swarm-web", daemon=True).start()
@@ -209,6 +226,8 @@ def main():
     parser.add_argument("--state-token", default=os.getenv("MATRIXFLOW_STATE_TOKEN"))
     parser.add_argument("--state-primary-branch", default=os.getenv("MATRIXFLOW_STATE_PRIMARY_BRANCH", "matrixflow-state-primary"))
     parser.add_argument("--state-mirror-branch", default=os.getenv("MATRIXFLOW_STATE_MIRROR_BRANCH", "matrixflow-state-mirror"))
+    parser.add_argument("--seed-config-dir", default="experiments/hardware_pool/swarm-config")
+    parser.add_argument("--seed-config-prefix", default="swarm/config/")
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--branch", required=True)
