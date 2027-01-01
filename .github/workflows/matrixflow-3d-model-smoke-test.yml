@@ -34,7 +34,6 @@ jobs:
         with:
           python-version: "3.10.14"
           architecture: x64
-          cache: pip
       - name: Install TripoSR CPU dependencies
         shell: bash
         run: |
@@ -99,7 +98,6 @@ jobs:
         with:
           python-version: "3.10.14"
           architecture: x64
-          cache: pip
       - name: Install Shap-E CPU dependencies
         shell: bash
         run: |
