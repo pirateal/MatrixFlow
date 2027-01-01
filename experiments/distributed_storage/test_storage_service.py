@@ -282,6 +282,55 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(downloaded["sha256"], digest)
         self.assertEqual(destination.read_bytes(), data)
 
+    def test_model_cache_resumes_only_missing_upstream_http_ranges(self):
+        data = bytes((i * 29 + i // 7) & 255 for i in range(91_337))
+        digest = hashlib.sha256(data).hexdigest()
+        chunk_size = 8192
+        spec = HuggingFaceModelFile(
+            "matrixflow-test/range-resume", "0123456789abcdef0123456789abcdef01234567",
+            "weights/resumable.safetensors", expected_sha256=digest,
+        )
+
+        # Simulate a controller interruption after the first chunk was
+        # committed to the primary worker. The remaining chunks are absent.
+        self.stores["node-primary"].begin_blob(
+            spec.blob_id, spec.filename, len(data), chunk_size,
+            digest, spec.metadata,
+        )
+        self.stores["node-primary"].put_chunk(spec.blob_id, 0, data[:chunk_size])
+
+        requested = []
+
+        def range_opener(request, timeout=120.0):
+            value = request.get_header("Range")
+            self.assertIsNotNone(value, "resume must not issue a full model GET")
+            start_text, end_text = value.removeprefix("bytes=").split("-", 1)
+            start, end = int(start_text), int(end_text)
+            requested.append((start, end))
+            payload = data[start:end + 1]
+            response = MemoryResponse(payload, {
+                "Content-Length": str(len(payload)),
+                "Content-Range": f"bytes {start}-{end}/{len(data)}",
+            })
+            response.status = 206
+            return response
+
+        gateway = ModelCacheGateway(self.volume, opener=range_opener)
+        receipt = gateway.cache_file(
+            spec, "node-primary",
+            ["node-standby-a", "node-standby-b"], chunk_size=chunk_size,
+            token_env="",
+        )
+        self.assertTrue(receipt["resumed_ranges"])
+        self.assertEqual(receipt["sha256"], digest)
+        self.assertEqual(receipt["uploaded_chunks"], 11)
+        self.assertEqual(len(requested), 1)
+        self.assertEqual(requested[0], (chunk_size, len(data) - 1))
+        for node_id in ("node-primary", "node-standby-a", "node-standby-b"):
+            verified = self.nodes[node_id].verify(spec.blob_id)
+            self.assertTrue(verified["verified"])
+            self.assertEqual(verified["sha256"], digest)
+
     def test_model_snapshot_manifest_and_multi_file_materialization(self):
         repository = "matrixflow-test/multi-shard-model"
         revision = "abcdef0123456789abcdef0123456789abcdef01"
