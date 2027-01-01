@@ -19,6 +19,14 @@ class VmCommandQueueTests(unittest.TestCase):
         done=self.queue.finish(lease["command_id"],"x86-worker",lease["lease_token"],
                                {"vm_id":"vm-test","state":"running"})
         self.assertEqual(done["state"],"completed")
+        instance=self.queue.list_instances()[0]
+        self.assertEqual(instance["vm_id"],"vm-test")
+        self.assertEqual(instance["worker_id"],"x86-worker")
+        stop=self.queue.enqueue_stop("request-stop-001","vm-test","x86-worker")
+        stop_lease=self.queue.claim("x86-worker","x86_64")
+        self.queue.finish(stop["command_id"],"x86-worker",stop_lease["lease_token"],
+                          {"vm_id":"vm-test","state":"stopped"})
+        self.assertEqual(self.queue.list_instances()[0]["state"],"stopped")
     def test_lease_cannot_be_completed_by_another_worker(self):
         self.queue.enqueue_create("request-002","ubuntu-minimal","x86_64")
         lease=self.queue.claim("worker-a","x86_64")
