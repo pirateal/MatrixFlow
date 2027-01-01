@@ -218,6 +218,16 @@ At width 16, precompiled TT contraction was about 275x faster than generic tenso
 This is a specialized linear-chain result, not a general Boolean-network claim. The direct TT compiler checks the supported chain topology. The chain DP should remain the fastest path for strict chains; TT is the reusable representation to extend toward tree and low-treewidth shapes.
 
 
+## Direct tree tensor-network execution (2027-01-01)
+
+A new exact tree backend compiles fan-out-free binary Boolean expression trees into a recursive network of local 2×2×2 gate tensors. Unlike the dense MFTN truth-table path, it does not construct a tensor with one physical axis per input assignment. Each leaf sends the exact count vector [1, 1]; each gate contracts its local truth tensor against the two child messages and returns a two-entry output-state count. Python integers preserve arbitrary-precision model counts.
+
+The compiler deliberately accepts a strict tree only: each declared input is used once, each internal gate output has one parent, and the root output is unique. It rejects implicit fan-out, shared subexpressions, cycles, disconnected gates and undefined wires. Those cases need explicit COPY/spider semantics or a broader graph algorithm and are not silently coerced into a tree.
+
+The representation stores eight local truth-tensor entries per binary gate and performs bottom-up model counting in O(number of gates) time and O(tree depth) recursive message state. This is an exact #model-counting path for tree circuits, not a general-purpose arbitrary-network TTN optimizer. Exhaustive tests compare balanced trees through eight inputs and an unbalanced tree against the exact assignment evaluator. The new x86-64/ARM64 workflow benchmark checks exact counts through 16 inputs against brute force and measures larger trees at 32 and 64 inputs without enumerating their full assignment spaces. Results will be added only after both runner jobs complete.
+
+
+
 ## Arbitrary-precision chain scaling (2027-01-01)
 
 Workflow run [#53094212798](https://github.com/pirateal/MatrixFlow/actions/runs/53094212798) verified exact TT-chain counts through 256 Boolean inputs, beyond the 64-bit integer range.
