@@ -1,0 +1,207 @@
+name: MatrixFlow Neural Cache Engine — Six CPU Runners
+
+on:
+  push:
+    branches: [matrixflow-neural-cache-six-runner-v1]
+    paths:
+      - "experiments/neural_cache/**"
+      - ".github/workflows/matrixflow-neural-cache-six-runner.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-neural-cache-six-runner
+  cancel-in-progress: false
+
+jobs:
+  cpu-experiments:
+    name: \${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - lane: x86-qwen-baseline-1thread
+            runner: ubuntu-24.04
+            engine: llama
+            threads: 1
+          - lane: x86-qwen-4threads
+            runner: ubuntu-24.04
+            engine: llama
+            threads: 4
+          - lane: arm-qwen-baseline-1thread
+            runner: ubuntu-24.04-arm
+            engine: llama
+            threads: 1
+          - lane: arm-qwen-4threads
+            runner: ubuntu-24.04-arm
+            engine: llama
+            threads: 4
+          - lane: x86-bitnet-2b-i2s
+            runner: ubuntu-24.04
+            engine: bitnet
+            threads: 4
+          - lane: arm-bitnet-2b-i2s
+            runner: ubuntu-24.04-arm
+            engine: bitnet
+            threads: 4
+
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      GGML_CUDA: "OFF"
+      OMP_NUM_THREADS: \${{ matrix.threads }}
+      OPENBLAS_NUM_THREADS: \${{ matrix.threads }}
+
+    steps:
+      - name: Checkout MatrixFlow experiment
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/neural_cache
+
+      - name: Record CPU, cache and memory topology
+        shell: bash
+        run: |
+          mkdir -p results
+          {
+            echo "lane=\${{ matrix.lane }}"
+            echo "runner=\${{ matrix.runner }}"
+            echo "engine=\${{ matrix.engine }}"
+            echo "threads=\${{ matrix.threads }}"
+            uname -a
+            lscpu
+            echo "--- cache topology ---"
+            for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+              echo "$d"
+              cat "$d/level" "$d/type" "$d/size" "$d/coherency_line_size" 2>/dev/null || true
+            done
+            echo "--- memory ---"
+            free -h
+          } | tee results/runner-topology.txt
+          test -z "$CUDA_VISIBLE_DEVICES" || exit 1
+
+      - name: Compile and run MatrixFlow packed INT4 LUT benchmark
+        shell: bash
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            experiments/neural_cache/lut_int4_bench.c -o lut_int4_bench
+          ./lut_int4_bench | tee results/matrixflow-lut-benchmark.json
+
+      - name: Build llama.cpp CPU runtime
+        if: matrix.engine == 'llama'
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=ON \
+            -DLLAMA_BUILD_SERVER=OFF
+          cmake --build llama.cpp/build --config Release -j 2 \
+            --target llama-bench llama-cli
+
+      - name: Download pinned Qwen2.5 0.5B Q4_K_M model
+        if: matrix.engine == 'llama'
+        shell: bash
+        run: |
+          mkdir -p models
+          curl -fL --retry 4 --retry-delay 2 \
+            "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" \
+            -o models/qwen2.5-0.5b-q4_k_m.gguf
+          echo "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653  models/qwen2.5-0.5b-q4_k_m.gguf" | sha256sum -c -
+
+      - name: Benchmark Qwen prefill and token generation
+        if: matrix.engine == 'llama'
+        shell: bash
+        run: |
+          ./llama.cpp/build/bin/llama-bench \
+            -m models/qwen2.5-0.5b-q4_k_m.gguf \
+            -p 512 -n 128 -r 3 -t "\${{ matrix.threads }}" \
+            | tee results/qwen-llama-bench.txt
+
+      - name: Verify actual Qwen text generation
+        if: matrix.engine == 'llama'
+        shell: bash
+        run: |
+          ./llama.cpp/build/bin/llama-cli \
+            -m models/qwen2.5-0.5b-q4_k_m.gguf \
+            -p "Explain how CPU cache locality can accelerate matrix multiplication." \
+            -n 96 -t "\${{ matrix.threads }}" --temp 0 \
+            --no-display-prompt --simple-io \
+            > results/qwen-generation.txt
+          test -s results/qwen-generation.txt
+          cat results/qwen-generation.txt
+
+      - name: Install BitNet CPU build dependencies
+        if: matrix.engine == 'bitnet'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 cmake ninja-build
+          python3 -m pip install --upgrade pip huggingface_hub
+          clang-18 --version
+
+      - name: Build official BitNet CPU runtime
+        if: matrix.engine == 'bitnet'
+        shell: bash
+        run: |
+          git clone --recursive --depth 1 https://github.com/microsoft/BitNet.git
+          cd BitNet
+          python3 -m pip install -r requirements.txt
+          export CC=clang-18
+          export CXX=clang++-18
+          hf download microsoft/BitNet-b1.58-2B-4T-gguf \
+            --local-dir models/BitNet-b1.58-2B-4T
+          python3 setup_env.py -md models/BitNet-b1.58-2B-4T -q i2_s
+          find models/BitNet-b1.58-2B-4T -type f -name '*.gguf' -ls \
+            | tee ../results/bitnet-model-files.txt
+          MODEL="$(find models/BitNet-b1.58-2B-4T -type f -name '*.gguf' | head -n 1)"
+          test -n "$MODEL"
+          echo "$PWD/$MODEL" > ../results/bitnet-model-path.txt
+
+      - name: Benchmark BitNet token generation
+        if: matrix.engine == 'bitnet'
+        shell: bash
+        run: |
+          MODEL="$(cat results/bitnet-model-path.txt)"
+          cd BitNet
+          python3 utils/e2e_benchmark.py \
+            -m "$MODEL" -p 256 -n 128 -t "\${{ matrix.threads }}" \
+            2>&1 | tee ../results/bitnet-e2e-benchmark.txt
+          python3 run_inference.py \
+            -m "$MODEL" \
+            -p "Explain how CPU cache locality can accelerate matrix multiplication." \
+            -n 96 -t "\${{ matrix.threads }}" \
+            2>&1 | tee ../results/bitnet-generation.txt
+
+      - name: Save environment and results
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, platform, sys
+          d = {
+            "machine": platform.machine(),
+            "processor": platform.processor(),
+            "logical_cpus": os.cpu_count(),
+            "python": sys.version,
+            "cuda_visible_devices": os.environ.get("CUDA_VISIBLE_DEVICES"),
+            "ggml_cuda": os.environ.get("GGML_CUDA"),
+          }
+          json.dump(d, open("results/runtime-metadata.json", "w"), indent=2)
+          PY
+
+      - name: Upload independent runner results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: neural-cache-\${{ matrix.lane }}
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
