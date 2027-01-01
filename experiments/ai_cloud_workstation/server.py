@@ -81,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 p=subprocess.run(["bash","-lc",command],cwd=ROOT,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120,env={**os.environ,"PWD":str(ROOT)})
                 output=p.stdout[-20000:]
-                with LOCK: HISTORY.append({"role":"system","content":"$ "+command+"\n"+output})
+                with LOCK: HISTORY.append({"role":"user","content":"The user approved and ran this terminal command: $ "+command+"\nTerminal exit code: "+str(p.returncode)+"\nOutput:\n"+output+"\nPlease continue the task based on this real result."})
                 self.send_json(200,{"exit_code":p.returncode,"output":output,"cwd":str(ROOT)})
             except subprocess.TimeoutExpired: self.send_json(200,{"exit_code":124,"output":"Command timed out after 120 seconds"})
             except Exception as e: self.send_json(500,{"error":str(e)})
