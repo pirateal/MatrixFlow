@@ -29,9 +29,9 @@ def build_image_suite(
     tile_size: int = 128,
     max_iter: int = 180,
 ) -> list[dict[str, Any]]:
-    if type(image_width) is not int or not 128 <= image_width <= 2048:
-        raise ValueError("image_width must be an integer in 128..2048")
-    if type(image_height) is not int or not 128 <= image_height <= 2048:
+    if type(image_width) is not int or not 128 <= image_width <= 4096:
+        raise ValueError("image_width must be an integer in 128..4096")
+    if type(image_height) is not int or not 128 <= image_height <= 4096:
         raise ValueError("image_height must be an integer in 128..2048")
     if type(tile_size) is not int or tile_size != 128:
         raise ValueError("tile_size must be 128 for bounded worker results")
