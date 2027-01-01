@@ -3,9 +3,10 @@ import tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
 from vm_worker import VmWorkerExecutor
+from blob_store import BlobStore
 
 class FakeManager:
-    def __init__(self,*args,**kwargs): self.started=[]; self.stopped=[]
+    def __init__(self,*args,**kwargs): self.started=[]; self.stopped=[]; self.status_records={}
     def start(self,spec):
         self.started.append(spec)
         return {"vm_id":spec["vm_id"],"state":"running"}
@@ -14,6 +15,9 @@ class FakeManager:
         return {"vm_id":vm_id,"state":"stopped"}
     def list(self):
         return [{"vm_id":"vm-live","running":True,"spec":{"disk_path":str(self.disk_path)}}]
+    def status(self,vm_id):
+        if vm_id not in self.status_records: raise KeyError(vm_id)
+        return self.status_records[vm_id]
 
 class VmWorkerExecutorTests(unittest.TestCase):
     def setUp(self):
@@ -62,6 +66,27 @@ class VmWorkerExecutorTests(unittest.TestCase):
                                       "payload":{"vm_id":"vm-existing"}})
         self.assertEqual(result["state"],"stopped")
         self.assertEqual(self.fake.stopped,["vm-existing"])
+    def test_checkpoint_command_stores_verified_stopped_vm_in_worker_blobstore(self):
+        disk=self.root/"state"/"vm-checkpoint.raw"
+        disk.write_bytes(bytes((i*17)%256 for i in range(1024*1024)))
+        self.fake.status_records["vm-checkpoint"]={"vm_id":"vm-checkpoint","state":"stopped",
+            "running":False,"spec":{"architecture":self._arch(),"disk_path":str(disk)}}
+        result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"checkpoint",
+            "payload":{"vm_id":"vm-checkpoint","chunk_size":65536}})
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["size_bytes"],1024*1024)
+        store=BlobStore(self.root/"storage")
+        verified=store.verify_blob(result["blob_id"])
+        self.assertEqual(verified["sha256"],result["sha256"])
+
+    def test_checkpoint_command_rejects_running_vm(self):
+        disk=self.root/"state"/"vm-running.raw"
+        disk.write_bytes(b"x"*(1024*1024))
+        self.fake.status_records["vm-running"]={"vm_id":"vm-running","state":"running",
+            "running":True,"spec":{"architecture":self._arch(),"disk_path":str(disk)}}
+        with self.assertRaises(Exception):
+            self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"checkpoint",
+                "payload":{"vm_id":"vm-running","chunk_size":65536}})
     @staticmethod
     def _arch():
         import vm_worker
