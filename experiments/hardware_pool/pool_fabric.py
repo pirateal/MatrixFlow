@@ -25,7 +25,7 @@ from tcp_mux import MuxTunnel
 from storage_service import (
     STORAGE_OPEN, DistributedStorageVolume, StorageClient, StorageNode,
 )
-from blob_store import BlobStore
+from blob_store import BlobStore\nfrom vm_control import VmCommandQueue
 
 CONTROL_KIND = "pool-control"
 MAX_FRAME = 65536
@@ -55,7 +55,7 @@ def recv_rpc(sock):
     return value
 
 
-def rpc_loop(sock, worker_id, manager, registered_event, lock):
+def rpc_loop(sock, worker_id, manager, registered_event, lock, vm_queue=None):
     """Bind worker identity to the authenticated Mux source, never to caller input."""
     try:
         sock.settimeout(35)
@@ -75,6 +75,15 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock):
                     data=manager.complete(worker_id,request.get("task_id"),request.get("lease_token"),request.get("result"))
                 elif op=="fail":
                     data=manager.fail(worker_id,request.get("task_id"),request.get("lease_token"),request.get("error","worker failure"))
+                elif op=="vm_claim" and vm_queue is not None:
+                    authenticated_worker=manager.worker(worker_id)
+                    data=vm_queue.claim(worker_id,authenticated_worker["architecture"])
+                elif op=="vm_complete" and vm_queue is not None:
+                    data=vm_queue.finish(request.get("command_id"),worker_id,
+                        request.get("lease_token"),request.get("result"))
+                elif op=="vm_fail" and vm_queue is not None:
+                    data=vm_queue.fail(request.get("command_id"),worker_id,
+                        request.get("lease_token"),request.get("error","VM command failed"))
                 else:
                     raise PermissionError("unsupported pool operation")
                 send_rpc(sock,{"ok":True,"data":data})
@@ -88,10 +97,11 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock):
 
 
 class PoolBridgeController(BridgeController):
-    def __init__(self,*args,manager,registered_event,registration_lock,**kwargs):
+    def __init__(self,*args,manager,registered_event,registration_lock,vm_queue=None,**kwargs):
         self.pool_manager=manager
         self.registered_event=registered_event
         self.registration_lock=registration_lock
+        self.vm_queue=vm_queue
         super().__init__(*args,**kwargs)
 
     def route_open(self,source,metadata):
@@ -100,7 +110,7 @@ class PoolBridgeController(BridgeController):
                 raise PermissionError("unauthorized pool control source")
             local,remote=socket.socketpair()
             threading.Thread(target=rpc_loop,
-                args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock),
+                args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock,self.vm_queue),
                 daemon=True).start()
             return local
         return super().route_open(source,metadata)
@@ -196,7 +206,7 @@ def run_controller(args):
     controller=PoolBridgeController(list(workers),args.repo,args.run_id,args.branch,args.head_sha,
         certfile=args.tls_cert,keyfile=args.tls_key,source_workers=list(workers),
         routes=routes,expected_reports=1,auth_validator=None,bind="127.0.0.1",port=args.port,
-        manager=manager,registered_event=registered,registration_lock=registration_lock)
+        manager=manager,registered_event=registered,registration_lock=registration_lock,vm_queue=vm_queue)
     controller.start()
     publish_rendezvous(args.public_url,args.github_token,args.repo,args.run_id,args.issue_number,
         list(workers),args.timeout+90,args.branch,args.head_sha,
@@ -316,6 +326,12 @@ def run_controller(args):
 
 def run_worker_session(args, record):
     runtime=WorkerRuntime(args.worker_id)
+    vm_executor=None
+    if args.enable_vm_execution:
+        from vm_worker import VmWorkerExecutor
+        vm_executor=VmWorkerExecutor(
+            args.vm_image_root,args.vm_state_root,args.vm_database,args.vm_log_root,
+            max_vcpus=args.vm_max_vcpus,max_memory_mb=args.vm_max_memory_mb)
     storage_root = Path(args.storage_root).expanduser() / args.worker_id
     storage_node = StorageNode(
         args.worker_id, BlobStore(storage_root, chunk_size=args.storage_chunk_size)
@@ -355,6 +371,24 @@ def run_worker_session(args, record):
                     role=state["role"]
                     last_heartbeat=now
                 if role=="active":
+                    if vm_executor is not None:
+                        vm_command=rpc(control,"vm_claim")
+                        if vm_command:
+                            try:
+                                vm_result=vm_executor.execute(vm_command)
+                                rpc(control,"vm_complete",command_id=vm_command["command_id"],
+                                    lease_token=vm_command["lease_token"],result=vm_result)
+                                print("MATRIXFLOW_VM_COMMAND_RESULT",json.dumps({
+                                    "worker_id":args.worker_id,"command_id":vm_command["command_id"],
+                                    "operation":vm_command["operation"],"state":"completed",
+                                    "result":vm_result}),flush=True)
+                            except Exception as vm_exc:
+                                rpc(control,"vm_fail",command_id=vm_command["command_id"],
+                                    lease_token=vm_command["lease_token"],error=str(vm_exc))
+                                print("MATRIXFLOW_VM_COMMAND_RESULT",json.dumps({
+                                    "worker_id":args.worker_id,"command_id":vm_command["command_id"],
+                                    "operation":vm_command["operation"],"state":"failed",
+                                    "error":str(vm_exc)[:256]}),flush=True)
                     lease=rpc(control,"claim")
                     if lease:
                         payload=lease["payload"]
@@ -430,6 +464,14 @@ def main():
     w.add_argument("--max-generations",type=int,default=1)
     w.add_argument("--reconnect-poll",type=float,default=4)
     w.add_argument("--enable-fault-injection",action="store_true")
+    w.add_argument("--enable-vm-execution",action="store_true",
+                   help="enable typed VM command polling against a pre-provisioned local image catalogue")
+    w.add_argument("--vm-image-root",default=os.getenv("MATRIXFLOW_VM_IMAGE_ROOT","matrixflow-vm-images"))
+    w.add_argument("--vm-state-root",default=os.getenv("MATRIXFLOW_VM_STATE_ROOT","matrixflow-vms"))
+    w.add_argument("--vm-database",default=os.getenv("MATRIXFLOW_VM_DB","matrixflow-vms.sqlite3"))
+    w.add_argument("--vm-log-root",default=os.getenv("MATRIXFLOW_VM_LOG_ROOT","matrixflow-vm-logs"))
+    w.add_argument("--vm-max-vcpus",type=int,default=4)
+    w.add_argument("--vm-max-memory-mb",type=int,default=4096)
     w.add_argument("--storage-root",default=os.getenv("MATRIXFLOW_STORAGE_ROOT","matrixflow-storage"))
     w.add_argument("--storage-chunk-size",type=int,default=1024*1024)
     args=parser.parse_args()
