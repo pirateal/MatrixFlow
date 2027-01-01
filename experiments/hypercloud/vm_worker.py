@@ -39,6 +39,8 @@ class VmWorkerExecutor:
         operation=command.get("operation"); payload=command.get("payload")
         if not isinstance(payload,dict): raise ValueError("VM command payload missing")
         if operation=="create":
+            allowed={"image_id","architecture","vcpus","memory_mb","acceleration","timeout_seconds"}
+            if set(payload)!=allowed: raise ValueError("create payload contains missing or unsupported fields")
             arch=payload.get("architecture")
             if arch!=host_arch(): raise ValueError("VM guest architecture must match worker architecture")
             image=self._image_files(payload.get("image_id"))
@@ -63,6 +65,7 @@ class VmWorkerExecutor:
                     "memory_mb":payload["memory_mb"],"acceleration":payload["acceleration"],
                     "disk_bytes":disk.stat().st_size}
         if operation=="stop":
+            if set(payload)!={"vm_id"}: raise ValueError("stop payload contains missing or unsupported fields")
             vm_id=payload.get("vm_id")
             if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id): raise ValueError("invalid vm_id")
             vm=self.manager.stop(vm_id)
