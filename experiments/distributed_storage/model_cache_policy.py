@@ -318,6 +318,7 @@ class ModelCacheIndex:
                         ids,
                     ).fetchall()
         node_health = {}
+        results = []
         for row in rows:
             node = row["node"]
             if node not in node_health:
@@ -327,6 +328,8 @@ class ModelCacheIndex:
                         raise CachePolicyError("storage client missing or identity mismatch")
                     client.ping()
                     node_health[node] = True
+                    with self._db() as db:
+                        db.execute("INSERT INTO node_policy(node,healthy,updated_at) VALUES(?,1,?) ON CONFLICT(node) DO UPDATE SET healthy=1,updated_at=excluded.updated_at", (node, stamp))
                 except Exception:
                     node_health[node] = False
                     with self._db() as db:
@@ -346,29 +349,14 @@ class ModelCacheIndex:
                 except Exception:
                     healthy = False
             self.mark_replica_health(row["blob_id"], node, healthy, now=stamp)
+            results.append({"blob_id": row["blob_id"], "node": node,
+                            "healthy": healthy})
         return {
             "checked_replicas": len(rows),
-            "healthy_replicas": sum(
-                1 for row in rows
-                if row["node"] in node_health and node_health[row["node"]]
-                and row["healthy"] == 1
-            ),
+            "healthy_replicas": sum(1 for item in results if item["healthy"]),
             "unhealthy_nodes": sorted(node for node, ok in node_health.items() if not ok),
-            "results": [
-                {"blob_id": row["blob_id"], "node": row["node"],
-                 "healthy": bool(node_health.get(row["node"], False)
-                                 and self._replica_is_healthy(row["blob_id"], row["node"]))}
-                for row in rows
-            ],
+            "results": results,
         }
-
-    def _replica_is_healthy(self, blob_id, node):
-        with self._db() as db:
-            row = db.execute(
-                "SELECT healthy FROM cache_entries WHERE blob_id=? AND node=?",
-                (blob_id, node),
-            ).fetchone()
-        return bool(row and row["healthy"])
 
     def recovery_plan(self, clients, max_repairs=16):
         """Plan missing replicas onto healthy measured-capacity workers.
