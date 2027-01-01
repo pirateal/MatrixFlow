@@ -426,6 +426,13 @@ def run_worker_session(args, record):
             args.vm_image_root,args.vm_state_root,args.vm_database,args.vm_log_root,
             storage_root=storage_root, max_vcpus=args.vm_max_vcpus,
             max_memory_mb=args.vm_max_memory_mb)
+        # A fresh worker session has no surviving monotonic lease deadline.
+        # Stop any previously recorded guests before accepting a new epoch.
+        startup_stop=vm_executor.stop_all_for_lease_expiry()
+        print("MATRIXFLOW_VM_SESSION_STARTUP_RECONCILIATION",json.dumps({
+            "worker_id":args.worker_id,**startup_stop}),flush=True)
+        if not startup_stop["complete"]:
+            raise RuntimeError("cannot acquire a new VM execution lease while prior guests remain unconfirmed")
         def expire_vm_execution(reason):
             result=vm_executor.stop_all_for_lease_expiry()
             print("MATRIXFLOW_VM_LEASE_EXPIRED",json.dumps({
