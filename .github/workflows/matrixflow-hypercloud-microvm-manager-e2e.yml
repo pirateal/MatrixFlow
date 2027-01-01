@@ -1,0 +1,50 @@
+name: MatrixFlow HyperCloud MicroVM Manager End-to-End
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/microvm_manager.py"
+      - "experiments/hypercloud/qemu_microvm.py"
+      - "experiments/hypercloud/qemu_microvm_manager_smoke.sh"
+      - ".github/workflows/matrixflow-hypercloud-microvm-manager-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  manager-e2e:
+    name: MicroVM manager on ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+            qemu_package: qemu-system-x86
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+            qemu_package: qemu-system-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install disposable QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
+      - name: Exercise manager start, recovery and stop
+        run: |
+          mkdir -p "$RUNNER_TEMP/hypercloud-manager-${{ matrix.architecture }}"
+          KEEP_WORK_DIR=1 bash experiments/hypercloud/qemu_microvm_manager_smoke.sh ${{ matrix.architecture }} "$RUNNER_TEMP/hypercloud-manager-${{ matrix.architecture }}"
+      - name: Upload manager log and guest serial output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-microvm-manager-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/hypercloud-manager-${{ matrix.architecture }}/logs/*.serial.log
+          if-no-files-found: ignore
+          retention-days: 7
