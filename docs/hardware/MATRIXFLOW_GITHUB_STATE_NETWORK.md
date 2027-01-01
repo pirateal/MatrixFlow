@@ -104,3 +104,17 @@ python experiments/hardware_pool/pool_fabric.py worker \
 Restore happens immediately after authenticated registration, before the worker begins its task loop. Publishing writes each file to both branches and fails if the two-replica acknowledgement is not obtained. Files larger than 40 KiB are rejected in this first bounded-RPC version. Common secret filenames (.env*, token/credential/secret names, private-key and certificate bundles) are skipped, but this is only a filename filter, not secret detection. Review configuration contents before publishing.
 
 For confidential configuration, create a separate private GitHub state repository and set the repository secret MATRIXFLOW_STATE_TOKEN to a narrowly scoped token with Contents read/write access to that private repository. Set MATRIXFLOW_STATE_REPOSITORY=owner/private-state-repo. Never put the token inside the state repository or worker configuration.
+
+
+## Hosted end-to-end configuration handoff PASSED — 2027-01-01
+
+[GitHub Actions run 53111550920](https://github.com/pirateal/MatrixFlow/actions/runs/53111550920) completed successfully with all 13 jobs green. The test used the existing authenticated MatrixFlow reverse-link/MuxTunnel network and two temporary controller generations.
+
+- x86-64 `pool-worker-1` published one non-secret configuration file to the GitHub state service.
+- ARM64 `pool-worker-5` waited for the run-scoped key to appear and for both replicas to verify, then restored the file to its local runner directory.
+- The worker job compared the restored file byte-for-byte with its expected source; the step passed.
+- The state object exists in both `matrixflow-state-primary` and `matrixflow-state-mirror` with identical Git blob SHA `6b5da8766596a7aa4a795dca1fddc3dfefb2f5f5`.
+- The separate worker state RPC smoke test passed `state_put`, `state_get` and `state_verify`.
+- Controller generation 2 rejoined the pool and completed its post-takeover task; all eight worker jobs and both architecture qualification jobs passed.
+
+This demonstrates cross-runner, cross-architecture configuration handoff through MatrixFlow's authenticated network, backed by two GitHub branch copies. It is still a bounded configuration object service rather than a mounted shared filesystem. The temporary Quick Tunnel in the qualification is not a permanent always-on endpoint; the controller must be running for workers to access the service.
