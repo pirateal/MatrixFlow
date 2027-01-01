@@ -68,3 +68,27 @@ This is cooperative software authorization only. A worker that is partitioned fr
 3. [x] Gate VM command claims and recheck lease after guest launch.
 4. [x] Test stop-all against a real managed QEMU process group on both architectures; test authenticated Mux lease RPC, watchdog expiry/revoke, controller restart, stale epoch/replay rejection and superseded-session handling. [Full run #53155591701](https://github.com/pirateal/MatrixFlow/actions/runs/53155591701).
 5. [ ] Keep failover disabled pending an authoritative infrastructure fencing adapter.
+
+## Independent host supervisor prototype
+
+A separate `lease_supervisor.py` process now reads the worker lease record and can stop manager-recorded QEMU guests without the worker agent process being alive. It is designed to run under the included systemd unit:
+
+- `experiments/hypercloud/lease_supervisor.py`
+- `experiments/hypercloud/systemd/matrixflow-hypercloud-lease-supervisor.service`
+
+The worker persists both a lease deadline in Linux `CLOCK_BOOTTIME` and the kernel boot ID. `CLOCK_BOOTTIME` advances across system suspend, unlike ordinary monotonic time on Linux. The supervisor treats missing, malformed, revoked, expired, unreadable, or prior-boot lease records as unauthorized and attempts to stop every running VM recorded by the manager. A stop is only counted as complete when the manager confirms the guest stopped; failures remain visible in the supervisor result.
+
+### Example host configuration
+
+Create `/etc/matrixflow/hypercloud-worker.env` with values matching the worker installation and use the same OS account for the worker and supervisor:
+
+```ini
+MATRIXFLOW_WORKER_ID=pool-worker-1
+MATRIXFLOW_EXECUTION_LEASE_DB=/var/lib/matrixflow/matrixflow-vms.sqlite3.execution-lease.sqlite3
+MATRIXFLOW_VM_DB=/var/lib/matrixflow/matrixflow-vms.sqlite3
+MATRIXFLOW_VM_LOG_ROOT=/var/log/matrixflow/hypercloud-vms
+```
+
+The included unit currently assumes the repository is installed at `/opt/matrixflow` and the service account is `matrixflow`. Adjust those paths/account to the actual host before installation. Then install the unit under `/etc/systemd/system/`, reload systemd, enable it, and verify `systemctl status matrixflow-hypercloud-lease-supervisor` and its journal. Do not enable worker VM execution on a host until the supervisor is active and its paths/permissions have been verified.
+
+This supervisor is stronger than an in-process thread because it survives worker-agent termination, but it is still a cooperative software service. If the supervisor itself is killed, the host is compromised, or QEMU is outside the manager's recorded process inventory, it cannot guarantee guest termination. It is not a Level 2 infrastructure fence and does not authorize automatic failover.
