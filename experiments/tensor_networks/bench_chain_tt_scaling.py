@@ -7,7 +7,7 @@ import statistics
 import time
 
 from bench_mftn import make_chain
-from chain_tensor_train import compile_boolean_chain_to_tt, count_chain_models_via_tt
+from chain_tensor_train import (compile_boolean_chain_to_tt, count_chain_models_via_tt, count_tt_models)
 
 
 def operation(op: str, left: int, right: int) -> int:
@@ -50,8 +50,8 @@ def median_ms(fn, repeats: int) -> float:
 def run_case(width: int, repeats: int) -> dict:
     netlist = make_chain(width)
     tt = compile_boolean_chain_to_tt(netlist)
-    true_count = count_chain_models_via_tt(netlist, 1)
-    false_count = count_chain_models_via_tt(netlist, 0)
+    true_count = count_tt_models(tt, 1)
+    false_count = count_tt_models(tt, 0)
     if true_count != independent_dp(netlist, 1):
         raise AssertionError("TT true count differs from independent DP")
     if false_count != independent_dp(netlist, 0):
@@ -65,7 +65,10 @@ def run_case(width: int, repeats: int) -> dict:
         "tt_storage_elements": tt.storage_elements,
         "max_bond_dimension": tt.max_bond_dimension,
         "true_count_bits": true_count.bit_length(),
-        "direct_tt_count_median_ms": round(
+        "precompiled_tt_count_median_ms": round(
+            median_ms(lambda: count_tt_models(tt, 1), repeats), 6
+        ),
+        "tt_compile_plus_count_median_ms": round(
             median_ms(lambda: count_chain_models_via_tt(netlist, 1), repeats), 6
         ),
         "independent_dp_count_median_ms": round(
