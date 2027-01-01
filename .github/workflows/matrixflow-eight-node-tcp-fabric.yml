@@ -55,6 +55,10 @@ jobs:
           done
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
           WS_URL="${URL/https:/wss:}/mfrpc"
+          openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$RUNNER_TEMP/controller.key" \
+            -out "$RUNNER_TEMP/controller.crt" \
+            -days 1 -subj "/CN=matrixflow-ephemeral-controller"
           python experiments/network_node/reverse_tcp_bridge.py controller \
             --bind 127.0.0.1 --port 8765 \
             --workers worker-01,worker-02,worker-03,worker-04,worker-05,worker-06,worker-07,worker-08 \
@@ -62,6 +66,8 @@ jobs:
             --routes worker-01:worker-02,worker-02:worker-01,worker-03:worker-04,worker-04:worker-03,worker-05:worker-06,worker-06:worker-05,worker-07:worker-08,worker-08:worker-07 \
             --expected-reports 32 \
             --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/controller.crt" \
+            --tls-key "$RUNNER_TEMP/controller.key" \
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
