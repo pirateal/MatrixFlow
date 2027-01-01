@@ -24,8 +24,15 @@ def main():
     model = Path(args.model)
     if not model.is_file():
         raise SystemExit("model file is missing")
-    runtime_version = subprocess.check_output([args.server, "--version"], text=True, stderr=subprocess.STDOUT).strip()[:256]
-    template = "<|im_start|>{role}\n{content}<|im_end|>\n"
+    version_output = subprocess.check_output(
+        [args.server, "--version"], text=True, stderr=subprocess.STDOUT
+    )
+    # llama.cpp emits a multi-line version banner; manifests require one printable line.
+    runtime_version = next(
+        (line.strip() for line in version_output.splitlines() if line.strip()),
+        "llama.cpp version unavailable",
+    )[:128]
+    template = "<|im_start|>{role}\\n{content}<|im_end|>\\n"
     manifest = {
         "schema_version": 1, "model_id": MODEL_ID,
         "source_repo": "bartowski/Qwen_Qwen3-0.6B-GGUF",
