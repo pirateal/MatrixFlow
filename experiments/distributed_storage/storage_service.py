@@ -52,6 +52,26 @@ def _recv_exact(sock: socket.socket, size: int) -> bytes:
     return b"".join(parts)
 
 
+def _reader_read_exact(reader, size: int) -> bytes:
+    """Read exactly one bounded file chunk from a possibly short-reading stream."""
+    if type(size) is not int or size < 0 or size > MAX_CHUNK_BYTES:
+        raise ValueError("invalid reader payload length")
+    parts = []
+    remaining = size
+    while remaining:
+        part = reader.read(remaining)
+        if not part:
+            break
+        if not isinstance(part, (bytes, bytearray, memoryview)):
+            raise TypeError("storage source stream must return bytes")
+        part = bytes(part)
+        if len(part) > remaining:
+            raise ValueError("storage source stream returned more bytes than requested")
+        parts.append(part)
+        remaining -= len(part)
+    return b"".join(parts)
+
+
 def _send_frame(sock: socket.socket, value: dict) -> None:
     raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
     if not raw or len(raw) > MAX_CONTROL_FRAME:
@@ -450,7 +470,7 @@ class StorageClient:
                 verification = ready.get("verification") or {}
                 remaining = total_size
                 while remaining:
-                    data = reader.read(min(chunk_size, remaining))
+                    data = _reader_read_exact(reader, min(chunk_size, remaining))
                     if not data:
                         raise OSError("source stream ended before the declared size")
                     whole.update(data)
@@ -483,8 +503,8 @@ class StorageClient:
             uploaded_chunks = 0
             for index in range(total_chunks):
                 expected_size = min(chunk_size, total_size - index * chunk_size)
-                data = reader.read(expected_size)
-                if not isinstance(data, bytes) or len(data) != expected_size:
+                data = _reader_read_exact(reader, expected_size)
+                if len(data) != expected_size:
                     raise OSError(f"source stream ended at chunk {index}")
                 whole.update(data)
                 should_send = mode == "all" or (
