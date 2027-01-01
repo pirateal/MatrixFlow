@@ -1,0 +1,71 @@
+# Hypercloud Scheduler-Driven Scaling Qualification
+
+Date: 2027-01-01  
+Branch: `matrixflow-distributed-storage-model-cache-v1`  
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53123189445  
+Commit: `2f1b6a27206bc748f8552176ea97399bd6a26d6a`
+
+## Result
+
+<badge>PASS</badge> Eight independently hosted Ubuntu workers authenticated to the existing MatrixFlow reverse-link/Mux fabric, registered with the SQLite HardwarePool, claimed leased tasks, executed bounded Mandelbrot tiles, and returned results through the pool control stream. The controller verified every tile against an independently computed deterministic reference.
+
+The run completed all preflight jobs, the controller job, and all eight worker jobs successfully. The controller emitted:
+
+`MATRIXFLOW_HYPERCLOUD_POOL_SCALED_MANDELBROT_PASS`
+
+This is the first measured 1/2/4/8-worker workload executed through the actual HardwarePool scheduler and authenticated worker transport, rather than eight independent benchmark jobs.
+
+## Scaling results
+
+Each stage processed the same 512×512 image (262,144 pixels), divided into 64 tiles of 64×64 pixels, with 80 maximum Mandelbrot iterations per pixel.
+
+| Active workers | Tile tasks | Wall time | Aggregate pixels/s | Speedup vs 1 |
+|---:|---:|---:|---:|---:|
+| 1 | 64 | 10.9265 s | 23,991.7 | 1.00× |
+| 2 | 64 | 5.4399 s | 48,189.3 | 2.01× |
+| 4 | 64 | 4.2609 s | 61,523.6 | 2.57× |
+| 8 | 64 | 2.0478 s | 128,013.7 | 5.34× |
+
+Eight-worker parallel efficiency relative to ideal linear scaling is approximately 66.7%. The two-worker result slightly exceeds linear scaling, which is expected measurement variation at this workload size; do not treat it as a stable hardware characteristic.
+
+## Task distribution evidence
+
+The controller used HardwarePool task submissions and lease claims. An initial-worker affinity requirement was applied to each tile so that the 1/2/4/8 cohorts were controlled and every selected worker had an assigned share. Each worker still had to authenticate, register, heartbeat, claim the queued task, execute it in `WorkerRuntime`, and complete it with its lease token.
+
+Observed completed tile distribution:
+
+- 1 worker: 64 tiles.
+- 2 workers: 32 tiles each.
+- 4 workers: 16 tiles each.
+- 8 workers: 8 tiles each.
+
+All 256 tile results were checked for the expected pixel count and per-tile SHA-256 digest. No tile was accepted from a worker outside its assigned cohort.
+
+## Implementation
+
+- Added the default-deny `mandelbrot.tile` capability to `experiments/hardware_pool/worker.py`.
+- Tile input is bounded: image dimensions, tile dimensions, coordinates and iteration count are validated. No shell, arbitrary code, filesystem or network capability is exposed to the workload.
+- Added deterministic runtime tests, including out-of-bounds rejection.
+- Extended `pool_fabric.py` with a benchmark phase that creates an eight-active-worker pool, submits staged work through `HardwarePool`, verifies results and records throughput.
+- Added `.github/workflows/matrixflow-hypercloud-pool-scaling.yml`, with x86-64 and ARM64 preflight and eight authenticated remote workers.
+- The workflow used a temporary Cloudflare Quick Tunnel only as CI rendezvous ingress. No permanent external deployment or DNS was configured.
+
+## Interpretation and limitations
+
+This is real distributed task execution across the worker network and scheduler, not shared-memory execution and not an FPGA benchmark. The controller and scheduler are centralized for this experiment. Affinity-constrained placement was intentional to make the worker-count comparisons reproducible; this run does not yet establish unconstrained dynamic load balancing or cache-aware placement quality.
+
+The first four selected workers are x86-64; the eight-worker stage adds four ARM64 workers. Therefore the 8-worker result is a heterogeneous x86+ARM result, not a pure same-architecture scaling curve. Hosted runner hardware can vary between allocations.
+
+The timing includes task submission, control-plane polling, lease/dispatch, remote execution and result collection. It is an end-to-end scheduler-mediated throughput measurement. The fixed workload is moderate and the results should be repeated with larger tiles, repeated runs and a longer sustained interval before drawing conclusions about stable scaling.
+
+The previous eight-worker pool/storage swarm separately verified active/standby promotion, task recovery after worker loss, replicated object storage and SHA-verified replica retrieval:
+https://github.com/pirateal/MatrixFlow/actions/runs/53122252066
+
+## Next qualification steps
+
+1. Repeat 1/2/4/8 runs with several workload sizes and multiple trials; report median and spread.
+2. Add unconstrained scheduler placement and compare against affinity-constrained placement.
+3. Add CPU/cache-aware requirements and compare x86/ARM worker selection using measured cache inventory.
+4. Measure authenticated Mux inter-worker bidirectional latency, sustained throughput, and payload integrity separately from task scheduling.
+5. Exercise worker loss during the scaling workload and measure lease recovery overhead.
+6. Verify durable object archive restoration after the entire ephemeral runner cohort has terminated.
