@@ -4,18 +4,23 @@ name: MatrixFlow EXO Apple Silicon Qualification
 on:
   push:
     branches:
-      - matrixflow-exo-apple-silicon-qualification-v1
+      - matrixflow-exo-apple-silicon-matrixflow-router-v1
     paths:
       - ".github/workflows/matrixflow-exo-apple-silicon-qualification.yml"
+      - ".github/scripts/exo_macos_smoke.py"
+      - "experiments/distributed_llm/exo_matrixflow_router.py"
+      - "experiments/distributed_llm/test_exo_matrixflow_router.py"
+      - "experiments/network_node/**"
       - "docs/distributed_llm/EXO_APPLE_SILICON_QUALIFICATION.md"
   workflow_dispatch:
     inputs:
       worker_count:
         description: Number of independent Apple Silicon GitHub-hosted runners
         required: true
-        default: "2"
+        default: "1"
         type: choice
         options:
+          - "1"
           - "2"
           - "4"
           - "8"
@@ -36,7 +41,7 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        worker: ${{ fromJSON(inputs.worker_count == '8' && '[1,2,3,4,5,6,7,8]' || inputs.worker_count == '4' && '[1,2,3,4]' || '[1,2]') }}
+        worker: ${{ fromJSON(inputs.worker_count == '8' && '[1,2,3,4,5,6,7,8]' || inputs.worker_count == '4' && '[1,2,3,4]' || inputs.worker_count == '2' && '[1,2]' || '[1]') }}
     env:
       EXO_ZENOH_NAMESPACE: matrixflow-exo-${{ github.run_id }}
       EXO_MODEL_ID: mlx-community/Qwen3-0.6B-4bit
@@ -45,7 +50,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Record Apple Silicon runner hardware
+      - name: Test MatrixFlow EXO router adapter\n        shell: bash\n        run: |\n          set -euo pipefail\n          python3 -m unittest discover -s experiments/distributed_llm -p "test_exo_matrixflow_router.py" -v\n\n      - name: Record Apple Silicon runner hardware
         shell: bash
         run: |
           set -euo pipefail
