@@ -1,0 +1,72 @@
+name: MatrixFlow Native C11 Cache Compute Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-native-cache-compute-c11-v1
+    paths:
+      - "experiments/hardware_pool/native_cache_compute.c"
+      - "experiments/hardware_pool/test_native_cache_compute.py"
+      - ".github/workflows/matrixflow-native-cache-compute-c11.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-native-cache-compute-c11-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-cache-compute:
+    name: Native C11 (\${{ matrix.arch }})
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record compiler and host
+        run: |
+          cc --version | head -n 1
+          uname -a
+          lscpu || true
+      - name: Compile and run correctness plus quick benchmark
+        run: |
+          mkdir -p native-cache-output
+          python3 experiments/hardware_pool/test_native_cache_compute.py | tee native-cache-output/\${{ matrix.arch }}-benchmark.log
+      - name: Attempt hardware performance counters
+        shell: bash
+        run: |
+          set +e
+          cc -std=c11 -O3 -Wall -Wextra -Werror \\
+            experiments/hardware_pool/native_cache_compute.c \\
+            -o "$RUNNER_TEMP/native-cache-compute"
+          if command -v perf >/dev/null 2>&1; then
+            perf stat -e cycles,instructions,cache-references,cache-misses \\
+              "$RUNNER_TEMP/native-cache-compute" --quick \\
+              > native-cache-output/\${{ matrix.arch }}-perf.stdout.log \\
+              2> native-cache-output/\${{ matrix.arch }}-perf.stderr.log
+            status=$?
+            if [ "$status" -eq 0 ]; then
+              echo "PERF_COUNTERS=available" | tee native-cache-output/\${{ matrix.arch }}-perf-status.txt
+            else
+              echo "PERF_COUNTERS=unavailable (permission or event support; see stderr)" | tee native-cache-output/\${{ matrix.arch }}-perf-status.txt
+            fi
+          else
+            echo "PERF_COUNTERS=unavailable (perf tool not installed)" | tee native-cache-output/\${{ matrix.arch }}-perf-status.txt
+          fi
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-cache-compute-\${{ matrix.arch }}
+          path: native-cache-output/
+          if-no-files-found: warn
+          retention-days: 30
