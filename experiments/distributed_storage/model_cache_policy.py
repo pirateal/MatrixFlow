@@ -204,11 +204,14 @@ class ModelCacheIndex:
         if policy is None or policy["quota_bytes"] is None or policy["measured_used_bytes"] is None:
             raise CachePolicyError(f"node {node} has no measured quota/usage policy")
         needed = max(0, policy["measured_used_bytes"] + incoming_bytes - policy["quota_bytes"])
+        # Never plan to remove the last known healthy copy of a model.
         selected = []
         freed = 0
         for row in entries:
             if freed >= needed:
                 break
+            if len(self.healthy_nodes(row["blob_id"])) <= 1:
+                continue
             selected.append(dict(row))
             freed += row["size_bytes"]
         return {
@@ -246,6 +249,49 @@ class ModelCacheIndex:
             -item["remaining_bytes"], item["node"],
         ))
         return candidates
+
+    def refresh_node_capacity(self, client, quota_bytes=None, latency_ms=None):
+        """Refresh measured filesystem usage through an authenticated StorageClient."""
+        if not callable(getattr(client, "disk_usage", None)):
+            raise TypeError("client must provide authenticated disk_usage()")
+        usage = client.disk_usage()
+        quota = usage["total_bytes"] if quota_bytes is None else quota_bytes
+        self.set_node_policy(
+            client.node_id, quota_bytes=quota,
+            measured_used_bytes=usage["used_bytes"],
+            latency_ms=latency_ms, healthy=True,
+        )
+        return {"node": client.node_id, **usage, "quota_bytes": quota,
+                "latency_ms": latency_ms}
+
+    def evict_replica(self, client, blob_id):
+        """Delete a worker-local copy only when pinned/replica safety checks pass.
+
+        Remote deletion is confirmed before the controller catalog is changed.
+        The worker reclaims only chunks no longer referenced by any other blob.
+        """
+        node = getattr(client, "node_id", None)
+        if not isinstance(node, str) or not node:
+            raise TypeError("client must identify its storage node")
+        with self._db() as db:
+            row = db.execute(
+                "SELECT pinned,healthy FROM cache_entries WHERE blob_id=? AND node=?",
+                (blob_id, node),
+            ).fetchone()
+        if row is None:
+            raise KeyError((blob_id, node))
+        if row["pinned"]:
+            raise CachePolicyError("pinned model replicas cannot be evicted")
+        if not row["healthy"]:
+            raise CachePolicyError("unhealthy replica requires recovery, not ordinary eviction")
+        healthy = self.healthy_nodes(blob_id)
+        if node not in healthy or len(healthy) <= 1:
+            raise CachePolicyError("refusing to evict the last healthy model replica")
+        receipt = client.delete_blob(blob_id)
+        if not self.forget_replica(blob_id, node):
+            raise CachePolicyError("remote blob deleted but catalog residency reconciliation failed")
+        return {"blob_id": blob_id, "node": node, "remote_deletion": receipt,
+                "remaining_healthy_nodes": self.healthy_nodes(blob_id)}
 
     def forget_replica(self, blob_id, node):
         """Remove catalog residency only after the caller confirms remote deletion."""
