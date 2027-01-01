@@ -83,3 +83,21 @@ Chunk 256 was strongest on ARM64; x86_64 differences among 256–2,048 were smal
 - For this runner pair, three workers with a 256-tile chunk is a reasonable provisional ARM64 setting. x86_64 showed little advantage from additional workers; a one-worker pool was competitive and should be compared against a direct sequential path before adoption.
 - These are preliminary single-runner sweeps. CI noise and CPU frequency variation are visible, so repeat the best candidates in separate workflow runs before hard-coding an adaptive policy.
 - The graph still uses the same compact three-slot working set (5,505,024 bytes at 1,048,576 lanes); the sweep changes scheduling only, not intermediate storage.
+
+
+### Repeatability check and measurement correction
+
+A second fully labeled run, including the corrected worker/chunk fields in every JSON record, passed on both architectures: [GitHub Actions run 53170075875](https://github.com/pirateal/MatrixFlow/actions/runs/53170075875). It confirms correctness and narrows the performance conclusion:
+
+| Architecture | Workers 1 | Workers 2 | Workers 3 | Workers 4 |
+|---|---:|---:|---:|---:|
+| ARM64, 1M lanes | 1.013x | 1.052x | **1.088x** | 1.070x |
+| x86_64, 1M lanes | 1.017x | 1.017x | **1.035x** | 1.031x |
+
+With three workers, the repeated chunk sweep was nearly flat:
+- ARM64: 256 tiles 1.082x, 512 tiles 1.082x, 1,024 tiles 1.081x, 2,048 tiles 1.084x.
+- x86_64: 256 tiles 1.034x, 512 tiles 1.041x, 1,024 tiles 1.037x, 2,048 tiles 1.039x.
+
+The first sweep had wider variation and suggested different apparent winners. The repeat shows that chunk-size differences are within a narrow band and should not be over-interpreted. Three workers remains the best measured choice in this repeat, but the gain is modest (about 3.5% x86_64 and 8.8% ARM64). At 65,536 lanes, pool dispatch remains slower than sequential; at 262,144 lanes the result is close to break-even. Keep sequential as default until a runtime policy can amortize setup and dispatch reliably.
+
+A compile-time reporting-format defect was caught in a follow-up strict build and fixed before this repeat run. The earlier successful sweep run (53169736906) validated the compute configurations, but its JSON header still printed the default worker label; the repeat run records the actual compile-time worker and chunk values explicitly. No computation mismatch was observed.
