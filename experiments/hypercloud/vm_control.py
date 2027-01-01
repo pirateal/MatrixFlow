@@ -169,12 +169,13 @@ class VmCommandQueue:
             elif state=="completed" and row["operation"]=="restore":
                 payload=json.loads(row["payload_json"])
                 required={"vm_id","source_vm_id","blob_id","worker_architecture","guest_architecture",
-                          "disk_bytes","sha256","verified","state","network"}
+                          "disk_bytes","sha256","verified","guest_boot_verified","state","network"}
                 if set(result)!=required or result.get("source_vm_id")!=payload["source_vm_id"] or result.get("blob_id")!=payload["blob_id"]:
                     db.rollback(); raise VmCommandError("restore result failed schema validation")
                 vm_id=result.get("vm_id")
                 if (not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id) or result.get("state")!="running"
-                    or result.get("verified") is not True or result.get("network")!="none"
+                    or result.get("verified") is not True or result.get("guest_boot_verified") is not True
+                    or result.get("network")!="none"
                     or result.get("worker_architecture")!=payload["architecture"]
                     or result.get("guest_architecture")!=payload["architecture"]
                     or not isinstance(result.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",result["sha256"])
