@@ -118,9 +118,13 @@ class VmCommandQueue:
         now=time.time()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            db.execute("""UPDATE vm_commands SET state=CASE WHEN attempts<? THEN 'queued' ELSE 'failed' END,
-              lease_token=NULL,lease_until=NULL,error='lease expired',updated_at=?
-              WHERE state='leased' AND lease_until<?""",(self.max_attempts,now,now))
+            # VM commands can launch/stop QEMU or mutate disks. A worker may have
+            # completed the side effect just before losing its connection, so blindly
+            # replaying an expired lease can create duplicate guests or race disk state.
+            # Quarantine the command until worker inventory/reconciliation proves outcome.
+            db.execute("""UPDATE vm_commands SET state='uncertain',lease_token=NULL,lease_until=NULL,
+              error='lease expired; side-effect outcome unknown; reconciliation required',updated_at=?
+              WHERE state='leased' AND lease_until<?""",(now,now))
             row=db.execute("""SELECT * FROM vm_commands WHERE state='queued'
               AND (target_worker IS NULL OR target_worker=?)
               AND (guest_architecture IS NULL OR guest_architecture=?)
