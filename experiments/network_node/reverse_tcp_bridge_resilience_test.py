@@ -178,6 +178,7 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
         old_stream = object()
         replacement_stream = object()
         controller.pending = {"worker-01": old_stream}
+        controller.route_sessions = {}
 
         self.assertTrue(controller.release_pending_worker("worker-01", old_stream))
         self.assertNotIn("worker-01", controller.pending)
