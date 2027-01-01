@@ -36,7 +36,8 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
         op = str(gate_spec["op"]).upper()
         wire_inputs = list(gate_spec["inputs"])
         template = boolean_gate(op)
-        expected_arity = template.data.ndim - 1
+        # COPY has one input and two output legs; other gates have one output.
+        expected_arity = 1 if op == "COPY" else template.data.ndim - 1
         if len(wire_inputs) != expected_arity:
             raise ValueError(f"{op} expects {expected_arity} inputs")
         if len(set(wire_inputs)) != len(wire_inputs):
