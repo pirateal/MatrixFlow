@@ -305,13 +305,26 @@ jobs:
             x11vnc -display :1 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw -noxdamage \
               > "$RUNNER_TEMP/workspace-vnc.log" 2>&1 &
             VNC_PID=$!
-            websockify --web=/usr/share/novnc \
+            # Serve noVNC from a dedicated web root. A root request redirects
+            # to the actual client page so a bare tunnel URL never shows a 404.
+            NOVNC_WEB_ROOT="$RUNNER_TEMP/novnc-web"
+            mkdir -p "$NOVNC_WEB_ROOT"
+            cp -a /usr/share/novnc/. "$NOVNC_WEB_ROOT/"
+            cat > "$NOVNC_WEB_ROOT/index.html" <<'HTML'
+          <!doctype html>
+          <html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/vnc.html?autoconnect=true&resize=remote&path=websockify"><title>MatrixFlow Ubuntu Workspace</title></head>
+          <body><p>Opening MatrixFlow Ubuntu Workspace… <a href="/vnc.html?autoconnect=true&resize=remote&path=websockify">Open desktop</a></p></body></html>
+          HTML
+            # Give XFCE time to finish creating its window manager and panel
+            # before exposing the framebuffer through VNC.
+            sleep 5
+            websockify --web="$NOVNC_WEB_ROOT" \
               127.0.0.1:6081 127.0.0.1:5900 \
               > "$RUNNER_TEMP/workspace-websockify.log" 2>&1 &
             WEBSOCKIFY_PID=$!
             LOCAL_DESKTOP_READY=0
-            for attempt in $(seq 1 30); do
-              CODE="$(curl --connect-timeout 2 --max-time 4 -sS -o "$RUNNER_TEMP/workspace-local.html" -w '%{http_code}' http://127.0.0.1:6081/vnc.html || true)"
+            for attempt in $(seq 1 60); do
+              CODE="$(curl --connect-timeout 2 --max-time 4 -fsSL -o "$RUNNER_TEMP/workspace-local.html" -w '%{http_code}' 'http://127.0.0.1:6081/vnc.html?autoconnect=true&resize=remote&path=websockify' || true)"
               if [ "$CODE" = "200" ] && grep -qi "noVNC" "$RUNNER_TEMP/workspace-local.html"; then LOCAL_DESKTOP_READY=1; break; fi
               if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null || ! kill -0 "$VNC_PID" 2>/dev/null; then
                 tail -n 120 "$RUNNER_TEMP/workspace-websockify.log" 2>/dev/null || true
@@ -335,7 +348,7 @@ jobs:
             if [ -z "$WORKSPACE_URL" ]; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; echo "Desktop tunnel URL was not created"; exit 1; fi
             PUBLIC_DESKTOP_READY=0
             for attempt in $(seq 1 90); do
-              CODE="$(curl --connect-timeout 5 --max-time 12 -sS -o "$RUNNER_TEMP/workspace-public.html" -w '%{http_code}' "$WORKSPACE_URL/vnc.html" || true)"
+              CODE="$(curl --connect-timeout 5 --max-time 12 -fsSL -o "$RUNNER_TEMP/workspace-public.html" -w '%{http_code}' "$WORKSPACE_URL/vnc.html?autoconnect=true&resize=remote&path=websockify" || true)"
               if [ "$CODE" = "200" ] && grep -qi "noVNC" "$RUNNER_TEMP/workspace-public.html"; then PUBLIC_DESKTOP_READY=1; break; fi
               if ! kill -0 "$WORKSPACE_TUNNEL_PID" 2>/dev/null; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
               sleep 2
@@ -350,11 +363,11 @@ jobs:
               echo "# MatrixFlow Swarm Deck — operator access"
               echo
               echo "- Dashboard: $DASH_URL"
-              echo "- Ubuntu desktop: $WORKSPACE_URL/vnc.html"
+              echo "- Ubuntu desktop: $WORKSPACE_URL/"
               echo "- Desktop access: no browser username or password prompt. The temporary HTTPS URL is a private bearer link; keep it confidential."
-              echo "- Linux desktop user: `alex` (sudo enabled). "
-              echo "- Task API: `$DASH_URL/api/v1/tasks`"
-              echo "- API schema: `$DASH_URL/api/v1/openapi.json`"
+              echo "- Linux desktop user: alex (sudo enabled)."
+              echo "- Task API: $DASH_URL/api/v1/tasks"
+              echo "- API schema: $DASH_URL/api/v1/openapi.json"
               echo
               echo "The desktop URL is a temporary bearer link. The operator task API remains separately protected by SWARM_OPERATOR_TOKEN."
             } >> "$GITHUB_STEP_SUMMARY"
