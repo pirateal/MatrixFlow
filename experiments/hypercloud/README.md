@@ -186,12 +186,10 @@ counters. See
 
 ## Image generation pilot
 
-Hypercloud now has an experimental distributed mathematical fractal renderer
-and an optional single-GPU Stable Diffusion smoke test. The fractal campaign
-uses the existing authenticated eight-worker HardwarePool and assembles
-independently verified Mandelbrot tiles into a PNG. The diffusion pilot uses a
-separately registered self-hosted NVIDIA GPU runner; the standard hosted
-x86-64/ARM64 CPU workers are not assumed to have GPUs.
+Hypercloud now has an experimental CPU-only distributed mathematical fractal
+renderer. The campaign uses the existing authenticated eight-worker
+HardwarePool and assembles independently verified Mandelbrot tiles into a PNG.
+No GPU, CUDA, or model inference runtime is required.
 
 See `docs/hypercloud/HYPERCLOUD_IMAGE_GENERATION.md` for architecture,
 workflow instructions, hardware requirements, output artifacts and limits.
