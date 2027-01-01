@@ -9,7 +9,7 @@ from itertools import product
 
 import numpy as np
 
-from mftn import Tensor, contract
+from mftn import Tensor, contract, contract_all
 
 
 def spider(color: str, indices: tuple[str, ...], phase: int = 0) -> Tensor:
@@ -85,4 +85,26 @@ def fuse_spiders(
     expected = spider(color, result.indices, (left_phase + right_phase) % 2)
     if not np.array_equal(result.data, expected.data):
         raise AssertionError("spider fusion identity failed exact tensor check")
+    return result
+
+
+def z_spider_hadamard_conjugate(
+    indices: tuple[str, ...], phase: int = 0
+) -> Tensor:
+    """Build H-box-conjugated Z spider, exactly equal to 2 times an X spider.
+
+    H-box rank-two tensors are unnormalised Hadamard matrices. Consequently
+    conjugating every leg yields a global scalar factor of two.
+    """
+    internal = tuple(f"__zh_internal_{i}" for i in range(len(indices)))
+    while set(internal) & set(indices):
+        internal = tuple("_" + name for name in internal)
+    network = [spider("Z", internal, phase)]
+    network.extend(
+        h_box((internal[i], indices[i])) for i in range(len(indices))
+    )
+    result = contract_all(network)
+    expected = spider("X", indices, phase)
+    if not np.array_equal(result.data, 2 * expected.data):
+        raise AssertionError("Hadamard color-change identity failed")
     return result
