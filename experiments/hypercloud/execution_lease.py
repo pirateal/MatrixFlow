@@ -132,11 +132,13 @@ class ExecutionLeaseGuard:
                 while not self._watchdog_stop.wait(interval_seconds):
                     try:
                         self.tick()
-                    except Exception:
-                        # Authorization remains expired even if a stop callback fails.
+                    except Exception as exc:
                         with self._lock:
                             self._deadline = None
-                            self._expired_notified = True
+                        try:
+                            self._expire_once("lease watchdog state check failed: " + type(exc).__name__)
+                        except Exception:
+                            pass
             self._watchdog_thread = threading.Thread(target=run, name="hypercloud-lease-watchdog", daemon=True)
             self._watchdog_thread.start()
             return True
@@ -148,19 +150,35 @@ class ExecutionLeaseGuard:
             thread.join(timeout=2)
 
     def tick(self):
-        """Run from a worker-owned periodic loop; callback runs once on expiry."""
+        """Check revocation/supersession promptly and expire against a monotonic deadline."""
         with self._lock:
-            if self._deadline is None or self._clock() < self._deadline:
-                return False
+            deadline = self._deadline
             epoch, lease_id = self._epoch, self._lease_id
-            self._deadline = None
-        # A newer session may have superseded this guard in the same durable DB.
+            if deadline is None:
+                return False
         with self._connect() as db:
             row = db.execute("SELECT epoch,lease_id,revoked FROM worker_execution_lease WHERE worker_id=?",
                              (self.worker_id,)).fetchone()
-        if not row or row[0] != epoch or row[1] != lease_id:
+        if not row:
+            with self._lock:
+                self._deadline = None
+            self._expire_once("execution lease record disappeared")
             return True
-        self._expire_once("execution lease revoked" if row[2] else "execution lease expired")
+        if row[0] != epoch or row[1] != lease_id:
+            # A newer accepted session supersedes this worker-session guard.
+            with self._lock:
+                self._deadline = None
+            return True
+        if row[2]:
+            with self._lock:
+                self._deadline = None
+            self._expire_once("execution lease revoked")
+            return True
+        if self._clock() < deadline:
+            return False
+        with self._lock:
+            self._deadline = None
+        self._expire_once("execution lease expired")
         return True
 
     def _expire_once(self, reason):
