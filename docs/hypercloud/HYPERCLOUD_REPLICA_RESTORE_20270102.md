@@ -61,7 +61,7 @@ The VM command queue now marks an expired leased command `uncertain` and clears 
 
 This is deliberately **at-most-once admission with quarantine**, not automatic exactly-once execution. It trades availability for safety until a worker inventory reconciliation can prove whether the deterministic command-derived VM identity exists and whether its guest/disk state is valid. An uncertain command must not be manually requeued merely because its worker stopped heartbeating.
 
-The updated x86-64 and ARM64 qualification is running as [#53148841054](https://github.com/pirateal/MatrixFlow/actions/runs/53148841054).
+**Qualification passed:** [#53148841054](https://github.com/pirateal/MatrixFlow/actions/runs/53148841054) completed successfully on both x86-64 and ARM64, including the new expired-lease quarantine regression test, all existing HardwarePool/authenticated-fabric tests, and real QEMU guest create/stop.
 
 ## Restore admission hardening — live source requirement
 
