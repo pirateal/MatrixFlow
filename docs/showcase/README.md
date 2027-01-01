@@ -39,3 +39,6 @@ The adapter is read-only and sanitizes displayed fields. It does not infer worke
 ## Scope and claims
 
 This is a presentation surface, not a replacement for MatrixFlow's runtime, scheduler, worker protocol, or benchmark suite. It deliberately separates validated project capabilities from local browser demonstrations. CPU-first; no CUDA path is used.
+
+
+Smoke validation is automated by `.github/workflows/matrixflow-friends-showcase.yml` on showcase changes.
