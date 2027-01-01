@@ -8,6 +8,11 @@ on:
       - "experiments/hardware_pool/pool_manager.py"
       - "experiments/hardware_pool/elastic_scaler.py"
       - "experiments/hardware_pool/test_elastic_scaler.py"
+      - "experiments/hardware_pool/compute_benchmarks.py"
+      - "experiments/hardware_pool/distributed_compute_campaign.py"
+      - "experiments/hardware_pool/worker.py"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/test_compute_benchmarks.py"
       - ".github/workflows/matrixflow-hypercloud-foundation.yml"
   pull_request:
     paths:
@@ -15,6 +20,11 @@ on:
       - "experiments/hardware_pool/pool_manager.py"
       - "experiments/hardware_pool/elastic_scaler.py"
       - "experiments/hardware_pool/test_elastic_scaler.py"
+      - "experiments/hardware_pool/compute_benchmarks.py"
+      - "experiments/hardware_pool/distributed_compute_campaign.py"
+      - "experiments/hardware_pool/worker.py"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/test_compute_benchmarks.py"
       - ".github/workflows/matrixflow-hypercloud-foundation.yml"
   workflow_dispatch:
 
@@ -47,7 +57,12 @@ jobs:
             experiments/hypercloud/test_control_plane.py \
             experiments/hardware_pool/pool_manager.py \
             experiments/hardware_pool/elastic_scaler.py \
-            experiments/hardware_pool/test_elastic_scaler.py
+            experiments/hardware_pool/test_elastic_scaler.py \
+            experiments/hardware_pool/compute_benchmarks.py \
+            experiments/hardware_pool/distributed_compute_campaign.py \
+            experiments/hardware_pool/worker.py \
+            experiments/hardware_pool/pool_fabric.py \
+            experiments/hardware_pool/test_compute_benchmarks.py
       - name: Run elastic HardwarePool tests
         run: |
           python -m unittest discover \
