@@ -96,27 +96,47 @@ def _factor_product(factors: list[_Factor]) -> _Factor:
         result = result * np.asarray(scalar, dtype=result.dtype)
     return _Factor(tuple(variables), np.asarray(result))
 
-def _min_fill_variable(factors: list[_Factor], candidates: set[str]) -> str:
-    adjacency = {name: set() for name in candidates}
+def _build_primal_adjacency(
+    factors: list[_Factor], variables: set[str]
+) -> dict[str, set[str]]:
+    """Build the primal graph once; elimination updates it incrementally."""
+    adjacency = {name: set() for name in variables}
     for factor in factors:
-        scope = [name for name in factor.variables if name in candidates]
-        for name in scope:
-            adjacency[name].update(other for other in scope if other != name)
+        scope = [name for name in factor.variables if name in variables]
+        for i, left in enumerate(scope):
+            adjacency[left].update(scope[:i])
+            adjacency[left].update(scope[i + 1:])
+    return adjacency
 
+
+def _min_fill_variable(
+    adjacency: dict[str, set[str]], candidates: set[str]
+) -> str:
     def score(name):
-        neighbours = adjacency[name]
+        neighbours = adjacency[name] & candidates
         missing_edges = 0
         ordered = sorted(neighbours)
         for i, left in enumerate(ordered):
             for right in ordered[i + 1:]:
                 if right not in adjacency[left]:
                     missing_edges += 1
-        # Binary variables: induced table size is 2^(degree+1).
         table_elements = 1 << (len(neighbours) + 1)
         return (missing_edges, table_elements, name)
 
     return min(candidates, key=score)
 
+
+def _eliminate_from_adjacency(
+    adjacency: dict[str, set[str]], variable: str, remaining: set[str]
+) -> None:
+    """Fill the eliminated variable's neighbourhood, then remove it."""
+    neighbours = sorted(adjacency[variable] & remaining)
+    for i, left in enumerate(neighbours):
+        for right in neighbours[i + 1:]:
+            adjacency[left].add(right)
+            adjacency[right].add(left)
+        adjacency[left].discard(variable)
+    adjacency[variable].clear()
 
 def count_boolean_network_models(
     netlist: dict,
@@ -161,18 +181,20 @@ def count_boolean_network_models(
     for tensor in tensors:
         all_variables.update(tensor.indices)
     remaining = set(all_variables) - set(fixed)
+    adjacency = _build_primal_adjacency(factors, remaining)
     steps = []
     order = []
     peak = max((factor.values.size for factor in factors), default=1)
     total_elements = sum(factor.values.size for factor in factors)
 
     while remaining:
-        variable = _min_fill_variable(factors, remaining)
+        variable = _min_fill_variable(adjacency, remaining)
         selected = [factor for factor in factors if variable in factor.variables]
         if not selected:
             # A declared but unconstrained Boolean input contributes a factor
             # of two when summed.
             remaining.remove(variable)
+            _eliminate_from_adjacency(adjacency, variable, remaining)
             order.append(variable)
             factors.append(_Factor((), np.asarray(2, dtype=factor_dtype)))
             continue
@@ -189,6 +211,7 @@ def count_boolean_network_models(
         factors = [factor for factor in factors if variable not in factor.variables]
         factors.append(_Factor(output_variables, reduced))
         remaining.remove(variable)
+        _eliminate_from_adjacency(adjacency, variable, remaining)
         order.append(variable)
         peak = max(peak, combined.values.size, reduced.size)
         total_elements += combined.values.size + reduced.size
