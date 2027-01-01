@@ -1,7 +1,5 @@
 name: MatrixFlow AI Cloud Workstation
 on:
-  push:
-    branches: [matrixflow-ai-cloud-workstation-v1]
   workflow_dispatch:
     inputs:
       session_minutes:
@@ -23,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   workstation:
-    name: Publish browser workstation immediately
+    name: Publish open browser workstation
     runs-on: ubuntu-latest
     timeout-minutes: 70
     steps:
@@ -39,9 +37,6 @@ jobs:
           mkdir -p "$HOME/workspace"
           curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
-          TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          echo "::add-mask::$TOKEN"
-          export WORKSTATION_TOKEN="$TOKEN"
           export WORKSTATION_ROOT="$HOME/workspace"
           export SESSION_MINUTES OLLAMA_MODEL
           nohup python3 experiments/ai_cloud_workstation/server.py > "$RUNNER_TEMP/workstation.log" 2>&1 < /dev/null &
@@ -60,10 +55,9 @@ jobs:
           {
             printf '%s\n' '## MatrixFlow AI Cloud Workstation' ''
             printf '**Open workstation:** %s\n\n' "$URL"
-            printf '**Session access token:** `%s`\n\n' "$TOKEN"
             printf '**Model:** %s (loading in background)\n\n' "$OLLAMA_MODEL"
             printf '**Duration:** %s minutes\n\n' "$SESSION_MINUTES"
-            printf '%s\n' 'The browser interface is ready. Connect with the token; the local model will become available after background setup. Keep this workflow run open and do not share the URL or token.'
+            printf '%s\n' 'Open test instance: no password, token, or sign-in is required. Anyone who has this temporary URL can use the public test interface. Do not use it for private data or sensitive files.'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "WORKSTATION_READY=$URL" >> "$GITHUB_ENV"
           echo "Browser workstation is READY: $URL"
