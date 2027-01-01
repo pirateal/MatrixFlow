@@ -27,7 +27,11 @@ def _private_endpoint(value: str) -> str:
     if not isinstance(value, str) or len(value) > 512:
         raise GatewayError("replica endpoint must be a bounded URL")
     parsed = urlsplit(value)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.port is None:
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise GatewayError("replica endpoint contains an invalid port") from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or port is None:
         raise GatewayError("replica endpoint must be an absolute HTTP(S) URL with a port")
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise GatewayError("replica endpoint must not contain credentials, query, or fragment")
@@ -39,8 +43,9 @@ def _private_endpoint(value: str) -> str:
             address = ipaddress.ip_address(host)
         except ValueError as exc:
             raise GatewayError("replica endpoint must use a private IP or localhost") from exc
-        if not (address.is_private or address.is_loopback or address.is_link_local):
-            raise GatewayError("public replica endpoints are not permitted")
+        if (address.is_unspecified or address.is_multicast or address.is_reserved
+                or not (address.is_private or address.is_loopback or address.is_link_local)):
+            raise GatewayError("public or non-routable replica endpoints are not permitted")
     return value.rstrip("/")
 
 
@@ -73,11 +78,20 @@ class ReplicaGateway:
             if not isinstance(message, Mapping):
                 raise GatewayError("each message must be an object")
             role, content = message.get("role"), message.get("content")
-            if role not in ("system", "user", "assistant", "tool") or not isinstance(content, str):
-                raise GatewayError("messages require an allowed role and string content")
-            if len(content.encode("utf-8")) > 256 * 1024:
+            tool_calls = message.get("tool_calls")
+            if role not in ("system", "user", "assistant", "tool"):
+                raise GatewayError("messages require an allowed role")
+            if not isinstance(content, str) and not (
+                    role == "assistant" and content is None
+                    and isinstance(tool_calls, list) and 1 <= len(tool_calls) <= 32):
+                raise GatewayError("message content must be text (or null for assistant tool calls)")
+            if isinstance(content, str) and len(content.encode("utf-8")) > 256 * 1024:
                 raise GatewayError("individual message exceeds 256 KiB")
-            normalized_messages.append({"role": role, "content": content})
+            normalized = {"role": role, "content": content}
+            for optional in ("name", "tool_call_id", "tool_calls"):
+                if optional in message:
+                    normalized[optional] = message[optional]
+            normalized_messages.append(normalized)
 
         max_tokens = request.get("max_tokens", 512)
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= 4096:
