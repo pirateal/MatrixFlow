@@ -78,6 +78,7 @@ class VmReplicaRestoreTests(unittest.TestCase):
     def test_restores_verified_replica_to_new_vm_and_starts(self):
         result = self.run_restore()
         self.assertTrue(result["verified"])
+        self.assertTrue(result["guest_boot_verified"])
         self.assertEqual(result["state"], "running")
         self.assertEqual(result["sha256"], self.digest)
         self.assertEqual((self.state / "vm-recovered.raw").read_bytes(), self.data)
