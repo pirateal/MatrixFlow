@@ -10,7 +10,10 @@ class FakeStore(GitHubBranchStore):
         self.objects[branch][path] = {"key":key,"data":data,"sha256":hashlib.sha256(data).hexdigest()}
         return hashlib.sha256(data).hexdigest()
     def _read_branch(self, branch, path):
-        return self.objects[branch].get(path)
+        item=self.objects[branch].get(path)
+        if item is not None and hashlib.sha256(item["data"]).hexdigest()!=item["sha256"]:
+            raise ValueError("stored object SHA-256 mismatch")
+        return item
 
 class GitHubStateStoreTests(unittest.TestCase):
     def setUp(self): self.store=FakeStore()
