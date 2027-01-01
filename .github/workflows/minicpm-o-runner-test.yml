@@ -29,6 +29,11 @@ jobs:
           free -h
           df -h
 
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -45,9 +50,9 @@ jobs:
           set -euxo pipefail
           python -m pip install --upgrade pip uv
           cd /tmp/MiniCPM-o.cpp
-          uv venv
+          uv venv --python 3.11
           source .venv/bin/activate
-          uv pip install -e . --verbose
+          CMAKE_ARGS='-DGGML_CUDA=OFF' uv pip install -e . --verbose
           python - <<'PY'
           import minicpmo_cpp
           print("MINICPMO_CPP_IMPORT_OK", minicpmo_cpp)
