@@ -9,8 +9,6 @@ on:
       - "experiments/hardware_pool/**"
       - "experiments/distributed_storage/**"
       - "experiments/network_node/**"
-      - "experiments/mirrored_farm/**"
-      - ".github/workflows/matrixflow-mirrored-dual-farm.yml"
   workflow_dispatch:
 
 permissions:
