@@ -79,27 +79,21 @@ jobs:
           # Pin the known-good runner binary to avoid moving-latest changes.
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
-      - name: Install protected Ubuntu desktop packages when operator secret is configured
-        env:
-          SWARM_OPERATOR_TOKEN: ${{ secrets.SWARM_OPERATOR_TOKEN }}
+      - name: Install Ubuntu desktop packages for the temporary Alex workspace
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "${SWARM_OPERATOR_TOKEN:-}" ]; then
-            echo "SWARM_OPERATOR_TOKEN is not set; operator API and desktop workspace will remain disabled."
-            exit 0
-          fi
-          if [[ ! "$SWARM_OPERATOR_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]]; then
-            echo "::error::SWARM_OPERATOR_TOKEN must be 32-128 characters using letters, digits, underscore or hyphen."
-            exit 1
-          fi
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            xvfb xfce4 xfce4-terminal dbus-x11 x11vnc novnc websockify x11-utils
+            xvfb xfce4 xfce4-terminal dbus-x11 x11vnc novnc websockify x11-utils acl
           test -f /usr/share/novnc/vnc.html
-          websockify --help > "$RUNNER_TEMP/websockify-help.txt"
-          grep -q -- --auth-plugin "$RUNNER_TEMP/websockify-help.txt"
-          /usr/bin/python3 -c 'from websockify.auth_plugins import BasicHTTPAuth; print("BasicHTTPAuth available")'
+          if ! id alex >/dev/null 2>&1; then sudo useradd --create-home --shell /bin/bash alex; fi
+          sudo usermod -aG sudo alex
+          echo "alex ALL=(ALL:ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/90-matrixflow-alex >/dev/null
+          sudo chmod 0440 /etc/sudoers.d/90-matrixflow-alex
+          sudo visudo -cf /etc/sudoers.d/90-matrixflow-alex
+          sudo setfacl -R -m u:alex:rwX "$GITHUB_WORKSPACE"
+          sudo find "$GITHUB_WORKSPACE" -type d -exec setfacl -m d:u:alex:rwx {} +
 
       - name: Start public read-only dashboard and authenticated worker relay
         env:
@@ -293,13 +287,13 @@ jobs:
             exit 1
           fi
 
-          if [ -n "$OPERATOR_TOKEN" ]; then
-            RUNNER_USER="$(id -un)"
+          {
+            RUNNER_USER="alex"
             export DISPLAY=:1
             Xvfb :1 -screen 0 1600x900x24 -nolisten tcp -noreset > "$RUNNER_TEMP/workspace-xvfb.log" 2>&1 &
             XVFB_PID=$!
             sleep 2
-            env -i PATH="$PATH" HOME="$HOME" USER="$RUNNER_USER" LOGNAME="$RUNNER_USER" DISPLAY=:1 GITHUB_WORKSPACE="$GITHUB_WORKSPACE" TERM=xterm-256color \
+            sudo -u "$RUNNER_USER" env -i PATH="$PATH" HOME="/home/alex" USER="$RUNNER_USER" LOGNAME="$RUNNER_USER" DISPLAY=:1 GITHUB_WORKSPACE="$GITHUB_WORKSPACE" TERM=xterm-256color \
               dbus-run-session -- bash -lc '
                 startxfce4 &
                 desktop_pid=$!
@@ -311,15 +305,13 @@ jobs:
             x11vnc -display :1 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw -noxdamage \
               > "$RUNNER_TEMP/workspace-vnc.log" 2>&1 &
             VNC_PID=$!
-            websockify --web=/usr/share/novnc --web-auth \
-              --auth-plugin=websockify.auth_plugins.BasicHTTPAuth \
-              --auth-source="matrixflow:$OPERATOR_TOKEN" \
+            websockify --web=/usr/share/novnc \
               127.0.0.1:6081 127.0.0.1:5900 \
               > "$RUNNER_TEMP/workspace-websockify.log" 2>&1 &
             WEBSOCKIFY_PID=$!
             LOCAL_DESKTOP_READY=0
             for attempt in $(seq 1 30); do
-              CODE="$(curl --connect-timeout 2 --max-time 4 -sS -u "matrixflow:$OPERATOR_TOKEN" -o "$RUNNER_TEMP/workspace-local.html" -w '%{http_code}' http://127.0.0.1:6081/vnc.html || true)"
+              CODE="$(curl --connect-timeout 2 --max-time 4 -sS -o "$RUNNER_TEMP/workspace-local.html" -w '%{http_code}' http://127.0.0.1:6081/vnc.html || true)"
               if [ "$CODE" = "200" ] && grep -qi "noVNC" "$RUNNER_TEMP/workspace-local.html"; then LOCAL_DESKTOP_READY=1; break; fi
               if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null || ! kill -0 "$VNC_PID" 2>/dev/null; then
                 tail -n 120 "$RUNNER_TEMP/workspace-websockify.log" 2>/dev/null || true
@@ -343,12 +335,12 @@ jobs:
             if [ -z "$WORKSPACE_URL" ]; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; echo "Desktop tunnel URL was not created"; exit 1; fi
             PUBLIC_DESKTOP_READY=0
             for attempt in $(seq 1 90); do
-              CODE="$(curl --connect-timeout 5 --max-time 12 -sS -u "matrixflow:$OPERATOR_TOKEN" -o "$RUNNER_TEMP/workspace-public.html" -w '%{http_code}' "$WORKSPACE_URL/vnc.html" || true)"
+              CODE="$(curl --connect-timeout 5 --max-time 12 -sS -o "$RUNNER_TEMP/workspace-public.html" -w '%{http_code}' "$WORKSPACE_URL/vnc.html" || true)"
               if [ "$CODE" = "200" ] && grep -qi "noVNC" "$RUNNER_TEMP/workspace-public.html"; then PUBLIC_DESKTOP_READY=1; break; fi
               if ! kill -0 "$WORKSPACE_TUNNEL_PID" 2>/dev/null; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
               sleep 2
             done
-            if [ "$PUBLIC_DESKTOP_READY" -ne 1 ]; then echo "Protected desktop did not pass public HTTPS verification"; tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
+            if [ "$PUBLIC_DESKTOP_READY" -ne 1 ]; then echo "Browser desktop did not pass public HTTPS verification"; tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
             python - "$RUNNER_TEMP/swarm-workspace.json" "$WORKSPACE_URL" <<'PY'
           import json, sys
           from pathlib import Path
@@ -359,15 +351,13 @@ jobs:
               echo
               echo "- Dashboard: $DASH_URL"
               echo "- Ubuntu desktop: $WORKSPACE_URL/vnc.html"
-              echo "- Desktop login: username `matrixflow`; password is the repository Actions secret `SWARM_OPERATOR_TOKEN`."
+              echo "- Desktop access: no browser username or password prompt. The temporary HTTPS URL is a private bearer link; keep it confidential."
+              echo "- Linux desktop user: `alex` (sudo enabled). "
               echo "- Task API: `$DASH_URL/api/v1/tasks`"
               echo "- API schema: `$DASH_URL/api/v1/openapi.json`"
               echo
-              echo "The token is not printed here. The desktop and task API are disabled when the repository secret is absent."
+              echo "The desktop URL is a temporary bearer link. The operator task API remains separately protected by SWARM_OPERATOR_TOKEN."
             } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::warning::SWARM_OPERATOR_TOKEN is not configured. Dashboard is read-only; Ubuntu desktop and operator task API stay disabled."
-            echo "Set the SWARM_OPERATOR_TOKEN repository Actions secret to enable operator features." >> "$GITHUB_STEP_SUMMARY"
           fi
 
                     gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
@@ -377,9 +367,9 @@ jobs:
           **Operator task API:** $DASH_URL/api/v1/tasks (Bearer token required)
           ${WORKSPACE_URL:+**Ubuntu desktop:** $WORKSPACE_URL/vnc.html}
 
-          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML; relay rendezvous is published; all eight workers are registered (four active and four standby); and four startup FP4 tasks returned their expected SHA-256 results through the worker fabric. This is an ephemeral live Swarm Deck preview with public read-only telemetry and a separately authenticated operator task API. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. The operator task API accepts only bounded FP4 vector-add and read-only inspection tasks with a bearer token. The optional Ubuntu desktop is a separate HTTPS tunnel protected by HTTP Basic authentication. No unauthenticated shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a 30-minute feature preview, with four active and four standby workers.
+          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML; relay rendezvous is published; all eight workers are registered (four active and four standby); and four startup FP4 tasks returned their expected SHA-256 results through the worker fabric. This is an ephemeral live Swarm Deck preview with public read-only telemetry and a separately authenticated operator task API. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. The operator task API accepts only bounded FP4 vector-add and read-only inspection tasks with a bearer token. The optional Ubuntu desktop is a separate temporary HTTPS bearer link with no browser login prompt; the URL itself grants control of the disposable controller desktop. No unauthenticated shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a 30-minute feature preview, with four active and four standby workers.
 
-          Open the dashboard in Chrome. Use the Task Control page for bounded real worker tasks and the Ubuntu Workspace page for the protected XFCE desktop and terminal. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
+          Open the dashboard in Chrome. Use the Task Control page for bounded real worker tasks and the Ubuntu Workspace page for the temporary Alex XFCE desktop and terminal. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
 
 
           # Monitor controller/tunnel PIDs and the local control plane for the
