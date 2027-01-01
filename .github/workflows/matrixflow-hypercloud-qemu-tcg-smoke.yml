@@ -1,0 +1,48 @@
+name: MatrixFlow HyperCloud QEMU TCG Guest Smoke Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/qemu_tcg_smoke.sh"
+      - ".github/workflows/matrixflow-hypercloud-qemu-tcg-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  guest-smoke:
+    name: QEMU TCG guest on ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+            qemu_package: qemu-system-x86
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+            qemu_package: qemu-system-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install disposable test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
+      - name: Run bounded Linux guest under TCG
+        run: |
+          mkdir -p "$RUNNER_TEMP/hypercloud-qemu-${{ matrix.architecture }}"
+          KEEP_WORK_DIR=1 bash experiments/hypercloud/qemu_tcg_smoke.sh ${{ matrix.architecture }} "$RUNNER_TEMP/hypercloud-qemu-${{ matrix.architecture }}"
+      - name: Upload guest serial evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-qemu-tcg-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/hypercloud-qemu-${{ matrix.architecture }}/guest-serial.log
+          if-no-files-found: ignore
+          retention-days: 7
