@@ -10,7 +10,7 @@ From the repository root:
 python experiments/showcase/server.py
 ```
 
-Open http://127.0.0.1:8765. No package installation, CUDA, GPU, or external service is required.
+On Windows, double-click `experiments/showcase/run_showcase.bat`. Alternatively run the command above. Open http://127.0.0.1:8765. No package installation, CUDA, GPU, or external service is required.
 
 ## Included interactive labs
 
