@@ -224,7 +224,18 @@ A new exact tree backend compiles fan-out-free binary Boolean expression trees i
 
 The compiler deliberately accepts a strict tree only: each declared input is used once, each internal gate output has one parent, and the root output is unique. It rejects implicit fan-out, shared subexpressions, cycles, disconnected gates and undefined wires. Those cases need explicit COPY/spider semantics or a broader graph algorithm and are not silently coerced into a tree.
 
-The representation stores eight local truth-tensor entries per binary gate and performs bottom-up model counting in O(number of gates) time and O(tree depth) recursive message state. This is an exact #model-counting path for tree circuits, not a general-purpose arbitrary-network TTN optimizer. Exhaustive tests compare balanced trees through eight inputs and an unbalanced tree against the exact assignment evaluator. The new x86-64/ARM64 workflow benchmark checks exact counts through 16 inputs against brute force and measures larger trees at 32 and 64 inputs without enumerating their full assignment spaces. Results will be added only after both runner jobs complete.
+The representation stores eight local truth-tensor entries per binary gate and performs bottom-up model counting in O(number of gates) time and O(tree depth) recursive message state. This is an exact #model-counting path for tree circuits, not a general-purpose arbitrary-network TTN optimizer. Exhaustive tests compare balanced trees through eight inputs and an unbalanced tree against the exact assignment evaluator. Workflow run [#53095312972](https://github.com/pirateal/MatrixFlow/actions/runs/53095312972) passed on both x86-64 and ARM64; every benchmark count matched brute force through 16 inputs, and larger trees were counted without enumerating their full assignment spaces.
+
+| Inputs | Gates | Local tensor elements | Models (output=1) | Count x86-64 | Count ARM64 |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 3 | 24 | 7 | 0.0111 ms | 0.0060 ms |
+| 8 | 7 | 56 | 178 | 0.0222 ms | 0.0117 ms |
+| 12 | 11 | 88 | 624 | 0.0346 ms | 0.0184 ms |
+| 16 | 15 | 120 | 64,996 | 0.0470 ms | 0.0254 ms |
+| 32 | 31 | 248 | 4,070,982,808 | 0.0675 ms | 0.0526 ms |
+| 64 | 63 | 504 | 15,144,320,962,129,299,456 | 0.1382 ms | 0.1034 ms |
+
+At 16 inputs, the independent recursive scalar enumerator took 462.53 ms on x86-64 and 370.43 ms on ARM64, compared with 0.0470 ms and 0.0254 ms for the tree-message count. This is a comparison with a Python assignment-by-assignment reference, not an optimized native solver. The 64-input count exceeds signed 64-bit range and was returned exactly using Python arbitrary-precision integers. Compile time at 64 inputs was 0.428 ms x86-64 and 0.313 ms ARM64.
 
 
 
