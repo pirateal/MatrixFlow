@@ -56,7 +56,8 @@ class HypercloudControlPlaneTests(unittest.TestCase):
             self.api.task_submit("compute.arbitrary_shell", {}, task_id="hc-denied")
 
     def test_ai_chat_service_is_advertised_only_by_capable_workers(self):
-        before = {s["service"]: s for s in self.api.services_list()["services"]}\n        self.assertFalse(before["ai.inference.chat"]["available"])
+        before = {s["service"]: s for s in self.api.services_list()["services"]}
+        self.assertFalse(before["ai.inference.chat"]["available"])
         self.pool.register("node-ai", inventory(), ["ai.inference.chat"])
         services = {s["service"]: s for s in self.api.services_list()["services"]}
         self.assertEqual(services["ai.inference.chat"]["ready_nodes"], ["node-ai"])
