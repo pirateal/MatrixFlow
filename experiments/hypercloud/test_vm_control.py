@@ -270,6 +270,36 @@ class VmCommandQueueTests(unittest.TestCase):
                        (restore["command_id"],))
         return restore,digest,source_id
 
+    def _leased_restore_from_checkpoint(self,request_suffix):
+        restore,digest,source_id=self._uncertain_restore_with_checkpoint(request_suffix)
+        token="normal-restore-lease-token"
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET state='leased',lease_token=?,lease_until=? WHERE command_id=?",
+                       (token,time.time()+30,restore["command_id"]))
+        vm_id="vm-"+restore["command_id"].removeprefix("vmcmd-")
+        result={"vm_id":vm_id,"source_vm_id":source_id,"blob_id":"checkpoint-"+request_suffix,
+            "worker_architecture":"x86_64","guest_architecture":"x86_64","disk_bytes":1048576,
+            "sha256":digest,"verified":True,"guest_boot_verified":True,"state":"running","network":"none"}
+        return restore,token,result,digest
+
+    def test_normal_restore_completion_is_bound_to_checkpoint_and_command_identity(self):
+        restore,token,result,digest=self._leased_restore_from_checkpoint("normal-valid")
+        done=self.queue.finish(restore["command_id"],"worker-b",token,result)
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(self.queue.list_instances()[-1]["vm_id"],result["vm_id"])
+
+        restore,token,result,digest=self._leased_restore_from_checkpoint("normal-bad-digest")
+        result["sha256"]="f"*64
+        with self.assertRaises(VmCommandError):
+            self.queue.finish(restore["command_id"],"worker-b",token,result)
+        self.assertEqual(self.queue.get(restore["command_id"])["state"],"leased")
+
+        restore,token,result,digest=self._leased_restore_from_checkpoint("normal-wrong-id")
+        result["vm_id"]="vm-not-derived-from-command"
+        with self.assertRaises(VmCommandError):
+            self.queue.finish(restore["command_id"],"worker-b",token,result)
+        self.assertEqual(self.queue.get(restore["command_id"])["state"],"leased")
+
     def test_uncertain_restore_completed_evidence_requires_checkpoint_digest(self):
         restore,digest,source_id=self._uncertain_restore_with_checkpoint("valid")
         vm_id="vm-"+restore["command_id"].removeprefix("vmcmd-")
