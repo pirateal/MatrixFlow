@@ -22,7 +22,7 @@ from storage_service import (
 )
 from model_cache import HuggingFaceModelFile, ModelCacheGateway, _SafeHubRedirectHandler
 from object_store import S3CompatibleObjectStore, ObjectArchiveError
-from model_cache_policy import ModelCacheIndex
+from model_cache_policy import CachePolicyError, ModelCacheIndex
 from tcp_mux import MuxTunnel
 
 
@@ -591,7 +591,7 @@ class SwarmStorageServiceTests(unittest.TestCase):
         }
         index.register(cache_receipt)
         index.pin(receipt["blob_id"], "node-primary", True)
-        with self.assertRaises(Exception):
+        with self.assertRaises(CachePolicyError):
             index.evict_replica(self.nodes["node-primary"], receipt["blob_id"])
         index.pin(receipt["blob_id"], "node-primary", False)
         # Two healthy copies remain after this eviction; the final copy is protected.
@@ -599,7 +599,7 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(removed["node"], "node-primary")
         self.assertEqual(len(removed["remaining_healthy_nodes"]), 2)
         index.evict_replica(self.nodes["node-standby-a"], receipt["blob_id"])
-        with self.assertRaises(Exception):
+        with self.assertRaises(CachePolicyError):
             index.evict_replica(self.nodes["node-standby-b"], receipt["blob_id"])
 
 if __name__ == "__main__":
