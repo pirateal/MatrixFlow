@@ -21,7 +21,7 @@ _Static_assert(sizeof(block_q8_0) == 34, "GGML Q8_0 block layout must be 34 byte
 void ggml_vec_dot_q4_0_q8_0(int n, float *s, size_t bs, const void *vx, size_t bx, const void *vy, size_t by, int nrc);
 static float dot_ggml(const void *a, const void *b, int nb) {
  float result = 0.0f;
- ggml_vec_dot_q4_0_q8_0(nb * 32, &result, sizeof(float), a, sizeof(*a), b, sizeof(*b), 1);
+ ggml_vec_dot_q4_0_q8_0(nb * 32, &result, sizeof(float), a, sizeof(block_q4_0), b, sizeof(block_q8_0), 1);
  return result;
 }
 #endif
