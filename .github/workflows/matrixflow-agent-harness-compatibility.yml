@@ -12,10 +12,6 @@ permissions:
   contents: read
   actions: write
 
-concurrency:
-  group: matrixflow-agent-harness-compatibility-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   qwen35-ollama:
     runs-on: ubuntu-24.04
@@ -26,7 +22,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run list --workflow matrixflow-agent-harness-compatibility.yml --branch "$GITHUB_REF_NAME" --json databaseId,status --jq ".[] | select(.databaseId != $GITHUB_RUN_ID and .status != \\\"completed\\\") | .databaseId" | while read run_id; do
+          gh run list --workflow matrixflow-agent-harness-compatibility.yml --branch "$GITHUB_REF_NAME" --json databaseId,status --jq '.[] | select((.databaseId|tostring) != env.GITHUB_RUN_ID and .status != "completed") | .databaseId' | while read run_id; do
             [ -n "$run_id" ] && gh run cancel "$run_id" || true
           done
       - uses: actions/checkout@v4
