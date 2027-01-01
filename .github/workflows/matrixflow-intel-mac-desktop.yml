@@ -1,0 +1,137 @@
+name: MatrixFlow Intel macOS Remote Desktop
+
+on:
+  push:
+    branches:
+      - runner-platform
+    paths:
+      - experiments/mac_remote_desktop/LAUNCH
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-intel-mac-desktop
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    # GitHub standard Intel macOS runner: 4 CPU cores, 14 GB RAM.
+    runs-on: macos-26-intel
+    timeout-minutes: 350
+    steps:
+      - name: Validate access secret
+        env:
+          MAC_DESKTOP_PASSWORD: ${{ secrets.MAC_DESKTOP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MAC_DESKTOP_PASSWORD" ] || [ "${#MAC_DESKTOP_PASSWORD}" -lt 16 ]; then
+            echo "::error::Create repository Actions secret MAC_DESKTOP_PASSWORD (at least 16 characters) before launching."
+            exit 1
+          fi
+          echo "::add-mask::$MAC_DESKTOP_PASSWORD"
+          echo "Remote desktop access secret is configured."
+
+      - name: Install remote desktop components
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install cloudflared caddy
+          python3 -m venv "$RUNNER_TEMP/desktop-venv"
+          "$RUNNER_TEMP/desktop-venv/bin/pip" install --disable-pip-version-check websockify
+          git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
+
+      - name: Enable macOS screen sharing
+        env:
+          MAC_DESKTOP_PASSWORD: ${{ secrets.MAC_DESKTOP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          KICKSTART="/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart"
+          test -x "$KICKSTART"
+          # The built-in VNC password protocol accepts at most eight characters.
+          VNC_PASSWORD="${MAC_DESKTOP_PASSWORD:0:8}"
+          sudo "$KICKSTART" -activate -configure -access -on -users "$USER" -privs -all -restart -agent
+          sudo "$KICKSTART" -configure -clientopts -setvnclegacy -vnclegacy yes -setvncpw "$VNC_PASSWORD"
+          sudo "$KICKSTART" -restart -agent
+          for n in $(seq 1 40); do
+            if nc -z 127.0.0.1 5900; then break; fi
+            sleep 2
+          done
+          nc -z 127.0.0.1 5900
+
+      - name: Start authenticated browser gateway
+        env:
+          MAC_DESKTOP_PASSWORD: ${{ secrets.MAC_DESKTOP_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          HASH="$(caddy hash-password --plaintext "$MAC_DESKTOP_PASSWORD")"
+          unset MAC_DESKTOP_PASSWORD
+          cat > "$RUNNER_TEMP/Caddyfile" <<EOF
+          :8080 {
+            basic_auth {
+              matrixflow $HASH
+            }
+            reverse_proxy 127.0.0.1:6080
+          }
+          EOF
+          "$RUNNER_TEMP/desktop-venv/bin/websockify" --web="$RUNNER_TEMP/noVNC" 6080 127.0.0.1:5900 > "$RUNNER_TEMP/websockify.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/websockify.pid"
+          caddy run --config "$RUNNER_TEMP/Caddyfile" > "$RUNNER_TEMP/caddy.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/caddy.pid"
+          for n in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8080/vnc.html -o /dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS -u "matrixflow:$HASH" http://127.0.0.1:8080/vnc.html -o /dev/null
+          echo "Authenticated browser gateway is ready."
+
+      - name: Publish temporary HTTPS desktop address
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cloudflared.pid"
+          URL=""
+          for n in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[[:alnum:]-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+          {
+            echo "## Intel macOS desktop is ready"
+            echo
+            echo "**Browser URL:** $URL/vnc.html?autoconnect=true&resize=remote"
+            echo
+            echo "**Browser authentication:** username `matrixflow`, password is the repository Actions secret `MAC_DESKTOP_PASSWORD`."
+            echo
+            echo "**VNC prompt:** use the first eight characters of that same password."
+            echo
+            echo "**Runner:** macOS 26 Intel (x86-64)."
+            echo
+            echo "Keep this workflow running while connected. Closing the workflow stops the desktop and tunnel."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "HTTPS desktop gateway ready: $URL/vnc.html"
+          echo "::notice title=Intel Mac desktop ready::$URL/vnc.html"
+
+      - name: Keep desktop available
+        shell: bash
+        run: |
+          set -euo pipefail
+          sleep 20000
+
+      - name: Stop remote desktop services
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          for f in "$RUNNER_TEMP/cloudflared.pid" "$RUNNER_TEMP/caddy.pid" "$RUNNER_TEMP/websockify.pid"; do
+            if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
+          done
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart -deactivate -stop
