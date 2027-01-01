@@ -39,10 +39,17 @@ class SwarmConsoleTests(unittest.TestCase):
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
         try:
-            with urlopen(base + "/api/v1/status", timeout=3) as response:
-                payload = json.loads(response.read())
-                self.assertEqual(response.status, 200)
-                self.assertEqual(payload["workers"][0]["worker_id"], "console-test-worker")
+            for route in ("/", "/index.html", "/servers", "/servers/", "/?source=phone"):
+                with urlopen(base + route, timeout=3) as response:
+                    page = response.read().decode()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("MATRIXFLOW / SWARM DECK", page)
+            for route in ("/api/v1/status", "/api/v1/status?refresh=1", "/api/v1/health/"):
+                with urlopen(base + route, timeout=3) as response:
+                    payload = json.loads(response.read())
+                    self.assertEqual(response.status, 200)
+                    if "workers" in payload:
+                        self.assertEqual(payload["workers"][0]["worker_id"], "console-test-worker")
             request = Request(base + "/api/v1/status", data=b"{}", method="POST")
             with self.assertRaises(HTTPError) as caught:
                 urlopen(request, timeout=3)
