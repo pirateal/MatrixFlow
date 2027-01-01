@@ -14,6 +14,28 @@ from contraction_planner import execute_plan, greedy_plan
 from mftn_compiler import compile_boolean_circuit, evaluate_boolean_circuit
 
 
+def independent_chain_dp(net, expected):
+    operations = {
+        "AND": lambda a, b: a & b,
+        "OR": lambda a, b: a | b,
+        "XOR": lambda a, b: a ^ b,
+        "NAND": lambda a, b: 1 ^ (a & b),
+    }
+    first = net["gates"][0]
+    counts = [0, 0]
+    for a in (0, 1):
+        for b in (0, 1):
+            counts[operations[first["op"]](a, b)] += 1
+    for gate in net["gates"][1:]:
+        next_counts = [0, 0]
+        operation = operations[gate["op"]]
+        for previous in (0, 1):
+            for bit in (0, 1):
+                next_counts[operation(previous, bit)] += counts[previous]
+        counts = next_counts
+    return counts[expected]
+
+
 class DirectChainTTTests(unittest.TestCase):
     def test_direct_tt_matches_dense_mftn_and_scalar(self):
         for width in range(2, 9):
@@ -64,6 +86,16 @@ class DirectChainTTTests(unittest.TestCase):
                     net, net["outputs"][0], expected_value=expected
                 ).satisfying_assignments
                 self.assertEqual(direct, generic)
+
+    def test_arbitrary_precision_counts_beyond_int64(self):
+        width = 128
+        net = make_chain(width)
+        true_count = count_chain_models_via_tt(net, 1)
+        false_count = count_chain_models_via_tt(net, 0)
+        self.assertEqual(true_count, independent_chain_dp(net, 1))
+        self.assertEqual(false_count, independent_chain_dp(net, 0))
+        self.assertEqual(true_count + false_count, 1 << width)
+        self.assertGreater(true_count.bit_length(), 63)
 
     def test_non_chain_topology_rejected(self):
         net = {
