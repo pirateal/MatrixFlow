@@ -1,0 +1,41 @@
+name: NakEngine CPU Scaling Benchmark
+on:
+  push:
+    branches: [nakengine-hypercloud-vulkan-pilot]
+    paths:
+      - '.github/workflows/nakengine-cpu-scaling.yml'
+      - 'experiments/nakengine_hypercloud_pilot/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scaling:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build g++ libvulkan-dev libglfw3-dev mesa-vulkan-drivers
+      - name: Configure and build
+        run: |
+          cmake -S experiments/nakengine_hypercloud_pilot -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+      - name: Run scaling benchmark
+        run: |
+          mkdir -p results
+          ./build/nakengine_scaling | tee results/scaling-${{ matrix.arch }}.txt
+          echo "Architecture: $(uname -m)" >> "$GITHUB_STEP_SUMMARY"
+          cat results/scaling-${{ matrix.arch }}.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nakengine-scaling-${{ matrix.arch }}
+          path: results/scaling-${{ matrix.arch }}.txt
+          if-no-files-found: error
