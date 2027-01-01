@@ -77,10 +77,29 @@ def _merge_spec(left: TensorSpec, right: TensorSpec) -> TensorSpec:
     return TensorSpec(indices, shape)
 
 
+
+def _validate_pairwise_indices(tensors: list[Tensor]) -> None:
+    """Require each named bond to occur in at most two input tensors.
+
+    A leg appearing in three or more tensors is a hyperedge and needs an
+    explicit copy/spider tensor before ordinary pairwise contraction planning.
+    """
+    occurrences = {}
+    for tensor in tensors:
+        for index in tensor.indices:
+            occurrences[index] = occurrences.get(index, 0) + 1
+    repeated = [name for name, count in occurrences.items() if count > 2]
+    if repeated:
+        raise ValueError(
+            "indices used by more than two tensors require explicit COPY/spider "
+            f"nodes: {sorted(repeated)}"
+        )
+
 def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
     """Choose the pair with the smallest result tensor, then lowest work."""
     if not tensors:
         raise ValueError("at least one tensor is required")
+    _validate_pairwise_indices(tensors)
     active = [TensorSpec(t.indices, tuple(t.data.shape)) for t in tensors]
     steps: list[ContractionStep] = []
     peak = max(t.size for t in active)
@@ -115,6 +134,7 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
     """
     if not tensors:
         raise ValueError("at least one tensor is required")
+    _validate_pairwise_indices(tensors)
     if len(tensors) > max_tensors:
         raise ValueError(f"exact planner is limited to {max_tensors} tensors")
 
