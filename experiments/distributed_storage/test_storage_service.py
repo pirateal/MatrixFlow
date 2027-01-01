@@ -267,6 +267,13 @@ class SwarmStorageServiceTests(unittest.TestCase):
                 "lfs": {"sha256": hashlib.sha256(payload).hexdigest()},
             })
         siblings.append({"rfilename": "README.md", "size": 123})
+        # Force the metadata response above one short-read block. urllib
+        # responses may legally return fewer bytes than the requested amount.
+        for index in range(40):
+            siblings.append({
+                "rfilename": f"docs/reference-{index:02d}.md",
+                "size": 100 + index,
+            })
         model_info = {"sha": commit, "siblings": siblings}
 
         def fake_opener(request, timeout=120.0):
