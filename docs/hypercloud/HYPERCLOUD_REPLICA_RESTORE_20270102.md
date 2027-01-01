@@ -132,3 +132,14 @@ The durable command queue test expires a VM create lease, reopens the same SQLit
 A further targeted test now exercises an **uncertain restore** lease across controller restart and confirms the current controller deliberately refuses to resolve it from unqualified evidence. That additional test is in the next full qualification run [#53151536145](https://github.com/pirateal/MatrixFlow/actions/runs/53151536145); it is pending and is not included in the pass claim above.
 
 These results establish recovery from one unavailable source plus one corrupt replica when another verified copy is reachable. They do not establish automatic failover, source-worker fencing, or durable availability after all ephemeral GitHub-hosted runners recycle.
+
+
+## Uncertain restore quarantine — controller restart qualification
+
+**Qualification passed:** full x86-64 and ARM64 run [#53151536145](https://github.com/pirateal/MatrixFlow/actions/runs/53151536145).
+
+The new regression test creates and stops a source VM in the durable controller inventory, leases a restore command to a different worker, expires that lease, and reopens the same SQLite database through fresh controller instances. The restore remains `uncertain`, is not claimable, and cannot be resolved as completed using an empty/unqualified result. A second controller reopen confirms the quarantine persists.
+
+Both architecture jobs passed the complete VM qualification sequence: compilation, typed VM lifecycle, durable queue and worker adapter tests, dashboard telemetry and bearer API tests, HardwarePool/authenticated-fabric regressions, real QEMU guest create/stop, dashboard launch controls, and evidence upload.
+
+This is an intentional safety boundary, not a restore-recovery implementation. Restore reconciliation still requires a worker-side proof that binds the deterministic VM identity and exact manager specification to the restored disk, independently verifies the checkpoint manifest and disk digest, and confirms current guest-ready state. Until that proof is implemented and validated by the controller, uncertain restore commands remain quarantined. No automatic failover or authoritative source-worker fencing is claimed.
