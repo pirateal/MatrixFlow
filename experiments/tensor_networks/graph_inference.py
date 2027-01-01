@@ -39,6 +39,7 @@ class _Factor:
 
 
 def _factor_product(factors: list[_Factor]) -> _Factor:
+    """Multiply factors by explicit indexed lookup (axis-order safe)."""
     if not factors:
         return _Factor((), np.asarray(1, dtype=object))
     variables = []
@@ -46,14 +47,16 @@ def _factor_product(factors: list[_Factor]) -> _Factor:
         for name in factor.variables:
             if name not in variables:
                 variables.append(name)
-    result = np.ones((2,) * len(variables), dtype=object)
-    for factor in factors:
-        shape = [1] * len(variables)
-        for axis, name in enumerate(factor.variables):
-            shape[variables.index(name)] = factor.values.shape[axis]
-        result = result * factor.values.reshape(shape)
+    shape = (2,) * len(variables)
+    result = np.empty(shape, dtype=object)
+    positions = {name: axis for axis, name in enumerate(variables)}
+    for assignment in np.ndindex(shape):
+        value = 1
+        for factor in factors:
+            key = tuple(assignment[positions[name]] for name in factor.variables)
+            value *= factor.values[key]
+        result[assignment] = value
     return _Factor(tuple(variables), result)
-
 
 def _min_fill_variable(factors: list[_Factor], candidates: set[str]) -> str:
     adjacency = {name: set() for name in candidates}
