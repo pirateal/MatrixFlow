@@ -68,3 +68,5 @@ jobs:
             q4-dot.json
             q4-runner.json
           if-no-files-found: error
+
+# Re-run after adapter declaration-order correction.
