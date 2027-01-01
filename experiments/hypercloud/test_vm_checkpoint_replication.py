@@ -73,4 +73,54 @@ class VmCheckpointReplicationTests(unittest.TestCase):
                 hashlib.sha256(ordinary.read_bytes()).hexdigest(),ordinary.stat().st_size,
                 "x86_64",["replica-a","replica-b"])
 
+
+    def test_recovers_from_healthy_replica_when_source_and_other_replica_fail(self):
+        receipt=self.replicator.replicate("command-degraded-replicas","source",self.blob_id,self.digest,
+            len(self.data),"x86_64",["replica-a","replica-b"])
+        self.assertEqual(receipt["state"],"complete")
+
+        # Simulate a storage-node outage and independent on-disk corruption.
+        source=self.clients["source"]
+        source._open_stream=lambda: (_ for _ in ()).throw(ConnectionError("source offline"))
+        with self.assertRaises(Exception):
+            source.manifest(self.blob_id)
+        manifest=self.clients["replica-a"].manifest(self.blob_id)
+        first_chunk=manifest["chunks"][0]
+        chunk_path=self.stores["replica-a"]._path(first_chunk["sha256"])
+        chunk_path.write_bytes(b"corrupt replica payload")
+        with self.assertRaises(Exception):
+            self.clients["replica-a"].verify(self.blob_id)
+
+        # The second copy remains independently verifiable and can restore the VM.
+        self.assertEqual(self.clients["replica-b"].verify(self.blob_id)["sha256"],self.digest)
+        image_root=self.root/"images"/"busybox-x86"
+        image_root.mkdir(parents=True)
+        (image_root/"kernel").write_bytes(b"kernel")
+        (image_root/"initramfs").write_bytes(b"initramfs")
+        class BootingManager:
+            def __init__(self):
+                self.specs=[]
+                self.log_path=self.root/"restore.serial.log"
+            def start(inner,self_spec):
+                inner.specs.append(self_spec)
+                inner.log_path.parent.mkdir(parents=True,exist_ok=True)
+                inner.log_path.write_text(GUEST_READY_MARKER)
+                return {"state":"running","running":True,"log_path":str(inner.log_path)}
+            def status(inner,vm_id):
+                return {"vm_id":vm_id,"state":"running","running":True}
+            def stop(inner,vm_id):
+                return {"vm_id":vm_id,"state":"stopped","running":False}
+        manager=BootingManager()
+        manager.root=self.root
+        manager.log_path=self.root/"restore.serial.log"
+        result=restore_and_start(storage_client=self.clients["replica-b"],manager=manager,
+            image_root=self.root/"images",state_root=self.root/"recovered-state",
+            blob_id=self.blob_id,source_vm_id="vm-source",new_vm_id="vm-recovered-degraded",
+            image_id="busybox-x86",host_architecture="x86_64")
+        self.assertTrue(result["verified"])
+        self.assertTrue(result["guest_boot_verified"])
+        self.assertEqual(result["sha256"],self.digest)
+        self.assertEqual((self.root/"recovered-state"/"vm-recovered-degraded.raw").read_bytes(),self.data)
+        self.assertEqual(manager.specs[0]["network"],"none")
+
 if __name__=="__main__": unittest.main(verbosity=2)
