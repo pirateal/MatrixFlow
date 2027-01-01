@@ -23,9 +23,9 @@ The model file is larger than one 16 GB worker's RAM, intentionally exercising r
 ## Topology
 
 - worker-01: controller, first local CPU device, model-file host and benchmark client.
-- worker-02: llama.cpp RPC CPU device.
-- worker-03: llama.cpp RPC CPU device.
-- worker-04: llama.cpp RPC CPU device.
+- worker-02: llama.cpp RPC CPU device (default RPC-server thread count in this first pass).
+- worker-03: llama.cpp RPC CPU device (default RPC-server thread count in this first pass).
+- worker-04: llama.cpp RPC CPU device (default RPC-server thread count in this first pass).
 
 All four nodes join the existing MatrixFlow IPv4 overlay. The llama.cpp RPC endpoints are private overlay addresses, not public listeners. The controller's temporary Cloudflare WebSocket ingress is used only for the existing overlay rendezvous path. RPC traffic stays on the overlay.
 
