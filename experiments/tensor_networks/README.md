@@ -50,3 +50,12 @@ This isolated research track follows the 2027-01-01 Tensor Networks + ZH-Calculu
 ## Initial runtime comparison context
 
 The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling branch `matrixflow-ai-fabric-runtime-compare-v1` in `experiments/ai_fabric/RUNTIME_COMPARISON.md`. It motivates kernel inspection but is not itself evidence for tensor-network acceleration.
+
+
+## Current implementation status
+
+- Minimal Boolean tensor primitives and exact pairwise contraction are implemented.
+- A first netlist frontend supports AND/OR/XOR/NAND/NOT gate networks with single-use internal wires. Fan-out currently requires an explicit COPY representation and is rejected rather than silently miscompiled.
+- A greedy contraction planner estimates intermediate tensor sizes and multiply-add work. These are symbolic estimates, not hardware measurements.
+- GitHub Actions CI is configured to run the unit suite on Ubuntu x86-64 and ARM64.
+- Next: add explicit wire/COPY semantics, circuit truth-table enumeration, compare contraction orders against exhaustive optima for small graphs, then implement semantics-preserving rewrite rules.
