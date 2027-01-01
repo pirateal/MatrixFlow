@@ -1,0 +1,79 @@
+name: MatrixFlow Routed Device Four-Worker Qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-routed-device-v1
+    paths:
+      - "experiments/network_node/routed_device.py"
+      - "experiments/network_node/routed_device_test.py"
+      - "experiments/network_node/virtual_port_map.py"
+      - "experiments/network_node/virtual_port_map_test.py"
+      - "experiments/network_node/tcp_mux.py"
+      - "experiments/network_node/tcp_mux_test.py"
+      - ".github/workflows/matrixflow-routed-device.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-routed-device-v1
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    name: ${{ matrix.farm }} / ${{ matrix.node }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - farm: Farm-A
+            node: x86-01
+            runner: ubuntu-24.04
+          - farm: Farm-A
+            node: arm-01
+            runner: ubuntu-24.04-arm
+          - farm: Farm-B
+            node: x86-01
+            runner: ubuntu-24.04
+          - farm: Farm-B
+            node: arm-01
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile routed device and existing transport
+        run: |
+          python -m py_compile \
+            experiments/network_node/routed_device.py \
+            experiments/network_node/routed_device_test.py \
+            experiments/network_node/virtual_port_map.py \
+            experiments/network_node/tcp_mux.py
+      - name: Run routed-device control-plane qualification
+        run: |
+          python experiments/network_node/routed_device_test.py
+          python experiments/network_node/virtual_port_map_test.py
+          python experiments/network_node/tcp_mux_test.py
+      - name: Capture worker architecture and test result
+        env:
+          FARM: ${{ matrix.farm }}
+          NODE: ${{ matrix.node }}
+        run: |
+          python - <<'PY'
+          import json, os, platform, sys
+          result = {
+              "farm": os.environ["FARM"],
+              "node": os.environ["NODE"],
+              "architecture": platform.machine(),
+              "python": sys.version.split()[0],
+              "routed_device": "PASS",
+          }
+          print(json.dumps(result, sort_keys=True))
+          PY
