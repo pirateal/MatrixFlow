@@ -92,13 +92,13 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - ARM64 D/A: 4 MiB 1.010x (range 1.001–1.012x) and 64 MiB 1.025x (1.020–1.026x); smaller profiles were neutral or slightly slower. This remains a modest architecture-specific effect.
 - Combined interpretation from two separate campaigns: the 4D layout is now a strong candidate for larger x86-64 working sets, but it is not a universal default. ARM64 benefits are smaller and workload/working-set dependent. Preserve selectable execution strategies and continue testing on additional tensor and logic workloads.
 
-## New kernel-lab extensions — run pending
+## New kernel-lab extensions — run 53173766379
 
 - Added `experiments/hypercloud/kernel_lab/tensor_contraction_lab.c`: exact integer (A[m,k]B[k,n]C[n,p]) contraction, independent direct reference, left/right association comparison, cost estimates and median timings. Workflow cases intentionally exercise both cheaper contraction orders.
 - Added `experiments/cache/cache_workset_bench.c` to the unified workflow for sequential scan bandwidth and dependent pointer-chase latency at 13 working-set sizes (4 KiB–16 MiB).
 - Added a bounded C ABI kernel registry (`matrixflow_kernel_registry.h/.c`) with statically linked implementations only; no runtime code generation or arbitrary JIT. A correctness test verifies small/large selection, modulo-2^32 addition and unknown-operation rejection.
 - Added compiler vectorization report, assembly output, compiler version and native disassembly to the workflow artifacts.
-- Cross-architecture workflow run for these additions is pending: [latest kernel lab](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-hypercloud-unified-kernel-lab.yml).
+- [x] Tensor planner, kernel registry, FP4 backend benchmarks, compiler reports and both architecture test suites passed in [run 53173766379](https://github.com/pirateal/MatrixFlow/actions/runs/53173766379).
 
 ## Extended kernel and memory qualification — run 53171341305
 
@@ -109,10 +109,10 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
   - x86-64 sequential scan: approximately 32.4–34.4 GB/s; dependent-load latency increased from 1.8 ns at 4–32 KiB to 27.9 ns at 16 MiB.
   - ARM64 sequential scan: approximately 12.2–14.5 GB/s; dependent-load latency increased from 1.5 ns at 4–64 KiB to 107.1 ns at 16 MiB.
   - Treat these as preliminary virtualized-runner diagnostics, not calibrated DRAM bandwidth or absolute hardware latency. Repeatability and frequency/NUMA controls remain open.
-- [x] Bounded C ABI kernel registry passed on both architectures: scalar implementation for small arrays, unrolled implementation above 256 elements, exact modulo-2^32 output checks and rejection of unknown operations. The registry only selects statically linked functions; it does not JIT or execute downloaded code.
+- [x] Bounded C ABI kernel registry passed on both architectures: scalar implementation for ARM64 and small arrays, x86 unrolled candidate only from 1,048,576 elements, exact modulo-2^32 output checks and rejection of unknown operations. The registry only selects statically linked functions; it does not JIT or execute downloaded code.
 - [x] GCC 13.3.0 vectorization reports and generated assembly captured on both architectures. GEMM inner loops vectorized using 32-byte vectors on x86-64 and variable-length vectors on ARM64.
 - [x] Full QEMU VM lifecycle qualification passed again on x86-64 and ARM64: [GitHub Actions run 53171341365](https://github.com/pirateal/MatrixFlow/actions/runs/53171341365).
-- [ ] CPU-only Qwen2.5-0.5B GGUF inference workflow added with accelerator backends explicitly disabled. Corrected workflow-expression run is queued: [AI inference qualification](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-hypercloud-cpu-ai-inference.yml). No inference performance claim until the model actually runs.
+- [x] CPU-only Qwen2.5-0.5B GGUF inference workflow passed on x86-64 and ARM64; see runs 53172610275 and 53173415299 below.
 
 ## Tensor planner, SIMD and CPU inference milestones
 
@@ -130,19 +130,21 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [x] Kernel registry selection is conservative and evidence-based: scalar remains selected for ARM64 and small x86 arrays; the unrolled x86 candidate is selected only at 1,048,576 elements and above. The benchmark showed small/noisy gains, so it remains experimental rather than being promoted as a universal speedup.
 - [x] Full HyperCloud virtualization qualification passed again on the latest complete baseline: [run 53173766371](https://github.com/pirateal/MatrixFlow/actions/runs/53173766371).
 
+- [ ] Authenticated four-worker TUN overlay plus distributed lattice qualification: branch-scoped workflow added; the latest one-generation attempt is running at [run 53173922093](https://github.com/pirateal/MatrixFlow/actions/runs/53173922093). Earlier attempts exposed source-attribution and lifecycle/rejoin issues; do not mark the network milestone complete until the one-generation run reports all four peers and lattice completion.
+
 ## Remaining high-value work
 - [x] Add exact three-tensor contraction-order tests and a dynamic-programming dense matrix-chain planner; cross-architecture tests pass.
 - [ ] Add memory bandwidth, latency and pointer-chase tests with repeatability.
-- [ ] Inspect compiler vectorization reports and generated assembly for the GEMM kernels.
+- [x] Capture GCC vectorization reports, generated assembly and native disassembly for both architectures.
 - [x] Prototype a bounded C ABI registry and measured precompiled-kernel selection; no arbitrary JIT or downloaded code execution.
 - [x] Qualify CPU-only Qwen2.5-0.5B Q4_K_M inference on x86-64 and ARM64 with accelerator backends disabled; record memory and generation throughput.
-- [ ] Compare host-native and QEMU guest compute when QEMU is installed; current hosted runner inventory shows KVM unavailable and QEMU absent in the kernel-lab jobs.
+- [ ] Compare host-native and QEMU guest compute throughput. QEMU guest lifecycle passes, but hosted runners have no usable /dev/kvm, so current guest execution is emulated and not yet benchmarked against native execution.
 
 ## Deliverables
 - Hardware inventory per architecture.
 - Native kernel benchmark JSON and validation output.
 - MatrixFlow FP4/cache-compute reports.
-- CPU AI inference report if dependencies/model availability permit.
+- CPU-only Qwen2.5-0.5B inference report with model revision, SHA-256, tokens/s and peak RSS.
 - VM lifecycle/recovery qualification report.
 - Campaign summary with pass/fail/blocked status and artifact links.
 
