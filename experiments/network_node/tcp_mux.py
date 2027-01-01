@@ -129,6 +129,10 @@ class MuxTunnel:
             local.close()
             raise TimeoutError("remote stream open timed out")
         if state["error"]:
+            # Remove the local stream state and wake its pump before returning.
+            # Without this, a rejected OPEN can strand a daemon pump thread
+            # forever because the peer has already discarded its stream state.
+            self._finish(stream_id)
             local.close()
             raise ConnectionError(state["error"])
         return local
