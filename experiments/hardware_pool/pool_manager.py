@@ -94,6 +94,16 @@ class HardwarePool:
     def _promote(self,db,now):
         db.execute("UPDATE workers SET status='offline' WHERE status='online' AND last_seen<?",
                    (now-self.heartbeat_timeout,))
+        # The SQLite setting is authoritative across controller/supervisor
+        # instances that may hold separate HardwarePool objects.
+        setting=db.execute("SELECT value FROM pool_settings WHERE key='active_target_capacity'").fetchone()
+        if setting:
+            try:
+                stored_target=int(setting["value"])
+                if 1<=stored_target<=self.max_capacity:
+                    self.active_capacity=stored_target
+            except (TypeError,ValueError):
+                pass
         # A draining worker remains non-claimable until every accepted lease is
         # complete. Once idle, it becomes a warm standby again.
         draining=db.execute("""SELECT worker_id FROM workers
