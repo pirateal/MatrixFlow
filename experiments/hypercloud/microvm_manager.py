@@ -203,6 +203,26 @@ class MicroVmManager:
                 )
             raise MicroVmManagerError(f"could not launch VM {vm_id}: {exc}") from exc
 
+        # Wait for the executable to replace any shebang/interpreter shim so
+        # the durable PID identity check observes the final QEMU argv.
+        identity_deadline = time.monotonic() + 2.0
+        while time.monotonic() < identity_deadline and not self._pid_matches(child.pid, vm_id):
+            if child.poll() is not None:
+                break
+            time.sleep(0.02)
+        if not self._pid_matches(child.pid, vm_id):
+            try:
+                os.killpg(child.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            child.wait(timeout=self.stop_grace_seconds)
+            with self._connect() as db:
+                db.execute(
+                    "UPDATE virtual_machines SET state='failed',updated_at=?,last_exit_code=? WHERE vm_id=?",
+                    (time.time(), child.returncode, vm_id),
+                )
+            raise MicroVmManagerError("QEMU process did not present the expected VM identity")
+
         self._children[vm_id] = child
         with self._connect() as db:
             db.execute(
