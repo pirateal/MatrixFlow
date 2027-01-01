@@ -39,7 +39,7 @@ class HypercloudTelemetryTests(unittest.TestCase):
                 task_id TEXT,detail_json TEXT);
               CREATE TABLE vm_instances(vm_id TEXT,worker_id TEXT,image_id TEXT,guest_architecture TEXT,
                 vcpus INTEGER,memory_mb INTEGER,acceleration TEXT,state TEXT,disk_bytes INTEGER,
-                created_at REAL,updated_at REAL,last_command_id TEXT);
+                created_at REAL,updated_at REAL,last_command_id TEXT,worker_seen_at REAL);
               CREATE TABLE vm_commands(command_id TEXT,request_id TEXT,operation TEXT,target_worker TEXT,
                 guest_architecture TEXT,payload_json TEXT,state TEXT,attempts INTEGER,error TEXT,
                 created_at REAL,updated_at REAL,result_json TEXT);
@@ -54,7 +54,7 @@ class HypercloudTelemetryTests(unittest.TestCase):
             vm_spec = json.dumps({"architecture":"aarch64","vcpus":1,"memory_mb":256,"acceleration":"tcg"})
             db.execute("INSERT INTO vm_instances VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                        ("vm-arm-1","arm-node-1","ubuntu-minimal","aarch64",1,256,"tcg","running",
-                        16777216,now,now,"vmcmd-123"))
+                        16777216,now,now,"vmcmd-123",now))
             db.commit()
             db.close()
             pool = read_pool(db_path)
@@ -69,6 +69,19 @@ class HypercloudTelemetryTests(unittest.TestCase):
             self.assertEqual(pool["virtual_machines"][0]["memory_mb"], 256)
             self.assertNotIn("log_path", pool["virtual_machines"][0])
 
+    def test_marks_running_vm_unreachable_when_worker_heartbeat_is_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=Path(tmp)/"pool.sqlite3"
+            queue=VmCommandQueue(db_path)
+            queued=queue.enqueue_create("stale-vm-create","busybox-minimal","x86_64")
+            lease=queue.claim("worker-stale","x86_64")
+            queue.finish(queued["command_id"],"worker-stale",lease["lease_token"],
+                {"vm_id":"vm-stale","state":"running","disk_bytes":1048576})
+            with sqlite3.connect(db_path) as db:
+                db.execute("UPDATE vm_instances SET worker_seen_at=? WHERE vm_id='vm-stale'",(time.time()-120,))
+            observed=read_pool(db_path)
+            self.assertEqual(observed["virtual_machines"][0]["health"],"unreachable")
+            self.assertEqual(observed["virtual_machines"][0]["state"],"unreachable")
     def test_reports_elastic_capacity_from_pool_settings_and_worker_roles(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "pool.sqlite3"
