@@ -362,8 +362,9 @@ jobs:
 
             # Full local integration: PuTTY-compatible client TCP -> Nginx
             # WebSocket route -> bridge -> loopback sshd -> alex shell.
-            /tmp/matrixflow-audio-venv/bin/python "$GITHUB_WORKSPACE/experiments/cloud_desktop/ssh_bridge_client.py" \
-              --url http://127.0.0.1:8080 --listen 127.0.0.1:2222 --token "$SSH_TOKEN" \
+            MATRIXFLOW_SSH_BRIDGE_TOKEN="$SSH_TOKEN" /tmp/matrixflow-audio-venv/bin/python \
+              "$GITHUB_WORKSPACE/experiments/cloud_desktop/ssh_bridge_client.py" \
+              --url http://127.0.0.1:8080 --listen 127.0.0.1:2222 \
               >/tmp/matrixflow-ssh-client-smoke.log 2>&1 &
             LOCAL_SSH_BRIDGE_PID=$!
             for i in $(seq 1 20); do
