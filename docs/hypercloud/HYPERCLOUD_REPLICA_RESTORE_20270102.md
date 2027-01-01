@@ -39,13 +39,16 @@ The full x86-64/ARM64 qualification workflow compiled the module and ran the foc
 
 ## Durable restore-command integration
 
-The next integration increment now adds a typed `restore` operation to the existing SQLite VM command queue and worker executor.
+The integration now adds a typed `restore` operation to the existing SQLite VM command queue and worker executor, plus an authenticated dashboard API endpoint.
 
 - `enqueue_restore` pins the command to a different destination worker and guest architecture.
 - Queue admission currently requires the source VM to be controller-recorded as **stopped**. A VM merely missing from a heartbeat is not considered safely fenced.
 - The worker receives a `StorageClient` attached by its authenticated Mux session; restore does not create a second network path.
 - The worker downloads and independently verifies the checkpoint, starts a new VM identity with guest networking disabled, and returns the checkpoint digest and source identity.
 - The controller accepts only the exact verified-running result schema before inserting the destination VM into inventory. The source inventory record remains stopped.
+- `POST /api/vms/restore` requires a stopped source VM, an online active destination worker with matching architecture, and a completed replication receipt whose checkpoint command belongs to that exact source VM and whose replica list includes the target worker.
+
+**Qualification passed:** full workflow [#53146982820](https://github.com/pirateal/MatrixFlow/actions/runs/53146982820) completed successfully on x86-64 and ARM64. Both jobs passed compilation, queue/worker tests, dashboard API tests, existing HardwarePool/authenticated-fabric regression tests, and real QEMU guest create/stop. The focused restore queue, worker and API tests passed on both architectures. The dashboard/API workflow [#53146982789](https://github.com/pirateal/MatrixFlow/actions/runs/53146982789) also passed on x86-64 and ARM64.
 
 This provides a controlled stopped-VM replica restore path. It is intentionally **not** lost-worker automatic failover: a stopped inventory state is not proof that a partitioned or unreachable host cannot still execute a guest. Strong failover still needs an authoritative worker/session fencing mechanism and recovery tests proving that the old guest cannot continue running.
 
@@ -55,11 +58,10 @@ This is a worker-local restore-and-start primitive, not yet automatic failover. 
 
 ## Next steps
 
-1. Complete qualification of the durable `restore` queue and worker-adapter integration on x86-64 and ARM64.
-2. Add an authenticated replica-placement lookup so a restore can only target a worker that has acknowledged the exact checkpoint digest.
-3. Add an authoritative source-worker/session fence; do not infer fencing from missed heartbeats.
-4. Add a guest boot marker and controller-restart / replica-holder-loss tests.
-5. Only after those pass, expose operator-controlled failover in the dashboard.
+1. Add an authoritative source-worker/session fence; do not infer fencing from missed heartbeats.
+2. Add a guest boot marker so inventory changes only after the guest is responsive, not merely after the QEMU process starts.
+3. Add controller-restart / replica-holder-loss tests and idempotent restore reconciliation.
+4. Only after those pass, expose operator-controlled lost-worker failover in the dashboard.
 
 ## Operational reality
 
