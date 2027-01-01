@@ -49,6 +49,18 @@ class PlannerTests(unittest.TestCase):
             np.transpose(got.data, axes=permutation), expected.data
         )
 
+    def test_greedy_defers_disconnected_outer_products(self):
+        tensors = [
+            Tensor(np.ones((64, 64)), ("a", "b")),
+            Tensor(np.ones((64, 64)), ("b", "c")),
+            Tensor(np.ones((2, 2)), ("x", "y")),
+            Tensor(np.ones((2, 2)), ("u", "v")),
+        ]
+        plan = greedy_plan(tensors)
+        # The first operation should contract the connected large pair, not
+        # form a small but unnecessary outer product of the disconnected pair.
+        self.assertEqual(plan.steps[0].shared_indices, ("b",))
+
     def test_exact_plan_bounds_search_size(self):
         tensors = [Tensor(np.ones((2, 2)), (f"x{i}", f"x{i+1}")) for i in range(8)]
         with self.assertRaises(ValueError):
