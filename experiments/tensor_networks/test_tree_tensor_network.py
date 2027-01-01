@@ -51,12 +51,13 @@ class BooleanTreeNetworkTests(unittest.TestCase):
             "gates": [
                 {"op": "XOR", "inputs": ["a", "b"], "output": "x"},
                 {"op": "AND", "inputs": ["x", "c"], "output": "y"},
-                {"op": "OR", "inputs": ["d", "e"], "output": "z"},
+                {"op": "OR", "inputs": ["d", "e"], "output": "q"},
+                {"op": "XOR", "inputs": ["y", "q"], "output": "z"},
             ],
         }
         network = compile_boolean_tree(net)
-        self.assertEqual(count_tree_models(network, 0), 24)
-        self.assertEqual(count_tree_models(network, 1), 8)
+        self.assertEqual(count_tree_models(network, 0), 12)
+        self.assertEqual(count_tree_models(network, 1), 20)
 
     def test_fanout_is_rejected(self):
         net = {
