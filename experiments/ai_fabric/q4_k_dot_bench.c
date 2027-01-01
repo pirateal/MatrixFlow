@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
     }
     printf("{\"schema\":\"matrixflow-q4-k-dot-v1\",\"blocks\":%d,\"elements\":%lld,"
            "\"result\":%.9g,\"matrixflow_median_ms\":%.6f,"
-           "\"ggml_generic_median_ms\":%.6f,\"speedup_vs_ggml\":%.6f}\n",
+           "\"ggml_dequant_reference_median_ms\":%.6f,\"speedup_vs_dequant_reference\":%.6f}\n",
            nb, (long long)n, ref, mt[REPS / 2], gt[REPS / 2],
            gt[REPS / 2] / mt[REPS / 2]);
     free(a); free(b); free(qa); free(qb);
