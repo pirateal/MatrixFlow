@@ -37,6 +37,10 @@ trap cleanup EXIT
 ROOTFS="$STAGE/rootfs"
 mkdir -p "$ROOTFS"/{bin,dev,proc,sys}
 install -m 0755 "$(command -v busybox)" "$ROOTFS/bin/busybox"
+if [[ -n "${HYPERCLOUD_GUEST_BENCH_BIN:-}" ]]; then
+  [[ -f "$HYPERCLOUD_GUEST_BENCH_BIN" ]] || { echo "Guest benchmark binary not found." >&2; exit 8; }
+  install -m 0755 "$HYPERCLOUD_GUEST_BENCH_BIN" "$ROOTFS/bin/guest-bench"
+fi
 for applet in sh mount sleep uname; do ln -s busybox "$ROOTFS/bin/$applet"; done
 mknod -m 600 "$ROOTFS/dev/console" c 5 1
 mknod -m 666 "$ROOTFS/dev/null" c 1 3
@@ -48,6 +52,11 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 echo "MATRIXFLOW_HYPERCLOUD_MANAGER_GUEST_RUNNING"
 echo "MatrixFlow HyperCloud minimal guest is running."
+if [ -x /bin/guest-bench ]; then
+  echo "MATRIXFLOW_HYPERCLOUD_GUEST_BENCH_START"
+  /bin/guest-bench
+  echo "MATRIXFLOW_HYPERCLOUD_GUEST_BENCH_COMPLETE"
+fi
 while true; do sleep 1; done
 INIT
 chmod 0755 "$ROOTFS/init"
