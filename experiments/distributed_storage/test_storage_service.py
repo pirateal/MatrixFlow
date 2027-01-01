@@ -7,6 +7,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 NETWORK_PATH = str(Path(__file__).resolve().parents[1] / "network_node")
@@ -18,7 +20,7 @@ from storage_service import (
     DistributedStorageVolume, STORAGE_OPEN, StorageClient, StorageNode,
     StorageProtocolError, StorageRemoteError,
 )
-from model_cache import HuggingFaceModelFile, ModelCacheGateway
+from model_cache import HuggingFaceModelFile, ModelCacheGateway, _SafeHubRedirectHandler
 from object_store import S3CompatibleObjectStore, ObjectArchiveError
 from tcp_mux import MuxTunnel
 
@@ -138,6 +140,27 @@ class SwarmStorageServiceTests(unittest.TestCase):
         )
         self.nodes[node_id] = client
         return client
+
+    def test_huggingface_redirect_does_not_forward_controller_token_to_cdn(self):
+        handler = _SafeHubRedirectHandler()
+        request = urllib.request.Request(
+            "https://huggingface.co/org/model/resolve/main/model.safetensors",
+            headers={"Authorization": "Bearer controller-secret"},
+        )
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {},
+            "https://cdn-lfs.huggingface.co/signed/model.safetensors?signature=private",
+        )
+        self.assertNotIn("Authorization", redirected.headers)
+        same_host = handler.redirect_request(
+            request, None, 302, "Found", {},
+            "https://huggingface.co/api/models/org/model",
+        )
+        self.assertEqual(same_host.headers.get("Authorization"), "Bearer controller-secret")
+        with self.assertRaises(urllib.error.HTTPError):
+            handler.redirect_request(
+                request, None, 302, "Found", {}, "http://cdn.example/model.bin",
+            )
 
     def test_storage_service_runs_over_mux_and_checks_identity(self):
         self.assertEqual(
