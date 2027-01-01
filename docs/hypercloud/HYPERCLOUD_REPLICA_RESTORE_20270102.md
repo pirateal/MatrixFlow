@@ -2,7 +2,7 @@
 
 **Date:** 2027-01-02  
 **Branch:** `matrixflow-hypercloud-virtualization-v1`  
-**Status:** worker-local restore primitive implemented; CI qualification running  
+**Status:** worker-local restore primitive implemented; full x86-64 and ARM64 qualification passed  
 **Scope:** no changes to `main`; no public guest networking or inbound listeners.
 
 ## What changed
@@ -35,7 +35,7 @@ The focused suite covers:
 - cleanup after synthetic QEMU launch failure;
 - tampered source metadata rejection.
 
-The full x86-64/ARM64 qualification workflow now compiles the module and runs the focused tests on both architectures.
+The full x86-64/ARM64 qualification workflow compiled the module and ran the focused tests on both architectures. All seven focused restore tests passed on each architecture (14/14 total). The complete workflow passed on both jobs, including existing HardwarePool/authenticated-fabric regressions, real QEMU guest create/stop, dashboard launch-control checks, and evidence upload.\n\n**Qualification:** GitHub Actions run [#53146086799](https://github.com/pirateal/MatrixFlow/actions/runs/53146086799), commit `f8838d4351aba55ad7625be6160ee69eb89e8200`. Both `Full VM qualification / x86_64` and `Full VM qualification / aarch64` concluded successfully. The real guest boot in this workflow validates the existing queued create/stop path; it does not yet exercise restore of a replicated disk through the controller.
 
 ## Deliberate boundary
 
