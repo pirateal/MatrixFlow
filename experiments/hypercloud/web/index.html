@@ -15,6 +15,10 @@ main{max-width:1500px;margin:auto;padding:30px clamp(16px,4vw,56px) 60px}.hero{d
 .components{display:grid;gap:9px}.component{border:1px solid var(--line);border-radius:11px;padding:12px;display:flex;justify-content:space-between;gap:12px;align-items:center}.component b{display:block;font-size:13px}.component small{color:var(--muted)}.state{font-size:11px;color:var(--amber);white-space:nowrap}.state.ok{color:var(--green)}.state.bad{color:var(--red)}
 table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:var(--muted);font-weight:500;padding:9px;border-bottom:1px solid var(--line)}td{padding:10px 9px;border-bottom:1px solid #1c2b40}tbody tr:last-child td{border:0}.empty{color:var(--muted);text-align:center;padding:24px}
 .events{display:grid;gap:8px;max-height:330px;overflow:auto}.event{border-left:2px solid #3c8297;padding:3px 10px;color:var(--muted);font-size:12px}.event b{color:var(--text);font-weight:600}.notice{border:1px solid #725b36;background:#30271955;border-radius:10px;padding:11px 13px;color:#e6c68e;font-size:12px;margin-top:12px}
+.elastic-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.elastic-cell{border:1px solid var(--line);border-radius:10px;padding:10px;background:#0b1726}
+.elastic-cell b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.elastic-cell small{color:var(--muted);font-size:10px}
 footer{color:var(--muted);font-size:11px;text-align:center;padding:18px;border-top:1px solid var(--line)}
 @media(max-width:850px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}header{position:static}.hero{align-items:start;flex-direction:column}.stamp{text-align:left}}@media(max-width:450px){.metrics{gap:8px}.metric{padding:12px}.metric strong{font-size:22px}.right .pill:first-child{display:none}}
 </style>
@@ -44,6 +48,14 @@ footer{color:var(--muted);font-size:11px;text-align:center;padding:18px;border-t
 <section class="panel"><h2>Subsystem status</h2><div class="sub">Actual adapter and data-source availability</div><div class="components" id="components"></div></section>
 <section class="panel"><h2>Distributed storage inventory</h2><div class="sub">SQLite blob indexes discovered on this host</div><div id="storageList" class="components"><div class="empty">Waiting for storage inventory…</div></div></section>
 <section class="panel"><h2>Task queue</h2><div class="sub">Durable task states from HardwarePool</div><div id="taskList" class="components"><div class="empty">No task state available.</div></div></section>
+<section class="panel"><h2>Elastic worker capacity</h2><div class="sub">Warm standby promotion · safe drain · automatic return</div>
+<div class="elastic-grid">
+  <div class="elastic-cell"><b id="elasticActive">—</b><small>ACTIVE</small></div>
+  <div class="elastic-cell"><b id="elasticStandby">—</b><small>STANDBY</small></div>
+  <div class="elastic-cell"><b id="elasticDraining">—</b><small>DRAINING</small></div>
+</div>
+<div class="component"><div><b id="elasticMode">Not configured</b><small id="elasticDetail">No elastic pool settings observed.</small></div><span class="state" id="elasticController">observation only</span></div>
+</section>
 </aside></div>
 </main><footer>MatrixFlow Hypercloud · read-only observability surface · no synthetic telemetry · API: /api/status</footer>
 <script>
@@ -53,7 +65,7 @@ function stateClass(s){return s==="online"?"ok":s==="error"?"bad":""}
 function component(name,obj){const s=obj?.state||"unavailable";return '<div class="component"><div><b>'+safe(name)+'</b><small>'+safe(obj?.reason||"Live source: "+s)+'</small></div><span class="state '+stateClass(s)+'">'+safe(s.replaceAll("_"," "))+'</span></div>'}
 function node(x,y,title,detail,status){const cls=status?"ok":"";return '<g class="node" transform="translate('+x+' '+y+')"><rect width="150" height="58" rx="10"/><text x="75" y="22">'+safe(title.slice(0,20))+'</text><text class="small" x="75" y="40">'+safe(detail)+'</text><circle class="dot '+cls+'" cx="136" cy="11" r="4"/></g>'}
 function render(d){
- const c=d.components||{},p=c.hardware_pool||{},workers=p.workers||[],s=c.distributed_storage||{},stores=s.nodes||[];
+ const c=d.components||{},p=c.hardware_pool||{},workers=p.workers||[],s=c.distributed_storage||{},stores=s.nodes||[],elastic=c.elastic_scaling||{};
  $("connection").innerHTML='<i class="led '+(p.state==="online"?"ok":"bad")+'"></i>'+(p.state==="online"?"API connected":"API degraded");
  $("updated").textContent=new Date(d.observed_at*1000).toLocaleTimeString();
  $("workers").textContent=d.summary?.workers_online??0;$("known").textContent=workers.length;$("storage").textContent=stores.length;
@@ -65,6 +77,14 @@ function render(d){
  $("storageNodes").innerHTML=stores.slice(0,4).map((n,i)=>node(i%2?535:75,285+Math.floor(i/2)*68,n.node_id,n.complete_blobs+" complete blobs",n.state==="online")).join("");
  $("storageList").innerHTML=stores.length?stores.map(n=>'<div class="component"><div><b>'+safe(n.node_id)+'</b><small>'+safe(n.complete_blobs)+' complete blobs · '+safe(n.chunks)+' chunks</small></div><span class="state '+stateClass(n.state)+'">'+safe(n.state)+'</span></div>').join(""):'<div class="empty">No storage node indexes detected.</div>';
  const tasks=p.tasks||{};$("taskList").innerHTML=Object.keys(tasks).length?Object.entries(tasks).map(([k,v])=>'<div class="component"><b>'+safe(k)+'</b><strong>'+safe(v)+'</strong></div>').join(""):'<div class="empty">No tasks recorded.</div>';
+ $("elasticActive").textContent=elastic.active_online??"—";
+ $("elasticStandby").textContent=elastic.standby_online??"—";
+ $("elasticDraining").textContent=elastic.draining_online??"—";
+ const base=elastic.base_active_capacity, target=elastic.target_active_capacity, max=elastic.max_capacity;
+ $("elasticMode").textContent=elastic.state==="configured"?(target>base?"Burst capacity selected":"Baseline capacity selected"):"Capacity policy not configured";
+ $("elasticDetail").textContent=target!==null&&target!==undefined?("Target "+target+" active / "+max+" maximum · baseline "+base):"Pool settings unavailable; worker roles remain observable.";
+ $("elasticController").textContent=elastic.controller||"observation only";
+ $("elasticController").className="state "+(elastic.controller==="enabled"?"ok":"");
  const ev=p.events||[];$("events").innerHTML=ev.length?ev.map(e=>'<div class="event"><b>'+safe(e.event)+'</b> · '+safe(e.worker_id||"controller")+' · '+new Date(e.at*1000).toLocaleTimeString()+'</div>').join(""):'<div class="empty">No events recorded or event log unavailable.</div>';
  $("networkState").textContent=c.routed_network?.state||"unavailable";$("agentState").textContent=c.agent_services?.state||"unavailable";$("controlState").textContent=p.state==="online"?"Pool API online":"Pool API unavailable";
  $("controlDot").setAttribute("class","dot "+(p.state==="online"?"ok":"bad"));$("networkDot").setAttribute("class","dot "+(c.routed_network?.state==="online"?"ok":""));$("agentDot").setAttribute("class","dot "+(c.agent_services?.state==="online"?"ok":""));
