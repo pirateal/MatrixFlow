@@ -2,7 +2,7 @@
 
 **Date:** 2027-01-02  
 **Branch:** `matrixflow-hypercloud-virtualization-v1`  
-**Status:** protocol primitives implemented; end-to-end Mux integration and watchdog-to-QEMU enforcement remain pending.
+**Status:** integrated into the authenticated Mux worker control loop; full qualification pending.
 
 ## Implemented components
 
@@ -32,14 +32,22 @@ The controller database makes this durable across controller process restarts wh
 - does not restore an active deadline after worker process restart;
 - calls a supplied watchdog callback once when the local deadline expires or the current lease is revoked.
 
-The caller must invoke `accept` only after the existing authenticated Mux control channel has authenticated the worker/controller session. The TTL is bounded to 3–90 seconds. The watchdog is a primitive; the current worker session has not yet wired it to QEMU process supervision.
+The caller must invoke `accept` only after the existing authenticated Mux control channel has authenticated the worker/controller session. The TTL is bounded to 3–90 seconds. The worker session now acquires a lease after authenticated Mux registration, renews it every two seconds, and gates VM command claims on a locally valid lease. A background watchdog checks the durable lease identity/revocation state and the monotonic deadline. On expiry or revocation it invokes the worker executor's stop-all routine; every running manager-recorded guest is stopped and the result (including failures) is logged. The worker rechecks authorization after a VM command returns to close the race where a lease expires during guest launch. Graceful session shutdown attempts an authenticated revoke; if the control channel is lost, the watchdog remains alive in the worker process until the local TTL expires.
+
+This is still cooperative process supervision: if the worker agent itself is killed while QEMU survives as a separate process group, the in-process watchdog cannot run. A host-level service supervisor or infrastructure fence is still needed for stronger guarantees.
+
+## Authenticated Mux integration
+
+The existing pool control RPC now supports worker-scoped acquire, renew and revoke operations. The worker identity comes from the authenticated Mux source; caller-supplied worker IDs are ignored. A worker with VM execution enabled must hold a current lease before it can claim a VM command. Reconciliation remains read-only and can run without a lease.
 
 ## Tests added
 
 - controller epoch allocation, unexpired lease exclusion, renewal sequence, controller-object restart, expiry/new epoch, stale renewal rejection and revoke;
+- authenticated Mux lease acquire/renew/revoke RPC bound to the authenticated source identity;
+- worker watchdog thread, superseded-epoch protection, and guest stop-all success/failure reporting;
 - worker authenticated identity, TTL bounds, epoch monotonicity, replay/out-of-order rejection, persistent anti-replay state, no lease resurrection after worker restart, monotonic expiry callback and revoke binding.
 
-The full x86-64 and ARM64 qualification workflow now compiles the new module and runs its tests. Record the exact run result in this document after both jobs finish.
+The full x86-64 and ARM64 qualification workflow compiles the new module and runs its tests. The dedicated remote VM-control workflow also exercises the authenticated Mux RPC path. Record the exact full-workflow result after both jobs finish.
 
 ## Safety boundaries
 
@@ -53,8 +61,8 @@ This is cooperative software authorization only. A worker that is partitioned fr
 
 ## Next implementation steps
 
-1. Integrate lease acquire/renew/revoke messages into the existing authenticated Mux control RPC, scoped to the authenticated worker identity.
-2. Add a worker watchdog thread that stops all owned QEMU guests when authorization expires; report stop failures and keep the worker quarantined.
-3. Gate new VM create/restore command execution on a currently valid execution lease.
-4. Test disconnect, reconnect, delayed renewal, controller restart and watchdog stop behavior on both architectures.
-5. Keep failover disabled pending an authoritative infrastructure fencing adapter.
+1. [x] Integrate lease acquire/renew/revoke messages into authenticated Mux control RPC, scoped to the authenticated worker identity.
+2. [x] Add worker watchdog and QEMU stop-all callback; surface stop failures.
+3. [x] Gate VM command claims and recheck lease after guest launch.
+4. [ ] Test real QEMU lease expiry/revoke, disconnect, reconnect, delayed renewal and controller restart on both architectures.
+5. [ ] Keep failover disabled pending an authoritative infrastructure fencing adapter.
