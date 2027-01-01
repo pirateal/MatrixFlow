@@ -52,6 +52,11 @@ jobs:
         run: |
           python -m unittest discover \
             -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
+      - name: Run existing pool manager and recovery regressions
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_pool_manager.py' -v
+          python -m unittest discover -s experiments/hardware_pool -p 'test_controller_restart.py' -v
+          python -m unittest discover -s experiments/hardware_pool -p 'test_pool_affinity.py' -v
       - name: Run Hypercloud facade tests
         run: |
           python -m unittest discover \
