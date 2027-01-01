@@ -76,3 +76,25 @@ def reconstruct_chain_truth_tensor(train: TensorTrain, input_width: int) -> np.n
     if train.shape != expected_grouped_shape:
         raise ValueError("TT shape does not match the declared chain input width")
     return reconstruct(train).reshape((2,) * (input_width + 1))
+
+
+def evaluate_chain_tt(
+    train: TensorTrain, input_bits: tuple[int, ...], output_bit: int
+) -> int:
+    """Evaluate one truth-tensor entry directly from TT cores without expansion."""
+    if len(input_bits) < 2 or any(bit not in (0, 1) for bit in input_bits):
+        raise ValueError("input_bits must contain at least two Boolean values")
+    if output_bit not in (0, 1):
+        raise ValueError("output_bit must be Boolean")
+    width = len(input_bits)
+    expected_shape = (4,) + (2,) * (width - 2) + (2,)
+    if train.shape != expected_shape:
+        raise ValueError("input width does not match TT shape")
+
+    state = train.cores[0][0, input_bits[0] * 2 + input_bits[1], :]
+    for position, bit in enumerate(input_bits[2:]):
+        core = train.cores[position + 1]
+        state = state @ core[:, bit, :]
+    output_core = train.cores[-1]
+    value = state @ output_core[:, output_bit, 0]
+    return int(round(float(value)))
