@@ -98,3 +98,24 @@ def evaluate_chain_tt(
     output_core = train.cores[-1]
     value = state @ output_core[:, output_bit, 0]
     return int(round(float(value)))
+
+
+def count_chain_models_via_tt(netlist: dict, expected_output: int = 1) -> int:
+    """Count chain input assignments directly by contracting TT physical modes.
+
+    This sums every input mode with an all-ones vector and selects the final
+    output mode. It never expands the dense truth tensor.
+    """
+    if expected_output not in (0, 1):
+        raise ValueError("expected_output must be Boolean")
+    train = compile_boolean_chain_to_tt(netlist)
+    state = np.sum(train.cores[0][0, :, :], axis=0)
+    for core in train.cores[1:-1]:
+        transition = np.sum(core, axis=1)
+        state = state @ transition
+    output_selector = train.cores[-1][:, expected_output, 0]
+    count = int(round(float(state @ output_selector)))
+    total = 1 << len(netlist.get("inputs", []))
+    if not 0 <= count <= total:
+        raise AssertionError("TT model count outside input assignment range")
+    return count
