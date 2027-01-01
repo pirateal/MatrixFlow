@@ -6,6 +6,29 @@ from model_counting import count_models
 from mftn_compiler import evaluate_boolean_circuit
 
 
+def make_balanced_tree(width):
+    if width < 2 or width & (width - 1):
+        raise ValueError("balanced tree width must be a power of two")
+    inputs = [f"i{i}" for i in range(width)]
+    current = list(inputs)
+    gates = []
+    ops = ["XOR", "AND", "OR", "NAND"]
+    gate_number = 0
+    while len(current) > 1:
+        next_level = []
+        for position in range(0, len(current), 2):
+            output = f"w{gate_number}"
+            gates.append({
+                "op": ops[gate_number % len(ops)],
+                "inputs": current[position:position + 2],
+                "output": output,
+            })
+            next_level.append(output)
+            gate_number += 1
+        current = next_level
+    return {"inputs": inputs, "outputs": current, "gates": gates}
+
+
 class ModelCountingTests(unittest.TestCase):
     def scalar_count(self, netlist, output, expected):
         count = 0
@@ -78,6 +101,18 @@ class ModelCountingTests(unittest.TestCase):
                     got.satisfying_assignments,
                     self.scalar_count(net, previous, expected),
                 )
+
+    def test_balanced_tree_counts_match_scalar_enumeration(self):
+        for width in (4, 8, 16):
+            net = make_balanced_tree(width)
+            output = net["outputs"][0]
+            for expected in (0, 1):
+                got = count_models(net, output, expected_value=expected)
+                self.assertEqual(
+                    got.satisfying_assignments,
+                    self.scalar_count(net, output, expected),
+                )
+                self.assertLessEqual(got.peak_intermediate_elements, 8)
 
     def test_invalid_count_request_rejected(self):
         net = {
