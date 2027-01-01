@@ -81,6 +81,7 @@ class VmWorkerExecutorTests(unittest.TestCase):
         result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"checkpoint",
             "payload":{"vm_id":"vm-checkpoint","chunk_size":65536}})
         self.assertTrue(result["verified"])
+        self.assertTrue(result["guest_boot_verified"])
         self.assertEqual(result["size_bytes"],1024*1024)
         store=BlobStore(self.root/"storage")
         verified=store.verify_blob(result["blob_id"])
