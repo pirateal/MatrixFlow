@@ -138,8 +138,8 @@ python3 -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
 ## Eight-worker distributed CPU campaign
 
 A larger qualification suite now uses the existing authenticated
-`pool_fabric.py` worker network and HardwarePool task leases. It submits 53
-deterministic jobs across FP4 arithmetic, INT32 GEMM, Mandelbrot rendering,
+`pool_fabric.py` worker network and HardwarePool task leases. It submits 54
+deterministic jobs across FP4 and FP8 byte-cell arithmetic, INT32 GEMM, Mandelbrot rendering,
 SHA-256, memory scans, prime sieves, sorting, Monte Carlo sampling and all
 16 FP4 Boolean truth tables.
 
@@ -160,4 +160,15 @@ See
 `docs/hypercloud/HYPERCLOUD_DISTRIBUTED_COMPUTE_CAMPAIGN.md` for workload
 sizes, metrics, run conditions and interpretation. A successful local workload
 test is not itself proof of remote scaling: the eight-runner workflow must pass
-and all 53 networked task results must be verified.
+and all 54 networked task results must be verified.
+
+### Quick FP4 / FP8 comparison
+
+Run `python3 experiments/hardware_pool/fp4_fp8_quick_benchmark.py` to
+compare one million deterministic cells through the HardwarePool queue and
+worker lease path. It reports per-format compute time, cells per second,
+output bytes and verified checksums. In this MatrixFlow benchmark FP4 is a
+packed 4-bit symbol and FP8 is an 8-bit byte cell; this is not an IEEE E2M1
+versus E4M3/E5M2 floating-point accuracy comparison. See
+`docs/hypercloud/HYPERCLOUD_FP4_FP8_QUICK_BENCHMARK.md`.
+
