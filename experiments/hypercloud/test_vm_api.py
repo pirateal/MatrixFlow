@@ -92,6 +92,32 @@ class VmApiTests(unittest.TestCase):
         self.assertEqual(accepted["command"]["operation"],"checkpoint")
         self.assertEqual(accepted["command"]["payload"]["chunk_size"],65536)
 
+    def test_vm_inventory_endpoint_includes_verified_checkpoint_replicas(self):
+        queue=VmCommandQueue(self.db)
+        created=queue.enqueue_create("api-checkpoint-create","busybox-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(created["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-checkpoint","state":"running","disk_bytes":1048576})
+        stopped=queue.enqueue_stop("api-checkpoint-stop","vm-api-checkpoint","active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(stopped["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-checkpoint","state":"stopped"})
+        checkpoint=queue.enqueue_checkpoint("api-checkpoint-command","vm-api-checkpoint","active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        digest="d"*64
+        queue.finish(checkpoint["command_id"],"active-x86",lease["lease_token"],
+            {"vm_id":"vm-api-checkpoint","blob_id":"vm-api-blob","sha256":digest,
+             "size_bytes":1048576,"guest_architecture":"x86_64","verified":True})
+        with __import__("sqlite3").connect(self.db) as db:
+            db.execute("CREATE TABLE vm_checkpoint_replications(command_id TEXT PRIMARY KEY,blob_id TEXT NOT NULL,source_worker TEXT NOT NULL,replica_workers_json TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,guest_architecture TEXT NOT NULL,state TEXT NOT NULL,error TEXT,updated_at REAL NOT NULL)")
+            db.execute("INSERT INTO vm_checkpoint_replications VALUES(?,?,?,?,?,?,?,'complete',NULL,?)",
+                (checkpoint["command_id"],"vm-api-blob","active-x86",'["replica-a","replica-b"]',
+                 digest,1048576,"x86_64",__import__("time").time()))
+        with urllib.request.urlopen(self.base+"/api/vms") as response:
+            payload=json.loads(response.read())
+        self.assertEqual(payload["checkpoints"][0]["blob_id"],"vm-api-blob")
+        self.assertEqual(payload["checkpoints"][0]["source_vm_id"],"vm-api-checkpoint")
+
     def test_checkpoint_endpoint_rejects_running_vm(self):
         queue=VmCommandQueue(self.db)
         created=queue.enqueue_create("http-checkpoint-running","ubuntu-minimal","x86_64",target_worker="active-x86")
