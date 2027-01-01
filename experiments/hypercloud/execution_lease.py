@@ -38,7 +38,12 @@ class ExecutionLeaseGuard:
         Path(self.database).parent.mkdir(parents=True, exist_ok=True)
         self.worker_id = worker_id
         self.on_expire = on_expire
-        self._clock = clock or time.monotonic
+        self._clock = clock or (lambda: time.clock_gettime(time.CLOCK_BOOTTIME)
+                               if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic())
+        try:
+            self.boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        except OSError:
+            self.boot_id = "unknown"
         self._lock = threading.RLock()
         self._deadline = None
         self._epoch = 0
@@ -50,8 +55,14 @@ class ExecutionLeaseGuard:
             db.execute("""CREATE TABLE IF NOT EXISTS worker_execution_lease (
                 worker_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL,
                 lease_id TEXT NOT NULL, sequence INTEGER NOT NULL,
-                revoked INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL
+                revoked INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL,
+                expires_at_boot REAL, boot_id TEXT
             )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(worker_execution_lease)")}
+            if "expires_at_boot" not in columns:
+                db.execute("ALTER TABLE worker_execution_lease ADD COLUMN expires_at_boot REAL")
+            if "boot_id" not in columns:
+                db.execute("ALTER TABLE worker_execution_lease ADD COLUMN boot_id TEXT")
 
     def _connect(self):
         db = sqlite3.connect(self.database, timeout=15, isolation_level=None)
@@ -91,15 +102,18 @@ class ExecutionLeaseGuard:
                 elif epoch <= old_epoch:
                     db.rollback()
                     raise ExecutionLeaseError("execution epoch did not advance")
-            db.execute("""INSERT INTO worker_execution_lease(worker_id,epoch,lease_id,sequence,revoked,updated_at)
-                VALUES(?,?,?,?,0,?) ON CONFLICT(worker_id) DO UPDATE SET
+            deadline = self._clock() + float(ttl)
+            db.execute("""INSERT INTO worker_execution_lease
+                (worker_id,epoch,lease_id,sequence,revoked,updated_at,expires_at_boot,boot_id)
+                VALUES(?,?,?,?,0,?,?,?) ON CONFLICT(worker_id) DO UPDATE SET
                 epoch=excluded.epoch,lease_id=excluded.lease_id,sequence=excluded.sequence,
-                revoked=0,updated_at=excluded.updated_at""",
-                (self.worker_id, epoch, lease_id, sequence, now))
+                revoked=0,updated_at=excluded.updated_at,
+                expires_at_boot=excluded.expires_at_boot,boot_id=excluded.boot_id""",
+                (self.worker_id, epoch, lease_id, sequence, now, deadline, self.boot_id))
             db.commit()
             self._epoch = epoch
             self._lease_id = lease_id
-            self._deadline = self._clock() + float(ttl)
+            self._deadline = deadline
             self._expired_notified = False
         return {"accepted": True, "worker_id": self.worker_id, "epoch": epoch, "sequence": sequence}
 
@@ -113,7 +127,7 @@ class ExecutionLeaseGuard:
             if not row or row != (epoch, lease_id):
                 db.rollback()
                 raise ExecutionLeaseError("revoke does not match current execution lease")
-            db.execute("UPDATE worker_execution_lease SET revoked=1,updated_at=? WHERE worker_id=?",
+            db.execute("UPDATE worker_execution_lease SET revoked=1,expires_at_boot=0,updated_at=? WHERE worker_id=?",
                        (time.time(), self.worker_id))
             db.commit()
             self._deadline = None
