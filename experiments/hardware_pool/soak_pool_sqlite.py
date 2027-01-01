@@ -45,6 +45,15 @@ def main():
         a=[local.randrange(16) for _ in range(n)]
         b=[local.randrange(16) for _ in range(n)]
         return {"a":a,"b":b}
+    def heartbeat_loop():
+        while not stop.is_set():
+            for w in workers:
+                try:
+                    pool.heartbeat(w.worker_id)
+                except Exception as exc:
+                    with lock: counts["errors"]+=1
+                    print("HEARTBEAT_ERROR",w.worker_id,type(exc).__name__,str(exc)[:160],flush=True)
+            stop.wait(5)
     def worker_loop(w):
         local_done=0
         while not stop.is_set():
@@ -70,7 +79,8 @@ def main():
                 print("WORKER_ERROR",w.worker_id,type(exc).__name__,str(exc)[:240],flush=True)
                 time.sleep(.05)
         return local_done
-    with ThreadPoolExecutor(max_workers=len(active)) as executor:
+    with ThreadPoolExecutor(max_workers=len(active)+1) as executor:
+        heartbeat_future=executor.submit(heartbeat_loop)
         futures=[executor.submit(worker_loop,w) for w in active]
         while time.monotonic()<deadline:
             batch_no+=1
