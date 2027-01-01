@@ -148,7 +148,7 @@ jobs:
           retention-days: 30
 
   workers:
-    name: Compute worker ${{ matrix.worker_id }} (${{ matrix.arch }})
+    name: workers (${{ matrix.worker_id }}, ${{ matrix.arch }})
     needs: preflight
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
