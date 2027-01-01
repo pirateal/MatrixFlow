@@ -246,3 +246,10 @@ Parameterized the CPU tile-pool experiment for one through four workers and cycl
 At 1,048,576 lanes, the best worker-count candidate was three workers on ARM64 (1.088x) and one worker in the pool sweep on x86_64 (1.089x); four workers did not improve over three. With three workers, a 256-tile chunk was best on ARM64 (1.103x) and marginally best on x86_64 (1.073x). Gains at 262,144 lanes were small and inconsistent. Results and caveats are recorded in [tile-parallel graph results](../../experiments/npu_backend/tile_parallel_graph_results.md).
 
 These measurements are preliminary and do not yet justify hard-coded worker selection. The next step is to repeat candidate configurations and build a runtime selector that measures available CPU capacity and graph size, retains sequential fallback for small inputs, and validates that dispatch overhead is amortized. This remains CPU-side scheduler research; Qualcomm HTP execution has not been performed.
+
+
+## Repeatability check for tile-pool scheduling (2027-01-02)
+
+Repeated the worker/chunk sweep after correcting the benchmark's JSON configuration labels and strict-format diagnostics. The corrected run passed on x86_64 and ARM64: [run 53170075875](https://github.com/pirateal/MatrixFlow/actions/runs/53170075875). Three workers was the best measured configuration in this repeat (1.088x ARM64; 1.035x x86_64 at 1,048,576 lanes), while tile-chunk sizes from 256 to 2,048 were nearly indistinguishable. The first sweep's apparent chunk-size winners were not stable, so no chunk size should be hard-coded based on the initial run. Small workloads still lose to dispatch overhead.
+
+This narrows the next engineering objective: implement a runtime selector with a sequential path for small inputs, bounded worker count for larger inputs, and a repeatable benchmark-driven threshold. It must not treat this runner-specific result as a universal cache or core policy. Full repeated tables and the compile/reporting correction are in the [tile-parallel graph report](../../experiments/npu_backend/tile_parallel_graph_results.md).
