@@ -55,6 +55,14 @@ static void graph_resident(const uint8_t *input,const packed_const *pc,
     }
     graph_unpack_node(&nodes[(NODES-1u)*nt],output,n);
 }
+static int graph_validate_resident(const tile *nodes,size_t nt,size_t n,
+                                   uint8_t *scratch,uint8_t *expected[NODES]){
+    for(unsigned d=0;d<NODES;d++){
+        graph_unpack_node(&nodes[(size_t)d*nt],scratch,n);
+        if(memcmp(scratch,expected[d],n))return 0;
+    }
+    return 1;
+}
 static void graph_convert(const uint8_t *input,const uint8_t *bs,const uint8_t *ops,
                           uint8_t *out[NODES],tile *tmp,uint8_t *aa,uint8_t *bb,
                           size_t nt,size_t n){
@@ -90,6 +98,9 @@ static int graph_case(size_t n,unsigned repeats){
         double t0=now_ns();graph_scalar(input,bs,ops,scalar,n);st[r]=now_ns()-t0;
         t0=now_ns();graph_convert(input,bs,ops,converted,tmp,conv_a,conv_b,nt,n);ct[r]=now_ns()-t0;
         t0=now_ns();graph_resident(input,pc,inplanes,nodes,nt,n,resident);rt[r]=now_ns()-t0;
+        if(!graph_validate_resident(nodes,nt,n,conv_a,scalar)){
+            fprintf(stderr,"resident intermediate mismatch lanes=%zu repeat=%u\n",n,r);return 0;
+        }
         checksum=hash8(scalar[NODES-1],n);
         int mismatch=memcmp(scalar[NODES-1],resident,n)!=0;
         for(unsigned d=0;d<NODES;d++)if(memcmp(scalar[d],converted[d],n))mismatch=1;
