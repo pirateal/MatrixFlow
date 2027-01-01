@@ -183,6 +183,7 @@ def restore_and_start(
             "disk_bytes": size,
             "sha256": expected_digest,
             "verified": True,
+            "guest_boot_verified": True,
             "state": "running",
             "network": "none",
         }
