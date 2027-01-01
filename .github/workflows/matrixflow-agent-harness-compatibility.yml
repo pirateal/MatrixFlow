@@ -1,0 +1,144 @@
+name: MatrixFlow Agent Harness Compatibility Qualification
+
+on:
+  push:
+    branches: [matrixflow-agent-harness-smolagents-pydantic-v1]
+    paths:
+      - '.github/workflows/matrixflow-agent-harness-compatibility.yml'
+      - 'experiments/agent_harness_qualification/compatibility/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qwen35-ollama:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    name: Qwen3.5 4B / Ollama / both harnesses
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Record runner
+        run: |
+          mkdir -p results
+          lscpu > results/cpu.txt
+          free -h > results/memory-before.txt
+          df -h . > results/disk-before.txt
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > results/ollama.log 2>&1 &)
+          for i in $(seq 1 45); do
+            curl -fsS http://127.0.0.1:11434/api/version >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/version > results/ollama-version.json
+      - name: Pull Qwen3.5 4B
+        run: |
+          timeout 12m ollama pull qwen3.5:4b 2>&1 | tee results/model-pull.log
+          ollama show qwen3.5:4b > results/model-info.txt
+      - name: Install both harnesses
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'smolagents[openai]' 'pydantic-ai-slim[openai]'
+          python -m pip freeze > results/python-packages.txt
+      - name: Run smolagents real tool task
+        env:
+          HARNESS: smolagents
+          MODEL_ID: qwen3.5:4b
+          OPENAI_BASE_URL: http://127.0.0.1:11434/v1
+          OPENAI_API_KEY: matrixflow-local
+          AGENT_WORKSPACE: workspace/smolagents
+          RESULT_JSON: results/smolagents-qwen35.json
+        run: |
+          mkdir -p "$AGENT_WORKSPACE"
+          timeout 7m python experiments/agent_harness_qualification/compatibility/run_harness_smoke.py
+      - name: Run PydanticAI real tool task
+        env:
+          HARNESS: pydantic-ai
+          MODEL_ID: qwen3.5:4b
+          OPENAI_BASE_URL: http://127.0.0.1:11434/v1
+          OPENAI_API_KEY: matrixflow-local
+          AGENT_WORKSPACE: workspace/pydantic-ai
+          RESULT_JSON: results/pydantic-ai-qwen35.json
+        run: |
+          mkdir -p "$AGENT_WORKSPACE"
+          timeout 7m python experiments/agent_harness_qualification/compatibility/run_harness_smoke.py
+      - name: Upload Qwen evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-harness-qwen35-compatibility
+          path: results/
+          retention-days: 30
+
+  neutrino2-fermion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    name: Neutrino-2 / Fermion CPU / both harnesses
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Record runner and install Fermion
+        run: |
+          mkdir -p results
+          lscpu > results/cpu.txt
+          free -h > results/memory-before.txt
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip fermion-research
+          .venv/bin/fermion --version | tee results/fermion-version.txt
+      - name: Start Neutrino-2 CPU server
+        run: |
+          nohup .venv/bin/fermion serve neutrino-2 --backend cpu --ctx 8k > results/fermion-server.log 2>&1 &
+          echo $! > results/fermion-server.pid
+          ready=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:8000/v1/models > results/models.json; then ready=1; break; fi
+            sleep 5
+          done
+          if [ "$ready" -ne 1 ]; then tail -150 results/fermion-server.log; exit 1; fi
+      - name: Install both harnesses
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'smolagents[openai]' 'pydantic-ai-slim[openai]'
+          python -m pip freeze > results/python-packages.txt
+      - name: Run smolagents real tool task
+        env:
+          HARNESS: smolagents
+          MODEL_ID: neutrino-2
+          OPENAI_BASE_URL: http://127.0.0.1:8000/v1
+          OPENAI_API_KEY: fermion-local
+          AGENT_WORKSPACE: workspace/smolagents
+          RESULT_JSON: results/smolagents-neutrino2.json
+        run: |
+          mkdir -p "$AGENT_WORKSPACE"
+          timeout 9m python experiments/agent_harness_qualification/compatibility/run_harness_smoke.py
+      - name: Run PydanticAI real tool task
+        env:
+          HARNESS: pydantic-ai
+          MODEL_ID: neutrino-2
+          OPENAI_BASE_URL: http://127.0.0.1:8000/v1
+          OPENAI_API_KEY: fermion-local
+          AGENT_WORKSPACE: workspace/pydantic-ai
+          RESULT_JSON: results/pydantic-ai-neutrino2.json
+        run: |
+          mkdir -p "$AGENT_WORKSPACE"
+          timeout 9m python experiments/agent_harness_qualification/compatibility/run_harness_smoke.py
+      - name: Capture diagnostics
+        if: always()
+        run: |
+          tail -200 results/fermion-server.log > results/fermion-server-tail.log 2>/dev/null || true
+          free -h > results/memory-after.txt
+          ps aux --sort=-rss | head -20 > results/top-processes.txt
+      - name: Upload Neutrino evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-harness-neutrino2-compatibility
+          path: results/
+          retention-days: 30
