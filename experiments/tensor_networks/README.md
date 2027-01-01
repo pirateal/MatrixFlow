@@ -224,7 +224,7 @@ The general-graph backend in `graph_inference.py` reuses the Boolean circuit com
 
 Before elimination, a deterministic constraint-propagation pass works backward from fixed outputs and forward through gates. It handles AND, OR, XOR, NAND, NOT and COPY semantics, slices any wires proven fixed, and detects inconsistent output conditions. This removes known accumulator and gate-output variables before graph ordering. The engine reports the number of propagated wires, induced width, peak intermediate elements and elimination order. A configurable intermediate limit (default 1,048,576 elements) prevents unsafe allocations; callers can set another positive limit or explicitly pass `None` to disable the guard.
 
-Workflow run [#53099229587](https://github.com/pirateal/MatrixFlow/actions/runs/53099229587) passed the full test suite and benchmarks on x86-64 and ARM64. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, exercise the 63/64-input arithmetic boundary, verify incremental min-fill updates against a rebuild oracle, and check propagation plus resource-cap behaviour.
+Workflow run [#53099413945](https://github.com/pirateal/MatrixFlow/actions/runs/53099413945) passed the full test suite and extended benchmarks on x86-64 and ARM64. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, exercise the 63/64-input arithmetic boundary, verify incremental min-fill updates against a rebuild oracle, and check propagation plus resource-cap behaviour.
 
 ### Reconvergent ladder benchmark
 
@@ -248,18 +248,20 @@ A second family builds a complete pairwise interaction graph: every pair of prim
 
 Constraint propagation makes a large difference here: it pushes the fixed final AND output back through the reduction chain, fixes each pair-output wire, and removes the accumulator chain before variable elimination. This drops the eight-input example from induced width 18 / 524,288 peak elements in the unpropagated experiment to width 11 / 4,096 elements.
 
-| Inputs | Gates | Induced width | Peak elements | x86-64 inference | ARM64 inference |
-|---:|---:|---:|---:|---:|---:|
-| 3 | 8 | 2 | 8 | 0.411 ms | 0.289 ms |
-| 4 | 19 | 4 | 32 | 1.121 ms | 0.759 ms |
-| 5 | 34 | 5 | 64 | 2.579 ms | 1.757 ms |
-| 6 | 53 | 8 | 512 | 5.435 ms | 3.701 ms |
-| 7 | 76 | 9 | 1,024 | 9.626 ms | 6.976 ms |
-| 8 | 103 | 11 | 4,096 | 13.252 ms | 12.283 ms |
-| 10 | 169 | 14 | 32,768 | 34.273 ms | 33.909 ms |
-| 12 | 251 | 19 | 1,048,576 | 93.042 ms | 91.471 ms |
+| Inputs | Gates | Propagated wires | Induced width | Peak elements | x86-64 inference | ARM64 inference |
+|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 8 | 4 | 2 | 8 | 0.411 ms | 0.274 ms |
+| 4 | 19 | 10 | 4 | 32 | 1.690 ms | 0.787 ms |
+| 5 | 34 | 18 | 5 | 64 | 3.902 ms | 1.761 ms |
+| 6 | 53 | 28 | 8 | 512 | 4.564 ms | 3.662 ms |
+| 7 | 76 | 40 | 9 | 1,024 | 8.402 ms | 6.967 ms |
+| 8 | 103 | 54 | 11 | 4,096 | 14.799 ms | 12.372 ms |
+| 10 | 169 | 88 | 14 | 32,768 | 40.882 ms | 34.025 ms |
+| 12 | 251 | 130 | 19 | 1,048,576 | 108.426 ms | 90.928 ms |
+| 13 | 298 | 154 | 18 | 524,288 | 129.107 ms | 109.754 ms |
+| 14 | 349 | — | — | 2,097,152 requested | capped | capped |
 
-At 12 inputs the exact count is 13; the largest intermediate reaches the configured one-million-element cap but remains within it. The 10- and 12-input cases are faster than the independent Python scalar reference (63.73/67.36 ms and 368.63/409.46 ms respectively); smaller cases still lose to enumeration. The induced width and peak memory continue to grow sharply, so the guard remains essential. The next cohort extends this stress test to 13 and 14 inputs to confirm that oversized contractions are rejected cleanly before allocation.
+At 12 inputs the exact count is 13; the largest intermediate reaches the configured one-million-element limit but remains within it. The 10-, 12- and 13-input cases are faster than the independent Python scalar reference where measured; smaller cases still lose to enumeration. At 14 inputs the planner predicted a 2,097,152-element intermediate and stopped before allocating it, on both architectures. The guard therefore prevents a high-treewidth contraction from exhausting runner memory while preserving exact results for cases within the configured budget.
 
 The key result is that input count alone does not predict cost: the 64-input ladder stays at width 3 and 16 peak elements, while this complete-pair family reaches width 19 with only 12 inputs. The exact backend is useful on low-width and some medium-width structures, but high-treewidth circuits remain exponentially expensive. This is why MatrixFlow needs graph-aware ordering, propagation, induced-width reporting and hard memory budgets before larger arbitrary circuits are attempted.
 
