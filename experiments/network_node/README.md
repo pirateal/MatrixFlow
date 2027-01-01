@@ -338,3 +338,24 @@ Next required work before a shared Slurm run:
 MUNGE credentials, Slurm UID/GID consistency, persistent daemon state and
 stable `NodeAddr` values must also be configured consistently. The four
 virtual worker addresses alone are not yet a transparent IP subnet.
+
+
+## Current networking operations baseline
+
+The original v0.1 notes above are historical prototype documentation. The
+current internal fabric uses the authenticated reverse-link controller,
+pinned inner TLS, MuxTunnel, run-scoped rendezvous, explicit route policy and
+generation-based recovery. Hardware-pool control RPCs reuse this same fabric;
+they do not establish a parallel network.
+
+For the current architecture map, reconnect lifecycle, routing rules,
+hosted-runner checklist, validation commands and outstanding work, see
+[docs/networking/NETWORK_OPERATIONS_RUNBOOK.md](../../docs/networking/NETWORK_OPERATIONS_RUNBOOK.md).
+
+Operational invariants:
+- Ubuntu x86-64 and ARM64 workers initiate outbound sessions.
+- Cloudflare is optional reachability ingress, not worker identity authority.
+- No Tailscale, arbitrary shell, unrestricted proxy or public worker listener.
+- Relay remains the default path; direct UDP/QUIC is experimental.
+- Recovery fences and rebuilds the whole overlay generation; it is not seamless
+  stream migration or controller high availability.
