@@ -71,16 +71,18 @@ jobs:
       - name: Verify all eight worker reports and summarize
         run: |
           python - <<'PY'
-          import glob, json, os
+          import glob, json
           paths=sorted(glob.glob("reports/*.json"))
           assert len(paths)==8, f"expected 8 worker reports, got {len(paths)}"
           reports=[json.load(open(p)) for p in paths]
           assert all(r.get("schema")=="matrixflow-hypercloud-cpu-qualification-v1" for r in reports)
+          assert len({r["worker_id"] for r in reports})==8, "worker IDs are not unique"
           names=("fp4","int32_gemm","mandelbrot","sha256_64mib","memory_32mib")
           for name in names:
               values=[r["workloads"][name] for r in reports]
-              digests={v["sha256"] for v in values if "sha256" in v}
-              assert len(digests)==1, f"{name}: checksum disagreement {digests}"
+              checks=[v.get("sha256",v.get("checksum")) for v in values]
+              assert all(c is not None for c in checks), f"{name}: missing integrity value"
+              assert len(set(checks))==1, f"{name}: checksum disagreement {set(checks)}"
               metric=next((k for k in values[0] if k.endswith("_per_second")),None)
               rates=[v[metric] for v in values] if metric else []
               print(f"{name}: workers={len(values)}" + (f" aggregate_{metric}={sum(rates):.3f}" if rates else ""))
