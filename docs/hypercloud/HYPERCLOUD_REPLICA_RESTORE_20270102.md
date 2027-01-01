@@ -53,6 +53,14 @@ The integration now adds a typed `restore` operation to the existing SQLite VM c
 
 This provides a controlled stopped-VM replica restore path. It is intentionally **not** lost-worker automatic failover: a stopped inventory state is not proof that a partitioned or unreachable host cannot still execute a guest. Strong failover still needs an authoritative worker/session fencing mechanism and recovery tests proving that the old guest cannot continue running.
 
+## Restore admission hardening — live source requirement
+
+After the initial restore integration, the API admission gate was tightened further. A restore request now also requires the original worker to be online and the source VM's last worker-state heartbeat to be recent (at most 90 seconds old). This rejects the straightforward lost-worker case even if the controller's VM inventory still says `stopped`. A regression test marks the source worker offline after its stop acknowledgement and confirms that restore is refused.
+
+**Qualification:** full x86-64 and ARM64 workflow [#53148505593](https://github.com/pirateal/MatrixFlow/actions/runs/53148505593) passed both jobs with this gate and regression test.
+
+This is a fail-closed admission check, **not an authoritative hardware fence**. It does not prove that an independently partitioned host has lost power or cannot resume a guest after a network partition. The live source requirement is intentionally conservative and can prevent restore when a worker is genuinely lost. A proper future failover path still needs an enforceable host/session fencing authority and proof that a stale worker cannot execute the old VM after its authority expires.
+
 ## Deliberate boundary
 
 This is a worker-local restore-and-start primitive, not yet automatic failover. The controller does not yet select a replica holder, fence the old worker, enqueue a restore lease, or atomically replace the old VM inventory record. Those are the next integration tasks. Do not claim automatic failover until the controller workflow proves that sequence under a simulated worker loss and controller restart.
