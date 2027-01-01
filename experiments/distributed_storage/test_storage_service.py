@@ -186,6 +186,20 @@ class SwarmStorageServiceTests(unittest.TestCase):
             ["node-standby-a", "node-standby-b"], chunk_size=8192,
         )
         self.assertTrue(reused["already_cached"])
+
+        materialized = reuse_gateway.materialize_model_files({
+            "files": [{
+                "blob_id": spec.blob_id, "filename": spec.filename,
+                "sha256": digest,
+            }],
+        }, "node-standby-b")
+        self.assertTrue(materialized["verified"])
+        self.assertEqual(materialized["file_count"], 1)
+        worker_file = self.stores["node-standby-b"].root / "materialized" / spec.filename
+        self.assertEqual(worker_file.read_bytes(), data)
+        with self.assertRaises(StorageRemoteError):
+            self.nodes["node-standby-b"].materialize(spec.blob_id, "../../outside.gguf")
+
         destination = self.root / "cached-model" / "model.safetensors"
         downloaded = self.volume.download_file(
             spec.blob_id, destination,
