@@ -76,6 +76,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+          SWARM_DASHBOARD_URL: ${{ vars.SWARM_DASHBOARD_URL }}
+          SWARM_RELAY_URL: ${{ vars.SWARM_RELAY_URL }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -88,30 +91,44 @@ jobs:
             -addext "extendedKeyUsage=serverAuth"
           chmod 600 "$RUNNER_TEMP/controller.key"
 
-          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
-            > "$RUNNER_TEMP/dashboard-tunnel.log" 2>&1 &
-          DASH_TUNNEL_PID=$!
-          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 --no-autoupdate \
-            > "$RUNNER_TEMP/relay-tunnel.log" 2>&1 &
-          RELAY_TUNNEL_PID=$!
+          DASH_TUNNEL_PID=""
+          RELAY_TUNNEL_PID=""
+          if [ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ] && [ -n "${SWARM_DASHBOARD_URL:-}" ] && [ -n "${SWARM_RELAY_URL:-}" ]; then
+            # Named tunnel: configure two Cloudflare public-hostname routes to
+            # http://localhost:8080 (dashboard) and http://localhost:8765 (relay).
+            "$RUNNER_TEMP/cloudflared" tunnel run --token "$CLOUDFLARE_TUNNEL_TOKEN" \
+              > "$RUNNER_TEMP/named-tunnel.log" 2>&1 &
+            DASH_TUNNEL_PID=$!
+            DASH_URL="${SWARM_DASHBOARD_URL%/}"
+            RELAY_URL="${SWARM_RELAY_URL%/}"
+            echo "Using configured Cloudflare named tunnel hostnames."
+          else
+            # Temporary preview fallback. This URL expires with the runner.
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
+              > "$RUNNER_TEMP/dashboard-tunnel.log" 2>&1 &
+            DASH_TUNNEL_PID=$!
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 --no-autoupdate \
+              > "$RUNNER_TEMP/relay-tunnel.log" 2>&1 &
+            RELAY_TUNNEL_PID=$!
+            DASH_URL=""
+            RELAY_URL=""
+            for attempt in $(seq 1 90); do
+              DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
+              RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
+              if [ -n "$DASH_URL" ] && [ -n "$RELAY_URL" ]; then break; fi
+              sleep 1
+            done
+            if [ -z "$DASH_URL" ] || [ -z "$RELAY_URL" ]; then
+              cat "$RUNNER_TEMP/dashboard-tunnel.log"
+              cat "$RUNNER_TEMP/relay-tunnel.log"
+              exit 1
+            fi
+          fi
           cleanup() {
-            kill "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" 2>/dev/null || true
+            [ -z "$DASH_TUNNEL_PID" ] || kill "$DASH_TUNNEL_PID" 2>/dev/null || true
+            [ -z "$RELAY_TUNNEL_PID" ] || kill "$RELAY_TUNNEL_PID" 2>/dev/null || true
           }
           trap cleanup EXIT
-
-          DASH_URL=""
-          RELAY_URL=""
-          for attempt in $(seq 1 90); do
-            DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
-            RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
-            if [ -n "$DASH_URL" ] && [ -n "$RELAY_URL" ]; then break; fi
-            sleep 1
-          done
-          if [ -z "$DASH_URL" ] || [ -z "$RELAY_URL" ]; then
-            cat "$RUNNER_TEMP/dashboard-tunnel.log"
-            cat "$RUNNER_TEMP/relay-tunnel.log"
-            exit 1
-          fi
 
           # Start the actual application before advertising its public URL.
           python experiments/hardware_pool/swarm_console.py \
