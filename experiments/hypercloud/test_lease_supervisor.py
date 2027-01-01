@@ -74,6 +74,51 @@ class HostLeaseSupervisorTests(unittest.TestCase):
         self.assertEqual(result["reason"],"lease record absent")
         self.assertEqual(self.manager.stopped,["vm-a"])
 
+    def test_independent_supervisor_process_stops_guest_after_agent_lease_expires(self):
+        root=self.root/"process-integration"
+        root.mkdir()
+        kernel=root/"kernel"; kernel.write_bytes(b"kernel")
+        initrd=root/"initrd"; initrd.write_bytes(b"initrd")
+        disk=root/"disk.raw"; disk.write_bytes(b"x"*(1024*1024))
+        import platform
+        arch="aarch64" if platform.machine().lower() in {"aarch64","arm64"} else "x86_64"
+        fake_qemu=root/("qemu-system-"+arch)
+        fake_qemu.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(60)\n")
+        fake_qemu.chmod(0o755)
+        manager=MicroVmManager(root/"vm.sqlite3",root/"logs",qemu_binary=str(fake_qemu),
+            host_architecture=arch,stop_grace_seconds=1)
+        vm_id="supervisor-process-test"
+        manager.start({"vm_id":vm_id,"architecture":arch,"vcpus":1,"memory_mb":128,
+            "kernel_path":str(kernel),"initramfs_path":str(initrd),"disk_path":str(disk),
+            "acceleration":"tcg","timeout_seconds":90,"network":"none"})
+        lease_db=root/"lease.sqlite3"
+        with sqlite3.connect(lease_db) as db:
+            db.execute("""CREATE TABLE worker_execution_lease(
+                worker_id TEXT PRIMARY KEY,epoch INTEGER,lease_id TEXT,sequence INTEGER,
+                revoked INTEGER,updated_at REAL,expires_at_boot REAL,boot_id TEXT)""")
+            db.execute("INSERT INTO worker_execution_lease VALUES(?,?,?,?,?,?,?,?)",
+                ("worker-a",1,"lease-process-0001",1,0,time.time(),boottime()+0.8,host_boot_id()))
+        supervisor_script=Path(__file__).with_name("lease_supervisor.py")
+        process=subprocess.Popen([sys.executable,str(supervisor_script),
+            "--worker-id","worker-a","--lease-database",str(lease_db),
+            "--vm-database",str(root/"vm.sqlite3"),"--log-root",str(root/"logs"),
+            "--interval","0.1"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            deadline=time.monotonic()+6
+            while time.monotonic()<deadline:
+                if manager.status(vm_id)["state"]=="stopped":
+                    break
+                time.sleep(0.1)
+            self.assertEqual(manager.status(vm_id)["state"],"stopped")
+            child=manager._children.get(vm_id)
+            if child is not None:
+                child.wait(timeout=2)
+        finally:
+            process.terminate()
+            process.wait(timeout=3)
+            if manager.status(vm_id)["running"]:
+                manager.stop(vm_id)
+
     def test_stop_failure_is_reported_not_marked_authorized(self):
         self.put_lease(expires=99.0)
         self.manager.stop=lambda vm_id: (_ for _ in ()).throw(RuntimeError("stop failed"))
