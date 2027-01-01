@@ -316,7 +316,7 @@ jobs:
               if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null || ! kill -0 "$VNC_PID" 2>/dev/null; then
                 tail -n 120 "$RUNNER_TEMP/workspace-websockify.log" 2>/dev/null || true
                 tail -n 120 "$RUNNER_TEMP/workspace-vnc.log" 2>/dev/null || true
-                echo "Protected desktop services failed to start"
+                echo "Passwordless Alex desktop services failed to start"
                 exit 1
               fi
               sleep 1
@@ -358,9 +358,9 @@ jobs:
               echo
               echo "The desktop URL is a temporary bearer link. The operator task API remains separately protected by SWARM_OPERATOR_TOKEN."
             } >> "$GITHUB_STEP_SUMMARY"
-          fi
+          }
 
-                    gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
+          gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
             "## MatrixFlow Swarm Deck is live
 
           **Phone dashboard:** $DASH_URL
