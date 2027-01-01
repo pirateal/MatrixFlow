@@ -64,3 +64,8 @@ derived from real records and that missing services remain visibly unavailable.
    retrieve it from a different replica.
 5. Add authenticated operator controls only after the read-only view and
    authorization model are qualified.
+
+
+## Continuous integration
+
+The `MatrixFlow Hypercloud Demo` workflow runs the telemetry contract tests on hosted Ubuntu x86-64 and ARM64 workers and checks that the launch page includes its live API and evidence disclosure.
