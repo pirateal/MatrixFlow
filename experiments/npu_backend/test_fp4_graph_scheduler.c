@@ -25,8 +25,13 @@ static int build_plan(graph_plan *p){
         }
     }
     for(unsigned pos=0;pos<GRAPH_NODES;pos++){
-        int pick=-1;
-        for(unsigned n=0;n<GRAPH_NODES;n++)if(!done[n]&&indegree[n]==0){pick=(int)n;break;}
+        int pick=-1;unsigned best_live_inputs=0;
+        /* Prefer ready nodes that consume the most existing intermediates.
+         * This releases long-lived branches earlier and reduces peak storage. */
+        for(unsigned n=0;n<GRAPH_NODES;n++)if(!done[n]&&indegree[n]==0){
+            unsigned parents=(graph[n].a>=0)+(graph[n].b>=0);
+            if(pick<0||parents>best_live_inputs){pick=(int)n;best_live_inputs=parents;}
+        }
         if(pick<0)return 0;
         unsigned n=(unsigned)pick;done[n]=1;p->order[pos]=n;
         for(unsigned c=0;c<GRAPH_NODES;c++)if(consumers[n][c])indegree[c]--;
