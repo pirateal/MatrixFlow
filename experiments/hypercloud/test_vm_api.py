@@ -11,7 +11,7 @@ class VmApiTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.db=self.root/"pool.sqlite3"
         VmCommandQueue(self.db)
-        self.pool=HardwarePool(self.db,active_capacity=1,standby_capacity=0,heartbeat_timeout=3600)
+        self.pool=HardwarePool(self.db,active_capacity=1,standby_capacity=2,heartbeat_timeout=3600)
         self.pool.register("active-x86",{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
         Handler.pool_db=self.db
         Handler.storage_root=self.root/"storage"
