@@ -34,14 +34,16 @@ int main(int argc, char **argv) {
         for(int s=0;s<7;++s) {
             uint64_t sum=0; double t0=now_s();
             for(int r=0;r<reps;++r) {
+                /* Prevent unchanged scans being hoisted out of repetitions. */
+                __asm__ __volatile__("" ::: "memory");
                 uint64_t local=0;
                 for(size_t i=0;i<n;i+=8)
                     local+=a[i]+a[i+1]+a[i+2]+a[i+3]+a[i+4]+a[i+5]+a[i+6]+a[i+7];
-                sum^=local+(uint64_t)r;
+                sum+=local+(uint64_t)r;
             }
             double dt=now_s()-t0;
             bw[s]=((double)bytes*(double)reps)/(dt*1e9);
-            checksum^=sum;
+            checksum+=sum;
         }
         /* Dependent pointer chase: one cache-line-sized stride per dependent load.
            This measures latency sensitivity, not bulk memory bandwidth. */
