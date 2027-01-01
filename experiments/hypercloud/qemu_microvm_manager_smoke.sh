@@ -15,7 +15,15 @@ trap cleanup EXIT
 for tool in "$QEMU_BIN" busybox cpio gzip truncate timeout python3; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 3; }; done
 [[ "$ARCH" == "$(uname -m)" ]] || { echo "Refusing cross-architecture guest." >&2; exit 4; }
 mkdir -p "$WORK_DIR/images"
-sudo bash experiments/hypercloud/build_busybox_vm_image.sh ci-minimal "$WORK_DIR/images" 16M
+case "$ARCH" in
+  x86_64) TARGET_FLAGS=(-march=x86-64) ;;
+  aarch64) TARGET_FLAGS=(-march=armv8-a) ;;
+esac
+cc -O3 -static -std=c11 -Wall -Wextra -Werror "${TARGET_FLAGS[@]}" \
+  experiments/hypercloud/guest_compute_bench.c -o "$WORK_DIR/guest-bench"
+"$WORK_DIR/guest-bench" > "$WORK_DIR/native-bench.json"
+sudo env HYPERCLOUD_GUEST_BENCH_BIN="$WORK_DIR/guest-bench" \
+  bash experiments/hypercloud/build_busybox_vm_image.sh ci-minimal "$WORK_DIR/images" 16M
 sudo chown -R "$(id -u):$(id -g)" "$WORK_DIR/images"
 python3 - "$WORK_DIR/vm-spec.json" "$ARCH" <<'PY'
 import json, sys
@@ -70,6 +78,49 @@ while time.monotonic() < deadline:
     time.sleep(0.1)
 else:
     raise SystemExit("guest running marker was not observed")
+
+benchmark_deadline = time.monotonic() + 60
+while time.monotonic() < benchmark_deadline:
+    if log.exists() and "MATRIXFLOW_HYPERCLOUD_GUEST_BENCH_COMPLETE" in log.read_text(errors="replace"):
+        break
+    if not manager.status(vm_id)["running"]:
+        raise SystemExit("guest exited before completing compute benchmark")
+    time.sleep(0.1)
+else:
+    raise SystemExit("guest compute benchmark did not complete")
+
+native_report = json.loads((root / "native-bench.json").read_text(encoding="utf-8"))
+serial_text = log.read_text(errors="replace")
+guest_line = next(
+    (line.strip() for line in serial_text.splitlines()
+     if '"schema":"matrixflow-hypercloud-guest-gemm-v1"' in line),
+    None,
+)
+if guest_line is None:
+    raise SystemExit("guest compute benchmark JSON was not found in serial log")
+guest_report = json.loads(guest_line)
+if not native_report.get("correct") or not guest_report.get("correct"):
+    raise SystemExit("native or guest compute benchmark failed correctness")
+if native_report["checksum"] != guest_report["checksum"]:
+    raise SystemExit("native and QEMU guest checksums differ")
+summary = {
+    "schema": "matrixflow-hypercloud-host-vs-guest-v1",
+    "architecture": architecture,
+    "qemu_acceleration": "tcg",
+    "native": native_report,
+    "guest": guest_report,
+    "guest_slowdown_vs_native": guest_report["elapsed_seconds"] / native_report["elapsed_seconds"],
+}
+(root / "guest-bench.json").write_text(
+    json.dumps(summary, sort_keys=True) + "\n", encoding="utf-8"
+)
+print(
+    "MATRIXFLOW_HYPERCLOUD_GUEST_COMPUTE_BENCH_PASS "
+    f"native_gops={native_report['gops']:.6f} "
+    f"guest_gops={guest_report['gops']:.6f} "
+    f"guest_slowdown={summary['guest_slowdown_vs_native']:.2f}x",
+    flush=True,
+)
 
 # Recreate both the worker executor and manager, then deliver a leased stop
 # command. This verifies the same durable command path can stop a recovered VM.
