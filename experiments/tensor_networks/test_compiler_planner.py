@@ -62,6 +62,17 @@ class PlannerTests(unittest.TestCase):
         # form a small but unnecessary outer product of the disconnected pair.
         self.assertEqual(plan.steps[0].shared_indices, ("b",))
 
+    def test_planners_reject_implicit_hyperedges(self):
+        tensors = [
+            Tensor(np.ones((2,)), ("shared",)),
+            Tensor(np.ones((2,)), ("shared",)),
+            Tensor(np.ones((2,)), ("shared",)),
+        ]
+        with self.assertRaisesRegex(ValueError, "explicit COPY/spider"):
+            greedy_plan(tensors)
+        with self.assertRaisesRegex(ValueError, "explicit COPY/spider"):
+            optimal_plan(tensors)
+
     def test_exact_plan_bounds_search_size(self):
         tensors = [Tensor(np.ones((2, 2)), (f"x{i}", f"x{i+1}")) for i in range(8)]
         with self.assertRaises(ValueError):
