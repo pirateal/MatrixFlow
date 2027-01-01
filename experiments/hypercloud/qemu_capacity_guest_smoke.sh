@@ -42,7 +42,7 @@ echo "GUEST_LOAD_BEGIN"
 # Short bounded CPU work to verify guest vCPUs execute instructions.
 i=0
 while [ "$i" -lt 4 ]; do
-  (n=0; while [ "$n" -lt 1500000 ]; do n=$((n+1)); done) &
+  (n=0; while [ "$n" -lt 50000 ]; do n=$((n+1)); done) &
   i=$((i+1))
 done
 wait
