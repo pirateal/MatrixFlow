@@ -313,7 +313,11 @@ class ModelCacheIndex:
             ).fetchone()
         if source is None:
             raise KeyError((blob_id, source_node))
-        source_verified = source_client.verify(blob_id)
+        try:
+            source_verified = source_client.verify(blob_id)
+        except (OSError, RuntimeError, KeyError) as exc:
+            self.mark_replica_health(blob_id, source_node, False)
+            raise CachePolicyError("recovery source failed verification") from exc
         if (not source_verified.get("verified")
                 or source_verified.get("sha256") != source["sha256"]
                 or source_verified.get("size_bytes") != source["size_bytes"]):
