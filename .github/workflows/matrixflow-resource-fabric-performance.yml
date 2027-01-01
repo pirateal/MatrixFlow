@@ -1,0 +1,99 @@
+name: MatrixFlow Eight-Host Resource Fabric Performance Evaluation
+
+on:
+  push:
+    branches:
+      - matrixflow-unified-resource-fabric-v1
+    paths:
+      - "experiments/distributed_resource_fabric/**"
+      - "docs/distributed-resource-fabric/**"
+      - ".github/workflows/matrixflow-resource-fabric-performance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-resource-fabric-performance
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    name: Single-host four-thread baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record baseline environment and throughput
+        run: |
+          python experiments/distributed_resource_fabric/resource_fabric_benchmark.py worker \
+            --worker baseline --threads 4 --memory-mib 128 --rounds 8 --output baseline.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-resource-baseline
+          path: baseline.json
+          retention-days: 7
+
+  workers:
+    name: Resource worker ${{ matrix.worker }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [node-01, node-02, node-03, node-04, node-05, node-06, node-07, node-08]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run four-thread local CPU and memory workload
+        run: |
+          python experiments/distributed_resource_fabric/resource_fabric_benchmark.py worker \
+            --worker "${{ matrix.worker }}" --threads 4 --memory-mib 128 --rounds 8 \
+            --output "${{ matrix.worker }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-resource-${{ matrix.worker }}
+          path: "${{ matrix.worker }}.json"
+          retention-days: 7
+
+  aggregate:
+    name: Aggregate eight-host qualification
+    needs: [baseline, workers]
+    if: always() && needs.baseline.result == 'success' && needs.workers.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mf-resource-node-*
+          path: worker-results
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: mf-resource-baseline
+          path: baseline
+      - name: Validate workers and calculate scaling
+        run: |
+          python experiments/distributed_resource_fabric/resource_fabric_benchmark.py aggregate \
+            --inputs worker-results/*.json --expected 8 --threads 4 --output resource-fabric-report.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("resource-fabric-report.json").read_text())
+          baseline = json.loads(Path("baseline/baseline.json").read_text())
+          distributed = report["aggregate_effective_mib_s"]
+          base = baseline["hash_throughput_mib_s"]
+          report["single_host_four_thread_baseline_mib_s"] = base
+          report["eight_host_speedup_vs_single_host"] = distributed / base if base else None
+          report["parallel_efficiency_vs_8_hosts"] = report["eight_host_speedup_vs_single_host"] / 8 if base else None
+          report["interpretation"] = "Synthetic CPU+local-memory scaling baseline; this run does not demonstrate remote shared RAM or peer-network bandwidth."
+          Path("resource-fabric-report.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps({k:v for k,v in report.items() if k != "worker_results"}, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-eight-host-resource-fabric-report
+          path: resource-fabric-report.json
+          retention-days: 30
