@@ -28,11 +28,6 @@ static float dot_ggml_generic(const void *a, const void *b, int nb) {
  ggml_vec_dot_q4_0_q8_0_generic(nb * 32, &result, sizeof(float), a, sizeof(block_q4_0), b, sizeof(block_q8_0), 1);
  return result;
 }
-static float dot_ggml_dispatch(const void *a, const void *b, int nb) {
- float result = 0.0f;
- ggml_vec_dot_q4_0_q8_0(nb * 32, &result, sizeof(float), a, sizeof(block_q4_0), b, sizeof(block_q8_0), 1);
- return result;
-}
 #endif
 static double now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (double)t.tv_sec+(double)t.tv_nsec/1e9;}
 static uint32_t rng=0x4d465034u;
