@@ -126,9 +126,10 @@ jobs:
             --no-display-prompt \
             --simple-io \
             > hypercloud-ai-results/inference.log 2> hypercloud-ai-results/runtime-stats.txt
-          grep -Ei 'prompt eval|eval time|tokens per second|maximum resident set size' \
+          grep -Ei 'prompt eval|eval time|tokens per second|maximum resident set size|Prompt:|Generation:' \
             hypercloud-ai-results/runtime-stats.txt hypercloud-ai-results/inference.log \
             > hypercloud-ai-results/throughput-summary.txt || true
+          grep -q 'Generation:' hypercloud-ai-results/inference.log
           test -s hypercloud-ai-results/inference.log
           test -s hypercloud-ai-results/model-sha256.txt
           cat hypercloud-ai-results/throughput-summary.txt
