@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS events (
  event_id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL,
  event TEXT NOT NULL, worker_id TEXT, task_id TEXT, detail_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pool_settings (
+ key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at REAL NOT NULL
+);
 """
 
 def _json(value: Any) -> str:
@@ -52,12 +55,30 @@ class HardwarePool:
         if heartbeat_timeout<=0 or lease_seconds<=0:
             raise ValueError("timeouts must be positive")
         self.database=str(database)
+        self.base_active_capacity=active_capacity
+        self.max_capacity=active_capacity+standby_capacity
         self.active_capacity=active_capacity
         self.standby_capacity=standby_capacity
         self.heartbeat_timeout=heartbeat_timeout
         self.lease_seconds=lease_seconds
         Path(self.database).parent.mkdir(parents=True,exist_ok=True)
-        with self._connect() as db: db.executescript(SCHEMA)
+        with self._connect() as db:
+            db.executescript(SCHEMA)
+            row=db.execute("SELECT value FROM pool_settings WHERE key='active_target_capacity'").fetchone()
+            if row:
+                stored=int(row["value"])
+                if 1<=stored<=self.max_capacity:
+                    self.active_capacity=stored
+            settings={
+                "base_active_capacity":self.base_active_capacity,
+                "max_capacity":self.max_capacity,
+                "active_target_capacity":self.active_capacity,
+            }
+            for key,value in settings.items():
+                db.execute("INSERT OR REPLACE INTO pool_settings(key,value,updated_at) VALUES(?,?,?)",
+                           (key,str(value),time.time()))
+        # Reconcile persisted worker roles with the desired target after restart.
+        self.set_active_capacity(self.active_capacity)
 
     def _connect(self):
         db=sqlite3.connect(self.database,timeout=15,isolation_level=None)
@@ -73,15 +94,30 @@ class HardwarePool:
     def _promote(self,db,now):
         db.execute("UPDATE workers SET status='offline' WHERE status='online' AND last_seen<?",
                    (now-self.heartbeat_timeout,))
+        # A draining worker remains non-claimable until every accepted lease is
+        # complete. Once idle, it becomes a warm standby again.
+        draining=db.execute("""SELECT worker_id FROM workers
+          WHERE status='online' AND role='draining'""").fetchall()
+        for row in draining:
+            wid=row["worker_id"]
+            leased=db.execute("SELECT 1 FROM tasks WHERE worker_id=? AND status='leased' LIMIT 1",
+                              (wid,)).fetchone()
+            if not leased:
+                db.execute("UPDATE workers SET role='standby',promoted_at=NULL WHERE worker_id=?",(wid,))
+                self._event(db,"worker_drain_completed",wid,
+                            detail={"reason":"all_leases_finished"},now=now)
         active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
         slots=max(0,self.active_capacity-active)
-        candidates=db.execute("""SELECT worker_id FROM workers
-          WHERE status='online' AND role='standby'
-          ORDER BY last_seen DESC, registered_at ASC LIMIT ?""",(slots,)).fetchall()
+        candidates=db.execute("""SELECT worker_id,role FROM workers
+          WHERE status='online' AND role IN ('draining','standby')
+          ORDER BY CASE role WHEN 'draining' THEN 0 ELSE 1 END,
+                   last_seen DESC, registered_at ASC LIMIT ?""",(slots,)).fetchall()
         for row in candidates:
             wid=row["worker_id"]
+            was_draining=row["role"]=="draining"
             db.execute("UPDATE workers SET role='active',promoted_at=? WHERE worker_id=?",(now,wid))
-            self._event(db,"standby_promoted",wid,detail={"reason":"active_capacity_available"},now=now)
+            event="draining_worker_reactivated" if was_draining else "standby_promoted"
+            self._event(db,event,wid,detail={"reason":"active_capacity_available"},now=now)
         # A disconnected worker's lease is immediately eligible for recovery.
         expired=db.execute("""SELECT task_id,worker_id FROM tasks
           WHERE status='leased' AND (lease_until<? OR worker_id IN
@@ -107,7 +143,9 @@ class HardwarePool:
             if existing:
                 role=existing["role"]
                 online_active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
-                if role=="active" and online_active>=self.active_capacity:
+                if role in ("draining","standby"):
+                    role="active" if online_active<self.active_capacity else "standby"
+                elif role=="active" and online_active>=self.active_capacity:
                     role="standby"
                 db.execute("""UPDATE workers SET status='online',role=?,architecture=?,capabilities_json=?,
                   inventory_json=?,last_seen=? WHERE worker_id=?""",
@@ -115,16 +153,49 @@ class HardwarePool:
                 event="worker_reconnected"
             else:
                 active=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='active'").fetchone()[0]
-                standby=db.execute("SELECT COUNT(*) FROM workers WHERE status='online' AND role='standby'").fetchone()[0]
-                if active<self.active_capacity: role="active"
-                elif standby<self.standby_capacity: role="standby"
-                else: raise RuntimeError("hardware pool is at active and standby capacity")
+                online_total=db.execute("SELECT COUNT(*) FROM workers WHERE status='online'").fetchone()[0]
+                if active<self.active_capacity and online_total<self.max_capacity: role="active"
+                elif online_total<self.max_capacity: role="standby"
+                else: raise RuntimeError("hardware pool is at maximum worker capacity")
                 db.execute("""INSERT INTO workers VALUES(?,?,?,?,?,?,?,?,NULL)""",
                   (worker_id,"online",role,arch,_json(sorted(set(capabilities))),_json(inventory),now,now))
                 event="worker_registered"
             self._event(db,event,worker_id,detail={"role":role,"architecture":arch},now=now)
             db.commit()
         return self.worker(worker_id)
+
+    def set_active_capacity(self,target: int,now: float|None=None):
+        """Change active task-claim capacity without interrupting leased work.
+
+        Scale-up promotes warm standbys. Scale-down demotes idle workers
+        immediately and marks busy workers draining so they cannot claim new
+        tasks; their current leases remain valid until completion.
+        """
+        now=now or time.time()
+        if type(target) is not int or not 1<=target<=self.max_capacity:
+            raise ValueError(f"active target must be an integer from 1 to {self.max_capacity}")
+        self.active_capacity=target
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR REPLACE INTO pool_settings(key,value,updated_at) VALUES('active_target_capacity',?,?)",
+                       (str(target),now))
+            active_rows=db.execute("""SELECT worker_id,promoted_at,registered_at FROM workers
+              WHERE status='online' AND role='active'
+              ORDER BY CASE WHEN promoted_at IS NULL THEN 1 ELSE 0 END,
+                       promoted_at DESC,registered_at DESC,worker_id DESC""").fetchall()
+            excess=max(0,len(active_rows)-target)
+            for row in active_rows[:excess]:
+                wid=row["worker_id"]
+                leased=db.execute("SELECT 1 FROM tasks WHERE worker_id=? AND status='leased' LIMIT 1",
+                                  (wid,)).fetchone()
+                role="draining" if leased else "standby"
+                db.execute("UPDATE workers SET role=?,promoted_at=CASE WHEN ?='standby' THEN NULL ELSE promoted_at END WHERE worker_id=?",
+                           (role,role,wid))
+                event="worker_draining" if leased else "worker_demoted"
+                self._event(db,event,wid,detail={"reason":"elastic_scale_down","target_active":target},now=now)
+            self._promote(db,now)
+            db.commit()
+        return self.snapshot(now)
 
     def heartbeat(self,worker_id: str, now: float|None=None):
         now=now or time.time()
@@ -260,7 +331,10 @@ class HardwarePool:
         for event in events: event["detail"]=json.loads(event.pop("detail_json"))
         return {"pool":{"active_online":sum(w["status"]=="online" and w["role"]=="active" for w in workers),
           "standby_online":sum(w["status"]=="online" and w["role"]=="standby" for w in workers),
-          "active_capacity":self.active_capacity,"standby_capacity":self.standby_capacity},
+          "draining_online":sum(w["status"]=="online" and w["role"]=="draining" for w in workers),
+          "active_capacity":self.active_capacity,"base_active_capacity":self.base_active_capacity,
+          "standby_capacity":max(0,self.max_capacity-self.active_capacity),
+          "max_capacity":self.max_capacity},
           "workers":workers,"tasks":counts,"recent_events":events}
 
 def main():
