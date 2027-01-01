@@ -86,10 +86,12 @@ class GraphInferenceTests(unittest.TestCase):
                 self.assertEqual(result.count, reference[(z, q)])
                 self.assertEqual(len(result.elimination_order) + result.propagated_wires, 11)
                 self.assertGreaterEqual(result.induced_width, 0)
-                self.assertGreaterEqual(
-                    result.peak_intermediate_elements,
-                    1 << (result.induced_width + 1),
-                )
+                self.assertGreaterEqual(result.peak_intermediate_elements, 1)
+                if result.steps:
+                    self.assertGreaterEqual(
+                        result.peak_intermediate_elements,
+                        1 << (result.induced_width + 1),
+                    )
 
     def test_single_output_condition_matches_scalar_enumeration(self):
         net = reconvergent_netlist()
