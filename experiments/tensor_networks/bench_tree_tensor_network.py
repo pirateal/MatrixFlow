@@ -48,7 +48,7 @@ def median_ms(fn, repeats):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--widths", nargs="+", type=int, default=[4, 8, 12, 16, 32, 64])
+    parser.add_argument("--widths", nargs="+", type=int, default=[4, 8, 12, 16, 32, 64, 128, 256, 512, 1024])
     parser.add_argument("--repeats", type=int, default=5)
     args = parser.parse_args()
     rows = []
