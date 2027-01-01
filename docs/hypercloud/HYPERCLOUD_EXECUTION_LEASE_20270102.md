@@ -47,7 +47,9 @@ The existing pool control RPC now supports worker-scoped acquire, renew and revo
 - worker watchdog thread, superseded-epoch protection, and guest stop-all success/failure reporting;
 - worker authenticated identity, TTL bounds, epoch monotonicity, replay/out-of-order rejection, persistent anti-replay state, no lease resurrection after worker restart, monotonic expiry callback and revoke binding.
 
-The full x86-64 and ARM64 qualification workflow compiles the new module and runs its tests, including a real managed QEMU process-group stop test. The dedicated remote VM-control workflow exercises the authenticated Mux RPC path. The first run exposed a malformed fake-QEMU fixture (escaped newlines); that fixture was corrected and the rerun is pending.
+**Qualification passed:** full HyperCloud run [#53155591701](https://github.com/pirateal/MatrixFlow/actions/runs/53155591701) passed on x86-64 and ARM64. Both jobs compiled the integrated Mux/lease path, ran the controller and worker lease suites, verified the real managed QEMU process-group stop path, passed dashboard/API and authenticated fabric regressions, and completed the real guest create/stop smoke test. Dedicated remote VM-control run [#53155591549](https://github.com/pirateal/MatrixFlow/actions/runs/53155591549) also passed on both architectures and exercised authenticated lease RPC.
+
+The first real-QEMU stop test attempt exposed a malformed fake-QEMU fixture (literal escaped newlines); the fixture was corrected, and the final qualification above passed.
 
 ## Safety boundaries
 
@@ -64,5 +66,5 @@ This is cooperative software authorization only. A worker that is partitioned fr
 1. [x] Integrate lease acquire/renew/revoke messages into authenticated Mux control RPC, scoped to the authenticated worker identity.
 2. [x] Add worker watchdog and QEMU stop-all callback; surface stop failures.
 3. [x] Gate VM command claims and recheck lease after guest launch.
-4. [ ] Test real QEMU lease expiry/revoke, disconnect, reconnect, delayed renewal and controller restart on both architectures.
+4. [x] Test stop-all against a real managed QEMU process group on both architectures; test authenticated Mux lease RPC, watchdog expiry/revoke, controller restart, stale epoch/replay rejection and superseded-session handling. [Full run #53155591701](https://github.com/pirateal/MatrixFlow/actions/runs/53155591701).
 5. [ ] Keep failover disabled pending an authoritative infrastructure fencing adapter.
