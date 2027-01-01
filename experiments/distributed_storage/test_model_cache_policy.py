@@ -81,5 +81,16 @@ class ModelCacheIndexTests(unittest.TestCase):
             self.index.register({"blob_id": "bad"})
 
 
+
+    def test_lru_plan_never_selects_last_healthy_replica(self):
+        self.index.mark_replica_health("hf-model-0", "worker-b", False, now=40)
+        self.index.set_node_policy(
+            "worker-a", quota_bytes=0, measured_used_bytes=100, now=50,
+        )
+        plan = self.index.eviction_plan("worker-a")
+        self.assertFalse(plan["fits"])
+        self.assertEqual(plan["evictions"], [])
+        self.assertEqual(plan["planned_reclaim_bytes"], 0)
+
 if __name__ == "__main__":
     unittest.main()
