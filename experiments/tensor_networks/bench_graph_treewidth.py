@@ -8,7 +8,7 @@ import statistics
 import time
 
 from graph_families import make_pairwise_or_clique
-from graph_inference import count_boolean_network_models
+from graph_inference import IntermediateLimitExceeded, count_boolean_network_models
 from mftn_compiler import evaluate_boolean_circuit
 
 
@@ -31,10 +31,21 @@ def main():
     for width in args.widths:
         net = make_pairwise_or_clique(width)
         output = net["outputs"][0]
-        elapsed, result = median_ms(
-            lambda: count_boolean_network_models(net, {output: 1}),
-            args.repeats,
-        )
+        try:
+            elapsed, result = median_ms(
+                lambda: count_boolean_network_models(net, {output: 1}),
+                args.repeats,
+            )
+        except IntermediateLimitExceeded as exc:
+            rows.append({
+                "inputs": width,
+                "gates": len(net["gates"]),
+                "status": "resource_cap_exceeded",
+                "blocked_variable": exc.variable,
+                "estimated_intermediate_elements": exc.estimated_elements,
+                "configured_limit": exc.limit,
+            })
+            continue
         if result.count != width + 1:
             raise AssertionError("complete-pair model count differs from closed form")
         scalar_ms = None
