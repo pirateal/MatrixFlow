@@ -32,6 +32,10 @@ class MemoryResponse(io.BytesIO):
         self.headers = headers
         self.status = 200
 
+    def read(self, size=-1):
+        # Model HTTP responses that return short reads from the network layer.
+        return super().read(min(size, 1024) if size >= 0 else size)
+
 
 class SwarmStorageServiceTests(unittest.TestCase):
     def setUp(self):
