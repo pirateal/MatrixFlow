@@ -1,0 +1,48 @@
+name: NakEngine Hyper Cloud Vulkan Pilot
+on:
+  push:
+    branches: [nakengine-hypercloud-vulkan-pilot]
+    paths:
+      - '.github/workflows/nakengine-hypercloud-vulkan-pilot.yml'
+      - 'experiments/nakengine_hypercloud_pilot/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-and-benchmark:
+    name: Build + simulation benchmark (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan and GLFW development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libvulkan-dev libglfw3-dev mesa-vulkan-drivers
+      - name: Configure
+        run: cmake -S experiments/nakengine_hypercloud_pilot -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel 2
+      - name: Smoke test
+        run: ctest --test-dir build --output-on-failure
+      - name: Simulation benchmark
+        run: |
+          mkdir -p results
+          ./build/nakengine_pilot | tee results/${{ matrix.arch }}.json
+          echo "runner_arch=$(uname -m)" >> "$GITHUB_STEP_SUMMARY"
+          cat results/${{ matrix.arch }}.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload benchmark result
+        uses: actions/upload-artifact@v4
+        with:
+          name: nakengine-benchmark-${{ matrix.arch }}
+          path: results/${{ matrix.arch }}.json
+          if-no-files-found: error
