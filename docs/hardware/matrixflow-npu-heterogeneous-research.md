@@ -176,3 +176,20 @@ The conversion-at-every-stage path was only 0.17–0.22x scalar throughput in th
 Detailed methodology and all reported timings: [mixed-operation pipeline results](../../experiments/npu_backend/mixed_pipeline_results.md). GitHub Actions: [run 53165465214](https://github.com/pirateal/MatrixFlow/actions/runs/53165465214).
 
 Next, explicitly measure graph-preparation/prepacking cost and its amortization across repeated invocations, then test graph fan-out and cache working sets.
+
+
+## Branching graph and preparation amortization (2027-01-02)
+
+Added \`experiments/npu_backend/test_fp4_branching_graph.c\`: a seven-node DAG with fan-out (A→N0/N1, N0→N2/N4, N1→N3/N4) and merges (N2/N3→N5, N4/N5→N6). Every node has per-lane four-bit operation selectors. The test compares scalar, conversion-at-every-node, and resident bit-sliced execution.
+
+The graph's B operands and operation selectors are prepacked once; graph preparation is measured separately. Each invocation packs A, retains all intermediate nodes in bit planes through branch/merge points, and unpacks only the final result. The test validates every intermediate node against scalar, not only the final output.
+
+Native x86_64 and aarch64 qualification passed: [GitHub Actions run 53166190973](https://github.com/pirateal/MatrixFlow/actions/runs/53166190973).
+
+At 1,048,576 lanes:
+- x86_64: preparation 112.44 ms; scalar invocation 49.53 ms; resident invocation 21.02 ms (2.36x); conversion at every node 265.93 ms. Including one-time preparation, four invocations are approximately break-even (1.008x), eight invocations reach 1.41x, and 64 reach 2.17x.
+- aarch64: preparation 49.79 ms; scalar invocation 25.07 ms; resident invocation 9.79 ms (2.56x); conversion at every node 115.62 ms. Including preparation, four invocations reach 1.13x, eight reach 1.57x, and 64 reach 2.37x.
+
+This supports the resident representation on branching graphs, while showing that graph preparation must be amortized. The static B/op operand assumption is explicit; dynamic operands need their packing cost charged per invocation. Full tables and methodology: [branching graph results](../../experiments/npu_backend/branching_graph_results.md).
+
+Next, add graph scheduling and intermediate lifetime analysis to reduce tile copies and peak working set, then test cache-sized graph workloads and branch scheduling. This remains CPU-only software validation; no Qualcomm HTP execution has occurred.
