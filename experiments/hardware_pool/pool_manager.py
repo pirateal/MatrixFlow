@@ -249,6 +249,26 @@ class HardwarePool:
           "error":row["error"],"created_at":row["created_at"],"updated_at":row["updated_at"],
           "completed_at":row["completed_at"]}
 
+    def list_tasks(self, limit: int=25, status: str|None=None):
+        """Return a bounded newest-first task view for authenticated operators."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be 1..100")
+        allowed = {"queued", "leased", "completed", "failed"}
+        if status is not None and status not in allowed:
+            raise ValueError("unsupported task status")
+        with self._connect() as db:
+            if status is None:
+                rows = db.execute(
+                    "SELECT task_id FROM tasks ORDER BY created_at DESC, task_id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT task_id FROM tasks WHERE status=? ORDER BY created_at DESC, task_id DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+        return [self.task(row["task_id"]) for row in rows]
+
     def snapshot(self,now: float|None=None):
         now=now or time.time()
         with self._connect() as db:

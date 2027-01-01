@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from pathlib import Path
 
 from pool_manager import HardwarePool
@@ -116,6 +117,82 @@ class SwarmConsoleTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_operator_task_api_requires_bearer_and_accepts_bounded_fp4_work(self):
+        original = dict(swarm_console.SERVICE_STATE)
+        token = "operator-test-token-" + ("x" * 48)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.pool))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        with patch.dict("os.environ", {"SWARM_OPERATOR_TOKEN": token}):
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                request = Request(base + "/api/v1/tasks", data=b'{"capability":"fp4.vector_add","payload":{"a":[1],"b":[2]}}', method="POST", headers={"Content-Type":"application/json"})
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(request, timeout=3)
+                self.assertEqual(caught.exception.code, 401)
+
+                body = json.dumps({"capability":"fp4.vector_add","payload":{"a":[1,15],"b":[2,1]}}).encode()
+                request = Request(base + "/api/v1/tasks", data=body, method="POST",
+                                  headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
+                with urlopen(request, timeout=3) as response:
+                    accepted = json.loads(response.read())
+                    self.assertEqual(response.status, 202)
+                    self.assertTrue(accepted["accepted"])
+                    task_id = accepted["task"]["task_id"]
+                    self.assertEqual(accepted["task"]["status"], "queued")
+
+                # Exercise the same SQLite lease/worker/complete path used by the MuxTunnel adapter.
+                lease = self.pool.claim("console-test-worker")
+                self.assertIsNotNone(lease)
+                runtime = WorkerRuntime("console-test-worker")
+                result = runtime.execute({"protocol_version":1,"task_id":task_id,
+                                          "capability":lease["capability"],"payload":lease["payload"]})
+                self.assertEqual(result["status"], "success")
+                completed = self.pool.complete("console-test-worker", task_id, lease["lease_token"], result)
+                self.assertEqual(completed["status"], "completed")
+
+                request = Request(base + "/api/v1/tasks?limit=10", headers={"Authorization":"Bearer "+token})
+                with urlopen(request, timeout=3) as response:
+                    listed = json.loads(response.read())
+                self.assertEqual(listed["count"], 1)
+                self.assertEqual(listed["tasks"][0]["task_id"], task_id)
+                self.assertEqual(listed["tasks"][0]["status"], "completed")
+
+                request = Request(base + "/api/v1/tasks/" + task_id, headers={"Authorization":"Bearer "+token})
+                with urlopen(request, timeout=3) as response:
+                    detail = json.loads(response.read())
+                self.assertEqual(detail["task"]["capability"], "fp4.vector_add")
+                self.assertEqual(detail["task"]["result"]["output"]["values"], [3, 0])
+
+                bad = json.dumps({"capability":"shell.exec","payload":{"command":"id"}}).encode()
+                request = Request(base + "/api/v1/tasks", data=bad, method="POST",
+                                  headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(request, timeout=3)
+                self.assertEqual(caught.exception.code, 400)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+                with swarm_console.SERVICE_STATE_LOCK:
+                    swarm_console.SERVICE_STATE.clear()
+                    swarm_console.SERVICE_STATE.update(original)
+
+    def test_operator_task_api_is_disabled_without_a_long_operator_secret(self):
+        with patch.dict("os.environ", {"SWARM_OPERATOR_TOKEN": ""}):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.pool))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                request = Request(f"http://127.0.0.1:{server.server_port}/api/v1/tasks")
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(request, timeout=3)
+                self.assertEqual(caught.exception.code, 503)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
     def test_v3_dashboard_sections_and_local_only_simulation_are_present(self):
         page_path = Path(__file__).resolve().parents[2] / "docs" / "swarm" / "index.html"
         page = page_path.read_text(encoding="utf-8")
@@ -125,6 +202,9 @@ class SwarmConsoleTests(unittest.TestCase):
         self.assertIn("connect-src", page)
         self.assertIn("allow-scripts", page)
         self.assertIn("api/v1/status", page)
+        self.assertIn('id="tasks"', page)
+        self.assertIn('id="workspace"', page)
+        self.assertIn("External API", page)
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,9 +16,8 @@ permissions:
   contents: read
 concurrency:
   group: matrixflow-mobile-swarm-console-${{ github.ref }}
-  # Never kill a live controller/worker pool because a dashboard commit arrived.
-  # GitHub keeps one active run and the newest pending run.
-  cancel-in-progress: false
+  # A new V3 revision replaces the previous temporary preview and its runners.
+  cancel-in-progress: true
 jobs:
   preflight:
     runs-on: ubuntu-24.04
@@ -50,7 +49,7 @@ jobs:
           page = Path("docs/swarm/index.html").read_text()
           assert "MATRIXFLOW / SWARM DECK" in page
           assert "api/v1/status" in page
-          for marker in ('id="observatory"', 'id="research"', 'id="architecture"', 'id="circuit"', 'id="cache"', 'id="distributed"', 'id="ai"', 'id="academy"', 'id="roadmap"', 'id="community"'):
+          for marker in ('id="observatory"', 'id="research"', 'id="architecture"', 'id="circuit"', 'id="cache"', 'id="distributed"', 'id="tasks"', 'id="workspace"', 'id="ai"', 'id="academy"', 'id="roadmap"', 'id="community"'):
               assert marker in page, f"Missing V3 section: {marker}"
           assert "SIMULATION ONLY" in page
           assert "sandbox" in page
@@ -80,10 +79,33 @@ jobs:
           # Pin the known-good runner binary to avoid moving-latest changes.
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Install protected Ubuntu desktop packages when operator secret is configured
+        env:
+          SWARM_OPERATOR_TOKEN: ${{ secrets.SWARM_OPERATOR_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${SWARM_OPERATOR_TOKEN:-}" ]; then
+            echo "SWARM_OPERATOR_TOKEN is not set; operator API and desktop workspace will remain disabled."
+            exit 0
+          fi
+          if [[ ! "$SWARM_OPERATOR_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]]; then
+            echo "::error::SWARM_OPERATOR_TOKEN must be 32-128 characters using letters, digits, underscore or hyphen."
+            exit 1
+          fi
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            xvfb xfce4 xfce4-terminal dbus-x11 x11vnc novnc websockify x11-utils
+          test -f /usr/share/novnc/vnc.html
+          websockify --help > "$RUNNER_TEMP/websockify-help.txt"
+          grep -q -- --auth-plugin "$RUNNER_TEMP/websockify-help.txt"
+          /usr/bin/python3 -c 'from websockify.auth_plugins import BasicHTTPAuth; print("BasicHTTPAuth available")'
+
       - name: Start public read-only dashboard and authenticated worker relay
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
+          SWARM_OPERATOR_TOKEN: ${{ secrets.SWARM_OPERATOR_TOKEN }}
           CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
           SWARM_DASHBOARD_URL: ${{ vars.SWARM_DASHBOARD_URL }}
           SWARM_RELAY_URL: ${{ vars.SWARM_RELAY_URL }}
@@ -102,12 +124,24 @@ jobs:
           DASH_TUNNEL_PID=""
           RELAY_TUNNEL_PID=""
           CONTROLLER_PID=""
+          XVFB_PID=""
+          DESKTOP_SESSION_PID=""
+          VNC_PID=""
+          WEBSOCKIFY_PID=""
+          WORKSPACE_TUNNEL_PID=""
+          WORKSPACE_URL=""
+          OPERATOR_TOKEN="${SWARM_OPERATOR_TOKEN:-}"
+          unset SWARM_OPERATOR_TOKEN || true
+          if [ -n "$OPERATOR_TOKEN" ] && [[ ! "$OPERATOR_TOKEN" =~ ^[A-Za-z0-9_-]{32,128}$ ]]; then
+            echo "::error::SWARM_OPERATOR_TOKEN must be 32-128 characters using letters, digits, underscore or hyphen."
+            exit 1
+          fi
           NAMED_TUNNEL=0
 
           cleanup() {
             local rc=$?
             trap - EXIT INT TERM
-            for pid in "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID"; do
+            for pid in "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" "$WORKSPACE_TUNNEL_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$DESKTOP_SESSION_PID" "$XVFB_PID"; do
               if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
                 kill -TERM "$pid" 2>/dev/null || true
               fi
@@ -154,7 +188,9 @@ jobs:
           # Start the controller and verify its local health before creating
           # the public dashboard tunnel. This avoids publishing a URL while
           # the origin is still starting.
-          python experiments/hardware_pool/swarm_console.py \
+          CTRL_ENV=(env "SWARM_WORKSPACE_INFO_FILE=$RUNNER_TEMP/swarm-workspace.json")
+          if [ -n "$OPERATOR_TOKEN" ]; then CTRL_ENV+=("SWARM_OPERATOR_TOKEN=$OPERATOR_TOKEN"); fi
+          "${CTRL_ENV[@]}" python experiments/hardware_pool/swarm_console.py \
             --relay-url "${RELAY_URL/https:/wss:}/mfrpc" \
             --tls-cert "$RUNNER_TEMP/controller.crt" \
             --tls-key "$RUNNER_TEMP/controller.key" \
@@ -257,20 +293,99 @@ jobs:
             exit 1
           fi
 
-          gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
+          if [ -n "$OPERATOR_TOKEN" ]; then
+            RUNNER_USER="$(id -un)"
+            export DISPLAY=:1
+            Xvfb :1 -screen 0 1600x900x24 -nolisten tcp -noreset > "$RUNNER_TEMP/workspace-xvfb.log" 2>&1 &
+            XVFB_PID=$!
+            sleep 2
+            env -i PATH="$PATH" HOME="$HOME" USER="$RUNNER_USER" LOGNAME="$RUNNER_USER" DISPLAY=:1 GITHUB_WORKSPACE="$GITHUB_WORKSPACE" TERM=xterm-256color \
+              dbus-run-session -- bash -lc '
+                startxfce4 &
+                desktop_pid=$!
+                sleep 8
+                xfce4-terminal --disable-server --title="MatrixFlow Ubuntu Workspace" --working-directory="$GITHUB_WORKSPACE" &
+                wait "$desktop_pid"
+              ' > "$RUNNER_TEMP/workspace-session.log" 2>&1 &
+            DESKTOP_SESSION_PID=$!
+            x11vnc -display :1 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw -noxdamage \
+              > "$RUNNER_TEMP/workspace-vnc.log" 2>&1 &
+            VNC_PID=$!
+            websockify --web=/usr/share/novnc --web-auth \
+              --auth-plugin=websockify.auth_plugins.BasicHTTPAuth \
+              --auth-source="matrixflow:$OPERATOR_TOKEN" \
+              127.0.0.1:6081 127.0.0.1:5900 \
+              > "$RUNNER_TEMP/workspace-websockify.log" 2>&1 &
+            WEBSOCKIFY_PID=$!
+            LOCAL_DESKTOP_READY=0
+            for attempt in $(seq 1 30); do
+              CODE="$(curl --connect-timeout 2 --max-time 4 -sS -u "matrixflow:$OPERATOR_TOKEN" -o "$RUNNER_TEMP/workspace-local.html" -w '%{http_code}' http://127.0.0.1:6081/vnc.html || true)"
+              if [ "$CODE" = "200" ] && grep -qi "noVNC" "$RUNNER_TEMP/workspace-local.html"; then LOCAL_DESKTOP_READY=1; break; fi
+              if ! kill -0 "$WEBSOCKIFY_PID" 2>/dev/null || ! kill -0 "$VNC_PID" 2>/dev/null; then
+                tail -n 120 "$RUNNER_TEMP/workspace-websockify.log" 2>/dev/null || true
+                tail -n 120 "$RUNNER_TEMP/workspace-vnc.log" 2>/dev/null || true
+                echo "Protected desktop services failed to start"
+                exit 1
+              fi
+              sleep 1
+            done
+            if [ "$LOCAL_DESKTOP_READY" -ne 1 ]; then echo "Local noVNC workspace did not become ready"; exit 1; fi
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:6081 --no-autoupdate \
+              > "$RUNNER_TEMP/workspace-tunnel.log" 2>&1 &
+            WORKSPACE_TUNNEL_PID=$!
+            WORKSPACE_URL=""
+            for attempt in $(seq 1 120); do
+              WORKSPACE_URL="$(python -c 'import sys; from pathlib import Path; from swarm_bootstrap import extract_quick_tunnel_url; print(extract_quick_tunnel_url(Path(sys.argv[1]).read_text(errors="replace")) or "")' "$RUNNER_TEMP/workspace-tunnel.log")"
+              if [ -n "$WORKSPACE_URL" ]; then break; fi
+              if ! kill -0 "$WORKSPACE_TUNNEL_PID" 2>/dev/null; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
+              sleep 1
+            done
+            if [ -z "$WORKSPACE_URL" ]; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; echo "Desktop tunnel URL was not created"; exit 1; fi
+            PUBLIC_DESKTOP_READY=0
+            for attempt in $(seq 1 90); do
+              CODE="$(curl --connect-timeout 5 --max-time 12 -sS -u "matrixflow:$OPERATOR_TOKEN" -o "$RUNNER_TEMP/workspace-public.html" -w '%{http_code}' "$WORKSPACE_URL/vnc.html" || true)"
+              if [ "$CODE" = "200" ] && grep -qi "noVNC" "$RUNNER_TEMP/workspace-public.html"; then PUBLIC_DESKTOP_READY=1; break; fi
+              if ! kill -0 "$WORKSPACE_TUNNEL_PID" 2>/dev/null; then tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
+              sleep 2
+            done
+            if [ "$PUBLIC_DESKTOP_READY" -ne 1 ]; then echo "Protected desktop did not pass public HTTPS verification"; tail -n 120 "$RUNNER_TEMP/workspace-tunnel.log"; exit 1; fi
+            python - "$RUNNER_TEMP/swarm-workspace.json" "$WORKSPACE_URL" <<'PY'
+          import json, sys
+          from pathlib import Path
+          Path(sys.argv[1]).write_text(json.dumps({"url": sys.argv[2], "kind": "ephemeral", "desktop": "Ubuntu XFCE"}), encoding="utf-8")
+          PY
+            {
+              echo "# MatrixFlow Swarm Deck — operator access"
+              echo
+              echo "- Dashboard: $DASH_URL"
+              echo "- Ubuntu desktop: $WORKSPACE_URL/vnc.html"
+              echo "- Desktop login: username `matrixflow`; password is the repository Actions secret `SWARM_OPERATOR_TOKEN`."
+              echo "- Task API: `$DASH_URL/api/v1/tasks`"
+              echo "- API schema: `$DASH_URL/api/v1/openapi.json`"
+              echo
+              echo "The token is not printed here. The desktop and task API are disabled when the repository secret is absent."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::SWARM_OPERATOR_TOKEN is not configured. Dashboard is read-only; Ubuntu desktop and operator task API stay disabled."
+            echo "Set the SWARM_OPERATOR_TOKEN repository Actions secret to enable operator features." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+                    gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
             "## MatrixFlow Swarm Deck is live
 
           **Phone dashboard:** $DASH_URL
+          **Operator task API:** $DASH_URL/api/v1/tasks (Bearer token required)
+          ${WORKSPACE_URL:+**Ubuntu desktop:** $WORKSPACE_URL/vnc.html}
 
-          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML; relay rendezvous is published; all eight workers are registered (four active and four standby); and four startup FP4 tasks returned their expected SHA-256 results through the worker fabric. This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a 30-minute feature preview, with four active and four standby workers.
+          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML; relay rendezvous is published; all eight workers are registered (four active and four standby); and four startup FP4 tasks returned their expected SHA-256 results through the worker fabric. This is an ephemeral live Swarm Deck preview with public read-only telemetry and a separately authenticated operator task API. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. The operator task API accepts only bounded FP4 vector-add and read-only inspection tasks with a bearer token. The optional Ubuntu desktop is a separate HTTPS tunnel protected by HTTP Basic authentication. No unauthenticated shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is configured for a 30-minute feature preview, with four active and four standby workers.
 
-          Open the link in Chrome and use the tabs for Servers, AI Lab, Tools, Arcade and Network. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
+          Open the dashboard in Chrome. Use the Task Control page for bounded real worker tasks and the Ubuntu Workspace page for the protected XFCE desktop and terminal. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
 
 
           # Monitor controller/tunnel PIDs and the local control plane for the
           # whole preview. Worker loss is reported as degraded, not hidden.
           while kill -0 "$CONTROLLER_PID" 2>/dev/null; do
-            for item in "dashboard:$DASH_TUNNEL_PID" "relay:$RELAY_TUNNEL_PID"; do
+            for item in "dashboard:$DASH_TUNNEL_PID" "relay:$RELAY_TUNNEL_PID" "workspace:$WORKSPACE_TUNNEL_PID" "workspace-vnc:$VNC_PID" "workspace-websockify:$WEBSOCKIFY_PID" "workspace-xvfb:$XVFB_PID" "workspace-session:$DESKTOP_SESSION_PID"; do
               label="$(printf '%s' "$item" | cut -d: -f1)"
               pid="$(printf '%s' "$item" | cut -d: -f2)"
               if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
@@ -327,6 +442,12 @@ jobs:
             ${{ runner.temp }}/local-health.json
             ${{ runner.temp }}/public-health.json
             ${{ runner.temp }}/monitor-health.json
+            ${{ runner.temp }}/workspace-xvfb.log
+            ${{ runner.temp }}/workspace-session.log
+            ${{ runner.temp }}/workspace-vnc.log
+            ${{ runner.temp }}/workspace-websockify.log
+            ${{ runner.temp }}/workspace-tunnel.log
+            ${{ runner.temp }}/swarm-workspace.json
           if-no-files-found: ignore
           retention-days: 7
 

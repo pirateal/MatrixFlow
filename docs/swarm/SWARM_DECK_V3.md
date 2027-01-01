@@ -4,7 +4,7 @@
 
 Swarm Deck V3 turns the original mobile status console into the public MatrixFlow Technology Hub: a research centre, interactive computing laboratory, distributed-systems observatory, AI endpoint client and contribution gateway.
 
-V3 is an additive evolution of Swarm Deck. It preserves the established read-only controller API and authenticated worker fabric. It does not replace the controller, task queue, worker transport or pool manager.
+V3 is an additive evolution of Swarm Deck. It preserves the public read-only telemetry API and authenticated worker fabric while adding separate operator-only task routes. It does not replace the controller, task queue, worker transport or pool manager.
 
 ## Branch and release policy
 
@@ -28,17 +28,29 @@ V3 is an additive evolution of Swarm Deck. It preserves the established read-onl
 | Distributed Simulator | Queue, worker failure, requeue and standby promotion | Local simulation state only |
 | AI Laboratory | OpenAI-compatible model discovery and chat | Direct browser-to-provider request |
 | Code Lab | Snapshot command interpreter and isolated JS scratchpad | Sanitized snapshot + sandboxed browser iframe |
+| Task Control | Authenticated bounded task submission and live result inspection | Bearer-authenticated controller API + SQLite queue |
+| Ubuntu Workspace | Temporary XFCE desktop and terminal on controller runner | Protected noVNC HTTPS tunnel |
 | Academy | Learning paths, glossary and FAQs | Curated documentation |
 | Roadmap | Existing foundations and proposed work | Curated project plan |
 | Community | Contribution links and guidelines | GitHub links and curated content |
 
 ## API contract
 
-The V3 console consumes the existing read-only endpoints:
-- GET /api/v1/status: sanitized controller snapshot.
-- GET /api/v1/health: public service health.
+The V3 console keeps public telemetry separate from operator actions.
 
-No new privileged endpoint is introduced. The client treats status data as optional. When the controller is unreachable, the page displays an offline state while static research and browser-local labs remain usable.
+Public read-only endpoints:
+- GET /api/v1/status: sanitized controller snapshot, task counts and the non-secret workspace URL when available.
+- GET /api/v1/health: public service health and readiness.
+- GET /api/v1/openapi.json: operator API schema (no credentials or task data).
+
+Operator endpoints (all require `Authorization: Bearer SWARM_OPERATOR_TOKEN`):
+- POST /api/v1/tasks: submit a bounded task.
+- GET /api/v1/tasks?limit=25&status=queued: list recent tasks.
+- GET /api/v1/tasks/{task_id}: inspect one task and result.
+
+The controller accepts only `fp4.vector_add` (equal-length integer vectors, values 0–15, up to 8192 cells) and `system.inspect` (empty payload). Requests are capped at 64 KiB, API queue admission is capped at 100 queued tasks, and retry attempts are limited to 1–5. No arbitrary shell, Python, filesystem or network execution is exposed through this API. See `TASK_API.md` for the exact contract.
+
+The browser Task Control page keeps the bearer token in page memory only. The desktop and API share one repository Actions secret; the secret is never emitted in comments, step summaries or public logs. Without the secret, the public dashboard still runs but the desktop and operator task API remain disabled.
 
 ## Boot lifecycle and process supervision
 
@@ -88,9 +100,11 @@ The AI Lab sends requests directly from the visitor's browser to the endpoint th
 
 ## Security invariants
 
-- The public web API remains read-only.
+- Public status and health remain read-only; task submission and task results are operator-authenticated.
 - Existing GitHub run/job identity checks and pinned inner TLS remain the worker admission and transport boundaries.
-- No shell, SSH, private worker RPC, raw model server port or secret is exposed by the dashboard.
+- No unauthenticated shell, SSH, private worker RPC or raw model server port is exposed by the public dashboard.
+- The optional Ubuntu desktop is separately protected by HTTP Basic authentication; its VNC and WebSocket listeners bind to loopback.
+- The operator task API uses constant-time bearer-token comparison, bounded JSON and an allowlist of worker capabilities; the token is never displayed in public workflow output.
 - Browser scratchpad uses a disposable iframe with sandbox permissions limited to scripts; its embedded CSP denies network connections.
 - The AI client is an explicitly configured direct browser connection, not a MatrixFlow proxy.
 - Community chat is not enabled as a multi-user service. V3 links to GitHub for shared contributions.
@@ -116,8 +130,9 @@ The AI Lab sends requests directly from the visitor's browser to the endpoint th
 
 ### Public API and page behaviour
 - Root page contains the V3 title and navigation.
-- Status endpoint remains read-only.
-- API POST requests remain rejected.
+- Public status endpoint remains read-only.
+- Task POST requests require a valid bearer token and allow only the two documented capabilities.
+- Unauthenticated task reads and submissions are rejected; queue and vector bounds are enforced.
 - Missing telemetry results in a usable offline state.
 - No sensitive inventory fields are added to public_snapshot.
 
@@ -168,3 +183,20 @@ The AI Lab sends requests directly from the visitor's browser to the endpoint th
 - No claim of physical FPGA execution.
 - No claim that browser microbenchmarks are native hardware performance results.
 - No public shared chat backend without a security design.
+
+
+## Operator additions
+
+### Ubuntu Workspace
+
+The controller runner can host an ephemeral Ubuntu 24.04 XFCE desktop with xfce4-terminal, Xvfb, x11vnc and noVNC/websockify. The terminal starts in the checked-out MatrixFlow repository. The VNC port and WebSocket proxy bind only to loopback; websockify protects noVNC HTTP assets and WebSocket upgrades with HTTP Basic authentication. Cloudflare provides HTTPS to the temporary browser endpoint.
+
+The desktop is a shell on the controller runner, not an SSH or shell session on each worker. It is destroyed with the GitHub Actions run. It must not be used to store durable data or secrets. See `OPERATOR_WORKSPACE.md`.
+
+### Operator task API
+
+The task API adds authenticated task submission and observation to the existing HardwarePool SQLite queue. It does not create a second scheduler or transport. Worker execution continues through the established authenticated reverse-link/MuxTunnel sessions. The API has a deliberately small capability surface and rejects shell-like task names. See `TASK_API.md`.
+
+### Required repository configuration
+
+Because MatrixFlow is a public GitHub repository, the workflow must never print operator credentials to the run summary, logs or issue comments. Create a repository Actions secret named `SWARM_OPERATOR_TOKEN` containing a 32–128 character token generated locally (letters, digits, underscore and hyphen). The same token protects the desktop login and operator task API. Do not paste it into chat, commit it, or put it into issue comments. Without the secret, the public dashboard still runs but the desktop and operator task API remain disabled.

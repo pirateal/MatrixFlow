@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Read-only mobile web console plus persistent eight-worker MatrixFlow pool."""
 from __future__ import annotations
-import argparse, json, os, threading, time
+import argparse, hmac, json, os, re, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -71,6 +71,20 @@ def service_health(manager: HardwarePool, snapshot=None) -> dict:
     }
 
 
+def read_workspace_info() -> dict:
+    """Read the non-secret workspace URL published after the desktop tunnel boots."""
+    info_path = os.environ.get("SWARM_WORKSPACE_INFO_FILE", "")
+    if not info_path:
+        return {"available": False}
+    try:
+        value = json.loads(Path(info_path).read_text(encoding="utf-8"))
+        url = value.get("url") if isinstance(value, dict) else None
+        if isinstance(url, str) and url.startswith("https://") and ".trycloudflare.com" in url:
+            return {"available": True, "url": url, "kind": "ephemeral"}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"available": False}
+
 def public_snapshot(manager: HardwarePool) -> dict:
     """Return only deliberately public, non-secret worker resource metadata."""
     snap = manager.snapshot()
@@ -115,7 +129,9 @@ def public_snapshot(manager: HardwarePool) -> dict:
         "tasks": snap["tasks"],
         "recent_events": snap["recent_events"],
         "services": [],
-        "models": []
+        "models": [],
+        "operator_api": {"enabled": len(os.environ.get("SWARM_OPERATOR_TOKEN", "")) >= 32, "auth": "bearer"},
+        "workspace": read_workspace_info()
     }
 
 
@@ -130,15 +146,149 @@ def make_handler(manager: HardwarePool):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
             self.send_header("Content-Security-Policy",
                 "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                 "connect-src 'self' https:; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
 
+        def _json_response(self, status, value):
+            raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+            self._headers(status)
+            self.wfile.write(raw)
+
+        def _operator_authorized(self):
+            expected = os.environ.get("SWARM_OPERATOR_TOKEN", "")
+            if len(expected) < 32:
+                self._json_response(503, {"error": "operator_api_not_configured"})
+                return False
+            header = self.headers.get("Authorization", "")
+            supplied = header[7:] if header.startswith("Bearer ") else ""
+            if not supplied or not hmac.compare_digest(supplied, expected):
+                self._json_response(401, {"error": "unauthorized"})
+                return False
+            return True
+
+        def _read_json_body(self):
+            try:
+                length = int(self.headers.get("Content-Length", ""))
+            except (TypeError, ValueError):
+                raise ValueError("Content-Length is required")
+            if length < 2 or length > 65536:
+                raise ValueError("request body must be 2..65536 bytes")
+            if "application/json" not in self.headers.get("Content-Type", "").lower():
+                raise ValueError("Content-Type must be application/json")
+            value = json.loads(self.rfile.read(length))
+            if not isinstance(value, dict):
+                raise ValueError("request body must be a JSON object")
+            return value
+
+        def _task_api_get(self, path, query):
+            if not self._operator_authorized():
+                return
+            if path == "/api/v1/tasks":
+                params = parse_qs(query)
+                try:
+                    limit = int(params.get("limit", ["25"])[0])
+                    status = params.get("status", [None])[0]
+                    tasks = manager.list_tasks(limit=limit, status=status)
+                except (ValueError, TypeError) as exc:
+                    self._json_response(400, {"error": "invalid_query", "detail": str(exc)[:120]})
+                    return
+                self._json_response(200, {"tasks": tasks, "count": len(tasks)})
+                return
+            prefix = "/api/v1/tasks/"
+            task_id = unquote(path[len(prefix):]) if path.startswith(prefix) else ""
+            if not task_id or "/" in task_id:
+                self._json_response(404, {"error": "not_found"})
+                return
+            try:
+                self._json_response(200, {"task": manager.task(task_id)})
+            except KeyError:
+                self._json_response(404, {"error": "task_not_found"})
+
+        def _task_api_post(self):
+            if not self._operator_authorized():
+                return
+            try:
+                body = self._read_json_body()
+                allowed_fields = {"task_id", "capability", "payload", "max_attempts"}
+                if set(body) - allowed_fields:
+                    raise ValueError("unsupported request fields")
+                capability = body.get("capability")
+                payload = body.get("payload", {})
+                if not isinstance(payload, dict):
+                    raise ValueError("payload must be a JSON object")
+                if capability == "fp4.vector_add":
+                    if set(payload) != {"a", "b"}:
+                        raise ValueError("fp4.vector_add payload requires only arrays a and b")
+                    left, right = payload["a"], payload["b"]
+                    if not isinstance(left, list) or not isinstance(right, list):
+                        raise ValueError("a and b must be arrays")
+                    if not left or len(left) != len(right) or len(left) > 8192:
+                        raise ValueError("vectors must have equal lengths in 1..8192")
+                    if any(type(value) is not int or not 0 <= value <= 15 for value in left + right):
+                        raise ValueError("FP4 vector cells must be integers in 0..15")
+                elif capability == "system.inspect":
+                    if payload:
+                        raise ValueError("system.inspect takes an empty payload")
+                else:
+                    raise ValueError("capability must be fp4.vector_add or system.inspect")
+                task_id = body.get("task_id") or ("api-" + uuid.uuid4().hex)
+                if (not isinstance(task_id, str) or
+                    not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", task_id)):
+                    raise ValueError("task_id must contain 1..128 safe characters")
+                max_attempts = body.get("max_attempts", 3)
+                if type(max_attempts) is not int or not 1 <= max_attempts <= 5:
+                    raise ValueError("max_attempts must be 1..5")
+                queued = manager.snapshot()["tasks"].get("queued", 0)
+                if queued >= 100:
+                    self._json_response(429, {"error": "task_queue_full", "max_queued": 100})
+                    return
+                task = manager.submit(task_id, capability, payload, max_attempts=max_attempts)
+                self._json_response(202, {"accepted": True, "task": task})
+            except ValueError as exc:
+                status = 409 if "duplicate task_id" in str(exc) else 400
+                self._json_response(status, {"error": "invalid_task", "detail": str(exc)[:160]})
+            except Exception:
+                self._json_response(500, {"error": "task_submission_failed"})
+
+        def do_OPTIONS(self):
+            path = urlsplit(self.path).path.rstrip("/") or "/"
+            if path == "/api/v1/tasks" or path.startswith("/api/v1/tasks/"):
+                self._headers(204)
+                return
+            self._headers(404, "text/plain; charset=utf-8")
+
         def do_GET(self):
             # Ignore query strings and harmless trailing slashes so public tunnel
             # requests and browser-added URL suffixes resolve consistently.
             path = urlsplit(self.path).path.rstrip("/") or "/"
+            if path == "/api/v1/openapi.json":
+                self._json_response(200, {
+                    "openapi": "3.0.3",
+                    "info": {"title": "MatrixFlow Operator Task API", "version": "1.0.0"},
+                    "paths": {
+                        "/api/v1/tasks": {
+                            "get": {"security": [{"BearerAuth": []}], "summary": "List recent tasks"},
+                            "post": {"security": [{"BearerAuth": []}], "summary": "Submit a bounded worker task"},
+                        },
+                        "/api/v1/tasks/{task_id}": {
+                            "get": {"security": [{"BearerAuth": []}], "summary": "Read one task"},
+                        },
+                    },
+                    "components": {"securitySchemes": {"BearerAuth": {
+                        "type": "http", "scheme": "bearer"
+                    }}},
+                    "x-enabled-capabilities": ["fp4.vector_add", "system.inspect"],
+                })
+                return
+            if path == "/api/v1/tasks" or path.startswith("/api/v1/tasks/"):
+                self._task_api_get(path, urlsplit(self.path).query)
+                return
             if path in ("/api/v1/status", "/api/v1/health"):
                 try:
                     data = public_snapshot(manager) if path.endswith("status") else service_health(manager)
@@ -167,8 +317,11 @@ def make_handler(manager: HardwarePool):
             self.wfile.write(b"Not found")
 
         def do_POST(self):
-            self._headers(405, "application/json; charset=utf-8")
-            self.wfile.write(b'{"error":"read_only_console"}')
+            path = urlsplit(self.path).path.rstrip("/") or "/"
+            if path == "/api/v1/tasks":
+                self._task_api_post()
+                return
+            self._json_response(405, {"error": "method_not_allowed"})
 
         def log_message(self, fmt, *args):
             print("SWARM_HTTP " + (fmt % args), flush=True)
