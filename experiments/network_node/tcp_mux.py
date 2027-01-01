@@ -256,7 +256,7 @@ class MuxTunnel:
             expected_shutdown_close = (
                 self._closing.is_set()
                 and isinstance(exc, ConnectionError)
-                and str(exc) == "peer closed"
+                and str(exc) in ("peer closed", "multiplexed transport closed")
             )
             if expected_shutdown_close:
                 print("MUX_PEER_CLOSED_DURING_SHUTDOWN", flush=True)
