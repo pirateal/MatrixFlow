@@ -17,8 +17,13 @@ class PlannerTests(unittest.TestCase):
         plan = greedy_plan(tensors)
         got = execute_plan(tensors, plan)
         expected = contract_all(tensors)
-        self.assertEqual(got.indices, expected.indices)
-        np.testing.assert_array_equal(got.data, expected.data)
+        # A valid contraction order may permute open legs. Align by index name
+        # before comparing the represented tensor, rather than requiring the
+        # planner to reproduce the sequential evaluator's incidental axis order.
+        permutation = [got.indices.index(name) for name in expected.indices]
+        aligned = np.transpose(got.data, axes=permutation)
+        np.testing.assert_array_equal(aligned, expected.data)
+        self.assertEqual(set(got.indices), set(expected.indices))
         self.assertGreaterEqual(plan.peak_intermediate_elements, 4)
         self.assertGreater(plan.estimated_multiply_adds, 0)
 
