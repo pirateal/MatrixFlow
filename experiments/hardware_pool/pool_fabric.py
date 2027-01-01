@@ -582,8 +582,9 @@ def run_worker_session(args, record):
         lease_renew_stop.set()
         if lease_renew_thread is not None:
             lease_renew_thread.join(timeout=3)
+        renewal_stopped=lease_renew_thread is None or not lease_renew_thread.is_alive()
         current_lease=lease_grant_box[0]
-        if lease_guard is not None and current_lease is not None and lease_control is not None:
+        if renewal_stopped and lease_guard is not None and current_lease is not None and lease_control is not None:
             try:
                 rpc(lease_control,"vm_lease_revoke",epoch=current_lease["epoch"],lease_id=current_lease["lease_id"])
                 lease_guard.revoke(epoch=current_lease["epoch"],lease_id=current_lease["lease_id"],
