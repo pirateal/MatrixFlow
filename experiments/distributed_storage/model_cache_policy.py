@@ -293,6 +293,143 @@ class ModelCacheIndex:
         return {"blob_id": blob_id, "node": node, "remote_deletion": receipt,
                 "remaining_healthy_nodes": self.healthy_nodes(blob_id)}
 
+    def audit_replicas(self, clients, blob_ids=None, now=None):
+        """Probe worker liveness and verify every indexed replica against its digest.
+
+        A failed worker ping marks the node unavailable. A failed blob verify
+        marks only that replica unhealthy. This method never deletes data.
+        """
+        if not isinstance(clients, dict):
+            raise TypeError("clients must map node IDs to StorageClients")
+        stamp = time.time() if now is None else float(now)
+        with self._db() as db:
+            if blob_ids is None:
+                rows = db.execute(
+                    "SELECT * FROM cache_entries ORDER BY blob_id,node"
+                ).fetchall()
+            else:
+                ids = list(dict.fromkeys(blob_ids))
+                if not ids:
+                    rows = []
+                else:
+                    marks = ",".join("?" for _ in ids)
+                    rows = db.execute(
+                        f"SELECT * FROM cache_entries WHERE blob_id IN ({marks}) ORDER BY blob_id,node",
+                        ids,
+                    ).fetchall()
+        node_health = {}
+        for row in rows:
+            node = row["node"]
+            if node not in node_health:
+                client = clients.get(node)
+                try:
+                    if client is None or client.node_id != node:
+                        raise CachePolicyError("storage client missing or identity mismatch")
+                    client.ping()
+                    node_health[node] = True
+                except Exception:
+                    node_health[node] = False
+                    with self._db() as db:
+                        db.execute(
+                            "UPDATE node_policy SET healthy=0,updated_at=? WHERE node=?",
+                            (stamp, node),
+                        )
+            healthy = False
+            if node_health[node]:
+                try:
+                    receipt = clients[node].verify(row["blob_id"])
+                    healthy = bool(
+                        receipt.get("verified")
+                        and receipt.get("sha256") == row["sha256"]
+                        and receipt.get("size_bytes") == row["size_bytes"]
+                    )
+                except Exception:
+                    healthy = False
+            self.mark_replica_health(row["blob_id"], node, healthy, now=stamp)
+        return {
+            "checked_replicas": len(rows),
+            "healthy_replicas": sum(
+                1 for row in rows
+                if row["node"] in node_health and node_health[row["node"]]
+                and row["healthy"] == 1
+            ),
+            "unhealthy_nodes": sorted(node for node, ok in node_health.items() if not ok),
+            "results": [
+                {"blob_id": row["blob_id"], "node": row["node"],
+                 "healthy": bool(node_health.get(row["node"], False)
+                                 and self._replica_is_healthy(row["blob_id"], row["node"]))}
+                for row in rows
+            ],
+        }
+
+    def _replica_is_healthy(self, blob_id, node):
+        with self._db() as db:
+            row = db.execute(
+                "SELECT healthy FROM cache_entries WHERE blob_id=? AND node=?",
+                (blob_id, node),
+            ).fetchone()
+        return bool(row and row["healthy"])
+
+    def recovery_plan(self, clients, max_repairs=16):
+        """Plan missing replicas onto healthy measured-capacity workers.
+
+        Targets must not already contain an indexed copy; corrupted local copies
+        are left untouched for manual reconciliation rather than overwritten.
+        """
+        if type(max_repairs) is not int or max_repairs < 1:
+            raise ValueError("max_repairs must be a positive integer")
+        with self._db() as db:
+            blobs = db.execute(
+                "SELECT blob_id,MAX(size_bytes) AS size_bytes FROM cache_entries GROUP BY blob_id ORDER BY blob_id"
+            ).fetchall()
+        plan = []
+        for blob in blobs:
+            entries = self.get(blob["blob_id"])
+            existing = {entry["node"] for entry in entries}
+            sources = [node for node in self.healthy_nodes(blob["blob_id"])
+                       if node in clients]
+            if not sources:
+                continue
+            candidates = [
+                item for item in self.rank_nodes(required_bytes=blob["size_bytes"],
+                                                 exclude=existing)
+                if item["node"] in clients
+            ]
+            if not candidates:
+                continue
+            plan.append({
+                "blob_id": blob["blob_id"], "size_bytes": blob["size_bytes"],
+                "source_node": sources[0], "target_node": candidates[0]["node"],
+                "source_latency_ms": next(
+                    (item["latency_ms"] for item in self.rank_nodes()
+                     if item["node"] == sources[0]), None
+                ),
+                "target_latency_ms": candidates[0]["latency_ms"],
+            })
+            if len(plan) >= max_repairs:
+                break
+        return plan
+
+    def run_recovery_cycle(self, clients, max_repairs=16):
+        """Execute a bounded batch of planned repairs; each target is verified."""
+        outcomes = []
+        for item in self.recovery_plan(clients, max_repairs=max_repairs):
+            try:
+                result = self.recover_replica(
+                    clients[item["source_node"]], clients[item["target_node"]],
+                    item["blob_id"],
+                )
+                outcomes.append({"status": "recovered", **result})
+            except Exception as exc:
+                outcomes.append({
+                    "status": "failed", **item,
+                    "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                })
+        return {"planned": len(outcomes),
+                "recovered": sum(x["status"] == "recovered" for x in outcomes),
+                "failed": sum(x["status"] == "failed" for x in outcomes),
+                "outcomes": outcomes}
+
     def recover_replica(self, source_client, target_client, blob_id):
         """Rebuild a missing worker copy from a verified healthy replica.
 
