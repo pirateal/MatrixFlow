@@ -15,7 +15,7 @@ class HardwareInventoryTests(unittest.TestCase):
     def test_worker_ready_and_bounded_capabilities(self):
         worker=WorkerRuntime("test-worker")
         self.assertEqual(worker.status,"ready")
-        self.assertEqual(worker.capabilities,["system.inspect","fp4.vector_add"])
+        self.assertEqual(worker.capabilities,["system.inspect","fp4.vector_add",*__import__("compute_benchmarks").COMPUTE_CAPABILITIES])
         self.assertEqual(worker.heartbeat()["worker_id"],"test-worker")
     def test_system_inspect(self):
         result=WorkerRuntime("inspect-worker").execute({"task_id":"inspect-1","capability":"system.inspect"})
