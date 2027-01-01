@@ -68,7 +68,7 @@ jobs:
           assert math.isfinite(d["result"])
           assert d["matrixflow_median_ms"] > 0 and d["ggml_generic_median_ms"] > 0
           print("PASS: Q4_K matrixflow scalar and pinned GGML generic agree across", d["elements"], "elements")
-          print("MatrixFlow scalar:", d["matrixflow_median_ms"], "ms; GGML generic:", d["ggml_generic_median_ms"], "ms")
+          print("MatrixFlow scalar:", d["matrixflow_median_ms"], "ms; GGML dequant reference:", d["ggml_dequant_reference_median_ms"], "ms")
           PY
       - name: Capture runner features
         run: |
