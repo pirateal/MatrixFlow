@@ -107,6 +107,7 @@ class ModelCacheGateway:
 
     def __init__(
         self, volume: DistributedStorageVolume, opener=None, durable_store=None,
+        cache_index=None,
     ):
         self.volume = volume
         self._opener = (
@@ -114,6 +115,12 @@ class ModelCacheGateway:
             else urllib.request.build_opener(_SafeHubRedirectHandler()).open
         )
         self.durable_store = durable_store
+        self.cache_index = cache_index
+
+    def _track_cache_receipt(self, receipt: dict) -> dict:
+        if self.cache_index is not None:
+            self.cache_index.register(receipt)
+        return receipt
 
     def _placements(
         self, primary_node: str, replica_nodes: list[str] | None,
@@ -223,7 +230,7 @@ class ModelCacheGateway:
         if self.durable_store is not None:
             self.durable_store.archive_blob(client, spec.blob_id)
             archived = True
-        return {
+        return self._track_cache_receipt({
             "blob_id": spec.blob_id,
             "provider": "huggingface",
             "repository": spec.repository,
@@ -237,7 +244,7 @@ class ModelCacheGateway:
             "replica_acknowledgements": acknowledgements,
             "already_cached": True,
             "durable_archived": archived,
-        }
+        })
 
     def cache_response(
         self, spec: HuggingFaceModelFile, response,
@@ -262,7 +269,7 @@ class ModelCacheGateway:
         durable_receipt = None
         if self.durable_store is not None:
             durable_receipt = self.durable_store.archive_blob(primary, spec.blob_id)
-        return {
+        return self._track_cache_receipt({
             "blob_id": spec.blob_id,
             "provider": "huggingface",
             "repository": spec.repository,
@@ -277,7 +284,7 @@ class ModelCacheGateway:
             "uploaded_chunks": uploaded["uploaded_chunks"],
             "already_cached": uploaded["already_cached"],
             "durable_archive": durable_receipt,
-        }
+        })
 
     def _resume_partial(
         self, spec: HuggingFaceModelFile, primary_node: str,
@@ -343,7 +350,7 @@ class ModelCacheGateway:
         archived = None
         if self.durable_store is not None:
             archived = self.durable_store.archive_blob(primary, spec.blob_id)
-        return {
+        return self._track_cache_receipt({
             "blob_id": spec.blob_id,
             "provider": "huggingface",
             "repository": spec.repository,
@@ -359,7 +366,7 @@ class ModelCacheGateway:
             "already_cached": False,
             "resumed_ranges": True,
             "durable_archive": archived,
-        }
+        })
 
     def cache_file(
         self, spec: HuggingFaceModelFile, primary_node: str,
