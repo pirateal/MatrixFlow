@@ -1,0 +1,51 @@
+name: MatrixFlow packed Q4 SIMD kernel laboratory
+on:
+  push:
+    branches: [matrixflow-ai-fabric-adaptive-array-v1]
+    paths:
+      - "experiments/ai_fabric/**"
+      - ".github/workflows/matrixflow-q4-simd.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-q4-simd-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  q4-kernel:
+    name: Q4_0 dot kernel / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/ai_fabric
+      - name: Compile native packed kernel
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror -march=native experiments/ai_fabric/q4_simd_bench.c -o q4_simd_bench
+      - name: Check exact output and benchmark
+        run: |
+          ./q4_simd_bench 16384 > q4-dot.json
+          python3 experiments/ai_fabric/validate_q4_simd.py q4-dot.json
+      - name: Capture runner features
+        run: |
+          python3 - <<'PY'
+          import json,platform,os
+          d={"machine":platform.machine(),"processor":platform.processor(),"logical_cpus":os.cpu_count()}
+          try:
+            lines=open("/proc/cpuinfo").read().splitlines()
+            d["features"]=[x.split(":",1)[1].strip() for x in lines if x.lower().startswith(("flags","features"))][:2]
+          except OSError: pass
+          json.dump(d,open("q4-runner.json","w"),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: q4-simd-${{ matrix.os }}
+          path: |
+            q4-dot.json
+            q4-runner.json
+          if-no-files-found: error
