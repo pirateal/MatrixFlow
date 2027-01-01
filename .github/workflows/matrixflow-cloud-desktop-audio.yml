@@ -83,7 +83,7 @@ jobs:
             unset RANDOM_ACCOUNT_PASSWORD
 
             sudo ssh-keygen -A
-            sudo tee /etc/ssh/sshd_config.d/90-matrixflow-desktop.conf >/dev/null <<'SSHD'
+            sudo tee /etc/ssh/sshd_config.d/00-matrixflow-desktop.conf >/dev/null <<'SSHD'
           Port 22
           AddressFamily inet
           ListenAddress 127.0.0.1
