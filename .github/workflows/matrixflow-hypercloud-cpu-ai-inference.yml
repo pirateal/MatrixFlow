@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: hypercloud-cpu-ai-inference
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   cpu-inference:
@@ -76,10 +76,16 @@ jobs:
             | tee hypercloud-ai-results/llama-version.txt
           "$RUNNER_TEMP/llama.cpp/build/bin/llama-cli" --list-devices \
             2>&1 | tee hypercloud-ai-results/devices.txt
+          grep -qi 'CPU' hypercloud-ai-results/devices.txt
       - name: Download small CPU inference fixture
         run: |
           set -euo pipefail
-          MODEL_URL="https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
+          MODEL_REPO="bartowski/Qwen2.5-0.5B-Instruct-GGUF"
+          curl --fail --location --retry 3 "https://huggingface.co/api/models/$MODEL_REPO" \
+            --output hypercloud-ai-results/model-revision.json
+          MODEL_REVISION="$(python3 -c 'import json; print(json.load(open("hypercloud-ai-results/model-revision.json"))["sha"])')"
+          echo "$MODEL_REPO@$MODEL_REVISION" | tee hypercloud-ai-results/model-revision.txt
+          MODEL_URL="https://huggingface.co/$MODEL_REPO/resolve/$MODEL_REVISION/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
           curl --fail --location --retry 3 --retry-delay 2 "$MODEL_URL" \
             --output "$RUNNER_TEMP/qwen2.5-0.5b-q4_k_m.gguf"
           sha256sum "$RUNNER_TEMP/qwen2.5-0.5b-q4_k_m.gguf" \
