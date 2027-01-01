@@ -64,6 +64,34 @@ def read_pool(path: Path) -> dict:
             )}
         except sqlite3.Error:
             pass
+        virtual_machines = []
+        virtualization_registry = {"state": "not_configured",
+                                   "reason": "virtual_machines table not found"}
+        try:
+            vm_rows = db.execute(
+                "SELECT vm_id,spec_json,state,pid,created_at,updated_at,last_exit_code "
+                "FROM virtual_machines ORDER BY created_at,vm_id"
+            ).fetchall()
+            virtualization_registry = {"state": "configured", "reason": None}
+            for vm in vm_rows:
+                try:
+                    spec = json.loads(vm["spec_json"])
+                except (TypeError, ValueError):
+                    spec = {}
+                virtual_machines.append({
+                    "vm_id": vm["vm_id"],
+                    "state": vm["state"],
+                    "pid": vm["pid"],
+                    "architecture": spec.get("architecture"),
+                    "vcpus": spec.get("vcpus"),
+                    "memory_mb": spec.get("memory_mb"),
+                    "acceleration": spec.get("acceleration"),
+                    "created_at": vm["created_at"],
+                    "updated_at": vm["updated_at"],
+                    "last_exit_code": vm["last_exit_code"],
+                })
+        except sqlite3.Error:
+            pass
         roles = [worker["role"] for worker in workers if worker["online"]]
         elastic = {
             "state": "configured" if settings else "not_configured",
@@ -76,7 +104,9 @@ def read_pool(path: Path) -> dict:
         }
         db.close()
         return {"state": "online", "workers": workers, "tasks": task_counts,
-                "events": events, "elastic": elastic}
+                "events": events, "elastic": elastic,
+                "virtual_machines": virtual_machines,
+                "virtualization_registry": virtualization_registry}
     except (sqlite3.Error, OSError) as exc:
         return {"state": "error", "reason": str(exc), "workers": [], "tasks": {}}
 
@@ -117,6 +147,11 @@ def snapshot(pool_db: Path, storage_root: Path, elastic_scaling_enabled: bool = 
             "routed_network": {"state": "not_connected",
                 "reason": "No live routed-device telemetry adapter is configured"},
             "distributed_storage": storage,
+            "virtual_machines": {
+                "state": pool.get("virtualization_registry", {}).get("state", "not_configured"),
+                "reason": pool.get("virtualization_registry", {}).get("reason"),
+                "instances": pool.get("virtual_machines", []),
+            },
             "agent_services": {"state": "not_connected",
                 "reason": "No live agent-service telemetry adapter is configured"},
             "elastic_scaling": elastic,
@@ -126,6 +161,8 @@ def snapshot(pool_db: Path, storage_root: Path, elastic_scaling_enabled: bool = 
                     "elastic_active": elastic.get("active_online", 0),
                     "elastic_standby": elastic.get("standby_online", 0),
                     "elastic_draining": elastic.get("draining_online", 0),
+                    "vms_running": sum(vm.get("state") == "running" for vm in pool.get("virtual_machines", [])),
+                    "vms_known": len(pool.get("virtual_machines", [])),
                     "tasks": pool.get("tasks", {})},
     }
 
