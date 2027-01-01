@@ -22,7 +22,7 @@ from storage_service import (
 )
 from model_cache import HuggingFaceModelFile, ModelCacheGateway, _SafeHubRedirectHandler
 from object_store import S3CompatibleObjectStore, ObjectArchiveError
-from model_cache_policy import ModelCacheIndex
+from model_cache_policy import CachePolicyError, ModelCacheIndex
 from tcp_mux import MuxTunnel
 
 
@@ -546,6 +546,132 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(result["source_node"], "node-standby-b")
         self.assertEqual(destination.read_bytes(), source.read_bytes())
 
+
+
+    def test_authenticated_delete_reclaims_only_unreferenced_chunks_and_reports_capacity(self):
+        payload = b"shared-content-addressed-chunk" * 256
+        digest = hashlib.sha256(payload).hexdigest()
+        for blob_id in ("delete-shared-a", "delete-shared-b"):
+            self.stores["node-primary"].begin_blob(
+                blob_id, blob_id + ".bin", len(payload), len(payload),
+                digest, {"kind": "delete-test"},
+            )
+            self.stores["node-primary"].put_chunk(blob_id, 0, payload)
+            self.stores["node-primary"].finalize(blob_id)
+
+        before = self.nodes["node-primary"].disk_usage()
+        self.assertEqual(before["node_id"], "node-primary")
+        self.assertGreaterEqual(before["free_bytes"], 0)
+        result = self.nodes["node-primary"].delete_blob("delete-shared-a")
+        self.assertTrue(result["deleted"])
+        self.assertEqual(result["chunks_reclaimed"], 0)
+        self.assertEqual(result["shared_chunks_retained"], 1)
+        self.assertTrue(self.nodes["node-primary"].verify("delete-shared-b")["verified"])
+
+        final = self.nodes["node-primary"].delete_blob("delete-shared-b")
+        self.assertEqual(final["chunks_reclaimed"], 1)
+        self.assertEqual(final["bytes_reclaimed"], len(payload))
+        with self.assertRaises(StorageRemoteError):
+            self.nodes["node-primary"].head("delete-shared-b")
+
+    def test_policy_evict_replica_refuses_pinned_or_last_healthy_copy(self):
+        source, _ = self.make_source()
+        receipt = self.volume.upload_file(
+            source, "policy-delete-test", primary_node="node-primary",
+            replica_nodes=["node-standby-a", "node-standby-b"],
+            chunk_size=4096,
+        )
+        index = ModelCacheIndex(self.root / "eviction-policy.sqlite3")
+        cache_receipt = {
+            "blob_id": receipt["blob_id"], "repository": "org/model",
+            "revision": "abc123", "filename": "weights.bin",
+            "size_bytes": receipt["size_bytes"], "sha256": receipt["sha256"],
+            "primary_node": "node-primary",
+            "replica_nodes": ["node-standby-a", "node-standby-b"],
+        }
+        index.register(cache_receipt)
+        index.pin(receipt["blob_id"], "node-primary", True)
+        with self.assertRaises(CachePolicyError):
+            index.evict_replica(self.nodes["node-primary"], receipt["blob_id"])
+        index.pin(receipt["blob_id"], "node-primary", False)
+        # Two healthy copies remain after this eviction; the final copy is protected.
+        removed = index.evict_replica(self.nodes["node-primary"], receipt["blob_id"])
+        self.assertEqual(removed["node"], "node-primary")
+        self.assertEqual(len(removed["remaining_healthy_nodes"]), 2)
+        index.evict_replica(self.nodes["node-standby-a"], receipt["blob_id"])
+        with self.assertRaises(CachePolicyError):
+            index.evict_replica(self.nodes["node-standby-b"], receipt["blob_id"])
+
+
+    def test_policy_recovers_missing_replica_from_verified_worker(self):
+        source, expected = self.make_source()
+        uploaded = self.volume.upload_file(
+            source, "recover-replica-test", primary_node="node-primary",
+            replica_nodes=["node-standby-a", "node-standby-b"],
+            chunk_size=4096,
+        )
+        index = ModelCacheIndex(self.root / "replica-recovery.sqlite3")
+        index.register({
+            "blob_id": uploaded["blob_id"], "repository": "org/model",
+            "revision": "immutable-revision", "filename": "model.gguf",
+            "size_bytes": uploaded["size_bytes"], "sha256": uploaded["sha256"],
+            "primary_node": "node-primary",
+            "replica_nodes": ["node-standby-a", "node-standby-b"],
+        })
+        replacement = self.add_node("node-replacement")
+        recovered = index.recover_replica(
+            self.nodes["node-primary"], replacement, uploaded["blob_id"],
+        )
+        self.assertTrue(recovered["verified"])
+        self.assertEqual(recovered["sha256"], hashlib.sha256(expected).hexdigest())
+        self.assertEqual(recovered["target_node"], "node-replacement")
+        self.assertIn("node-replacement", index.healthy_nodes(uploaded["blob_id"]))
+        destination = self.root / "recovered-replica.gguf"
+        replacement.materialize(uploaded["blob_id"], "recovered/model.gguf")
+        materialized = (
+            self.stores["node-replacement"].root / "materialized"
+            / "recovered" / "model.gguf"
+        )
+        self.assertEqual(materialized.read_bytes(), expected)
+
+
+    def test_health_audit_and_bounded_recovery_cycle_repair_lost_worker_copy(self):
+        source, expected = self.make_source()
+        uploaded = self.volume.upload_file(
+            source, "scheduled-recovery-test", primary_node="node-primary",
+            replica_nodes=["node-standby-a", "node-standby-b"],
+            chunk_size=4096,
+        )
+        index = ModelCacheIndex(self.root / "scheduled-recovery.sqlite3")
+        index.register({
+            "blob_id": uploaded["blob_id"], "repository": "org/model",
+            "revision": "immutable-revision", "filename": "model.gguf",
+            "size_bytes": uploaded["size_bytes"], "sha256": uploaded["sha256"],
+            "primary_node": "node-primary",
+            "replica_nodes": ["node-standby-a", "node-standby-b"],
+        })
+        # Simulate a worker disappearing; its indexed copy must be marked down.
+        self.client_muxes["node-standby-b"].close()
+        audit = index.audit_replicas(self.nodes, [uploaded["blob_id"]])
+        self.assertIn("node-standby-b", audit["unhealthy_nodes"])
+        self.assertEqual(
+            set(index.healthy_nodes(uploaded["blob_id"])),
+            {"node-primary", "node-standby-a"},
+        )
+
+        replacement = self.add_node("node-recovery-target")
+        index.set_node_policy(
+            "node-recovery-target", quota_bytes=10_000_000,
+            measured_used_bytes=0, latency_ms=4.0,
+        )
+        cycle = index.run_recovery_cycle(self.nodes)
+        self.assertEqual(cycle["planned"], 1)
+        self.assertEqual(cycle["recovered"], 1)
+        self.assertEqual(cycle["failed"], 0)
+        self.assertIn("node-recovery-target", index.healthy_nodes(uploaded["blob_id"]))
+        recovered = self.nodes["node-recovery-target"].verify(uploaded["blob_id"])
+        self.assertTrue(recovered["verified"])
+        self.assertEqual(recovered["sha256"], hashlib.sha256(expected).hexdigest())
 
 if __name__ == "__main__":
     unittest.main()

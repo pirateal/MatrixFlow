@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """MatrixFlow content-addressed chunk store."""
 from __future__ import annotations
-import hashlib, json, os, re, sqlite3, tempfile, time
+import hashlib, json, os, re, sqlite3, tempfile, time, threading, shutil
 from pathlib import Path
 
 DEFAULT_CHUNK_SIZE=16*1024*1024
@@ -32,6 +32,7 @@ class BlobStore:
         if chunk_size<1: raise ValueError("chunk_size must be positive")
         self.root=Path(root); self.chunk_size=int(chunk_size)
         self.chunk_root=self.root/"chunks"; self.db_path=self.root/"index.sqlite3"
+        self._mutation_lock=threading.RLock()
         self.chunk_root.mkdir(parents=True,exist_ok=True)
         with self._db() as db: db.executescript(SCHEMA)
     def _db(self):
@@ -64,7 +65,7 @@ class BlobStore:
                 whole_sha256,metadata_json,complete,created_at) VALUES(?,?,?,?,?,?,?,0,?)""",
                 (bid,filename,total_size,size,count,whole_sha256,mj,time.time()))
         return self.manifest(bid)
-    def put_chunk(self,bid,index,data,expected_sha256=None):
+    def _put_chunk_unlocked(self,bid,index,data,expected_sha256=None):
         if not isinstance(data,bytes): raise TypeError("chunk must be bytes")
         with self._db() as db: blob=db.execute("SELECT * FROM blobs WHERE blob_id=?",(bid,)).fetchone()
         if blob is None: raise KeyError(bid)
@@ -94,6 +95,56 @@ class BlobStore:
               DO UPDATE SET sha256=excluded.sha256,size_bytes=excluded.size_bytes""",
               (bid,index,digest,len(data))); db.commit()
         return {"blob_id":bid,"index":index,"sha256":digest,"size_bytes":len(data)}
+    def put_chunk(self,bid,index,data,expected_sha256=None):
+        # Serialize chunk publication against deletion/GC in this worker process.
+        with self._mutation_lock:
+            return self._put_chunk_unlocked(bid,index,data,expected_sha256)
+    def delete_blob(self,bid):
+        """Delete one blob's metadata and reclaim only chunks with zero remaining references.
+
+        All mutations are serialized within the single storage-node process. The
+        SQLite transaction removes the blob and its chunk references atomically;
+        shared content-addressed chunks remain present for other blobs.
+        """
+        self._check_id(bid)
+        with self._mutation_lock:
+            with self._db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                rows=db.execute("SELECT DISTINCT sha256,size_bytes FROM chunks WHERE blob_id=?",(bid,)).fetchall()
+                blob=db.execute("SELECT complete FROM blobs WHERE blob_id=?",(bid,)).fetchone()
+                if blob is None:
+                    db.rollback()
+                    raise KeyError(bid)
+                db.execute("DELETE FROM blobs WHERE blob_id=?",(bid,))
+                db.commit()
+            reclaimed=0
+            removed=[]
+            for row in rows:
+                digest=row["sha256"]
+                with self._db() as db:
+                    refs=db.execute("SELECT 1 FROM chunks WHERE sha256=? LIMIT 1",(digest,)).fetchone()
+                if refs is not None:
+                    continue
+                path=self._path(digest)
+                try:
+                    size=path.stat().st_size
+                    path.unlink()
+                    reclaimed+=size
+                    removed.append(digest)
+                except FileNotFoundError:
+                    pass
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
+            return {"blob_id":bid,"deleted":True,"was_complete":bool(blob["complete"]),
+                    "chunks_reclaimed":len(removed),"bytes_reclaimed":reclaimed,
+                    "shared_chunks_retained":len(rows)-len(removed)}
+    def disk_usage(self):
+        """Return measured filesystem capacity for the worker's storage root."""
+        usage=shutil.disk_usage(self.root)
+        return {"total_bytes":usage.total,"used_bytes":usage.used,
+                "free_bytes":usage.free}
     def _rows(self,bid):
         with self._db() as db:
             blob=db.execute("SELECT * FROM blobs WHERE blob_id=?",(bid,)).fetchone()

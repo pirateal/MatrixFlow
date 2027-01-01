@@ -168,6 +168,11 @@ class StorageNode:
             try:
                 if op == "ping":
                     _ok(sock, {"node_id": self.node_id, "protocol": "matrixflow-storage-v1"})
+                elif op == "statfs":
+                    _ok(sock, {"node_id": self.node_id, **self.store.disk_usage()})
+                elif op == "delete_blob":
+                    result = self.store.delete_blob(request.get("blob_id"))
+                    _ok(sock, {"node_id": self.node_id, **result})
                 elif op == "begin_blob":
                     data = self.store.begin_blob(
                         request.get("blob_id"), request.get("filename"),
@@ -436,6 +441,25 @@ class StorageClient:
         if data.get("node_id") != self.node_id:
             raise StorageProtocolError("storage node identity mismatch")
         return data
+
+    def disk_usage(self) -> dict:
+        """Read measured filesystem capacity from the authenticated worker."""
+        result = self._request({"op": "statfs"})
+        if result.get("node_id") != self.node_id:
+            raise StorageProtocolError("storage node identity mismatch")
+        fields = ("total_bytes", "used_bytes", "free_bytes")
+        if any(type(result.get(key)) is not int or result[key] < 0 for key in fields):
+            raise StorageProtocolError("worker returned invalid filesystem capacity")
+        if result["used_bytes"] + result["free_bytes"] > result["total_bytes"]:
+            raise StorageProtocolError("worker filesystem capacity values are inconsistent")
+        return result
+
+    def delete_blob(self, blob_id: str) -> dict:
+        """Delete one blob through this worker's authenticated storage stream."""
+        result = self._request({"op": "delete_blob", "blob_id": blob_id})
+        if result.get("node_id") != self.node_id or result.get("blob_id") != blob_id or not result.get("deleted"):
+            raise StorageProtocolError("worker did not confirm the requested blob deletion")
+        return result
 
     def begin_blob(
         self, blob_id: str, filename: str, total_size: int, chunk_size: int,

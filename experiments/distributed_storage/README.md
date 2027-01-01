@@ -22,7 +22,7 @@ The named stream metadata is exactly:
 {"kind": "storage-node", "protocol": "matrixflow-storage-v1"}
 ```
 
-Allowlisted operations are `ping`, `begin_blob`, `manifest`, `put_chunk`, `get_chunk`, `finalize`, `verify`, `put_blob_stream`, `export_blob`, `import_blob`, and `materialize`.
+Allowlisted operations are `ping`, `statfs`, `delete_blob`, `begin_blob`, `manifest`, `put_chunk`, `get_chunk`, `finalize`, `verify`, `put_blob_stream`, `export_blob`, `import_blob`, and `materialize`.
 
 - Control frames are limited to 64 KiB; individual chunks are limited to 16 MiB.
 - Manifests are paginated so large models do not create oversized control frames.
@@ -168,3 +168,29 @@ plan = policy.eviction_plan("worker-x86", incoming_bytes=20 * 1024**3)
 ```
 
 **Safety boundary:** eviction currently produces an auditable plan; it does not delete worker data automatically. A caller must perform deletion through an authenticated storage-node operation and then call `forget_replica` only after remote deletion is confirmed. Capacity and latency values are operator/runtime measurements, not guessed from GitHub runner labels. The index is optional and does not create a second network service or store credentials.
+
+
+## Authenticated capacity telemetry and safe eviction (2027-01-02)
+
+The storage service now exposes two bounded operations over the existing authenticated MuxTunnel stream:
+
+- `StorageClient.disk_usage()` requests filesystem `statvfs`-style totals from the worker's storage filesystem. `ModelCacheIndex.refresh_node_capacity(client, quota_bytes=...)` records the measured used bytes and an operator-configured quota. If no quota is supplied, the measured filesystem total is used as the quota.
+- `StorageClient.delete_blob(blob_id)` removes one blob's manifest and chunk references on that worker. The worker deletes a content-addressed chunk file only after its SQLite reference check confirms no remaining blob refers to it. Chunks shared by another blob are retained.
+
+`ModelCacheIndex.evict_replica(client, blob_id)` is the policy-controlled deletion path. It refuses pinned copies, unhealthy copies, and any deletion that would remove the last known healthy replica. The remote worker must confirm deletion before the controller removes the residency record. The LRU planner also excludes the last healthy copy, so a plan cannot propose deleting the only known healthy copy. `ModelCacheIndex.recover_replica(source_client, target_client, blob_id)` streams a replacement from a known healthy source using the existing worker-to-worker replication path, verifies the target's full digest and size, and only then records its residency.
+
+The BlobStore serializes chunk publication and deletion/garbage reclamation with a process-local re-entrant lock. Run one BlobStore writer process per storage root (the normal StorageNode deployment); do not share one root between independent writer processes. This lock is not a distributed lock. The protocol still does not expose arbitrary filesystem paths or shell commands.
+
+Capacity telemetry is real filesystem usage, not just model-cache accounting. It can include unrelated files on the same filesystem, so quota configuration remains an operator policy. The new tests exercise authenticated worker telemetry, shared-chunk retention, actual orphan chunk reclamation, pin protection, and last-healthy-replica protection using local MuxTunnel peers; they do not yet constitute a live multi-runner storage eviction qualification.
+
+
+Replica recovery is deterministic and controller-driven: first identify a healthy source from the policy index, then call `recover_replica` with authenticated source/target StorageClients. If the source fails digest verification it is marked unhealthy and recovery aborts; the method never promotes an unverified target. It does not yet run as a background repair daemon or autonomously choose replacement workers.
+
+
+## Replica health audits and bounded repair scheduling (2027-01-02)
+
+`ModelCacheIndex.audit_replicas(clients, blob_ids=None)` performs a controller-initiated health pass over indexed copies. It checks that each supplied StorageClient identifies the expected worker, pings the worker, and verifies the blob's complete digest and size against the catalog. An unreachable worker is marked unavailable in node policy; a digest/size failure marks that individual replica unhealthy. A successful later ping restores node availability, but the replica still has to pass its own verification.
+
+`recovery_plan(clients, max_repairs=16)` creates a bounded, inspectable plan using known healthy source copies and target workers with measured capacity. It excludes every node already recorded for that blob, including unhealthy copies, so the scheduler will not overwrite a potentially damaged local object. `run_recovery_cycle(clients, max_repairs=16)` executes the plan through the verified replication path and records each success or failure. A replacement enters the healthy catalog only after the target independently verifies the complete content.
+
+This is an explicit controller-invoked repair cycle, not a background daemon. Operators should run audits periodically and invoke a bounded repair cycle after checking the plan. It does not yet provide continuous timers, exponential backoff, alerting, or durable repair-job leases. A lost node's stale local files are not remotely deleted by the scheduler.
