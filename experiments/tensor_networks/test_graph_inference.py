@@ -1,7 +1,7 @@
 import itertools
 import unittest
 
-from graph_inference import count_boolean_network_models
+from graph_inference import (\n    _Factor, _factor_product, _factor_product_reference,\n    count_boolean_network_models,\n)
 from mftn_compiler import evaluate_boolean_circuit
 
 
@@ -22,6 +22,18 @@ def reconvergent_netlist():
 
 
 class GraphInferenceTests(unittest.TestCase):
+    def test_einsum_factor_product_matches_indexed_oracle(self):
+        factors = [
+            _Factor(("a", "b"), __import__("numpy").array([[1, 0], [0, 1]], dtype=object)),
+            _Factor(("c", "b"), __import__("numpy").array([[0, 1], [1, 0]], dtype=object)),
+            _Factor(("a", "d", "c"), __import__("numpy").arange(8, dtype=object).reshape(2, 2, 2)),
+            _Factor((), __import__("numpy").asarray(3, dtype=object)),
+        ]
+        fast = _factor_product(factors)
+        reference = _factor_product_reference(factors)
+        self.assertEqual(fast.variables, reference.variables)
+        __import__("numpy").testing.assert_array_equal(fast.values, reference.values)
+
     def test_reconvergent_network_matches_all_output_assignments(self):
         net = reconvergent_netlist()
         reference = { (z, q): 0 for z in (0, 1) for q in (0, 1) }
