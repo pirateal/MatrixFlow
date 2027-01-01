@@ -284,6 +284,14 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertEqual(instances[vm_id]["worker_id"],"worker-b")
         self.assertEqual(instances[vm_id]["state"],"running")
 
+    def test_uncertain_restore_is_never_requeued_from_absence_claim(self):
+        restore,digest,source_id=self._uncertain_restore_with_checkpoint("absence")
+        with self.assertRaises(VmCommandError):
+            self.queue.resolve_uncertain(restore["command_id"],"worker-b",
+                {"outcome":"not_executed","reason":"manager record and disk absent"})
+        self.assertEqual(self.queue.get(restore["command_id"])["state"],"uncertain")
+        self.assertIsNone(self.queue.claim("worker-b","x86_64"))
+
     def test_uncertain_restore_rejects_digest_not_in_checkpoint_record(self):
         restore,digest,source_id=self._uncertain_restore_with_checkpoint("bad-digest")
         vm_id="vm-"+restore["command_id"].removeprefix("vmcmd-")
