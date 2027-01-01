@@ -324,7 +324,7 @@ def count_boolean_network_models(
                 continue
             axis = factor.variables.index(name)
             variables = factor.variables[:axis] + factor.variables[axis + 1:]
-            updated.append(_Factor(variables, np.take(factor.values, value, axis=axis)))
+            updated.append(_Factor(variables, np.asarray(np.take(factor.values, value, axis=axis), dtype=factor_dtype)))
         factors = updated
 
     all_variables = set(netlist.get("inputs", []))
