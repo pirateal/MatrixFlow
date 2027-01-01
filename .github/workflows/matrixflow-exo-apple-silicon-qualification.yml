@@ -1,0 +1,145 @@
+name: MatrixFlow EXO Apple Silicon Qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-exo-apple-silicon-qualification-v1
+    paths:
+      - ".github/workflows/matrixflow-exo-apple-silicon-qualification.yml"
+      - "docs/distributed_llm/EXO_APPLE_SILICON_QUALIFICATION.md"
+  workflow_dispatch:
+    inputs:
+      worker_count:
+        description: Number of independent Apple Silicon GitHub-hosted runners
+        required: true
+        default: "2"
+        type: choice
+        options:
+          - "2"
+          - "4"
+          - "8"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-exo-apple-silicon-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: "Apple Silicon EXO worker ${{ matrix.worker }}"
+    runs-on: macos-26
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: ${{ fromJSON(inputs.worker_count == '8' && '[1,2,3,4,5,6,7,8]' || inputs.worker_count == '4' && '[1,2,3,4]' || '[1,2]') }}
+    env:
+      EXO_ZENOH_NAMESPACE: matrixflow-exo-${{ github.run_id }}
+      EXO_MODEL_ID: mlx-community/Qwen3-0.6B-4bit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Record Apple Silicon runner hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p exo-report
+          {
+            date -u
+            sw_vers
+            uname -a
+            uname -m
+            sysctl -n machdep.cpu.brand_string || true
+            sysctl -n hw.ncpu
+            sysctl -n hw.memsize
+            system_profiler SPHardwareDataType
+            df -h /
+          } | tee exo-report/hardware.txt
+          test "$(uname -m)" = "arm64"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build EXO dashboard and install Apple MLX backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/exo-explore/exo.git exo
+          git -C exo rev-parse HEAD | tee exo-report/exo-commit.txt
+          cd exo/dashboard
+          npm ci
+          npm run build
+          cd ..
+          uv sync --extra mlx
+          uv run exo --version | tee ../exo-report/exo-version.txt
+          uv run exo --help > ../exo-report/exo-help.txt
+
+      - name: Start EXO and qualify local API
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd exo
+          uv run exo --namespace "$EXO_ZENOH_NAMESPACE" > ../exo-report/exo.log 2>&1 &
+          EXO_PID=$!
+          echo "$EXO_PID" > ../exo-report/exo.pid
+          ready=0
+          for attempt in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:52415/state > ../exo-report/state.json; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$EXO_PID" 2>/dev/null; then
+              cat ../exo-report/exo.log
+              exit 1
+            fi
+            sleep 5
+          done
+          test "$ready" = "1" || {
+            cat ../exo-report/exo.log
+            echo "EXO API did not become ready"
+            exit 1
+          }
+          curl -fsS http://127.0.0.1:52415/v1/models > ../exo-report/models.json || true
+          echo "EXO_API_READY worker=${{ matrix.worker }}"
+
+      - name: Run small-model inference qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd exo
+          uv run --with requests python ../.github/scripts/exo_macos_smoke.py             "$EXO_MODEL_ID"             "http://127.0.0.1:52415"             > ../exo-report/inference.json
+          cat ../exo-report/inference.json
+
+      - name: Capture diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p exo-report
+          tail -n 250 exo-report/exo.log 2>/dev/null || true
+          ps aux | grep -i '[e]xo' || true
+          vm_stat
+          df -h /
+          python3 -m json.tool exo-report/inference.json 2>/dev/null || true
+
+      - name: Upload qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exo-apple-worker-${{ matrix.worker }}-${{ github.run_id }}
+          path: exo-report/
+          if-no-files-found: warn
+          retention-days: 30
