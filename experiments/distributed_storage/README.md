@@ -135,3 +135,36 @@ The existing MatrixFlow network and controller handover work remain the source o
 `ModelCacheGateway.cache_file" now detects an incomplete primary-worker blob and resumes it from the missing-chunk manifest when the original upload fixed a whole-file SHA-256 and total size. Adjacent missing chunks are coalesced into one HTTP Range request. Each response must be HTTP 206 with an exact `Content-Range" and matching byte count; the storage node then finalizes and verifies the complete file before replicas or the optional durable archive are updated.
 
 The deterministic regression test interrupts a 91,337-byte synthetic model after its first 8 KiB chunk, then verifies that the gateway requests only the remaining byte range, uploads the 11 missing chunks, and obtains identical whole-file SHA-256 receipts from all three storage workers. The test uses an in-memory HTTP response and local MuxTunnel peers; it does not download a real model from Hugging Face.
+
+
+## Model cache policy index (2027-01-02)
+
+`model_cache_policy.py` adds an optional controller-side SQLite policy catalog. It stores only model identity, verified digest, worker residency, pin state, last-access time, replica health and worker capacity/latency measurements; model bytes remain in the existing worker BlobStores.
+
+The gateway accepts `cache_index=ModelCacheIndex(path)`. Successful cache receipts (including resumed downloads and cache hits) are registered automatically. The index supports:
+
+- **Pinning:** `index.pin(blob_id, node, True)` protects a worker-local copy from LRU eviction planning.
+- **LRU accounting:** `touch(blob_id, node)` updates worker-local access time.
+- **Quota planning:** `set_node_policy(node, quota_bytes=..., measured_used_bytes=...)` followed by `eviction_plan(node, incoming_bytes=...)` returns the oldest unpinned healthy entries needed to satisfy the configured quota.
+- **Replica health:** `mark_replica_health(blob_id, node, healthy)` and `healthy_nodes(blob_id)` exclude failed replicas and unhealthy workers from eligible residency.
+- **Placement ranking:** `rank_nodes(required_bytes=...)` filters workers without sufficient measured free capacity and ranks remaining workers by measured latency, then remaining capacity.
+
+Example:
+
+```python
+from model_cache_policy import ModelCacheIndex
+from model_cache import ModelCacheGateway
+
+policy = ModelCacheIndex("/var/lib/matrixflow/model-cache-policy.sqlite3")
+gateway = ModelCacheGateway(volume, durable_store=durable, cache_index=policy)
+
+# After a cache receipt has registered its primary and replicas:
+policy.pin(receipt["blob_id"], "worker-x86", True)
+policy.set_node_policy(
+    "worker-x86", quota_bytes=100 * 1024**3,
+    measured_used_bytes=84 * 1024**3, latency_ms=4.2,
+)
+plan = policy.eviction_plan("worker-x86", incoming_bytes=20 * 1024**3)
+```
+
+**Safety boundary:** eviction currently produces an auditable plan; it does not delete worker data automatically. A caller must perform deletion through an authenticated storage-node operation and then call `forget_replica` only after remote deletion is confirmed. Capacity and latency values are operator/runtime measurements, not guessed from GitHub runner labels. The index is optional and does not create a second network service or store credentials.
