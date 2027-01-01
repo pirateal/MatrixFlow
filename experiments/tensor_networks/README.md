@@ -122,3 +122,20 @@ Workflow run [#53092599115](https://github.com/pirateal/MatrixFlow/actions/runs/
 At width 16, the dense tensor occupies 524,288 bytes while the TT cores occupy 960 bytes. Reconstruction remained within the reported numerical tolerance on both architectures. Decomposition took roughly 36–43 ms and reconstruction roughly 0.42–0.52 ms in these jobs.
 
 This demonstrates strong storage compression for a low-rank structured tensor, not a general compression ratio for arbitrary tensors and not a compute-speedup claim. Random/high-rank tensors may need much larger bonds, and TT-SVD conversion cost must be included when evaluating end-to-end workloads. Truncation remains opt-in and carries an explicit error bound.
+
+
+## TT compression of compiled MFTN circuits (2027-01-01)
+
+Workflow run [#53092771481](https://github.com/pirateal/MatrixFlow/actions/runs/53092771481) applied TT-SVD directly to the dense output tensors of the compiled Boolean gate-chain circuits. Both x86-64 and ARM64 passed exact-within-tolerance reconstruction checks.
+
+| Input width | Dense truth-tensor elements | TT storage elements | Storage ratio | Max bond |
+|---:|---:|---:|---:|---:|
+| 4 | 32 | 40 | 0.80x | 3 |
+| 6 | 128 | 66 | 1.94x | 3 |
+| 8 | 512 | 100 | 5.12x | 3 |
+| 10 | 2,048 | 98 | 20.90x | 3 |
+| 12 | 8,192 | 166 | 49.35x | 4 |
+
+At width 12, the dense circuit truth tensor was represented by 166 TT elements, a 49.35x storage reduction, with a reported Frobenius error bound around 1.5e-12 and measured reconstruction error around 1.9e-12.
+
+Important limitation: this experiment first materializes the dense MFTN output tensor and then compresses it. It proves the circuit function has a compact TT representation, but does not yet reduce the peak memory required to produce that dense tensor. The next step is direct TT-aware contraction or streaming construction so the dense intermediate can be avoided.
