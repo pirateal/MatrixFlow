@@ -1,0 +1,48 @@
+name: MatrixFlow HyperCloud Virtualization Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/virtualization_probe.py"
+      - "experiments/hypercloud/test_virtualization_probe.py"
+      - "docs/hypercloud/HYPERCLOUD_VIRTUALIZATION_ARCHITECTURE.md"
+      - ".github/workflows/matrixflow-hypercloud-virtualization-probe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python unit tests
+        run: |
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_virtualization_probe.py' -v
+
+      - name: Probe host virtualization capability
+        run: |
+          mkdir -p artifacts
+          python3 experiments/hypercloud/virtualization_probe.py --pretty | tee artifacts/virtualization-${{ matrix.architecture }}.json
+
+      - name: Upload capability evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-virtualization-${{ matrix.architecture }}
+          path: artifacts/virtualization-${{ matrix.architecture }}.json
+          if-no-files-found: error
+          retention-days: 14
