@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from vm_worker import VmWorkerExecutor
 from blob_store import BlobStore
-from storage_service import StorageClient, StorageNode
+from storage_service import STORAGE_OPEN, StorageClient, StorageNode
 from vm_disk_checkpoint import CHECKPOINT_KIND
 from vm_replica_restore import GUEST_READY_MARKER
 import hashlib, socket, threading
@@ -106,9 +106,7 @@ class VmWorkerExecutorTests(unittest.TestCase):
         store=BlobStore(self.root/"replica-store",chunk_size=65536)
         node=StorageNode("replica-worker",store)
         def opener():
-            local,remote=socket.socketpair()
-            threading.Thread(target=node._serve,args=(remote,),daemon=True).start()
-            return local
+            return node.route_open(STORAGE_OPEN)
         client=StorageClient("replica-worker",opener,timeout=5)
         source=self.root/"source.raw"; source.write_bytes(data)
         blob_id="restore-"+digest[:16]
