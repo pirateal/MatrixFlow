@@ -13,7 +13,9 @@ permissions:
   contents: read
 concurrency:
   group: matrixflow-mobile-swarm-console
-  cancel-in-progress: true
+  # Never kill a live controller/worker pool because a dashboard commit arrived.
+  # GitHub keeps one active run and the newest pending run.
+  cancel-in-progress: false
 jobs:
   preflight:
     runs-on: ubuntu-24.04
@@ -132,8 +134,8 @@ jobs:
 
           # Require the local app and both public routes to answer correctly.
           LOCAL_READY=0
-          for attempt in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:8080/api/v1/health | grep -q '"ok": true\|"ok":true'; then
+          for attempt in $(seq 1 90); do
+            if curl --connect-timeout 3 --max-time 5 -fsS http://127.0.0.1:8080/api/v1/health 2>/dev/null | grep -q '"ok": true\|"ok":true'; then
               LOCAL_READY=1
               break
             fi
@@ -150,13 +152,13 @@ jobs:
           fi
 
           PUBLIC_READY=0
-          for attempt in $(seq 1 60); do
-            if curl -fsS "$DASH_URL/" | grep -q 'MATRIXFLOW / SWARM DECK' &&
-               curl -fsS "$DASH_URL/api/v1/health" | grep -q '"ok": true\|"ok":true'; then
+          for attempt in $(seq 1 180); do
+            if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/" 2>/dev/null | grep -q 'MATRIXFLOW / SWARM DECK' &&
+               curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/api/v1/health" 2>/dev/null | grep -q '"ok": true\|"ok":true'; then
               PUBLIC_READY=1
               break
             fi
-            sleep 1
+            sleep 2
           done
           if [ "$PUBLIC_READY" -ne 1 ]; then
             echo "Public dashboard failed HTTP content/health verification"
