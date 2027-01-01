@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from zh_primitives import fuse_spiders, h_box, hadamard, spider
+from zh_primitives import (fuse_spiders, h_box, hadamard, spider, z_spider_hadamard_conjugate)
 
 
 class ZHPrimitiveTests(unittest.TestCase):
@@ -38,6 +38,15 @@ class ZHPrimitiveTests(unittest.TestCase):
     def test_zero_leg_pi_phase_spiders_are_zero(self):
         self.assertEqual(int(spider("Z", (), phase=1).data), 0)
         self.assertEqual(int(spider("X", (), phase=1).data), 0)
+
+    def test_hadamard_color_change_for_zero_and_pi_phases(self):
+        for rank in range(5):
+            indices = tuple(f"q{i}" for i in range(rank))
+            for phase in (0, 1):
+                conjugated = z_spider_hadamard_conjugate(indices, phase)
+                expected = 2 * spider("X", indices, phase).data
+                np.testing.assert_array_equal(conjugated.data, expected)
+                self.assertEqual(conjugated.indices, indices)
 
     def test_h_box_all_ones_exception(self):
         tensor = h_box(("a", "b", "c"))
