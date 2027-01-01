@@ -139,7 +139,8 @@ class VmCommandQueue:
             elif state=="completed" and row["operation"]=="stop":
                 vm_id=json.loads(row["payload_json"])["vm_id"]
                 db.execute("UPDATE vm_instances SET state='stopped',updated_at=?,last_command_id=?,worker_seen_at=? WHERE vm_id=? AND worker_id=?",
-                           (now,cid,now,vm_id,wid))            elif state=="completed" and row["operation"]=="checkpoint":
+                           (now,cid,now,vm_id,wid))
+            elif state=="completed" and row["operation"]=="checkpoint":
                 payload=json.loads(row["payload_json"])
                 required={"vm_id","blob_id","sha256","size_bytes","guest_architecture","verified"}
                 if set(result)!=required or result.get("vm_id")!=payload["vm_id"] or result.get("verified") is not True:
