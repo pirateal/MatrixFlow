@@ -53,7 +53,7 @@ permission. The controller bootstraps both branches if they do not exist.
 
 ## Security and size limits
 
-The current implementation caps each object at 256 KiB and rejects unsafe
+The current implementation caps each object at 40 KiB to fit the existing 64 KiB RPC frame and rejects unsafe
 relative paths. RPC frames remain bounded to 64 KiB, so larger files must be
 chunked in a later protocol revision. GitHub repository contents are visible
 according to repository visibility. The existing MatrixFlow repository is
