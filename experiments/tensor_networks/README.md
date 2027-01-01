@@ -60,7 +60,7 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 - An independent scalar evaluator provides a second implementation for exhaustive truth-table equivalence checks, including seeded generated gate chains.
 - The compiler rejects output wires that are also consumed unless an explicit COPY node branches the signal.
 - Greedy contraction planning now completes connected contractions before forming outer products between disconnected components.
-- An exhaustive contraction-order oracle searches up to eight tensors, minimizing peak intermediate elements first and estimated multiply-add work second. It is an exponential small-network reference, not a production planner.
+- An exact contraction-order oracle uses subset dynamic programming (O(3^n)), searches up to eight tensors, and minimizes peak intermediate elements first and estimated multiply-add work second. Planning uses shape-only metadata and does not contract or copy tensor data. It is a small-network reference, not a production planner.
 - The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
 - GitHub Actions runs exact tests and benchmark sweeps on Ubuntu x86-64 and ARM64.
 
@@ -91,3 +91,18 @@ Interpretation and limits:
 3. Specify a tiny, formal Boolean/phase-free rewrite subset with explicit preconditions and exhaustive equivalence checks. Keep it clearly separate from full ZH-calculus claims.
 4. Explore tree tensor networks / MPS only after the dense exact reference is stable; track approximation error explicitly if truncation is introduced.
 5. Compare against optimized native scalar and existing MatrixFlow FP4 kernels before making performance claims.
+
+
+## Planner comparison snapshot (2027-01-01)
+
+Workflow run [#53092267208](https://github.com/pirateal/MatrixFlow/actions/runs/53092267208) passed the greedy-versus-exact comparison on both architectures. The table shows six-tensor networks; planner timings are medians of three measured repetitions after a warm-up.
+
+| Graph family | Greedy peak elements | Exact peak elements | Greedy work estimate | Exact work estimate |
+|---|---:|---:|---:|---:|
+| Chain | 64 | 64 | 256 | 224 |
+| Ring | 64 | 64 | 480 | 448 |
+| Star | 64 | 64 | 640 | 640 |
+
+The exact optimizer found a lower estimated operation count for the chain (12.5% lower) and ring (6.7% lower), with no peak-intermediate reduction in these examples. The star had no improvement.
+
+At six tensors, greedy planning took roughly 0.13–0.20 ms on these runners; exact planning took roughly 3.2–4.9 ms. The exact planner is therefore a validation oracle, not the runtime default. The new subset-DP implementation is substantially faster than the original pair-sequence search, but remains exponential and capped at eight tensors. The next sweep extends to the full eight-tensor limit.
