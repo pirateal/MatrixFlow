@@ -2035,6 +2035,11 @@ def _worker_main_once(args, tun_fd=None):
             if fp4_server_thread is not None:
                 fp4_server_thread.join(timeout=2)
             fp4_server.server_close()
+        if lattice_server is not None:
+            lattice_server.shutdown()
+            if lattice_server_thread is not None:
+                lattice_server_thread.join(timeout=2)
+            lattice_server.server_close()
         if dual_ic_server is not None:
             dual_ic_server.shutdown()
             if dual_ic_thread is not None:
