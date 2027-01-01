@@ -210,8 +210,8 @@ def _mandelbrot_output(payload: dict) -> tuple[dict, int]:
 
 def _fractal_tile_output(payload: dict) -> tuple[dict, int]:
     """Return a bounded grayscale Mandelbrot tile for controller-side PNG assembly."""
-    image_width = _integer(payload, "image_width", 1, 2048)
-    image_height = _integer(payload, "image_height", 1, 2048)
+    image_width = _integer(payload, "image_width", 1, 4096)
+    image_height = _integer(payload, "image_height", 1, 4096)
     x0 = _integer(payload, "x0", 0, image_width - 1)
     y0 = _integer(payload, "y0", 0, image_height - 1)
     width = _integer(payload, "width", 1, 128)
@@ -610,8 +610,8 @@ def reference_compute_output(task: dict) -> dict:
 
 
     if capability == "image.fractal_tile":
-        image_width = _integer(payload, "image_width", 1, 2048)
-        image_height = _integer(payload, "image_height", 1, 2048)
+        image_width = _integer(payload, "image_width", 1, 4096)
+        image_height = _integer(payload, "image_height", 1, 4096)
         x0 = _integer(payload, "x0", 0, image_width - 1)
         y0 = _integer(payload, "y0", 0, image_height - 1)
         width = _integer(payload, "width", 1, 128)
