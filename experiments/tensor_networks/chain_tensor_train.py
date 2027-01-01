@@ -1,0 +1,78 @@
+"""Direct tensor-train construction for linear Boolean gate chains.
+
+This specialized compiler maps local gate tensors to an MPS/TT directly,
+without first materializing the full truth-table tensor.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from mftn import boolean_gate
+from mftn_compiler import compile_boolean_circuit
+from tensor_train import TensorTrain, reconstruct
+
+
+def compile_boolean_chain_to_tt(netlist: dict) -> TensorTrain:
+    """Compile a strict two-input gate chain into exact grouped-mode TT cores.
+
+    The first two Boolean inputs are grouped into one physical mode of size 4;
+    remaining inputs and the final output are binary physical modes. This
+    avoids a global dense truth tensor while retaining exact local gate data.
+    Supported topology:
+      g0(inputs[0], inputs[1]) -> w0
+      gi(w{i-1}, inputs[i+1]) -> wi
+    """
+    inputs = list(netlist.get("inputs", []))
+    outputs = list(netlist.get("outputs", []))
+    gates = list(netlist.get("gates", []))
+    if len(inputs) < 2:
+        raise ValueError("a Boolean chain requires at least two inputs")
+    if len(outputs) != 1 or len(gates) != len(inputs) - 1:
+        raise ValueError("chain requires one output and exactly n-1 binary gates")
+
+    # Reuse the reference frontend for driver, ordering, fan-out and output checks.
+    compile_boolean_circuit(netlist)
+
+    first = gates[0]
+    if [str(w) for w in first["inputs"]] != inputs[:2]:
+        raise ValueError("first gate must consume the first two declared inputs")
+    first_op = str(first["op"]).upper()
+    if first_op not in {"AND", "OR", "XOR", "NAND"}:
+        raise ValueError("chain TT supports binary AND/OR/XOR/NAND gates only")
+    previous_wire = str(first["output"])
+
+    first_data = boolean_gate(first_op).data
+    cores = [first_data.reshape(1, 4, 2).copy()]
+
+    for input_position, gate_spec in enumerate(gates[1:], start=2):
+        wire_inputs = [str(w) for w in gate_spec["inputs"]]
+        if wire_inputs != [previous_wire, inputs[input_position]]:
+            raise ValueError("gate sequence is not a single-input-advance chain")
+        op = str(gate_spec["op"]).upper()
+        if op not in {"AND", "OR", "XOR", "NAND"}:
+            raise ValueError("chain TT supports binary AND/OR/XOR/NAND gates only")
+        cores.append(boolean_gate(op).data.copy())
+        previous_wire = str(gate_spec["output"])
+
+    if outputs != [previous_wire]:
+        raise ValueError("the declared output must be the final chain wire")
+
+    # Expose the final gate value as the last physical output mode.
+    identity = np.zeros((2, 2, 1), dtype=np.int8)
+    identity[0, 0, 0] = 1
+    identity[1, 1, 0] = 1
+    cores.append(identity)
+
+    grouped_shape = (4,) + (2,) * (len(inputs) - 2) + (2,)
+    train = TensorTrain(grouped_shape, tuple(cores), 0.0)
+    return train
+
+
+def reconstruct_chain_truth_tensor(train: TensorTrain, input_width: int) -> np.ndarray:
+    """Expand grouped first-input mode into the conventional binary truth tensor."""
+    if input_width < 2:
+        raise ValueError("input_width must be at least two")
+    expected_grouped_shape = (4,) + (2,) * (input_width - 2) + (2,)
+    if train.shape != expected_grouped_shape:
+        raise ValueError("TT shape does not match the declared chain input width")
+    return reconstruct(train).reshape((2,) * (input_width + 1))
