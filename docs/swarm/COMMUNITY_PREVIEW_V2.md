@@ -1,0 +1,53 @@
+# Swarm Deck Community Preview v2
+
+Date: 2027-01-01  
+Branch: `matrixflow-swarm-deck-community-v2`  
+Base: `matrixflow-public-pool-rotation-hotfix-v1`
+
+## Purpose
+
+Evolve the working mobile Swarm Deck into a welcoming MatrixFlow operations and exploration hub while retaining the existing read-only public dashboard and authenticated worker relay. This is an additive feature branch; `main` is not modified and no merge is authorised.
+
+## New dashboard experiences
+
+- **Universe:** a browser-native Canvas constellation with orbit animation, pointer drag rotation, wheel zoom, pause/resume, reset, and labels. Worker count, identity, architecture, role, and status are populated from the existing controller snapshot. Node positions are intentionally illustrative and are not presented as measured network topology.
+- **Hangout:** a local lounge UI with safe text-only message insertion and a controller-event bulletin. The current server has no shared room/message API, so messages are explicitly local to the visitor's browser tab; they are not broadcast or persisted.
+- **Mission Control:** guided links to the Servers, AI Lab, Tools, and Universe pages, plus a compact live fleet/task summary.
+- **AI Lab model discovery:** optional `GET /models` discovery against the visitor-configured OpenAI-compatible endpoint. The model URL and API key remain in the browser tab and requests go directly to that endpoint. Discovery is best-effort; CORS and provider API compatibility apply. Manual model IDs remain supported.
+
+## Security and architecture boundaries
+
+- No public worker RPC, shell, SSH, relay, or model-serving port is added.
+- The dashboard continues to use the existing sanitized `/api/v1/status` endpoint.
+- Worker communications continue through the existing authenticated MatrixFlow MuxTunnel and pinned inner TLS.
+- No model API key is sent to the MatrixFlow controller; it is held in session storage for the current tab and sent directly to the configured model endpoint.
+- The Hangout is a client-side demo only. A real multi-user chat requires an authenticated, rate-limited server-side room service and a moderation/retention policy; this preview does not pretend to provide that.
+- The 3D view is an illustrative projection, not a topology/latency visualisation.
+
+## Preview test profile
+
+The workflow `.github/workflows/matrixflow-mobile-swarm-console.yml` runs a **30-minute feature preview** on this branch, with a 45-minute job timeout, eight Ubuntu workers (four x86-64 and four ARM64), four active and four standby slots, the existing hardware-pool and reverse-bridge regression tests, Python compilation, and JavaScript syntax validation. It checks the public homepage and health endpoint before publishing the temporary dashboard URL to issue #526.
+
+This is a shorter feature-validation run, not the previously prepared six-hour endurance soak. A successful boot and initial health check do not prove the full 30-minute run or a six-hour soak has passed.
+
+## Acceptance checklist
+
+- [ ] Workflow preflight passes, including Python compilation and unit tests.
+- [ ] Dashboard JavaScript passes `node --check`.
+- [ ] Public homepage and `/api/v1/health` pass before URL publication.
+- [ ] Eight workers register with four active and four standby.
+- [ ] Overview, Servers, Network, Tools, Arcade, Universe, Hangout, and Mission Control render on desktop and mobile.
+- [ ] Universe controls work and worker labels update from live status snapshots.
+- [ ] Model discovery reports provider/CORS errors clearly and manual model entry still works.
+- [ ] Hangout labels messages as local-only; no shared-chat claim.
+- [ ] Controller task counters and events advance during the preview.
+- [ ] Controller and workers shut down cleanly and logs/artifacts are preserved.
+
+## Next engineering steps
+
+1. Qualify the new dashboard in the 30-minute run.
+2. Add a proper authenticated shared-room service only after defining identity, rate limiting, moderation, and retention.
+3. Extend worker service registration so installed Ollama/llama.cpp endpoints can be advertised safely through controller metadata, without exposing raw worker ports.
+4. Add an authenticated model gateway or short-lived scoped proxy if browser-to-worker model access is required; do not expose worker model ports publicly.
+5. Add a genuine WebGL/Three.js scene only if the dependency and offline asset strategy are justified; current Canvas scene is deliberately dependency-free.
+6. After feature validation, run the separate six-hour endurance soak on the corrected session-lifetime code.
