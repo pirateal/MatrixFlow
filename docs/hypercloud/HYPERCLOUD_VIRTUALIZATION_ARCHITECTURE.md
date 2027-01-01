@@ -155,20 +155,27 @@ Unknown/unavailable must be shown explicitly; never infer that a VM exists from 
 
 **Qualification:** workflow run [53136395467](https://github.com/pirateal/MatrixFlow/actions/runs/53136395467) passed on x86-64 and ARM64. This proves local disk persistence across guest process restarts within one runner job. It is a raw-sector test, not yet a filesystem or runner-recycling persistence qualification. See [virtio disk qualification report](HYPERCLOUD_QEMU_DISK_QUALIFICATION.md).
 
-### Phase 2 — KVM qualification
-1. On any worker that actually exposes accessible `/dev/kvm`, run `kvm-ok` or an equivalent direct open/ioctl probe.
-2. Run the same minimal guest under KVM.
-3. Compare KVM and TCG timings on the same host and guest image.
-4. If hosted runners do not expose KVM, record that as a platform limitation rather than trying to bypass it.
+### Phase 2 — Typed QEMU microVM profile — QUALIFIED
+1. Add a typed profile with allowlisted architecture, vCPU, RAM, kernel, initramfs, disk, accelerator and lifetime fields.
+2. Reject unknown fields, arbitrary QEMU flags, arbitrary shell commands, cross-architecture guests and guest networking.
+3. Default to dry-run; require explicit `--execute` to launch.
+4. Fail closed for KVM unless `/dev/kvm` is an accessible character device.
+5. Run the profile against the two-pass virtio disk persistence test.
 
-**Exit criteria:** at least one supported existing worker proves hardware acceleration end-to-end. Otherwise retain TCG-only qualification and do not advertise KVM.
+**Qualification:** unit workflow [53136883605](https://github.com/pirateal/MatrixFlow/actions/runs/53136883605) passed 12/12 tests on each architecture. End-to-end workflow [53136818546](https://github.com/pirateal/MatrixFlow/actions/runs/53136818546) passed on x86-64 and ARM64 using the typed profile to launch two QEMU guest processes and verify disk data after restart. See [typed microVM profile](HYPERCLOUD_MICROVM_PROFILE.md).
 
-### Phase 3 — Controlled VM lifecycle
-1. Add a worker-local libvirt adapter with typed create/start/stop/destroy/status operations.
-2. Implement durable VM metadata and idempotent lifecycle operations in the existing control-plane database or a clearly linked extension.
-3. Add resource reservations and leases to avoid oversubscription.
+**Scope limitation:** this is a bounded worker-local execution primitive, not yet a controller-managed VM service or a full distribution install.
+
+### Phase 2b — KVM acceleration qualification — BLOCKED BY HOSTED RUNNER CAPABILITIES
+The initial probe found x86 `/dev/kvm` present but inaccessible, and ARM `/dev/kvm` absent. Do not attempt to bypass runner restrictions. Revisit only if an existing worker environment exposes accessible KVM.
+
+### Phase 3 — Worker-local VM lifecycle and controller integration
+1. Wrap the typed profile in a worker-local lifecycle adapter with idempotent create/start/stop/status/destroy operations.
+2. Add durable VM metadata, leases and resource reservations in the existing control-plane data model.
+3. Accept only authenticated, controller-issued, schema-validated VM requests.
 4. Start with local ephemeral disks and no guest networking.
 5. Require explicit operator enablement and allowlisted images/profiles.
+6. Keep libvirt as an optional lifecycle backend only if it materially improves management on the qualified hosts.
 
 ### Phase 4 — Storage, network and dashboard
 1. Add closed-image import/export using DistributedStorageVolume with SHA-256 verification.
