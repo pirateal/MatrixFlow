@@ -175,6 +175,18 @@ jobs:
           answer=out["choices"][0]["message"]["content"]
           print(answer); open("results/audio-answer.txt","w").write(answer)
           PY
+      - name: Verify video input
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import base64,json,urllib.request
+          video=base64.b64encode(open('results/test-video.mp4','rb').read()).decode()
+          body={'model':'local','messages':[{'role':'user','content':[{'type':'text','text':'Read the text shown in the video frames.'},{'type':'input_video','input_video':{'data':'data:video/mp4;base64,'+video}}]}],'max_tokens':100,'temperature':0}
+          req=urllib.request.Request('http://127.0.0.1:8080/v1/chat/completions',data=json.dumps(body).encode(),headers={'Content-Type':'application/json'})
+          with urllib.request.urlopen(req,timeout=300) as r: out=json.load(r)
+          answer=out['choices'][0]['message']['content']
+          print(answer); open('results/video-answer.txt','w').write(answer)
+          PY
       - name: Measure text generation speed
         run: |
           python3 - <<'PY'
@@ -191,7 +203,7 @@ jobs:
         env:
           MODEL_NAME: ${{ matrix.model_name }}
         run: |
-          { echo "## $MODEL_NAME"; cat results/model.json results/text-speed.json results/loaded-memory.txt results/image-answer.txt results/audio-answer.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## $MODEL_NAME"; cat results/model.json results/text-speed.json results/loaded-memory.txt results/image-answer.txt results/audio-answer.txt results/video-answer.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
