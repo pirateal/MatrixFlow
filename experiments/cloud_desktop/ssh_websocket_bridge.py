@@ -61,6 +61,7 @@ async def bridge_connection(ws: Any, token: str, slots: asyncio.Semaphore) -> No
         )
         for task in pending:
             task.cancel()
+        await asyncio.gather(*done, return_exceptions=True)
         await asyncio.gather(*pending, return_exceptions=True)
     except (asyncio.TimeoutError, ConnectionError, OSError):
         try:
