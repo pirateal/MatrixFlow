@@ -85,9 +85,6 @@ class LeaseFaultInjectionTests(unittest.TestCase):
     def test_supervisor_fails_closed_on_malformed_lease_row(self):
         manager = FakeManager()
         with sqlite3.connect(self.db) as db:
-            db.execute("""CREATE TABLE worker_execution_lease(
-                worker_id TEXT PRIMARY KEY, epoch INTEGER, lease_id TEXT, sequence INTEGER,
-                revoked INTEGER, updated_at REAL, expires_at_boot REAL, boot_id TEXT)""")
             db.execute("INSERT INTO worker_execution_lease VALUES(?,?,?,?,?,?,?,?)",
                        ("worker-a", 0, "", 0, 0, 1.0, 999.0, "boot-a"))
         supervisor = HostLeaseSupervisor(self.db, Path(self.tmp.name) / "vm.sqlite3",
