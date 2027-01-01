@@ -168,6 +168,10 @@ class StorageClient:
         self.timeout = float(timeout)
 
     def _request(self, request: dict, payload: bytes | None = None):
+        if payload is not None and (
+            not isinstance(payload, bytes) or not 0 < len(payload) <= MAX_CHUNK_BYTES
+        ):
+            raise ValueError("chunk payload must be 1..16 MiB")
         sock = self._open_stream()
         try:
             sock.settimeout(self.timeout)
