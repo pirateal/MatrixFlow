@@ -156,6 +156,7 @@ jobs:
         run: |
           python experiments/hardware_pool/pool_fabric.py worker \
             --worker-id "${{ matrix.node_id }}" \
+            --enable-fault-injection \
             --timeout 300 --duration 600 --shutdown-wait 180 --max-generations 1 \
             --storage-root "$MATRIXFLOW_STORAGE_ROOT" --storage-chunk-size 1048576 \
             2>&1 | tee "swarm-worker-output/storage-worker.log"
