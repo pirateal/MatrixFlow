@@ -48,6 +48,7 @@ class ExecutionLeaseGuard:
         self._deadline = None
         self._epoch = 0
         self._lease_id = None
+        self._sequence = 0
         self._expired_notified = False
         self._watchdog_thread = None
         self._watchdog_stop = threading.Event()
@@ -113,6 +114,7 @@ class ExecutionLeaseGuard:
             db.commit()
             self._epoch = epoch
             self._lease_id = lease_id
+            self._sequence = sequence
             self._deadline = deadline
             self._expired_notified = False
         return {"accepted": True, "worker_id": self.worker_id, "epoch": epoch, "sequence": sequence}
@@ -164,36 +166,52 @@ class ExecutionLeaseGuard:
             thread.join(timeout=2)
 
     def tick(self):
-        """Check revocation/supersession promptly and expire against a monotonic deadline."""
+        """Check lease identity, anti-replay sequence and expiry atomically.
+
+        Expiry is persisted as revocation for this epoch/lease. A delayed
+        renewal from the same epoch cannot resurrect an expired authorization;
+        reconnect must obtain a strictly newer controller epoch.
+        """
+        reason = None
         with self._lock:
             deadline = self._deadline
-            epoch, lease_id = self._epoch, self._lease_id
+            epoch, lease_id, sequence = self._epoch, self._lease_id, self._sequence
             if deadline is None:
                 return False
-        with self._connect() as db:
-            row = db.execute("SELECT epoch,lease_id,revoked FROM worker_execution_lease WHERE worker_id=?",
-                             (self.worker_id,)).fetchone()
-        if not row:
-            with self._lock:
-                self._deadline = None
-            self._expire_once("execution lease record disappeared")
+            with self._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute(
+                    "SELECT epoch,lease_id,sequence,revoked FROM worker_execution_lease WHERE worker_id=?",
+                    (self.worker_id,)).fetchone()
+                if not row:
+                    db.commit()
+                    self._deadline = None
+                    reason = "execution lease record disappeared"
+                elif row[0] != epoch or row[1] != lease_id or row[2] != sequence:
+                    # A newer accepted session/renewal supersedes this guard.
+                    db.commit()
+                    self._deadline = None
+                    return True
+                elif row[3]:
+                    db.commit()
+                    self._deadline = None
+                    reason = "execution lease revoked"
+                elif self._clock() < deadline:
+                    db.commit()
+                    return False
+                else:
+                    db.execute(
+                        """UPDATE worker_execution_lease
+                           SET revoked=1,expires_at_boot=0,updated_at=?
+                           WHERE worker_id=? AND epoch=? AND lease_id=? AND sequence=? AND revoked=0""",
+                        (time.time(), self.worker_id, epoch, lease_id, sequence))
+                    db.commit()
+                    self._deadline = None
+                    reason = "execution lease expired"
+        if reason:
+            self._expire_once(reason)
             return True
-        if row[0] != epoch or row[1] != lease_id:
-            # A newer accepted session supersedes this worker-session guard.
-            with self._lock:
-                self._deadline = None
-            return True
-        if row[2]:
-            with self._lock:
-                self._deadline = None
-            self._expire_once("execution lease revoked")
-            return True
-        if self._clock() < deadline:
-            return False
-        with self._lock:
-            self._deadline = None
-        self._expire_once("execution lease expired")
-        return True
+        return False
 
     def _expire_once(self, reason):
         with self._lock:
