@@ -61,3 +61,10 @@ jobs:
           cc -O3 -std=c11 -Wall -Wextra -Werror \
             fp4_logic_fabric.c -o fp4_logic_fabric
           ./fp4_logic_fabric --target-ms 5 --repeats 3
+
+      - name: Benchmark complete FP4 data path (allocation, pack, compute, unpack)
+        working-directory: experiments/npu_backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            test_fp4_end_to_end.c -o test_fp4_end_to_end
+          ./test_fp4_end_to_end --repeats 7
