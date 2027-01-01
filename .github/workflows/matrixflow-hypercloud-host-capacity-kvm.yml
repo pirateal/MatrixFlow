@@ -1,0 +1,42 @@
+name: MatrixFlow HyperCloud Host Capacity and KVM Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-host-capacity-kvm-v1
+    paths:
+      - "experiments/hypercloud/host_capacity_probe.sh"
+      - ".github/workflows/matrixflow-hypercloud-host-capacity-kvm.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-host-capacity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capacity:
+    name: "${{ matrix.runner }} host capacity"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            package: qemu-system-x86
+          - runner: ubuntu-24.04-arm
+            package: qemu-system-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout isolated HyperCloud branch
+        uses: actions/checkout@v4
+      - name: Install native QEMU system emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y "${{ matrix.package }}"
+      - name: Probe all available host threads, memory and accelerators
+        env:
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: bash experiments/hypercloud/host_capacity_probe.sh
