@@ -27,6 +27,14 @@ jobs:
             hf_repo: LiquidAI/LFM2.5-8B-A1B-GGUF
             model_id: lfm2.5-8b-a1b
             quant: Q4_K_M
+          - model_name: LFM2.5-24B-A2B Q2_K_L
+            hf_repo: LiquidAI/LFM2.5-24B-A2B-GGUF
+            model_id: lfm2.5-24b-a2b
+            quant: Q2_K_L
+          - model_name: DeepSeek-Coder-V2-Lite 16B Q4_K_M
+            hf_repo: lmstudio-community/DeepSeek-Coder-V2-Lite-Instruct-GGUF
+            model_id: deepseek-coder-v2-lite
+            quant: Q4_K_M
           - model_name: Qwen1.5-MoE-A2.7B-Chat Q4_K_M
             hf_repo: tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF
             model_id: qwen1.5-moe-a2.7b-chat
