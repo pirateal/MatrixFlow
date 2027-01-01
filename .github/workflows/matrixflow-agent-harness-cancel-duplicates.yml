@@ -1,0 +1,25 @@
+name: MatrixFlow Cancel Duplicate Agent Harness Runs
+
+on:
+  push:
+    branches: [matrixflow-agent-harness-smolagents-pydantic-v1]
+    paths:
+      - '.github/workflows/matrixflow-agent-harness-cancel-duplicates.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cancel-duplicates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Cancel superseded qualification runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run_id in 53124982924 53124986022 53125034556; do
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel" >/dev/null || true
+            echo "cancel_requested=$run_id"
+          done
