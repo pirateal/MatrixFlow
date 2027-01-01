@@ -142,10 +142,15 @@ class VmApiTests(unittest.TestCase):
         lease=queue.claim("active-x86","x86_64")
         queue.finish(stopped["command_id"],"active-x86",lease["lease_token"],
                      {"vm_id":"vm-api-restore-source","state":"stopped"})
+        checkpoint=queue.enqueue_checkpoint("api-restore-checkpoint","vm-api-restore-source","active-x86",65536)
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(checkpoint["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-source","blob_id":"vm-api-restore-blob",
+                      "sha256":"e"*64,"size_bytes":1048576,"guest_architecture":"x86_64","verified":True})
         with __import__("sqlite3").connect(self.db) as db:
             db.execute("CREATE TABLE vm_checkpoint_replications(command_id TEXT PRIMARY KEY,blob_id TEXT NOT NULL,source_worker TEXT NOT NULL,replica_workers_json TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,guest_architecture TEXT NOT NULL,state TEXT NOT NULL,error TEXT,updated_at REAL NOT NULL)")
             db.execute("INSERT INTO vm_checkpoint_replications VALUES(?,?,?,?,?,?,?,'complete',NULL,?)",
-                ("checkpoint-api-restore","vm-api-restore-blob","active-x86",'["restore-target"]',
+                (checkpoint["command_id"],"vm-api-restore-blob","active-x86",'["restore-target"]',
                  "e"*64,1048576,"x86_64",__import__("time").time()))
         body={"request_id":"api-restore-request","source_vm_id":"vm-api-restore-source",
               "blob_id":"vm-api-restore-blob","image_id":"ubuntu-minimal",
