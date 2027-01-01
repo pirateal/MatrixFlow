@@ -32,12 +32,15 @@ static void pack_const(tconst *p,const uint8_t *b,const uint8_t *op,size_t n){
     for(unsigned d=0;d<TN;d++)for(size_t i=0;i<n;i++){
         tconst *c=&p[(size_t)d*nt+i/64u];uint64_t m=UINT64_C(1)<<(i%64u);
         if(graph[d].b==TIN)for(unsigned k=0;k<4;k++)if((b[(size_t)d*n+i]>>k)&1u)c->b[k]|=m;
-        if(op[(size_t)d*n+i]&1u)c->op0|=m;if(op[(size_t)d*n+i]&2u)c->op1|=m;
+        if(op[(size_t)d*n+i]&1u) { c->op0|=m; }
+        if(op[(size_t)d*n+i]&2u) { c->op1|=m; }
     }
 }
 static void unpack_tiles(const tile *t,uint8_t *o,size_t n){
     for(size_t i=0;i<n;i++){uint8_t v=0;size_t q=i/64u;unsigned lane=(unsigned)(i%64u);
-        for(unsigned k=0;k<4;k++)v|=(uint8_t)(((t[q].out[k]>>lane)&1u)<<k);o[i]=v;}
+        for(unsigned k=0;k<4;k++) { v|=(uint8_t)(((t[q].out[k]>>lane)&1u)<<k); }
+        o[i]=v;
+    }
 }
 static void scalar_ref(const uint8_t *input,const uint8_t *b,const uint8_t *op,
                        uint8_t *out[TN],size_t n){
@@ -77,7 +80,8 @@ static void *tile_worker(void *arg){
     pthread_mutex_lock(&p->mutex);
     for(;;){
         while(p->generation==seen&&!p->stop)pthread_cond_wait(&p->work_cv,&p->mutex);
-        if(p->stop)break;seen=p->generation;
+        if(p->stop) { break; }
+        seen=p->generation;
         if(a->id<p->task_count){
             tile_task task=p->tasks[a->id];pthread_mutex_unlock(&p->mutex);
             tile_worker_body(&task);pthread_mutex_lock(&p->mutex);
