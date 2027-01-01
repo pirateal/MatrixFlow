@@ -131,7 +131,12 @@ class ExecutionLeaseGuard:
         self.on_expire(reason)
 
     def status(self):
-        with self._lock:
+        with self._lock, self._connect() as db:
+            row = db.execute("SELECT epoch,sequence,revoked FROM worker_execution_lease WHERE worker_id=?",
+                             (self.worker_id,)).fetchone()
             active = self._deadline is not None and self._clock() < self._deadline
             return {"worker_id": self.worker_id, "authorized": active,
+                    "epoch": row[0] if row else 0,
+                    "sequence": row[1] if row else 0,
+                    "revoked": bool(row[2]) if row else False,
                     "deadline_remaining": max(0.0, self._deadline - self._clock()) if active else 0.0}
