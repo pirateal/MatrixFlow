@@ -1,0 +1,80 @@
+name: MatrixFlow Network Operations Qualification
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-network-operations-runbook-v1
+    paths:
+      - 'docs/networking/**'
+      - 'experiments/network_node/**'
+      - 'experiments/hardware_pool/**'
+      - '.github/workflows/matrixflow-network-operations-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  network-qualification:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: ubuntu-x86-64
+            runner: ubuntu-24.04
+          - arch: ubuntu-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-network-operations-runbook-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify toolchain
+        run: |
+          python --version
+          openssl version
+      - name: Compile network and pool modules
+        run: |
+          python -m py_compile \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/secure_tls_stream.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/reverse_tcp_bridge_resilience_test.py \
+            experiments/network_node/virtual_port_map.py \
+            experiments/network_node/tun_mux_overlay.py \
+            experiments/network_node/slurm_port_policy.py \
+            experiments/network_node/overlay_generation.py \
+            experiments/network_node/ingress_watchdog.py \
+            experiments/hardware_pool/pool_manager.py \
+            experiments/hardware_pool/pool_fabric.py \
+            experiments/hardware_pool/worker.py
+      - name: Install pinned direct transport dependency
+        run: python -m pip install --disable-pip-version-check "aioquic==1.10.0"
+      - name: Run TLS, Mux and reverse-link tests
+        run: |
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_test.py
+          python experiments/network_node/reverse_tcp_bridge_resilience_test.py
+      - name: Run route, overlay and generation tests
+        run: |
+          python experiments/network_node/virtual_port_map_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+          python experiments/network_node/overlay_generation_test.py
+      - name: Run ingress and direct transport tests
+        run: |
+          python experiments/network_node/ingress_watchdog_test.py
+          python experiments/network_node/ingress_watchdog_tls_integration_test.py
+          python experiments/network_node/direct_udp_probe_test.py
+          python experiments/network_node/direct_quic_transport_test.py
+      - name: Run Slurm policy and adaptive transport tests
+        run: |
+          python experiments/network_node/slurm_port_policy_test.py
+          python experiments/network_node/slurm_overlay_test.py
+          python experiments/network_node/adaptive_transport_test.py
+      - name: Run hardware-pool state and fabric tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
