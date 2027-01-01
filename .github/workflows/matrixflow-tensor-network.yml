@@ -68,3 +68,6 @@ jobs:
       - name: Benchmark direct tree tensor-network counting
         working-directory: experiments/tensor_networks
         run: python bench_tree_tensor_network.py --widths 4 8 12 16 32 64 128 256 512 1024 --repeats 3
+      - name: Benchmark reconvergent graph variable elimination
+        working-directory: experiments/tensor_networks
+        run: python bench_graph_inference.py --widths 4 8 12 16 24 32 64 --repeats 3
