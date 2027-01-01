@@ -40,6 +40,46 @@ class VmWorkerExecutorTests(unittest.TestCase):
         self.executor=VmWorkerExecutor(self.root/"images",self.root/"state",
             self.root/"db.sqlite",self.root/"logs")
     def tearDown(self): self.patch.stop(); self.temp.cleanup()
+    def test_reconcile_create_requires_running_guest_and_serial_proof(self):
+        command={"command_id":"vmcmd-0123456789abcdef","operation":"create",
+            "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,
+                       "memory_mb":256,"acceleration":"tcg","timeout_seconds":120}}
+        vm_id="vm-0123456789abcdef"; disk=self.root/"state"/(vm_id+".raw")
+        disk.write_bytes(b"x"*4096)
+        log=self.root/"logs"/"vm.serial.log"; log.parent.mkdir(exist_ok=True)
+        log.write_text(GUEST_READY_MARKER)
+        self.fake.status_records[vm_id]={"vm_id":vm_id,"state":"running","running":True,
+            "log_path":str(log),"spec":{"architecture":self._arch(),"vcpus":1,"memory_mb":256,
+            "acceleration":"tcg","network":"none","disk_path":str(disk)}}
+        result=self.executor.reconcile(command)
+        self.assertEqual(result["outcome"],"completed")
+        self.assertTrue(result["result"]["guest_boot_verified"])
+        self.fake.status_records[vm_id]["running"]=False
+        self.fake.status_records[vm_id]["state"]="stopped"
+        self.assertEqual(self.executor.reconcile(command)["outcome"],"ambiguous")
+
+    def test_reconcile_missing_vm_with_partial_disk_is_ambiguous(self):
+        command={"command_id":"vmcmd-0123456789abcdef","operation":"create",
+            "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,
+                       "memory_mb":256,"acceleration":"tcg","timeout_seconds":120}}
+        (self.root/"state"/"vm-0123456789abcdef.raw").write_bytes(b"partial")
+        self.assertEqual(self.executor.reconcile(command)["outcome"],"ambiguous")
+
+    def test_reconcile_missing_vm_and_disk_proves_not_executed(self):
+        command={"command_id":"vmcmd-0123456789abcdef","operation":"create",
+            "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,
+                       "memory_mb":256,"acceleration":"tcg","timeout_seconds":120}}
+        self.assertEqual(self.executor.reconcile(command)["outcome"],"not_executed")
+
+    def test_reconcile_stop_requires_explicit_stopped_manager_record(self):
+        command={"command_id":"vmcmd-0123456789abcdef","operation":"stop",
+                 "payload":{"vm_id":"vm-existing"}}
+        self.fake.status_records["vm-existing"]={"vm_id":"vm-existing","state":"stopped","running":False}
+        self.assertEqual(self.executor.reconcile(command)["outcome"],"completed")
+        self.fake.status_records["vm-existing"]["state"]="running"
+        self.fake.status_records["vm-existing"]["running"]=True
+        self.assertEqual(self.executor.reconcile(command)["outcome"],"ambiguous")
+
     def test_create_resolves_local_image_and_clones_disk(self):
         result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"create",
             "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,"memory_mb":256,
