@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import signal
+import shutil
 import sqlite3
 import subprocess
 import time
@@ -183,6 +184,11 @@ class MicroVmManager:
                 host_architecture=self.host_architecture,
                 kvm_device=self.kvm_device,
             )
+            timeout_bin = shutil.which("timeout")
+            if not timeout_bin:
+                raise MicroVmManagerError("coreutils timeout is required to enforce VM lifetime")
+            argv = [timeout_bin, "--signal=TERM", "--kill-after=5s",
+                    str(spec["timeout_seconds"]), *argv]
             log_handle = log_path.open("ab", buffering=0)
             try:
                 child = subprocess.Popen(
