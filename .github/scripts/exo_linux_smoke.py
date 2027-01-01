@@ -93,7 +93,23 @@ try:
         first_token_time = None
         chunks = []
         usage = None
-        with request("POST", "/v1/chat/completions", payload, timeout=1800, stream=True) as response:
+        # /instance/await confirms that the deployment exists; it does not mean
+        # the backend has completed its model warm-up. EXO returns 503/model_not_ready
+        # during this interval, so retry without counting warm-up as a failed inference.
+        warmup_deadline = time.monotonic() + 1800
+        while True:
+            try:
+                response_context = request(
+                    "POST", "/v1/chat/completions", payload, timeout=1800, stream=True
+                )
+                break
+            except RuntimeError as exc:
+                if "HTTP 503" not in str(exc) or "model_not_ready" not in str(exc):
+                    raise
+                if time.monotonic() >= warmup_deadline:
+                    raise TimeoutError("EXO model did not finish warm-up within 30 minutes") from exc
+                time.sleep(5)
+        with response_context as response:
             for line in response.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data:"):
                     continue
