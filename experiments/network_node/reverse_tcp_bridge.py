@@ -725,7 +725,7 @@ class BridgeController:
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
             if self.ready.wait(180):
-                self.done.wait(180)
+                self.wait_for_session_end()
         except Exception as exc:
             print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
             if ws is not None and not self.ready.is_set():
@@ -739,6 +739,10 @@ class BridgeController:
                     conn.close()
                 except OSError:
                     pass
+
+    def wait_for_session_end(self):
+        """Keep authenticated worker sockets alive until explicit controller shutdown."""
+        self.done.wait()
 
     def release_pending_worker(self, node_id, stream):
         """Free a failed pre-ready identity only when it still owns that slot."""
