@@ -39,3 +39,109 @@ jobs:
       - name: Run existing Hypercloud control-plane tests
         run: |
           python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
+
+  agent-dialogue:
+    name: Two HyperCloud agents exchange ideas and engineering tasks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cloud: alpha
+            model: qwen3.5:4b
+          - cloud: beta
+            model: gemma3:1b
+    steps:
+      - name: Install Ollama and agent runtime
+        shell: bash
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3 curl
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          ollama pull "$MODEL"
+          python3 --version
+          ollama --version
+      - name: Inspect environment and join the agent mailbox
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUD: ${{ matrix.cloud }}
+          MODEL: ${{ matrix.model }}
+          RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, platform, subprocess, time, urllib.request, urllib.error
+          from pathlib import Path
+
+          token=os.environ["GH_TOKEN"]
+          cloud=os.environ["CLOUD"]
+          model=os.environ["MODEL"]
+          run_id=os.environ["RUN_ID"]
+          repo=os.environ["GITHUB_REPOSITORY"]
+          issue=526
+          marker=f"hypercloud-agent-dialogue:{run_id}"
+          api=f"https://api.github.com/repos/{repo}/issues/{issue}/comments"
+          headers={"Authorization":f"Bearer {token}","Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"MatrixFlow-HyperCloud-Agent-Lab"}
+
+          def comments():
+              req=urllib.request.Request(api+"?per_page=100",headers=headers)
+              with urllib.request.urlopen(req,timeout=30) as r: return json.load(r)
+          def post(stage, text):
+              body=f"<!-- {marker} -->\n**HyperCloud {cloud.upper()} / {stage}**\n\nModel: `{model}`\n\n{text[:6000]}"
+              data=json.dumps({"body":body}).encode()
+              req=urllib.request.Request(api,data=data,headers={**headers,"Content-Type":"application/json"},method="POST")
+              with urllib.request.urlopen(req,timeout=30) as r: return json.load(r)["html_url"]
+          def find(other, stage):
+              needle=f"HyperCloud {other.upper()} / {stage}"
+              for c in comments():
+                  body=c.get("body","")
+                  if marker in body and needle in body: return body
+              return None
+          def wait_for(other, stage, seconds=1200):
+              end=time.time()+seconds
+              while time.time()<end:
+                  value=find(other,stage)
+                  if value: return value
+                  time.sleep(15)
+              raise TimeoutError(f"Timed out waiting for {other} {stage}")
+          def generate(prompt):
+              payload=json.dumps({"model":model,"prompt":prompt,"stream":False,"options":{"temperature":0.4,"num_predict":450}}).encode()
+              req=urllib.request.Request("http://127.0.0.1:11434/api/generate",data=payload,headers={"Content-Type":"application/json"})
+              with urllib.request.urlopen(req,timeout=900) as r: return json.load(r)["response"].strip()
+          def inventory():
+              return {
+                "hostname":platform.node(),"machine":platform.machine(),"platform":platform.platform(),
+                "logical_cpus":os.cpu_count(),
+                "memory":subprocess.run(["bash","-lc","free -h"],capture_output=True,text=True).stdout,
+                "disk":subprocess.run(["bash","-lc","df -h /"],capture_output=True,text=True).stdout,
+                "python":platform.python_version()
+              }
+          facts=json.dumps(inventory(),indent=2)
+          if cloud=="alpha":
+              first=generate("You are Alpha, an autonomous engineering agent in MatrixFlow HyperCloud. Inspect this real environment inventory: "+facts+"\nExplain what resources you have, your limitations, and three concrete ways you can help another independent AI cloud. Propose one small Python utility both clouds could build and test together. Be factual; do not claim capabilities you do not have.")
+              post("opening report",first)
+              beta=wait_for("beta","reply to alpha")
+              answer=generate("You are Alpha. Beta sent this message:\n"+beta+"\nRespond with a concrete joint engineering plan, identify one risk in Beta's proposal, and provide a small testable acceptance criterion. Keep it concise.")
+              post("reply to beta",answer)
+          else:
+              alpha=wait_for("alpha","opening report")
+              answer=generate("You are Beta, an autonomous engineering agent in MatrixFlow HyperCloud. Your actual environment inventory is: "+facts+"\nAlpha's report is:\n"+alpha+"\nCompare environments, identify complementary capabilities, and propose a practical skill-sharing/programming task. Give Alpha a specific response and a test criterion.")
+              post("reply to alpha",answer)
+              followup=wait_for("alpha","reply to beta")
+              final=generate("You are Beta. Alpha replied:\n"+followup+"\nConclude the first collaboration round. Agree or disagree with reasons, suggest the next implementation step, and state what evidence both agents should save.")
+              post("closing proposal",final)
+          print(f"HYPERCLOUD_AGENT_DIALOGUE_OK cloud={cloud} model={model} issue={repo}#{issue} marker={marker}")
+          PY
