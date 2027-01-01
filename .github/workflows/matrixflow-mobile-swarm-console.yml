@@ -1,7 +1,9 @@
 name: MatrixFlow Mobile Swarm Deck — Live Eight-Runner Preview
 on:
-  push:
+  pull_request:
     branches: [matrixflow-mobile-swarm-console-v1]
+  push:
+    branches: [matrixflow-mobile-swarm-console-v1, matrixflow-swarm-persistent-state-v1]
     paths:
       - "docs/swarm/**"
       - "experiments/hardware_pool/swarm_console.py"
@@ -21,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-mobile-swarm-console-v1
+          ref: ${{ github.event.pull_request.head.sha || github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -54,13 +56,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     permissions:
-      contents: read
+      contents: write
       issues: write
       actions: read
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-mobile-swarm-console-v1
+          ref: ${{ github.event.pull_request.head.sha || github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -72,6 +74,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
+          MATRIXFLOW_STATE_REPOSITORY: ${{ vars.MATRIXFLOW_STATE_REPOSITORY }}
+          MATRIXFLOW_TARGET_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          MATRIXFLOW_TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -125,8 +131,8 @@ jobs:
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
-            --branch "$GITHUB_REF_NAME" \
-            --head-sha "$GITHUB_SHA" \
+            --branch "$MATRIXFLOW_TARGET_BRANCH" \
+            --head-sha "$MATRIXFLOW_TARGET_SHA" \
             --issue-number 526 \
             --database "$RUNNER_TEMP/matrixflow-swarm.sqlite3" \
             --timeout 300 --duration 1800 \
@@ -172,7 +178,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-mobile-swarm-console-v1
+          ref: ${{ github.event.pull_request.head.sha || github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -184,6 +190,10 @@ jobs:
           python experiments/hardware_pool/pool_fabric.py worker \
             --worker-id "${{ matrix.worker_id }}" \
             --issue-number 526 \
+            --restore-config-prefix "swarm/config/" \
+            --restore-config-dir "$RUNNER_TEMP/matrixflow-config" \
+            --restore-required \
+            --restore-wait-seconds 120 \
             --timeout 240 \
             --duration 1800 \
             --max-generations 1
