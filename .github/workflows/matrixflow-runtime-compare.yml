@@ -33,7 +33,7 @@ jobs:
           git -C upstream rev-parse HEAD | tee upstream-commit.txt
       - name: Build upstream CPU benchmark
         run: |
-          cmake -S upstream -B upstream/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=OFF
+          cmake -S upstream -B upstream/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
           cmake --build upstream/build --target llama-bench -j2
       - name: Checkout pinned ik_llama.cpp
         run: |
@@ -42,7 +42,7 @@ jobs:
           git -C ik rev-parse HEAD | tee ik-commit.txt
       - name: Build ik_llama CPU benchmark
         run: |
-          cmake -S ik -B ik/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake -S ik -B ik/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=OFF
           cmake --build ik/build --target llama-bench -j2
       - name: Download and verify identical Qwen model
         run: |
