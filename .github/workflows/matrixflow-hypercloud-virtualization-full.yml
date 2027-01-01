@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-hypercloud-virtualization-full
+  group: matrixflow-hypercloud-virtualization-full-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
