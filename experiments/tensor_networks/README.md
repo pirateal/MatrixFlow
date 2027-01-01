@@ -222,11 +222,27 @@ This is a specialized linear-chain result, not a general Boolean-network claim. 
 
 The first general-graph inference backend is implemented in `graph_inference.py`. It reuses the Boolean circuit compiler and explicit COPY tensors, then performs exact sum-product variable elimination with a deterministic min-fill / estimated-table-size heuristic. Selected local factors are multiplied and each eliminated Boolean wire is summed immediately; output conditions are imposed by slicing the corresponding output leg. Unspecified outputs are marginalized, and unconstrained primary inputs contribute a factor of two. Counts use Python arbitrary-precision integers.
 
-This is an initial exact reference implementation, not yet a high-performance kernel. The current factor product uses explicit indexed lookup to make axis ordering unambiguous; this favours correctness over speed. Peak intermediate table size and elimination order are returned for future planner and cache-local kernel work.
+This is an exact reference implementation, not yet a production high-performance kernel. Local factor products use NumPy einsum with explicit index labels; scalar factors are folded before einsum to stay within NumPy's operand limits. Up to 63 primary inputs, partial counts use exact uint64 arithmetic; wider networks use Python arbitrary-precision integers. The min-fill primal adjacency is now built once and updated incrementally after each elimination rather than reconstructed from every factor at every step. Peak intermediate table size and elimination order are returned for future planner and cache-local kernel work.
 
-The first x86-64 and ARM64 test cohort, workflow run [#53097439997](https://github.com/pirateal/MatrixFlow/actions/runs/53097439997), passed the complete tensor-network suite on both architectures, including the new reconvergent graph tests. The tests compare all output assignments and single-output conditions against independent scalar enumeration, verify marginalization of unobserved outputs, and check unconstrained input multiplicity. Earlier cohorts exposed and corrected two implementation errors: a test fixture contained an unused COPY output, and scalar reductions needed normalization to zero-dimensional NumPy arrays. The explicit factor-index multiplication replaced the initial broadcasting implementation before the successful run.
+Workflow run [#53097988194](https://github.com/pirateal/MatrixFlow/actions/runs/53097988194) passed the complete suite and all benchmark stages on both x86-64 and ARM64. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, and exercise the 63/64-input arithmetic boundary. Earlier cohorts exposed and corrected a malformed test import, a test fixture with an unused COPY output, scalar reduction normalization, and scalar-factor accumulation beyond einsum's operand limit.
 
-The next step is to benchmark structured low-treewidth reconvergent graphs, validate induced-width and peak-table estimates against observed intermediates, and then optimise factor multiplication without weakening exhaustive equivalence tests. General arbitrary high-treewidth circuits remain expected to incur exponential intermediate growth.
+### Reconvergent ladder benchmark
+
+The benchmark uses a repeated two-branch split-and-recombine pattern (COPY, AND/XOR branches, OR reconvergence). Its induced peak intermediate table remains 16 elements across the tested sizes, while the number of local factors and eliminations grows linearly. All counts matched brute force through 16 inputs.
+
+| Inputs | Gates | Peak elements | x86-64 inference | ARM64 inference |
+|---:|---:|---:|---:|---:|
+| 4 | 15 | 16 | 0.942 ms | 0.846 ms |
+| 8 | 35 | 16 | 3.565 ms | 3.218 ms |
+| 12 | 55 | 16 | 7.847 ms | 7.066 ms |
+| 16 | 75 | 16 | 10.230 ms | 12.520 ms |
+| 24 | 115 | 16 | 22.932 ms | 27.875 ms |
+| 32 | 155 | 16 | 40.533 ms | 49.374 ms |
+| 64 | 315 | 16 | 166.774 ms | 201.630 ms |
+
+At 64 inputs, the exact output-one count is 18,446,744,073,709,551,615 (2^64−1), handled through the arbitrary-precision path. At 16 inputs, the inference path took 10.23 ms on x86-64 and 12.52 ms on ARM64, versus 1,487.66 ms and 2,081.19 ms for the independent Python scalar enumerator. At 4 inputs the tensor-network setup overhead is still higher than direct enumeration; the crossover is workload-dependent. These are comparisons against a Python reference, not native optimized C.
+
+The next optimisation target is the remaining Python overhead in factor selection and factor-array handling, followed by a native C implementation for bounded-width factors. High-treewidth circuits are still expected to incur exponential intermediate growth; this benchmark only establishes behaviour for this deliberately low-width reconvergent family.
 
 
 ## Direct tree tensor-network execution (2027-01-01)
