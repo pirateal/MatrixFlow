@@ -222,17 +222,17 @@ The controller records worker-confirmed VM instances in the shared HardwarePool 
 
 **Qualification:** the full x86-64/ARM64 VM suite is being extended to include the queued checkpoint API and worker execution. The underlying stopped-disk export/restore utility already passed both architectures in [workflow 53141901683](https://github.com/pirateal/MatrixFlow/actions/runs/53141901683).
 
-### Phase 4c — Replicated VM checkpoint coordinator — IMPLEMENTED, AUTOMATIC CONTROLLER WIRING NEXT
+### Phase 4c — Automatic replicated VM checkpoint coordinator — IMPLEMENTED
 
-`experiments/hypercloud/vm_checkpoint_replication.py` adds a reusable controller-side replication coordinator over the existing authenticated `StorageClient` / Mux storage streams. It validates the source checkpoint type, metadata, size and SHA-256; replicates immutable chunks to two distinct target storage nodes; waits for each target's full verification acknowledgement; and stores an idempotent replication receipt in SQLite.
+`experiments/hypercloud/vm_checkpoint_replication.py` adds a controller-side replication coordinator over the existing authenticated `StorageClient` / Mux storage streams. The `pool_fabric` controller starts a background reconciliation loop that scans completed checkpoint commands, selects two online peers (preferring standby workers), validates the source checkpoint type, metadata, size and SHA-256, replicates immutable chunks, waits for each target's full verification acknowledgement, and stores an idempotent replication receipt in the controller SQLite database. If fewer than two peers are available, the loop defers and retries.
 
 The coordinator is not a second storage engine. It calls the existing `replicate_blob` implementation and uses the existing worker storage nodes.
 
-**Current limitation:** the worker checkpoint command creates the initial source-worker blob. The replication coordinator is not yet automatically invoked by the live pool controller after command completion. Controller scheduling of restore/boot is also not implemented. Do not describe a local checkpoint as cross-runner durable until replication receipts show the required replicas are present on other workers and those workers' storage persists across runner recycling.
+**Qualification:** [full workflow 53143859075](https://github.com/pirateal/MatrixFlow/actions/runs/53143859075) passed on x86-64 and ARM64, including controller selection/defer tests, actual authenticated StorageClient replication to two standby storage nodes, and end-to-end verification of both replicas. Controller-scheduled restore/boot is not yet implemented. Replication across workers is verified, but it is not yet proof of persistence across runner recycling: the underlying workers/storage must remain available across that lifecycle.
 
 ### Phase 4d — Persistent VM recovery and guest networking — NEXT
 
-1. Wire checkpoint completion events into the controller replication coordinator and persist replica placement/health.
+1. Expose persisted replica placement/health in the dashboard and define replica retention/cleanup policy.
 2. Add a typed restore command that can run only on a worker holding a verified checkpoint replica and a matching architecture-specific kernel/initramfs image.
 3. Restore the disk under a new VM identity, verify it, boot the guest, and update controller inventory only after the worker confirms guest startup.
 4. Add failover policy with explicit operator controls, bounded retries and duplicate-boot prevention.
@@ -244,13 +244,6 @@ The coordinator is not a second storage engine. It calls the existing `replicate
 3. Measure VM boot latency, guest CPU throughput, memory overhead, disk I/O and network throughput.
 4. Distinguish VM migration from restart-on-another-host; cross-architecture migration remains unsupported.
 5. Qualify KVM on a host that actually exposes accessible `/dev/kvm`; retain TCG as a compatibility fallback, not a performance mode.
-
-### Phase 5 — HyperCloud VM qualification
-1. Run multiple bounded VMs on eligible workers.
-2. Verify resource isolation, restart recovery, host-loss handling and disk integrity.
-3. Measure VM boot latency, guest CPU throughput, memory overhead, disk I/O and network throughput.
-4. Distinguish VM migration from restart-on-another-host; cross-architecture migration remains unsupported.
-
 ## Initial acceptance criteria
 
 - Probe is read-only and requires only Python standard library.
