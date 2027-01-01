@@ -20,6 +20,7 @@ class TreeNode:
     op: Optional[str] = None
     left: Optional["TreeNode"] = None
     right: Optional["TreeNode"] = None
+    truth_tensor: Optional[np.ndarray] = None
 
     @property
     def is_leaf(self) -> bool:
@@ -32,6 +33,22 @@ class BooleanTreeNetwork:
     input_names: tuple[str, ...]
     gate_count: int
     local_tensor_elements: int
+
+
+def _gate_tensor(op: str) -> np.ndarray:
+    tensor = np.zeros((2, 2, 2), dtype=np.int8)
+    for left in (0, 1):
+        for right in (0, 1):
+            if op == "AND":
+                output = left & right
+            elif op == "OR":
+                output = left | right
+            elif op == "XOR":
+                output = left ^ right
+            else:
+                output = 1 ^ (left & right)
+            tensor[left, right, output] = 1
+    return tensor
 
 
 def compile_boolean_tree(netlist: dict) -> BooleanTreeNetwork:
@@ -99,7 +116,10 @@ def compile_boolean_tree(netlist: dict) -> BooleanTreeNetwork:
             raise ValueError(f"wire {wire!r} is shared; tree must not contain fan-out")
         visiting.add(wire)
         op, args = gate_by_output[wire]
-        node = TreeNode(wire=wire, op=op, left=build(args[0]), right=build(args[1]))
+        node = TreeNode(
+            wire=wire, op=op, left=build(args[0]), right=build(args[1]),
+            truth_tensor=_gate_tensor(op),
+        )
         visiting.remove(wire)
         built[wire] = node
         return node
@@ -113,8 +133,16 @@ def compile_boolean_tree(netlist: dict) -> BooleanTreeNetwork:
         root=root,
         input_names=tuple(inputs),
         gate_count=len(gate_by_output),
-        local_tensor_elements=8 * len(gate_by_output),
+        local_tensor_elements=sum(node.truth_tensor.size for node in _walk_gates(root)),
     )
+
+
+def _walk_gates(node: TreeNode):
+    if node.is_leaf:
+        return
+    yield node
+    yield from _walk_gates(node.left)
+    yield from _walk_gates(node.right)
 
 
 def _leaves(node: TreeNode):
@@ -164,15 +192,10 @@ def count_tree_models(network: BooleanTreeNetwork, expected_output: int = 1) -> 
         counts = [0, 0]
         for a in (0, 1):
             for b in (0, 1):
-                if node.op == "AND":
-                    out = a & b
-                elif node.op == "OR":
-                    out = a | b
-                elif node.op == "XOR":
-                    out = a ^ b
-                else:
-                    out = 1 ^ (a & b)
-                counts[out] += left[a] * right[b]
+                for out in (0, 1):
+                    counts[out] += (
+                        int(node.truth_tensor[a, b, out]) * left[a] * right[b]
+                    )
         return tuple(counts)
 
     return int(message(network.root)[expected_output])
