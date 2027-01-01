@@ -182,7 +182,7 @@ def main() -> int:
         "network": "none",
         "execution": "launch" if args.execute else "dry_run",
         "argv": argv,
-    }, indent=2))
+    }, indent=2), flush=True)
 
     if not args.execute:
         return 0
