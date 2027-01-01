@@ -22,7 +22,7 @@ ROOT="$WORK/rootfs"
 KERNEL="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' -print 2>/dev/null | sort | tail -n1)"
 [[ -n "$KERNEL" ]] || { echo "No host kernel found"; exit 5; }
 install -m 0755 "$(command -v busybox)" "$ROOT/bin/busybox"
-for app in sh mount uname sleep; do ln -sf busybox "$ROOT/bin/$app"; done
+for app in sh mount uname sleep cat head poweroff; do ln -sf busybox "$ROOT/bin/$app"; done
 sudo mknod -m 600 "$ROOT/dev/console" c 5 1
 sudo mknod -m 666 "$ROOT/dev/null" c 1 3
 cat > "$ROOT/init" <<'INIT'
@@ -57,7 +57,7 @@ sudo chown "$(id -u):$(id -g)" "$WORK/kernel"
 chmod 0644 "$WORK/kernel"
 echo "host_arch=$ARCH host_threads=$CPUS host_memory_mb=$HOST_MEM_MB guest_vcpus=$CPUS guest_memory_mb=$GUEST_MEM_MB"
 echo "=== TCG guest boot with full allocated capacity ==="
-ARGS=(-nodefaults -machine "$MACHINE,accel=tcg,thread=multi" -cpu max -m "${GUEST_MEM_MB}M" -smp "$CPUS" -kernel "$WORK/kernel" -initrd "$WORK/initramfs.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
+ARGS=(-nodefaults -machine "$MACHINE" -accel tcg,thread=multi -cpu max -m "${GUEST_MEM_MB}M" -smp "$CPUS" -kernel "$WORK/kernel" -initrd "$WORK/initramfs.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
 set +e
 timeout --signal=TERM --kill-after=5s 120s "$QEMU" "${ARGS[@]}" 2>&1 | tee "$WORK/tcg-guest.log"
 RC=${PIPESTATUS[0]}
