@@ -44,6 +44,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
       - name: Compile all virtualization and transport modules
         run: |
+          bash -n experiments/hypercloud/build_busybox_vm_image.sh
+          bash -n experiments/hypercloud/qemu_microvm_manager_smoke.sh
           python3 -m py_compile \
             experiments/hypercloud/qemu_microvm.py \
             experiments/hypercloud/microvm_manager.py \
