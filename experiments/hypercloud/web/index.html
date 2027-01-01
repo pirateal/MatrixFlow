@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#09111f">
+<title>MatrixFlow Hypercloud · Operations</title>
+<style>
+:root{color-scheme:dark;--bg:#09111f;--panel:#101c2e;--line:#243650;--muted:#91a4bd;--text:#e8f0fa;--cyan:#61d8e8;--green:#62d69b;--amber:#efbd69;--red:#ff7777}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#17304c 0,transparent 55%),var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,Segoe UI,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:22px clamp(18px,4vw,56px);border-bottom:1px solid var(--line);background:#09111fdd;position:sticky;top:0;z-index:3;backdrop-filter:blur(14px)}
+.brand{display:flex;align-items:center;gap:12px}.mark{width:38px;height:38px;border:1px solid #39738b;border-radius:11px;display:grid;place-items:center;color:var(--cyan);font-weight:800;font-size:20px}.brand strong{display:block;letter-spacing:.04em}.brand small,.muted{color:var(--muted)}.right{display:flex;align-items:center;gap:12px}.pill{border:1px solid var(--line);padding:6px 10px;border-radius:99px;color:var(--muted);font-size:12px}.led{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--amber);margin-right:7px}.led.ok{background:var(--green);box-shadow:0 0 12px #62d69b88}.led.bad{background:var(--red)}
+main{max-width:1500px;margin:auto;padding:30px clamp(16px,4vw,56px) 60px}.hero{display:flex;justify-content:space-between;align-items:end;gap:24px;margin:12px 0 24px}.eyebrow{color:var(--cyan);text-transform:uppercase;letter-spacing:.16em;font-size:11px;font-weight:700}.hero h1{font-size:clamp(28px,4vw,44px);line-height:1.1;margin:8px 0}.hero p{color:var(--muted);max-width:700px;margin:0}.stamp{text-align:right;color:var(--muted);font-size:12px;white-space:nowrap}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0}.metric,.panel{background:linear-gradient(145deg,#132239,#0d1929);border:1px solid var(--line);border-radius:15px}.metric{padding:16px}.metric label{color:var(--muted);font-size:12px}.metric strong{display:block;font-size:27px;margin-top:4px;font-variant-numeric:tabular-nums}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,.8fr);gap:14px}.panel{padding:18px;margin-bottom:14px}.panel h2{font-size:14px;margin:0 0 4px;letter-spacing:.02em}.sub{font-size:12px;color:var(--muted);margin-bottom:14px}.topology{width:100%;height:auto;min-height:300px;display:block;background:radial-gradient(ellipse at center,#122941 0,transparent 70%);border-radius:12px}.edge{stroke:#3d6880;stroke-width:1.5;stroke-dasharray:5 6;opacity:.8}.edge.active{stroke:var(--green);stroke-dasharray:none}.node rect{fill:#14283d;stroke:#3b657d;stroke-width:1.4}.node text{fill:var(--text);font-size:12px;text-anchor:middle}.node .small{fill:var(--muted);font-size:10px}.node .dot{fill:var(--amber)}.node .dot.ok{fill:var(--green)}.node .dot.bad{fill:var(--red)}
+.components{display:grid;gap:9px}.component{border:1px solid var(--line);border-radius:11px;padding:12px;display:flex;justify-content:space-between;gap:12px;align-items:center}.component b{display:block;font-size:13px}.component small{color:var(--muted)}.state{font-size:11px;color:var(--amber);white-space:nowrap}.state.ok{color:var(--green)}.state.bad{color:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;color:var(--muted);font-weight:500;padding:9px;border-bottom:1px solid var(--line)}td{padding:10px 9px;border-bottom:1px solid #1c2b40}tbody tr:last-child td{border:0}.empty{color:var(--muted);text-align:center;padding:24px}
+.events{display:grid;gap:8px;max-height:330px;overflow:auto}.event{border-left:2px solid #3c8297;padding:3px 10px;color:var(--muted);font-size:12px}.event b{color:var(--text);font-weight:600}.notice{border:1px solid #725b36;background:#30271955;border-radius:10px;padding:11px 13px;color:#e6c68e;font-size:12px;margin-top:12px}
+footer{color:var(--muted);font-size:11px;text-align:center;padding:18px;border-top:1px solid var(--line)}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}header{position:static}.hero{align-items:start;flex-direction:column}.stamp{text-align:left}}@media(max-width:450px){.metrics{gap:8px}.metric{padding:12px}.metric strong{font-size:22px}.right .pill:first-child{display:none}}
+</style>
+</head>
+<body>
+<header><div class="brand"><div class="mark">M</div><div><strong>MATRIXFLOW HYPERCLOUD</strong><small>Distributed systems · operations plane</small></div></div><div class="right"><span class="pill">LIVE TELEMETRY</span><span class="pill" id="connection"><i class="led"></i>Connecting</span></div></header>
+<main>
+<section class="hero"><div><div class="eyebrow">Hypercloud / Launch environment</div><h1>One fabric. Distributed execution.</h1><p>A live operational view of MatrixFlow compute, routed networking, storage and agent services. Every node and status below is read from the running control-plane data sources; unavailable integrations are explicitly identified.</p></div><div class="stamp">Last observation<br><strong id="updated">Waiting for API…</strong></div></section>
+<section class="metrics">
+<div class="metric"><label>Workers online</label><strong id="workers">—</strong></div><div class="metric"><label>Known workers</label><strong id="known">—</strong></div><div class="metric"><label>Storage nodes</label><strong id="storage">—</strong></div><div class="metric"><label>Tasks completed</label><strong id="completed">—</strong></div>
+</section>
+<div class="grid"><div>
+<section class="panel"><h2>Live system topology</h2><div class="sub">Observed topology · refreshes every 3 seconds · lines indicate configured/live links only</div>
+<svg class="topology" viewBox="0 0 760 390" role="img" aria-label="Live Hypercloud topology">
+<defs><filter id="glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+<g id="edges"><path class="edge" d="M380 90 L160 190 M380 90 L600 190 M380 90 L160 310 M380 90 L600 310"/></g>
+<g class="node" transform="translate(300 24)"><rect width="160" height="66" rx="12"/><text x="80" y="25">HYPERCLOUD</text><text class="small" x="80" y="43" id="controlState">Control plane</text><circle class="dot" cx="145" cy="13" r="4" id="controlDot"/></g>
+<g id="workerNodes"></g><g id="storageNodes"></g>
+<g class="node" transform="translate(300 155)"><rect width="160" height="58" rx="11"/><text x="80" y="23">ROUTED NETWORK</text><text class="small" x="80" y="40" id="networkState">No telemetry</text><circle class="dot" cx="145" cy="12" r="4" id="networkDot"/></g>
+<g class="node" transform="translate(300 275)"><rect width="160" height="58" rx="11"/><text x="80" y="23">AI / AGENT SERVICES</text><text class="small" x="80" y="40" id="agentState">No telemetry</text><circle class="dot" cx="145" cy="12" r="4" id="agentDot"/></g>
+<text x="380" y="370" fill="#91a4bd" text-anchor="middle" font-size="10">No synthetic workers or links are rendered.</text>
+</svg><div class="notice">Topology is evidence-based: workers appear only after pool registration; storage nodes appear only when their storage indexes are found. Network and AI links remain unconnected until live telemetry adapters are implemented.</div>
+</section>
+<section class="panel"><h2>Registered compute workers</h2><div class="sub">Hardware pool registry · heartbeat age is evaluated by the dashboard</div><div style="overflow:auto"><table><thead><tr><th>Worker</th><th>Architecture</th><th>Role</th><th>Status</th><th>Last heartbeat</th></tr></thead><tbody id="workerTable"><tr><td colspan="5" class="empty">Waiting for live pool data…</td></tr></tbody></table></div></section>
+<section class="panel"><h2>Recent control-plane events</h2><div class="sub">Most recent events recorded by the hardware-pool event log</div><div class="events" id="events"><div class="empty">No event feed available.</div></div></section>
+</div><aside>
+<section class="panel"><h2>Subsystem status</h2><div class="sub">Actual adapter and data-source availability</div><div class="components" id="components"></div></section>
+<section class="panel"><h2>Distributed storage inventory</h2><div class="sub">SQLite blob indexes discovered on this host</div><div id="storageList" class="components"><div class="empty">Waiting for storage inventory…</div></div></section>
+<section class="panel"><h2>Task queue</h2><div class="sub">Durable task states from HardwarePool</div><div id="taskList" class="components"><div class="empty">No task state available.</div></div></section>
+</aside></div>
+</main><footer>MatrixFlow Hypercloud · read-only observability surface · no synthetic telemetry · API: /api/status</footer>
+<script>
+const $=id=>document.getElementById(id);
+function safe(v){return String(v??"—").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function stateClass(s){return s==="online"?"ok":s==="error"?"bad":""}
+function component(name,obj){const s=obj?.state||"unavailable";return '<div class="component"><div><b>'+safe(name)+'</b><small>'+safe(obj?.reason||"Live source: "+s)+'</small></div><span class="state '+stateClass(s)+'">'+safe(s.replaceAll("_"," "))+'</span></div>'}
+function node(x,y,title,detail,status){const cls=status?"ok":"";return '<g class="node" transform="translate('+x+' '+y+')"><rect width="150" height="58" rx="10"/><text x="75" y="22">'+safe(title.slice(0,20))+'</text><text class="small" x="75" y="40">'+safe(detail)+'</text><circle class="dot '+cls+'" cx="136" cy="11" r="4"/></g>'}
+function render(d){
+ const c=d.components||{},p=c.hardware_pool||{},workers=p.workers||[],s=c.distributed_storage||{},stores=s.nodes||[];
+ $("connection").innerHTML='<i class="led '+(p.state==="online"?"ok":"bad")+'"></i>'+(p.state==="online"?"API connected":"API degraded");
+ $("updated").textContent=new Date(d.observed_at*1000).toLocaleTimeString();
+ $("workers").textContent=d.summary?.workers_online??0;$("known").textContent=workers.length;$("storage").textContent=stores.length;
+ $("completed").textContent=p.tasks?.completed??0;
+ $("components").innerHTML=component("Hardware pool",p)+component("Routed virtual network",c.routed_network)+component("Distributed storage",s)+component("AI / agent services",c.agent_services);
+ $("workerTable").innerHTML=workers.length?workers.map(w=>'<tr><td>'+safe(w.worker_id)+'</td><td>'+safe(w.architecture)+'</td><td>'+safe(w.role)+'</td><td><span class="state '+(w.online?"ok":"bad")+'">'+(w.online?"online":"stale / offline")+'</span></td><td>'+safe(w.age_seconds)+'s ago</td></tr>').join(""):'<tr><td colspan="5" class="empty">No workers registered in the live pool database.</td></tr>';
+ $("workerNodes").innerHTML=workers.slice(0,4).map((w,i)=>node(i%2?535:75,105+Math.floor(i/2)*105,w.worker_id,w.architecture,w.online)).join("");
+ $("storageNodes").innerHTML=stores.slice(0,4).map((n,i)=>node(i%2?535:75,285+Math.floor(i/2)*68,n.node_id,n.complete_blobs+" complete blobs",n.state==="online")).join("");
+ $("storageList").innerHTML=stores.length?stores.map(n=>'<div class="component"><div><b>'+safe(n.node_id)+'</b><small>'+safe(n.complete_blobs)+' complete blobs · '+safe(n.chunks)+' chunks</small></div><span class="state '+stateClass(n.state)+'">'+safe(n.state)+'</span></div>').join(""):'<div class="empty">No storage node indexes detected.</div>';
+ const tasks=p.tasks||{};$("taskList").innerHTML=Object.keys(tasks).length?Object.entries(tasks).map(([k,v])=>'<div class="component"><b>'+safe(k)+'</b><strong>'+safe(v)+'</strong></div>').join(""):'<div class="empty">No tasks recorded.</div>';
+ const ev=p.events||[];$("events").innerHTML=ev.length?ev.map(e=>'<div class="event"><b>'+safe(e.event)+'</b> · '+safe(e.worker_id||"controller")+' · '+new Date(e.at*1000).toLocaleTimeString()+'</div>').join(""):'<div class="empty">No events recorded or event log unavailable.</div>';
+ $("networkState").textContent=c.routed_network?.state||"unavailable";$("agentState").textContent=c.agent_services?.state||"unavailable";$("controlState").textContent=p.state==="online"?"Pool API online":"Pool API unavailable";
+ $("controlDot").setAttribute("class","dot "+(p.state==="online"?"ok":"bad"));$("networkDot").setAttribute("class","dot "+(c.routed_network?.state==="online"?"ok":""));$("agentDot").setAttribute("class","dot "+(c.agent_services?.state==="online"?"ok":""));
+}
+async function refresh(){try{const r=await fetch("/api/status",{cache:"no-store"});if(!r.ok)throw Error("HTTP "+r.status);render(await r.json())}catch(e){$("connection").innerHTML='<i class="led bad"></i>API unavailable';$("updated").textContent="Cannot reach telemetry API";}}
+refresh();setInterval(refresh,3000);
+</script></body></html>
