@@ -237,6 +237,52 @@ class ModelCacheGateway:
                 spec, response, primary_node, replica_nodes, chunk_size,
             )
 
+    def materialize_file(
+        self, spec: HuggingFaceModelFile, node_id: str,
+    ) -> dict:
+        """Make one verified cached model file available in a worker-local path."""
+        client = self.volume.nodes.get(node_id)
+        if client is None:
+            raise KeyError(node_id)
+        head = client.head(spec.blob_id)
+        if not head.get("complete") or head.get("metadata") != spec.metadata:
+            raise IntegrityError("worker does not hold the requested complete model file")
+        result = client.materialize(spec.blob_id, spec.filename)
+        if spec.expected_sha256 and result.get("sha256") != spec.expected_sha256:
+            raise IntegrityError("materialized model SHA-256 differs from the requested digest")
+        return result
+
+    def materialize_model_files(
+        self, cache_receipt: dict, node_id: str,
+    ) -> dict:
+        """Materialize every file in a cache_model_files receipt on one worker."""
+        entries = cache_receipt.get("files")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("cache receipt must contain a non-empty files list")
+        client = self.volume.nodes.get(node_id)
+        if client is None:
+            raise KeyError(node_id)
+        results = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("model cache manifest contains an invalid file entry")
+            blob_id = entry.get("blob_id")
+            filename = entry.get("filename")
+            expected_digest = entry.get("sha256")
+            if (not isinstance(blob_id, str) or not isinstance(filename, str)
+                    or not isinstance(expected_digest, str)
+                    or not _SHA256_RE.fullmatch(expected_digest)):
+                raise ValueError("model cache manifest file entry is incomplete")
+            result = client.materialize(blob_id, filename)
+            if result.get("sha256") != expected_digest:
+                raise IntegrityError(f"materialized model file {filename} failed SHA-256")
+            results.append(result)
+        return {
+            "node_id": node_id, "files": results,
+            "file_count": len(results),
+            "verified": all(item.get("verified") for item in results),
+        }
+
     def cache_model_files(
         self, repository: str, revision: str, filenames: Iterable[str],
         primary_node: str, replica_nodes: list[str] | None = None,
