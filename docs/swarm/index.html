@@ -7,6 +7,7 @@
 </style></head><body>
 <header class="top"><div><div class="brand">◈ MATRIXFLOW / SWARM DECK</div><div class="tagline">Distributed hardware · AI agents · FP4 playground</div></div><span id="conn" class="live">CONNECTING…</span></header>
 <div class="shell">
+<div class="card" style="margin:10px 0 14px"><div class="label">LIVE SERVER ADDRESS</div><div class="row"><a id="serverAddress" class="grow" href="/" style="color:var(--cyan);overflow-wrap:anywhere">Loading current address…</a><button class="btn ghost" id="copyServerAddress" type="button">Copy</button></div><div class="muted" style="font-size:11px">This is the active dashboard URL. It changes when the temporary server is relaunched.</div></div>
 <div class="hero"><div><div class="eyebrow">Autonomous compute fabric</div><h1>Your swarm, at a glance.</h1><div class="muted">Live runner inventory, model access and hands-on MatrixFlow experiments.</div></div><button class="btn primary" id="refresh">↻ Refresh</button></div>
 <div id="banner" class="notice">Waiting for the MatrixFlow controller snapshot…</div>
 <div class="nav" id="nav">
@@ -61,6 +62,8 @@ $('modelworkers').textContent='No model runtimes are registered in the current w
 const hand=(d.recent_events||[]).find(e=>['standby_promoted','worker_reconnected'].includes(e.event));$('handover').textContent=hand?hand.event.replaceAll('_',' '):'No handover yet';
 $('events').textContent=(d.recent_events||[]).map(e=>new Date(e.at*1000).toLocaleTimeString()+'  '+e.event+'  '+(e.worker_id||'')+' '+(e.task_id||'')).join('\n')||'No events recorded.';
 $('raw').textContent=JSON.stringify(d,null,2);$('conn').textContent='LIVE · '+online.length+' WORKERS';$('conn').style.color='var(--green)';$('banner').className='notice good';$('banner').textContent='Live controller snapshot received. Resource values below are reported by authenticated MatrixFlow workers. '+(d.pool?.active_capacity||0)+' active slots / '+(d.pool?.standby_capacity||0)+' standby slots.'}
+const serverAddress=$('serverAddress');serverAddress.href=window.location.origin+'/';serverAddress.textContent=window.location.origin;
+$('copyServerAddress').onclick=async()=>{try{await navigator.clipboard.writeText(window.location.origin+'/');$('copyServerAddress').textContent='Copied'}catch(e){serverAddress.textContent=window.location.origin+'/'}};
 async function refresh(){try{const r=await fetch('/api/v1/status',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const d=await r.json();render(d)}catch(e){$('conn').textContent='OFFLINE';$('conn').style.color='var(--amber)';$('banner').className='notice';$('banner').textContent='Controller not reachable: '+e.message+'. The dashboard will keep its honest empty state and retry automatically.'}}
 $('refresh').onclick=refresh;refresh();setInterval(refresh,5000);setInterval(()=>{if(window.mfControllerEnds)$('rotation').textContent=countdown(window.mfControllerEnds);if(window.mfLastSnapshot)$('heartbeat').textContent=Math.floor((Date.now()-window.mfLastSnapshot)/1000)+'s ago'},1000);
 function tick(){const s=new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Sydney',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date());$('clock').textContent=s}tick();setInterval(tick,1000);
