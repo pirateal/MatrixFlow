@@ -19,11 +19,40 @@ from storage_service import (
     StorageProtocolError, StorageRemoteError,
 )
 from model_cache import HuggingFaceModelFile, ModelCacheGateway
+from object_store import S3CompatibleObjectStore, ObjectArchiveError
 from tcp_mux import MuxTunnel
 
 
 def deny(metadata):
     raise PermissionError("client accepts no inbound streams")
+
+
+class MissingObjectError(Exception):
+    response = {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}}
+
+
+class FakeS3Client:
+    def __init__(self):
+        self.objects = {}
+
+    def head_object(self, Bucket, Key):
+        item = self.objects.get((Bucket, Key))
+        if item is None:
+            raise MissingObjectError(Key)
+        body, metadata, content_type = item
+        return {"ContentLength": len(body), "Metadata": dict(metadata), "ContentType": content_type}
+
+    def put_object(self, Bucket, Key, Body, ContentType, Metadata):
+        data = Body.read() if hasattr(Body, "read") else bytes(Body)
+        self.objects[(Bucket, Key)] = (data, dict(Metadata), ContentType)
+        return {"ETag": hashlib.md5(data).hexdigest()}
+
+    def get_object(self, Bucket, Key):
+        item = self.objects.get((Bucket, Key))
+        if item is None:
+            raise MissingObjectError(Key)
+        body, metadata, content_type = item
+        return {"Body": MemoryResponse(body, {})}
 
 
 class MemoryResponse(io.BytesIO):
