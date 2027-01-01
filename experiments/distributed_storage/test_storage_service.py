@@ -1,7 +1,13 @@
 import hashlib
+import socket
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+NETWORK_PATH = str(Path(__file__).resolve().parents[1] / "network_node")
+if NETWORK_PATH not in sys.path:
+    sys.path.insert(0, NETWORK_PATH)
 
 from blob_store import BlobStore, IntegrityError
 from storage_service import (
@@ -26,7 +32,7 @@ class SwarmStorageServiceTests(unittest.TestCase):
         for node_id in ("node-primary", "node-standby-a", "node-standby-b"):
             store = BlobStore(self.root / node_id, chunk_size=4096)
             node = StorageNode(node_id, store)
-            client_socket, server_socket = __import__("socket").socketpair()
+            client_socket, server_socket = socket.socketpair()
             client_mux = MuxTunnel(client_socket, on_open=deny, stream_id_start=2)
             server_mux = MuxTunnel(server_socket, on_open=node.route_open, stream_id_start=1)
             self.stores[node_id] = store
