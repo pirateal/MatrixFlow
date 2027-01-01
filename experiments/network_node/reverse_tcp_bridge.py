@@ -811,15 +811,15 @@ class BridgeController:
         if self.closed:
             return
         self.closed = True
-        self.done.set()
         with self.lock:
             muxes = list(self.muxes.values())
         for mux in muxes:
-            # The controller owns session teardown after all route reports arrive.
-            # Send the MuxTunnel shutdown marker and wait for peer acknowledgement
-            # instead of dropping the TLS/WebSocket socket and logging a false
-            # transport failure on every worker.
+            # Keep the socketserver handlers alive while the protocol-level
+            # shutdown marker and acknowledgement are exchanged. Setting done
+            # first would make those handlers return and close every socket
+            # before MuxTunnel could complete its graceful shutdown.
             mux.close(graceful=True, shutdown_timeout=3.0)
+        self.done.set()
         self.server.shutdown()
         self.server.server_close()
 
