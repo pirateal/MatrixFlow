@@ -162,6 +162,27 @@ class VmApiTests(unittest.TestCase):
         self.assertEqual(accepted["command"]["target_worker"],"restore-target")
         self.assertEqual(accepted["command"]["payload"]["source_vm_id"],"vm-api-restore-source")
 
+    def test_restore_endpoint_fails_closed_when_source_worker_is_unreachable(self):
+        queue=VmCommandQueue(self.db)
+        created=queue.enqueue_create("api-restore-fence-create","ubuntu-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(created["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-fence","state":"running","disk_bytes":1048576})
+        stopped=queue.enqueue_stop("api-restore-fence-stop","vm-api-restore-fence","active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(stopped["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-fence","state":"stopped"})
+        # Simulate loss of the authenticated source worker after its last stop acknowledgement.
+        with __import__("sqlite3").connect(self.db) as db:
+            db.execute("UPDATE workers SET status='offline' WHERE worker_id='active-x86'")
+        body={"request_id":"api-restore-fence","source_vm_id":"vm-api-restore-fence",
+              "blob_id":"not-needed-before-fence-check","image_id":"ubuntu-minimal",
+              "target_worker":"active-x86"}
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            self.request("/api/vms/restore",body,"unit-test-secret")
+        self.assertEqual(invalid.exception.code,400)
+        self.assertIn("live source worker",invalid.exception.read().decode())
+
     def test_restore_endpoint_rejects_worker_without_replica(self):
         self.pool.register("restore-no-replica",{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
         self.pool.set_active_capacity(2)
