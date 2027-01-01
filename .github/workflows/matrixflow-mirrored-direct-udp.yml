@@ -1,0 +1,65 @@
+name: MatrixFlow Mirrored Farm Direct UDP Peer Test
+run-name: Direct UDP cross-farm peer test (${{ github.ref_name }})
+
+on:
+  push:
+    branches:
+      - matrixflow-mirrored-dual-farm-v1
+    paths:
+      - ".github/workflows/matrixflow-mirrored-direct-udp.yml"
+      - "experiments/network_node/direct_udp_probe.py"
+      - "experiments/network_node/direct_udp_probe_test.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+concurrency:
+  group: matrixflow-mirrored-direct-udp-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  peer:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - worker: ubuntu-x64
+            farm: A
+            runner: ubuntu-24.04
+          - worker: ubuntu-arm64
+            farm: B
+            runner: ubuntu-24.04-arm
+    name: Direct UDP / ${{ matrix.worker }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test authenticated UDP rendezvous and packet validation
+        run: |
+          python -m py_compile experiments/network_node/direct_udp_probe.py experiments/network_node/direct_udp_probe_test.py
+          python experiments/network_node/direct_udp_probe_test.py
+      - name: Discover STUN candidates and attempt direct cross-farm UDP
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          FARM: ${{ matrix.farm }}
+        run: |
+          python experiments/network_node/direct_udp_probe.py --worker-id "${{ matrix.worker }}" --duration-seconds 25
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-direct-udp-${{ matrix.farm }}-${{ matrix.worker }}
+          path: direct-udp-output/
+          if-no-files-found: warn
+          retention-days: 7
