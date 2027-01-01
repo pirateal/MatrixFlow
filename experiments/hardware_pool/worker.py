@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Small, default-deny MatrixFlow worker runtime for Linux x86-64 and ARM64."""
 from __future__ import annotations
-import argparse, hashlib, json, os, platform, shutil, socket, time
+import argparse, hashlib, json, os, platform, shutil, socket, subprocess, time
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +39,21 @@ def hardware_inventory() -> dict[str, Any]:
             flags=sorted(set(value.split()))
     if model=="unknown":
         model=processor_fallback
+    topology={}
+    try:
+        lscpu=subprocess.run(["lscpu"],capture_output=True,text=True,check=False,timeout=3)
+        for line in lscpu.stdout.splitlines():
+            key,sep,value=line.partition(":")
+            if not sep: continue
+            key=key.strip().lower()
+            value=value.strip()
+            if key in {"model name","model"} and value and not value.isdigit():
+                if model=="unknown" or model.isdigit():
+                    model=value
+            elif key in {"socket(s)","core(s) per socket","thread(s) per core","numa node(s)"}:
+                topology[key.replace("(","_").replace(")","").replace(" ","_")]=value
+    except (OSError,subprocess.SubprocessError):
+        pass
     memory={}
     for line in read(Path("/proc/meminfo")).splitlines():
         key,sep,value=line.partition(":")
@@ -59,7 +74,7 @@ def hardware_inventory() -> dict[str, Any]:
       "os":{"system":platform.system(),"release":platform.release(),"platform":platform.platform()},
       "runtime":{"python":platform.python_version(),"implementation":platform.python_implementation()},
       "cpu":{"model":model,"architecture":platform.machine(),"logical_cpus":os.cpu_count(),
-             "flags":flags,"cache":caches},
+             "topology":topology,"flags":flags,"cache":caches},
       "memory":memory,"storage":storage,"network_interfaces":interfaces,
       "accelerators":{"nvidia_smi_available":shutil.which("nvidia-smi") is not None},
       "limitations":["Guest-visible inventory may differ from bare-metal hardware.",
