@@ -34,7 +34,7 @@ class ExecutionLeaseGuardTests(unittest.TestCase):
                 "lease_id": lease_id, "sequence": sequence, "ttl_seconds": ttl}
 
     def test_existing_worker_lease_database_is_migrated_for_host_supervisor(self):
-        legacy=self.root/"legacy-lease.sqlite3"
+        legacy=Path(self.temp.name)/"legacy-lease.sqlite3"
         with sqlite3.connect(legacy) as db:
             db.execute("""CREATE TABLE worker_execution_lease(
                 worker_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,lease_id TEXT NOT NULL,
