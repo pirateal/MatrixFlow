@@ -6,6 +6,7 @@ on:
       - matrixflow-hypercloud-foundation-v1
     paths:
       - "experiments/hypercloud/**"
+      - "experiments/hardware_pool/**"
       - ".github/workflows/matrixflow-hypercloud-demo.yml"
   pull_request:
     paths:
@@ -34,9 +35,22 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile
-        run: python -m py_compile experiments/hypercloud/server.py experiments/hypercloud/test_server.py
-      - name: Test live telemetry contracts
+        run: |
+          python -m py_compile \
+            experiments/hypercloud/server.py \
+            experiments/hypercloud/test_server.py \
+            experiments/hypercloud/elastic_demo.py \
+            experiments/hardware_pool/pool_manager.py \
+            experiments/hardware_pool/elastic_scaler.py
+      - name: Test elastic HardwarePool transitions
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
+      - name: Test live telemetry and Hypercloud facade
         run: python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
+      - name: Run elastic worker-pool demo
+        run: |
+          python experiments/hypercloud/elastic_demo.py --json > elastic-demo.json
+          python -c "import json; d=json.load(open('elastic-demo.json')); assert d['workload']['results_verified']; assert d['burst']['active'] == 8; assert d['scale_down']['active'] == 4"
+          cat elastic-demo.json
       - name: Verify dashboard assets
         run: |
           test -s experiments/hypercloud/web/index.html
