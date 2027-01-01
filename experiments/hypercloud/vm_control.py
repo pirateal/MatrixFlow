@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS vm_instances(
  vm_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL, image_id TEXT NOT NULL,
  guest_architecture TEXT NOT NULL, vcpus INTEGER NOT NULL, memory_mb INTEGER NOT NULL,
  acceleration TEXT NOT NULL, state TEXT NOT NULL, disk_bytes INTEGER NOT NULL DEFAULT 0,
- created_at REAL NOT NULL, updated_at REAL NOT NULL, last_command_id TEXT NOT NULL
+ created_at REAL NOT NULL, updated_at REAL NOT NULL, last_command_id TEXT NOT NULL,
+ worker_seen_at REAL
 );
 CREATE INDEX IF NOT EXISTS vm_instances_worker_state ON vm_instances(worker_id,state);
 """
@@ -36,7 +37,11 @@ class VmCommandQueue:
         if lease_seconds<=0 or max_attempts<1: raise ValueError("invalid lease policy")
         self.database=str(database); self.lease_seconds=lease_seconds; self.max_attempts=max_attempts
         Path(self.database).parent.mkdir(parents=True,exist_ok=True)
-        with self._connect() as db: db.executescript(SCHEMA)
+        with self._connect() as db:
+            db.executescript(SCHEMA)
+            columns={row["name"] for row in db.execute("PRAGMA table_info(vm_instances)")}
+            if "worker_seen_at" not in columns:
+                db.execute("ALTER TABLE vm_instances ADD COLUMN worker_seen_at REAL")
     def _connect(self):
         db=sqlite3.connect(self.database,timeout=15,isolation_level=None)
         db.row_factory=sqlite3.Row; db.execute("PRAGMA busy_timeout=15000"); return db
@@ -115,20 +120,56 @@ class VmCommandQueue:
                 if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id) or result.get("state")!="running":
                     db.rollback(); raise VmCommandError("create result lacks a valid running VM identity")
                 db.execute("""INSERT INTO vm_instances(vm_id,worker_id,image_id,guest_architecture,vcpus,
-                  memory_mb,acceleration,state,disk_bytes,created_at,updated_at,last_command_id)
-                  VALUES(?,?,?,?,?,?,?,'running',?,?,?,?)
+                  memory_mb,acceleration,state,disk_bytes,created_at,updated_at,last_command_id,worker_seen_at)
+                  VALUES(?,?,?,?,?,?,?,'running',?,?,?,?,?)
                   ON CONFLICT(vm_id) DO UPDATE SET worker_id=excluded.worker_id,state='running',
                   updated_at=excluded.updated_at,last_command_id=excluded.last_command_id""",
                   (vm_id,wid,payload["image_id"],payload["architecture"],payload["vcpus"],
                    payload["memory_mb"],payload["acceleration"],int(result.get("disk_bytes",0)),
-                   now,now,cid))
+                   now,now,cid,now))
             elif state=="completed" and row["operation"]=="stop":
                 vm_id=json.loads(row["payload_json"])["vm_id"]
-                db.execute("UPDATE vm_instances SET state='stopped',updated_at=?,last_command_id=? WHERE vm_id=? AND worker_id=?",
-                           (now,cid,vm_id,wid))
+                db.execute("UPDATE vm_instances SET state='stopped',updated_at=?,last_command_id=?,worker_seen_at=? WHERE vm_id=? AND worker_id=?",
+                           (now,cid,now,vm_id,wid))
             self._event(db,cid,wid,state,{"error":error} if error else {},now)
             final=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
             db.commit(); return self._decode(final)
+    def report_worker_state(self,worker_id,instances):
+        """Reconcile controller-owned VM records with a worker's local QEMU inventory."""
+        if not isinstance(worker_id,str) or not worker_id or len(worker_id)>128:
+            raise VmCommandError("invalid worker identity")
+        if not isinstance(instances,list) or len(instances)>256:
+            raise VmCommandError("VM heartbeat must contain at most 256 instances")
+        normalized={}
+        for item in instances:
+            if not isinstance(item,dict) or set(item)!={"vm_id","state","disk_bytes"}:
+                raise VmCommandError("invalid VM heartbeat entry")
+            vm_id=item["vm_id"]; state=item["state"]; disk_bytes=item["disk_bytes"]
+            if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id):
+                raise VmCommandError("invalid VM heartbeat identity")
+            if state not in {"running","stopped"}:
+                raise VmCommandError("invalid VM heartbeat state")
+            if type(disk_bytes) is not int or not 0<=disk_bytes<=2*1024*1024*1024:
+                raise VmCommandError("invalid VM heartbeat disk size")
+            if vm_id in normalized:
+                raise VmCommandError("duplicate VM heartbeat identity")
+            normalized[vm_id]=(state,disk_bytes)
+        now=time.time(); updated=0; missing=0
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            known={row["vm_id"] for row in db.execute("SELECT vm_id FROM vm_instances WHERE worker_id=?",(worker_id,))}
+            for vm_id,(state,disk_bytes) in normalized.items():
+                if vm_id not in known: continue
+                db.execute("UPDATE vm_instances SET state=?,disk_bytes=?,updated_at=?,worker_seen_at=? WHERE vm_id=? AND worker_id=?",
+                           (state,disk_bytes,now,now,vm_id,worker_id))
+                updated+=1
+            for vm_id in known-set(normalized):
+                db.execute("UPDATE vm_instances SET state='lost',updated_at=?,worker_seen_at=? WHERE vm_id=? AND worker_id=?",
+                           (now,now,vm_id,worker_id))
+                missing+=1
+            db.commit()
+        return {"worker_id":worker_id,"updated":updated,"missing":missing}
+
     def list_commands(self,limit=100):
         if type(limit) is not int or not 1<=limit<=500: raise ValueError("limit must be 1..500")
         with self._connect() as db:
