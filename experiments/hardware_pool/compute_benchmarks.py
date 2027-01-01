@@ -25,6 +25,8 @@ COMPUTE_CAPABILITIES = (
     "compute.sort",
     "compute.monte_carlo",
     "compute.truth_table",
+    "compute.cache_layout",
+    "compute.cellular_lattice",
 )
 
 
@@ -351,6 +353,87 @@ def _truth_table_output(payload: dict) -> tuple[dict, int]:
     }, repeats * 256
 
 
+
+def _cache_layout_output(payload: dict) -> tuple[dict, int]:
+    """Compare deterministic linear, tiled and cache-line-interleaved walks.
+
+    This is an access-pattern/working-set experiment. Python does not expose
+    portable hardware cache-miss counters, so the result never claims to
+    measure actual L1/L2/L3 hits or misses.
+    """
+    size_bytes = _integer(payload, "size_bytes", 4096, 4 * 1024 * 1024)
+    passes = _integer(payload, "passes", 1, 3)
+    seed = _seed(payload)
+    traversal = payload.get("traversal")
+    if traversal not in ("linear", "tiled", "line_interleaved"):
+        raise ValueError("traversal must be linear, tiled or line_interleaved")
+    pattern = bytes((index * 37 + seed * 13 + 11) & 255 for index in range(65536))
+    buffer = bytearray((pattern * ((size_bytes + len(pattern) - 1) // len(pattern)))[:size_bytes])
+    digest = hashlib.sha256()
+    checksum = 0
+    for _ in range(passes):
+        if traversal == "linear":
+            digest.update(buffer)
+            checksum += sum(buffer)
+        elif traversal == "tiled":
+            for offset in range(0, size_bytes, 4096):
+                block = buffer[offset:offset + 4096]
+                digest.update(block)
+                checksum += sum(block)
+        else:
+            for lane in range(64):
+                block = bytes(buffer[index] for index in range(lane, size_bytes, 64))
+                digest.update(block)
+                checksum += sum(block)
+    return {
+        "working_set_bytes": size_bytes,
+        "passes": passes,
+        "traversal": traversal,
+        "bytes_touched": size_bytes * passes,
+        "checksum": checksum,
+        "traversal_sha256": digest.hexdigest(),
+        "buffer_sha256": hashlib.sha256(buffer).hexdigest(),
+    }, size_bytes * passes
+
+
+def _cellular_lattice_output(payload: dict) -> tuple[dict, int]:
+    """Bounded 2D Conway Life evolution with a dead, non-wrapping boundary."""
+    width = _integer(payload, "width", 8, 128)
+    height = _integer(payload, "height", 8, 128)
+    generations = _integer(payload, "generations", 1, 64)
+    seed = _seed(payload)
+    board = [
+        bytearray(1 if ((x * 13 + y * 7 + seed * 3) % 11) < 5 else 0
+                  for x in range(width))
+        for y in range(height)
+    ]
+    for _ in range(generations):
+        next_board = [bytearray(width) for _ in range(height)]
+        for y in range(height):
+            for x in range(width):
+                neighbours = 0
+                for dy in (-1, 0, 1):
+                    ny = y + dy
+                    if not 0 <= ny < height:
+                        continue
+                    for dx in (-1, 0, 1):
+                        nx = x + dx
+                        if (dx or dy) and 0 <= nx < width:
+                            neighbours += board[ny][nx]
+                alive = board[y][x]
+                next_board[y][x] = int(neighbours == 3 or (alive and neighbours == 2))
+        board = next_board
+    raw = b"".join(board)
+    return {
+        "width": width,
+        "height": height,
+        "generations": generations,
+        "alive_cells": sum(raw),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "boundary": "dead",
+    }, width * height * generations * 9
+
+
 def execute_compute_task(task: dict) -> dict:
     """Execute one allowlisted workload and return compact, timed evidence."""
     if not isinstance(task, dict):
@@ -382,6 +465,8 @@ def execute_compute_task(task: dict) -> dict:
         "compute.sort": lambda: _sort_output(payload),
         "compute.monte_carlo": lambda: _monte_carlo_output(payload),
         "compute.truth_table": lambda: _truth_table_output(payload),
+        "compute.cache_layout": lambda: _cache_layout_output(payload),
+        "compute.cellular_lattice": lambda: _cellular_lattice_output(payload),
     }
     output, work_units = kernels[capability]()
     return {
@@ -640,6 +725,73 @@ def reference_compute_output(task: dict) -> dict:
             "sha256": digest.hexdigest(),
         }
 
+
+    if capability == "compute.cache_layout":
+        size_bytes = _integer(payload, "size_bytes", 4096, 4 * 1024 * 1024)
+        passes = _integer(payload, "passes", 1, 3)
+        seed = _seed(payload)
+        traversal = payload.get("traversal")
+        if traversal not in ("linear", "tiled", "line_interleaved"):
+            raise ValueError("traversal must be linear, tiled or line_interleaved")
+        raw = bytes((index * 37 + seed * 13 + 11) & 255
+                    for index in range(size_bytes))
+        if traversal == "linear":
+            ordered = raw
+        elif traversal == "tiled":
+            ordered = b"".join(
+                raw[offset:offset + 4096]
+                for offset in range(0, size_bytes, 4096)
+            )
+        else:
+            ordered = bytes(
+                raw[index]
+                for lane in range(64)
+                for index in range(lane, size_bytes, 64)
+            )
+        return {
+            "working_set_bytes": size_bytes,
+            "passes": passes,
+            "traversal": traversal,
+            "bytes_touched": size_bytes * passes,
+            "checksum": sum(ordered) * passes,
+            "traversal_sha256": hashlib.sha256(ordered * passes).hexdigest(),
+            "buffer_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+
+    if capability == "compute.cellular_lattice":
+        width = _integer(payload, "width", 8, 128)
+        height = _integer(payload, "height", 8, 128)
+        generations = _integer(payload, "generations", 1, 64)
+        seed = _seed(payload)
+        board = [
+            [1 if ((x * 13 + y * 7 + seed * 3) % 11) < 5 else 0
+             for x in range(width)]
+            for y in range(height)
+        ]
+        for _ in range(generations):
+            evolved = [[0] * width for _ in range(height)]
+            for y in range(height):
+                for x in range(width):
+                    neighbours = sum(
+                        board[ny][nx]
+                        for ny in range(max(0, y - 1), min(height, y + 2))
+                        for nx in range(max(0, x - 1), min(width, x + 2))
+                        if nx != x or ny != y
+                    )
+                    evolved[y][x] = int(
+                        neighbours == 3 or (board[y][x] and neighbours == 2)
+                    )
+            board = evolved
+        raw = bytes(cell for row in board for cell in row)
+        return {
+            "width": width,
+            "height": height,
+            "generations": generations,
+            "alive_cells": sum(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "boundary": "dead",
+        }
+
     raise PermissionError("no independent reference registered for capability")
 
 def build_compute_suite() -> list[dict[str, Any]]:
@@ -694,6 +846,21 @@ def build_compute_suite() -> list[dict[str, Any]]:
     for function_id in range(16):
         add(f"campaign-truth-table-{function_id}", "compute.truth_table",
             {"function_id": function_id, "repeats": 128})
+
+    # Working sets span small-cache, medium-cache and larger-cache/RAM territory.
+    # These are requested sizes, not claims about the guest's physical cache.
+    for size_bytes in (65536, 524288, 4194304):
+        for traversal in ("linear", "tiled", "line_interleaved"):
+            add(f"campaign-cache-{size_bytes}-{traversal}", "compute.cache_layout", {
+                "size_bytes": size_bytes, "passes": 1, "seed": 613,
+                "traversal": traversal,
+            })
+
+    for width, generations in ((32, 24), (64, 32)):
+        add(f"campaign-lattice-life-{width}", "compute.cellular_lattice", {
+            "width": width, "height": width, "generations": generations,
+            "seed": 719,
+        })
 
     return tasks
 
