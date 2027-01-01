@@ -13,6 +13,11 @@ class VirtualizationProbeTests(unittest.TestCase):
         self.assertEqual(mode, "kvm")
         self.assertIn("accessible /dev/kvm character device", reasons)
 
+    def test_kvm_without_qemu_is_not_vm_ready(self):
+        mode, reasons = classify_capability("x86_64", True, [])
+        self.assertEqual(mode, "unavailable")
+        self.assertTrue(any("QEMU" in reason for reason in reasons))
+
     def test_x86_tcg_fallback(self):
         mode, reasons = classify_capability("x86_64", False, ["qemu-system-x86_64"])
         self.assertEqual(mode, "tcg")
