@@ -195,7 +195,7 @@ static int run_case(size_t n,unsigned reps){
       "\"pool_init_ns\":%.0f,\"scalar_ns\":%.0f,\"compact_seq_3slot_ns\":%.0f,"
       "\"compact_tile_pool_3slot_ns\":%.0f,\"tile_pool_speedup\":%.6f,"
       "\"compact_bytes\":%zu,\"parallel_bytes\":%zu,\"checksum\":\"%016" PRIx64 "\",\"status\":\"PASS\"}\n",
-      n,nt,prep,init_ns,sm,qm,pm,qm/pm,(size_t)3*nt*sizeof(tile),(size_t)3*nt*sizeof(tile),sum);
+      WORKERS,MF_TILE_CHUNK,n,nt,prep,init_ns,sm,qm,pm,qm/pm,(size_t)3*nt*sizeof(tile),(size_t)3*nt*sizeof(tile),sum);
     for(unsigned d=0;d<TN;d++)free(scalar[d]);
     free(input);free(b);free(op);free(out);free(scratch);free((void*)pc);free(seq);free(par);free(ip);return 1;
 }
