@@ -12,6 +12,7 @@ on:
       - "experiments/distributed_llm/test_exo_matrixflow_router.py"
       - "experiments/network_node/**"
       - "docs/distributed_llm/EXO_APPLE_SILICON_QUALIFICATION.md"
+      - "docs/distributed_llm/EXO_APPLE_SILICON_MATRIXFLOW_ROUTER.md"
   workflow_dispatch:
     inputs:
       worker_count:
