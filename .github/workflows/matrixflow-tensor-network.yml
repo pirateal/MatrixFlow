@@ -38,3 +38,6 @@ jobs:
       - name: Run exact tensor and compiler tests
         working-directory: experiments/tensor_networks
         run: python -m unittest discover -v
+      - name: Benchmark smoke test (exactness checked internally)
+        working-directory: experiments/tensor_networks
+        run: python bench_mftn.py --widths 3 4 --repeats 1
