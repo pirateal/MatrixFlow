@@ -71,7 +71,7 @@ class GitHubBranchStore:
     def _validate_key(key):
         if not isinstance(key, str) or not _KEY.fullmatch(key) or ".." in key.split("/"):
             raise ValueError("key must be a safe relative path (letters, digits, dot, dash, underscore, slash)")
-        return "objects/" + key + ".json"
+        return "objects/" + key
 
     def _read_branch(self, branch, path):
         encoded_path = urllib.parse.quote(path, safe="/")
@@ -136,8 +136,8 @@ class GitHubBranchStore:
         keys = []
         for entry in tree.get("tree", []):
             path = entry.get("path", "")
-            if entry.get("type") == "blob" and path.startswith(marker) and path.endswith(".json"):
-                keys.append(path[len("objects/"):-5])
+            if entry.get("type") == "blob" and path.startswith(marker):
+                keys.append(path[len("objects/"):])
         return sorted(keys)
 
     def verify(self, key):
