@@ -1,4 +1,4 @@
-name: MiniCPM-o 2.6 runner smoke test v2
+name: MiniCPM-o 2.6 runner smoke test v3
 
 on:
   push:
@@ -33,16 +33,57 @@ jobs:
           lscpu
           free -h
           df -h
+          test "$(uname -m)" = "x86_64"
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build git git-lfs ffmpeg pkg-config
 
-      - name: Clone MiniCPM-o.cpp
+      - name: Clone pinned MiniCPM-o.cpp source
+        shell: bash
         run: |
-          git clone --recurse-submodules --depth 1 https://github.com/360CVGroup/MiniCPM-o.cpp.git /tmp/MiniCPM-o.cpp
-          git -C /tmp/MiniCPM-o.cpp submodule update --init --recursive
+          set -euxo pipefail
+          git clone https://github.com/360CVGroup/MiniCPM-o.cpp.git /tmp/MiniCPM-o.cpp
+          cd /tmp/MiniCPM-o.cpp
+          git checkout --detach 6ec07e5be99cb79980959708a0774ba74679c219
+          git submodule update --init --recursive
+          test "$(git rev-parse HEAD)" = "6ec07e5be99cb79980959708a0774ba74679c219"
+          git rev-parse HEAD | tee /tmp/minicpm-upstream-commit.txt
+
+      - name: Force explicit CPU-only runtime defaults
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd /tmp/MiniCPM-o.cpp
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("src/minicpmo.cpp")
+          source = path.read_text()
+          replacements = [
+              (r"params\.n_gpu_layers\s*=\s*29;", "params.n_gpu_layers = 0;", "GPU layers"),
+              (r"params\.cpuparams\.n_threads\s*=\s*64;", "params.cpuparams.n_threads = 4;", "CPU threads"),
+              (r"params\.cpuparams_batch\.n_threads\s*=\s*64;", "params.cpuparams_batch.n_threads = 4;", "batch CPU threads"),
+              (r"params\.speculative\.cpuparams\.n_threads\s*=\s*64;", "params.speculative.cpuparams.n_threads = 4;", "speculative CPU threads"),
+              (r"params\.speculative\.cpuparams_batch\.n_threads\s*=\s*64;", "params.speculative.cpuparams_batch.n_threads = 4;", "speculative batch CPU threads"),
+          ]
+          for pattern, replacement, label in replacements:
+              source, count = re.subn(pattern, replacement, source)
+              if count != 1:
+                  raise SystemExit(f"Expected one upstream {label} default, found {count}")
+          if "params.n_predict = 16;" not in source:
+              anchor = "params.n_gpu_layers = 0;"
+              if source.count(anchor) != 1:
+                  raise SystemExit("Could not locate CPU-only parameter anchor")
+              source = source.replace(anchor, anchor + "\n    params.n_predict = 16;", 1)
+          path.write_text(source)
+          print("MINICPM_CPU_PATCH_OK")
+          print("\n".join(line for line in source.splitlines() if "n_gpu_layers" in line or "n_predict" in line or "n_threads" in line))
+          PY
+          grep -q 'params.n_gpu_layers = 0;' src/minicpmo.cpp
+          grep -q 'params.n_predict = 16;' src/minicpmo.cpp
 
       - name: Build CPU inference and Python bindings
         shell: bash
@@ -52,7 +93,7 @@ jobs:
           cd /tmp/MiniCPM-o.cpp
           uv venv --python 3.11
           source .venv/bin/activate
-          CMAKE_ARGS='-DGGML_CUDA=OFF' uv pip install -e . --verbose
+          CMAKE_ARGS='-DGGML_CUDA=OFF -DGGML_VULKAN=OFF' uv pip install -e . --verbose 2>&1 | tee /tmp/minicpm-build.log
           python - <<'PY'
           import minicpmo_cpp
           print("MINICPMO_CPP_IMPORT_OK", minicpmo_cpp)
@@ -70,6 +111,30 @@ jobs:
           test -s /tmp/MiniCPM-o.cpp/models/minicpmo-audio-encoder_Q4_K.gguf
           test -s /tmp/MiniCPM-o.cpp/models/minicpmo-image-encoder_Q4_1.gguf
 
+      - name: Run CPU text inference first
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd /tmp/MiniCPM-o.cpp
+          source .venv/bin/activate
+          /usr/bin/time -v python - <<'PY' 2>&1 | tee /tmp/minicpm-text-inference.log
+          from minicpmo_cpp import CommonParams, MinicpmoParams, MiniCPMO
+
+          params = CommonParams(n_ctx=1024, n_keep=4, flash_attn=False)
+          model = MiniCPMO(MinicpmoParams(
+              apm_path="models/minicpmo-audio-encoder_Q4_K.gguf",
+              vpm_path="models/minicpmo-image-encoder_Q4_1.gguf",
+              llm_path="models/Model-7.6B-Q4_K_M.gguf",
+              common_params=params,
+          ))
+          model.eval_system_prompt("en")
+          result = model.chat_generate("Reply with the exact text CPU_TEXT_OK.", False)
+          print("MINICPM_CPU_TEXT_RESULT:", result)
+          if not result.strip():
+              raise SystemExit("CPU text inference returned an empty response")
+          print("MINICPM_CPU_TEXT_PASS")
+          PY
+
       - name: Run video and multimodal inference smoke test
         shell: bash
         run: |
@@ -80,15 +145,19 @@ jobs:
             --apm-path models/minicpmo-audio-encoder_Q4_K.gguf \
             --vpm-path models/minicpmo-image-encoder_Q4_1.gguf \
             --llm-path models/Model-7.6B-Q4_K_M.gguf \
+            --n-ctx 2048 --n-keep 4 \
             --video-path assets/Skiing.mp4 2>&1 | tee /tmp/minicpm-inference.log
 
       - name: Upload model test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: minicpm-o-runner-smoke-evidence-v2
+          name: minicpm-o-runner-smoke-evidence-v3
           path: |
+            /tmp/minicpm-upstream-commit.txt
+            /tmp/minicpm-build.log
             /tmp/minicpm-model-files.txt
+            /tmp/minicpm-text-inference.log
             /tmp/minicpm-inference.log
           if-no-files-found: warn
           retention-days: 7
