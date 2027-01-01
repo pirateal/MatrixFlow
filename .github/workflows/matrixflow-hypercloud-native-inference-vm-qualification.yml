@@ -1,0 +1,108 @@
+name: MatrixFlow HyperCloud Native AI and VM Qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-native-inference-vm-qualification-v1
+    paths:
+      - ".github/scripts/hypercloud_native_inference_smoke.py"
+      - ".github/workflows/matrixflow-hypercloud-native-inference-vm-qualification.yml"
+      - "experiments/hypercloud/ai_inference/**"
+      - "experiments/hypercloud/**"
+      - "experiments/distributed_storage/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-native-inference-vm-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  native-inference:
+    name: HyperCloud native inference + VM / ${{ matrix.architecture }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+            qemu_package: qemu-system-x86
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+            qemu_package: qemu-system-arm
+    env:
+      PYTHONPATH: experiments/hypercloud
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Record real worker hardware
+        run: |
+          mkdir -p runner-report
+          uname -a | tee runner-report/uname.txt
+          lscpu | tee runner-report/lscpu.txt
+          free -b | tee runner-report/memory.txt
+          df -h / | tee runner-report/storage.txt
+          test "$(uname -m)" = "${{ matrix.architecture }}"
+
+      - name: Install VM and native inference build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ${{ matrix.qemu_package }} busybox-static cpio gzip \
+            build-essential cmake git libcurl4-openssl-dev libssl-dev pkg-config
+
+      - name: Boot and stop a real HyperCloud-managed VM
+        env:
+          KEEP_WORK_DIR: "1"
+        run: |
+          mkdir -p "$RUNNER_TEMP/hypercloud-native-${{ matrix.architecture }}"
+          bash experiments/hypercloud/qemu_microvm_manager_smoke.sh \
+            ${{ matrix.architecture }} "$RUNNER_TEMP/hypercloud-native-${{ matrix.architecture }}" \
+            2>&1 | tee runner-report/vm-qualification.log
+
+      - name: Build llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON \
+            -DGGML_RPC=OFF -DLLAMA_BUILD_TESTS=OFF
+          cmake --build llama.cpp/build --config Release --target llama-server -j 2
+          test -x llama.cpp/build/bin/llama-server
+          llama.cpp/build/bin/llama-server --version | tee runner-report/llama-version.txt
+
+      - name: Download pinned Qwen3 0.6B Q4 model
+        run: |
+          python3 -m pip install --user -U huggingface_hub
+          mkdir -p models
+          "$HOME/.local/bin/hf" download bartowski/Qwen_Qwen3-0.6B-GGUF \
+            Qwen_Qwen3-0.6B-Q4_K_M.gguf \
+            --revision f9184d8b4c371cb52af5b8cb3d38e55e3cf0f4a0 \
+            --local-dir models
+          sha256sum models/Qwen_Qwen3-0.6B-Q4_K_M.gguf | tee runner-report/model-sha256.txt
+          test "$(cut -d' ' -f1 runner-report/model-sha256.txt)" = \
+            "9acfc1e001311f34b4252001b626f2e466d592a42065f66571bff3790d4e1b14"
+
+      - name: Run real inference through HyperCloud ReplicaGateway
+        run: |
+          python3 .github/scripts/hypercloud_native_inference_smoke.py \
+            --server llama.cpp/build/bin/llama-server \
+            --model models/Qwen_Qwen3-0.6B-Q4_K_M.gguf \
+            --output runner-report
+          cat runner-report/inference.json
+
+      - name: Upload VM, model and inference evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-native-inference-${{ matrix.architecture }}-${{ github.run_id }}
+          path: |
+            runner-report/
+            ${{ runner.temp }}/hypercloud-native-${{ matrix.architecture }}/logs/*.serial.log
+          if-no-files-found: warn
+          retention-days: 14
