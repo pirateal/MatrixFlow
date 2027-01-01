@@ -62,6 +62,29 @@ class VmWorkerExecutor:
             records.append({"vm_id":vm_id,"state":"running" if vm.get("running") else "stopped",
                             "disk_bytes":max(0,min(int(disk_bytes),2*1024*1024*1024))})
         return records[:256]
+    def stop_all_for_lease_expiry(self):
+        """Best-effort cooperative stop of every locally recorded running guest.
+
+        Any failed or unconfirmed stop is returned to the caller for quarantine;
+        this is not a substitute for host-level fencing.
+        """
+        stopped=[]; failures=[]
+        for vm in self.manager.list():
+            vm_id=vm.get("vm_id")
+            if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id):
+                failures.append({"vm_id":None,"reason":"invalid manager VM identity"})
+                continue
+            if not vm.get("running"):
+                continue
+            try:
+                result=self.manager.stop(vm_id)
+                if result.get("state")!="stopped" or result.get("running"):
+                    raise RuntimeError("manager did not confirm stopped state")
+                stopped.append(vm_id)
+            except Exception as exc:
+                failures.append({"vm_id":vm_id,"reason":type(exc).__name__})
+        return {"stopped":stopped,"failures":failures,"complete":not failures}
+
     def reconcile(self,command):
         """Inspect local durable VM state without replaying or mutating a command.
 
