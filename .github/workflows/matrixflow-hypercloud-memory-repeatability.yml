@@ -1,0 +1,184 @@
+name: MatrixFlow HyperCloud Memory Latency and Bandwidth Repeatability
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/cache/cache_workset_bench.c"
+      - ".github/workflows/matrixflow-hypercloud-memory-repeatability.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-memory-repeatability-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  memory-repeat:
+    name: "${{ matrix.arch }} allocation ${{ matrix.replicate }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            replicate: 1
+          - arch: x86_64
+            runner: ubuntu-24.04
+            replicate: 2
+          - arch: x86_64
+            runner: ubuntu-24.04
+            replicate: 3
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            replicate: 1
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            replicate: 2
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            replicate: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture allocation identity
+        run: |
+          set -euo pipefail
+          mkdir -p memory-results
+          {
+            echo "architecture=$(uname -m)"
+            echo "runner=${{ matrix.arch }}-${{ matrix.replicate }}"
+            echo "logical_cpus=$(getconf _NPROCESSORS_ONLN)"
+            echo "memory_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+            echo "cpu_model=$(grep -m1 -E 'model name|Hardware|Processor' /proc/cpuinfo || true)"
+            echo "cache_topology:"
+            for f in /sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,shared_cpu_list}; do
+              [ -r "$f" ] && printf '%s=' "$f" && cat "$f"
+            done
+          } | tee memory-results/inventory.txt
+          test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Compile and run sequential bandwidth and dependent pointer chase
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            experiments/cache/cache_workset_bench.c \
+            -o memory-results/cache-workset-bench
+          memory-results/cache-workset-bench \
+            --accesses 250000 --repeats 3 \
+            > memory-results/cache-workset-results.json
+          python -m json.tool memory-results/cache-workset-results.json \
+            > memory-results/cache-workset-results.pretty.json
+          python - <<'PY'
+          import json
+          report=json.load(open("memory-results/cache-workset-results.json"))
+          assert report["schema"] == "matrixflow-cache-working-set-v1"
+          assert report["cycle_validation"] == "verified_full_cycle"
+          assert report["repeats"] == 3
+          assert len(report["profiles"]) == 13
+          assert all(p["checksum"] for p in report["profiles"])
+          PY
+          cat memory-results/cache-workset-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-memory-${{ matrix.arch }}-r${{ matrix.replicate }}
+          path: memory-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  aggregate:
+    name: Aggregate six independent memory allocations
+    needs: memory-repeat
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hypercloud-memory-*
+          path: memory-artifacts
+          merge-multiple: false
+      - name: Compare repeatability across CPU architectures
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, json, os, statistics
+          from collections import defaultdict
+
+          paths=glob.glob("memory-artifacts/**/cache-workset-results.json",recursive=True)
+          assert len(paths)==6, f"expected six independent reports, got {paths}"
+          allocations=defaultdict(list)
+          checksums={}
+          for path in paths:
+              artifact=os.path.basename(os.path.dirname(path))
+              parts=artifact.replace("hypercloud-memory-","").split("-r")
+              arch,rep=parts[0],int(parts[1])
+              report=json.load(open(path))
+              assert report["schema"]=="matrixflow-cache-working-set-v1"
+              assert report["cycle_validation"]=="verified_full_cycle"
+              sizes=set()
+              for profile in report["profiles"]:
+                  size=profile["working_set_bytes"]
+                  sizes.add(size)
+                  checksum=profile["checksum"]
+                  if size in checksums:
+                      assert checksums[size]==checksum, f"checksum differs for {size} bytes"
+                  else:
+                      checksums[size]=checksum
+              assert len(sizes)==13
+              allocations[arch].append((rep,report))
+          assert len(allocations["x86_64"])==3
+          assert len(allocations["aarch64"])==3
+
+          for arch in ("x86_64","aarch64"):
+              allocations[arch].sort(key=lambda x:x[0])
+              assert [x[0] for x in allocations[arch]]==[1,2,3]
+
+          lines=[
+            "# HyperCloud memory latency and bandwidth repeatability",
+            "",
+            "- Three independent hosted-runner allocations per architecture.",
+            "- Each allocation uses three internal timing repetitions and validates a full pointer permutation cycle.",
+            "- Cross-allocation working-set checksums match.",
+            "- Values below are medians across the three independent allocation medians; ranges show allocation spread.",
+            "",
+            "| Architecture | Working set | Pointer latency median (ns/load) | Allocation range | Sequential bandwidth median (GB/s) | Allocation range |",
+            "|---|---:|---:|---:|---:|---:|",
+          ]
+          sizes=sorted(p["working_set_bytes"] for p in allocations["x86_64"][0][1]["profiles"])
+          for arch in ("x86_64","aarch64"):
+              for size in sizes:
+                  latency=[]
+                  bandwidth=[]
+                  for _,report in allocations[arch]:
+                      profile=next(p for p in report["profiles"] if p["working_set_bytes"]==size)
+                      latency.append(profile["pointer_chase_median_ns_per_load"])
+                      bandwidth.append(profile["sequential_median_GB_per_s"])
+                  lines.append(
+                    f"| {arch} | {size:,} | {statistics.median(latency):.3f} "
+                    f"| {min(latency):.3f}–{max(latency):.3f} | "
+                    f"{statistics.median(bandwidth):.3f} | "
+                    f"{min(bandwidth):.3f}–{max(bandwidth):.3f} |"
+                  )
+          lines += [
+            "",
+            "## Interpretation",
+            "",
+            "- Hosted-runner allocations are heterogeneous and virtualized; these measurements are comparative diagnostics, not calibrated hardware specifications.",
+            "- Cache topology, CPU model, frequency scaling and noisy-neighbor effects must be retained alongside every result.",
+            "- Do not claim a hardware-level latency or bandwidth limit from these samples alone.",
+          ]
+          os.makedirs("memory-summary",exist_ok=True)
+          open("memory-summary/MEMORY_REPEATABILITY.md","w").write("\n".join(lines)+"\n")
+          print("\n".join(lines))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-memory-repeatability-summary
+          path: memory-summary/MEMORY_REPEATABILITY.md
+          if-no-files-found: error
+          retention-days: 30
