@@ -202,10 +202,10 @@ jobs:
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
             --workers worker-01,worker-02,worker-03,worker-04 \
-            --public-url "$WS_URL" \\
-            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \\
-            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \\
-            --github-token "$GITHUB_TOKEN" \\
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
             --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
             --issue-number 526 --timeout 300 --hold-after-report 3600 \
