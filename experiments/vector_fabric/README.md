@@ -39,3 +39,5 @@ The full run covers 640x360, 1280x720, 1920x1080 and 3840x2160.
 3. Tile-binned CPU vector rasterizer against this direct baseline.
 4. Swarm transport with encode/decode, queue, network and compositor costs.
 5. x86-64 and ARM64 comparison; claim a swarm advantage only from end-to-end evidence.
+
+The GitHub Actions workflow runs the smoke tests and benchmark independently on x86-64 and ARM64 Linux runners.
