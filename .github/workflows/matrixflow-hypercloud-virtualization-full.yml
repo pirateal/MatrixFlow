@@ -54,6 +54,7 @@ jobs:
             experiments/hypercloud/vm_control.py \
             experiments/hypercloud/vm_worker.py \
             experiments/hypercloud/vm_disk_checkpoint.py \
+            experiments/hypercloud/vm_checkpoint_replication.py \
             experiments/hypercloud/server.py \
             experiments/hardware_pool/pool_fabric.py
       - name: Run typed VM profile and local lifecycle tests
@@ -65,6 +66,7 @@ jobs:
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_control.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_disk_checkpoint.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_checkpoint_replication.py' -v
           python3 -m unittest discover -s experiments/distributed_storage -p 'test_blob_store.py' -v
       - name: Run dashboard telemetry and bearer API tests
         run: |
