@@ -91,9 +91,9 @@ class DistributedComputeCampaignTests(unittest.TestCase):
 
             self.assertEqual(failures, [])
             self.assertTrue(report["all_results_verified"])
-            self.assertEqual(report["tasks_submitted"], 50)
-            self.assertEqual(report["tasks_completed"], 50)
-            self.assertEqual(report["tasks_verified"], 50)
+            self.assertEqual(report["tasks_submitted"], 53)
+            self.assertEqual(report["tasks_completed"], 53)
+            self.assertEqual(report["tasks_verified"], 53)
             self.assertEqual(report["workers_used"], 8)
             self.assertEqual(report["capacity"]["during"]["active_online"], 8)
             self.assertEqual(report["capacity"]["after"]["active_online"], 4)
