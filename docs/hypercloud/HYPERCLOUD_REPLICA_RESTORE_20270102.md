@@ -53,6 +53,16 @@ The integration now adds a typed `restore` operation to the existing SQLite VM c
 
 This provides a controlled stopped-VM replica restore path. It is intentionally **not** lost-worker automatic failover: a stopped inventory state is not proof that a partitioned or unreachable host cannot still execute a guest. Strong failover still needs an authoritative worker/session fencing mechanism and recovery tests proving that the old guest cannot continue running.
 
+## VM command lease expiry — side-effect quarantine
+
+A further controller-recovery hazard was identified: VM command leases use the HardwarePool lease interval, while QEMU launch, disk checkpointing and replica restore can take substantially longer. If a controller reclaims an expired VM command blindly, a side effect may already have happened on the worker. Replaying a create or restore can therefore duplicate guest execution or race disk state.
+
+The VM command queue now marks an expired leased command `uncertain` and clears its lease instead of automatically returning it to `queued`. The record explicitly says the side-effect outcome is unknown and reconciliation is required. A regression test forces a create lease to expire and confirms that repeated claims do not replay it.
+
+This is deliberately **at-most-once admission with quarantine**, not automatic exactly-once execution. It trades availability for safety until a worker inventory reconciliation can prove whether the deterministic command-derived VM identity exists and whether its guest/disk state is valid. An uncertain command must not be manually requeued merely because its worker stopped heartbeating.
+
+The updated x86-64 and ARM64 qualification is running as [#53148841054](https://github.com/pirateal/MatrixFlow/actions/runs/53148841054).
+
 ## Restore admission hardening — live source requirement
 
 After the initial restore integration, the API admission gate was tightened further. A restore request now also requires the original worker to be online and the source VM's last worker-state heartbeat to be recent (at most 90 seconds old). This rejects the straightforward lost-worker case even if the controller's VM inventory still says `stopped`. A regression test marks the source worker offline after its stop acknowledgement and confirms that restore is refused.
