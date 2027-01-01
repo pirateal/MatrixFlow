@@ -109,13 +109,31 @@ def count_chain_models_via_tt(netlist: dict, expected_output: int = 1) -> int:
     if expected_output not in (0, 1):
         raise ValueError("expected_output must be Boolean")
     train = compile_boolean_chain_to_tt(netlist)
-    state = np.sum(train.cores[0][0, :, :], axis=0)
+    # Python integers keep model counts exact beyond the int64 range.
+    state = [
+        sum(int(value) for value in train.cores[0][0, :, bond])
+        for bond in range(train.cores[0].shape[2])
+    ]
     for core in train.cores[1:-1]:
-        transition = np.sum(core, axis=1)
-        state = state @ transition
-    output_selector = train.cores[-1][:, expected_output, 0]
-    count = int(round(float(state @ output_selector)))
+        transition = [
+            [
+                sum(int(core[left, physical, right])
+                    for physical in range(core.shape[1]))
+                for right in range(core.shape[2])
+            ]
+            for left in range(core.shape[0])
+        ]
+        state = [
+            sum(state[left] * transition[left][right]
+                for left in range(len(state)))
+            for right in range(core.shape[2])
+        ]
+    output_core = train.cores[-1]
+    count = sum(
+        state[left] * int(output_core[left, expected_output, 0])
+        for left in range(len(state))
+    )
     total = 1 << len(netlist.get("inputs", []))
     if not 0 <= count <= total:
         raise AssertionError("TT model count outside input assignment range")
-    return count
+    return int(count)
