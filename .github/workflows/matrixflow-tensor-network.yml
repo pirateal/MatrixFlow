@@ -41,3 +41,6 @@ jobs:
       - name: Benchmark smoke test (exactness checked internally)
         working-directory: experiments/tensor_networks
         run: python bench_mftn.py --widths 3 4 6 8 10 12 --repeats 5
+      - name: Compare greedy and exhaustive contraction orders
+        working-directory: experiments/tensor_networks
+        run: python bench_contraction_orders.py --sizes 3 4 5 6 --repeats 1
