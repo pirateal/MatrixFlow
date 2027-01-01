@@ -13,10 +13,10 @@ This is the working checklist for HyperCloud recovery. Status changes only when 
 | HC-R1 | Define restore evidence contract | **Complete** | Exact restore result schema; command-derived VM identity; source/blob identity; architecture; disk size/SHA-256; verified and guest-ready flags; network disabled. |
 | HC-R2 | Worker-side read-only restore reconciliation | **Complete** | Inspects durable manager record, exact VM spec, allowlisted boot image, deterministic disk, complete authenticated checkpoint manifest, replica verification, local disk digest, current running state and guest serial marker. Restore absence remains ambiguous. |
 | HC-R3 | Controller-side restore completion and uncertain restore resolution | **Complete** | Authenticated worker identity and pinned command; deterministic VM ID; source remains controller-recorded stopped; digest/size must match a completed checkpoint receipt; ordinary completion updates inventory. Close the same validation gap for normal leased restore completion before marking fully complete. |
-| HC-R4 | Restore failure-injection coverage | **In progress** | Wrong digest/size, wrong VM identity, wrong source/blob, missing checkpoint receipt, missing manifest, corrupt local disk, missing guest marker, stopped guest, mismatched manager spec, and controller restart all remain fail-closed. |
-| HC-R5 | Full x86-64 + ARM64 qualification | **Previously passed; rerun after hardening** | Full workflow passes both architecture jobs, including queue/worker, API, authenticated fabric, and real QEMU create/stop regressions. |
+| HC-R4 | Restore failure-injection coverage | **Complete for current reconciliation/completion contract** | Wrong digest/size, wrong VM identity, wrong source/blob, missing checkpoint receipt, missing manifest, corrupt local disk, missing guest marker, stopped guest, mismatched manager spec, and controller restart all remain fail-closed. |
+| HC-R5 | Full x86-64 + ARM64 qualification | **Passed after hardening** | Full workflow passes both architecture jobs, including queue/worker, API, authenticated fabric, and real QEMU create/stop regressions. |
 | HC-R6 | Recovery runbook and evidence record | **In progress** | Document operator inspection, safe resolution conditions, ambiguous-state handling, and explicit non-goals. |
-| HC-R7 | Authoritative worker fencing design | **Not started** | Select a fencing authority and prove stale/partitioned workers cannot resume or continue guest execution after lease/authority loss. Heartbeats alone do not qualify. |
+| HC-R7 | Authoritative worker fencing design | **Design recorded; prototype not started** | Select a fencing authority and prove stale/partitioned workers cannot resume or continue guest execution after lease/authority loss. Heartbeats alone do not qualify. |
 | HC-R8 | Operator-controlled lost-worker failover | **Blocked on HC-R7** | Only after fencing, checkpoint freshness, replica selection, controller restart, and split-brain fault-injection tests pass. No automatic failover before then. |
 
 ## Safety invariants
@@ -34,7 +34,8 @@ This is the working checklist for HyperCloud recovery. Status changes only when 
 - [x] Implement worker-side restore inspection and controller reconciliation.
 - [x] Harden the ordinary (non-reconciliation) restore completion path to enforce checkpoint digest, size, deterministic identity, and a stopped source on a different worker.
 - [x] Add controller tests for ordinary restore completion with valid checkpoint evidence, wrong digest, and wrong command-derived VM identity; add worker tests for mismatched VM specs and symlinked restored disks.
-- [ ] Expand remaining adversarial restore result and worker-state tests.
-- [ ] Run the full x86-64 and ARM64 qualification workflow after the latest hardening commits.
-- [ ] Update this checklist and the replica-restore milestone document with exact commit/run evidence.
-- [ ] Design and test authoritative worker fencing as a separate gated workstream.
+- [x] Expand remaining adversarial restore result and worker-state tests for digest, size, command-derived identity, manager spec and disk symlink.
+- [x] Full x86-64 and ARM64 qualification after hardening: [run #53153264519](https://github.com/pirateal/MatrixFlow/actions/runs/53153264519); remote VM-control qualification: [run #53153264218](https://github.com/pirateal/MatrixFlow/actions/runs/53153264218). Both architecture jobs passed.
+- [x] Update this checklist and the replica-restore milestone document with exact commit/run evidence.
+- [x] Record the fencing threat model, authority levels, receipt contract, state machine and validation plan in HYPERCLOUD_FENCING_DESIGN_20270102.md.
+- [ ] Prototype cooperative worker lease/epoch enforcement as defense in depth; do not enable failover.
