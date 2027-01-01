@@ -11,7 +11,8 @@ class VmApiTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.db=self.root/"pool.sqlite3"
         VmCommandQueue(self.db)
-        HardwarePool(self.db,active_capacity=1,standby_capacity=0)
+        self.pool=HardwarePool(self.db,active_capacity=1,standby_capacity=0,heartbeat_timeout=3600)
+        self.pool.register("active-x86",{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
         Handler.pool_db=self.db
         Handler.storage_root=self.root/"storage"
         Handler.elastic_scaling_enabled=False
@@ -51,6 +52,22 @@ class VmApiTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as disabled:
             self.request("/api/vms/create",body,"unit-test-secret")
         self.assertEqual(disabled.exception.code,503)
+    def test_target_worker_must_be_online_active_and_architecture_compatible(self):
+        body={"request_id":"http-target-invalid","image_id":"ubuntu-minimal",
+              "architecture":"aarch64","target_worker":"active-x86"}
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            self.request("/api/vms/create",body,"unit-test-secret")
+        self.assertEqual(invalid.exception.code,400)
+    def test_stop_request_must_match_registered_vm_owner(self):
+        queue=VmCommandQueue(self.db)
+        queued=queue.enqueue_create("http-seed-vm","ubuntu-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(queued["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-owned","state":"running","disk_bytes":1048576})
+        body={"request_id":"http-stop-wrong-owner","vm_id":"vm-owned","target_worker":"other-worker"}
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            self.request("/api/vms/stop",body,"unit-test-secret")
+        self.assertEqual(invalid.exception.code,400)
     def test_unknown_request_fields_are_rejected(self):
         body={"request_id":"http-invalid","image_id":"ubuntu-minimal","architecture":"x86_64",
               "qemu_args":["-daemonize"]}
