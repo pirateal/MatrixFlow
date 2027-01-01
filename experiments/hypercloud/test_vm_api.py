@@ -1,0 +1,56 @@
+import json, tempfile, threading, unittest, urllib.error, urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from server import Handler
+from hypercloud.vm_control import VmCommandQueue
+
+class VmApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+        self.db=self.root/"pool.sqlite3"
+        VmCommandQueue(self.db)
+        Handler.pool_db=self.db
+        Handler.storage_root=self.root/"storage"
+        Handler.elastic_scaling_enabled=False
+        Handler.vm_api_token="unit-test-secret"
+        self.http=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        self.thread=threading.Thread(target=self.http.serve_forever,daemon=True)
+        self.thread.start()
+        self.base="http://127.0.0.1:"+str(self.http.server_port)
+    def tearDown(self):
+        self.http.shutdown()
+        self.http.server_close()
+        self.thread.join(timeout=2)
+        self.temp.cleanup()
+    def request(self,path,body,token=None):
+        headers={"Content-Type":"application/json"}
+        if token: headers["Authorization"]="Bearer "+token
+        req=urllib.request.Request(self.base+path,data=json.dumps(body).encode(),headers=headers,method="POST")
+        return urllib.request.urlopen(req)
+    def test_create_requires_bearer_and_queues_typed_command(self):
+        body={"request_id":"http-create-1","image_id":"ubuntu-minimal","architecture":"x86_64",
+              "vcpus":1,"memory_mb":256,"acceleration":"tcg","timeout_seconds":120}
+        with self.assertRaises(urllib.error.HTTPError) as denied: self.request("/api/vms/create",body)
+        self.assertEqual(denied.exception.code,401)
+        with self.request("/api/vms/create",body,"unit-test-secret") as response:
+            self.assertEqual(response.status,202)
+            result=json.loads(response.read())
+        self.assertTrue(result["accepted"])
+        with urllib.request.urlopen(self.base+"/api/vms") as response:
+            inventory=json.loads(response.read())
+        self.assertEqual(inventory["commands"][0]["request_id"],"http-create-1")
+    def test_disabled_api_refuses_even_valid_token(self):
+        Handler.vm_api_token=None
+        body={"request_id":"http-disabled","image_id":"ubuntu-minimal","architecture":"x86_64"}
+        with self.assertRaises(urllib.error.HTTPError) as disabled:
+            self.request("/api/vms/create",body,"unit-test-secret")
+        self.assertEqual(disabled.exception.code,503)
+    def test_unknown_request_fields_are_rejected(self):
+        body={"request_id":"http-invalid","image_id":"ubuntu-minimal","architecture":"x86_64",
+              "qemu_args":["-daemonize"]}
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            self.request("/api/vms/create",body,"unit-test-secret")
+        self.assertEqual(invalid.exception.code,400)
+
+if __name__=="__main__": unittest.main(verbosity=2)
