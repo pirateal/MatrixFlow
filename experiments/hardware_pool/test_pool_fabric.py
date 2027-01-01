@@ -51,6 +51,12 @@ class PoolFabricRpcTests(unittest.TestCase):
             completed=recv_rpc(client)["data"]
             self.assertEqual(completed["state"],"completed")
             self.assertEqual(completed["result"]["vm_id"],"vm-test")
+            send_rpc(client,{"op":"vm_heartbeat","worker_id":"spoofed-worker",
+                "instances":[{"vm_id":"vm-test","state":"stopped","disk_bytes":1048576}]})
+            heartbeat=recv_rpc(client)
+            self.assertTrue(heartbeat["ok"],heartbeat)
+            self.assertEqual(heartbeat["data"]["worker_id"],"authenticated-worker")
+            self.assertEqual(queue.list_instances()[0]["state"],"stopped")
             client.close(); thread.join(timeout=2)
 
 if __name__=="__main__": unittest.main()
