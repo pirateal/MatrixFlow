@@ -205,6 +205,13 @@ class SwarmConsoleTests(unittest.TestCase):
         self.assertIn('id="tasks"', page)
         self.assertIn('id="workspace"', page)
         self.assertIn("External API", page)
+        workflow_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "matrixflow-mobile-swarm-console.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        self.assertIn('RUNNER_USER="alex"', workflow)
+        self.assertIn('x11vnc -display :1 -listen 127.0.0.1 -rfbport 5900 -forever -shared -nopw', workflow)
+        self.assertIn('websockify --web=/usr/share/novnc', workflow)
+        self.assertNotIn('BasicHTTPAuth', workflow)
+        self.assertNotIn('--auth-source="matrixflow:$OPERATOR_TOKEN"', workflow)
 
 if __name__ == "__main__":
     unittest.main()
