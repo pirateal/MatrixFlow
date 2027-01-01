@@ -7,6 +7,8 @@ on:
       - "experiments/hardware_pool/swarm_console.py"
       - "experiments/hardware_pool/pool_fabric.py"
       - "experiments/hardware_pool/pool_manager.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/reverse_tcp_bridge_resilience_test.py"
       - ".github/workflows/matrixflow-mobile-swarm-console.yml"
   workflow_dispatch:
 permissions:
@@ -171,7 +173,7 @@ jobs:
           fi
 
           PUBLIC_READY=0
-          for attempt in $(seq 1 180); do
+          for attempt in $(seq 1 60); do
             if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/" 2>/dev/null | grep -q 'MATRIXFLOW / SWARM DECK' &&
                curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/api/v1/health" 2>/dev/null | grep -q '"ok": true\|"ok":true'; then
               PUBLIC_READY=1
