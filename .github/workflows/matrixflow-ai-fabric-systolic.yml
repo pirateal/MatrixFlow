@@ -1,4 +1,4 @@
-name: MatrixFlow AI Fabric Systolic Experiment
+name: MatrixFlow AI Fabric Systolic and Transformer Experiments
 on:
   push:
     branches: [matrixflow-ai-fabric-systolic-v1]
@@ -48,4 +48,54 @@ jobs:
           path: |
             ai-fabric-gemm.json
             runner-metadata.json
+          if-no-files-found: error
+
+  transformer:
+    name: Qwen2.5 0.5B CPU inference / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - name: Checkout llama.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: master
+          path: llama.cpp
+      - name: Build CPU inference and benchmark tools
+        run: |
+          cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=OFF
+          cmake --build llama.cpp/build --config Release -j 2 --target llama-bench llama-cli
+      - name: Download pinned Qwen2.5 0.5B Q4_K_M model
+        run: |
+          mkdir -p models
+          curl -fL --retry 4 --retry-delay 2 "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" -o models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+          echo "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653  models/qwen2.5-0.5b-instruct-q4_k_m.gguf" | sha256sum -c -
+      - name: Benchmark transformer prefill and token generation
+        run: |
+          ./llama.cpp/build/bin/llama-bench -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf -p 128 -n 64 -r 3 -t 2 | tee transformer-bench.txt
+      - name: Verify real model generation
+        run: |
+          ./llama.cpp/build/bin/llama-cli -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf -p "Explain why matrix multiplication is important in transformer language models." -n 48 -t 2 --temp 0 --no-display-prompt --simple-io > transformer-generation.txt
+          test -s transformer-generation.txt
+          cat transformer-generation.txt
+      - name: Record runner information
+        run: |
+          python3 - <<'PY'
+          import json,platform,os
+          d={"machine":platform.machine(),"processor":platform.processor(),"logical_cpus":os.cpu_count(),"model":"Qwen2.5-0.5B-Instruct Q4_K_M","runtime":"llama.cpp CPU"}
+          try: d["cpuinfo"]=open("/proc/cpuinfo").read().splitlines()[:35]
+          except OSError: pass
+          json.dump(d,open("transformer-runner.json","w"),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transformer-qwen05b-${{ matrix.os }}
+          path: |
+            transformer-bench.txt
+            transformer-generation.txt
+            transformer-runner.json
           if-no-files-found: error
