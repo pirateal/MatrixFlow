@@ -1,0 +1,114 @@
+# MatrixFlow NPU / heterogeneous accelerator research
+
+Status: research and CPU-only interface prototype; no Qualcomm hardware or SDK execution has been performed.
+Branch: `matrixflow-npu-heterogeneous-research-v1`
+
+## Research question
+
+Can MatrixFlow's programmable FP4 logic fabric and cache-local CPU execution coexist with fixed-function neural accelerators such as Qualcomm Hexagon, while retaining MatrixFlow's own graph, semantics, and scheduler?
+
+The working hypothesis is yes as a heterogeneous execution system, but not by reconfiguring the NPU into an FPGA. The NPU remains fixed silicon. MatrixFlow can compile or translate selected graph regions into supported accelerator operations, submit them through a vendor runtime, and route unsupported or exact-logic regions to CPU backends.
+
+## Findings from public Qualcomm material
+
+Qualcomm AI Engine Direct (QNN) exposes accelerator-specific APIs and libraries for Qualcomm CPU, GPU and Hexagon NPU. Its architecture includes tools, device, backend, context, graph and operation-package registry. It can be used directly or through higher-level runtimes such as ONNX Runtime and TensorFlow Lite.
+
+Qualcomm documents custom operation packages for HTP. These are meaningful programmability, but they are custom operators inside a fixed accelerator architecture, not user-defined silicon routing or FPGA LUT reconfiguration. The custom operator must obey the SDK's tensor, memory, compiler and target-architecture contracts.
+
+Hexagon's HVX is a SIMD coprocessor with vector registers, compute units and dedicated memory. It is a possible lower-level target for selected MatrixFlow vector primitives, but access to HVX and HTP is SDK-, target- and device-dependent. HVX code is not equivalent to arbitrary HTP tensor-core programming.
+
+Primary references:
+- Qualcomm AI Engine Direct SDK: https://www.qualcomm.com/developer/software/qualcomm-ai-engine-direct-sdk
+- Qualcomm Hexagon overview: https://www.qualcomm.com/processors/hexagon
+- Qualcomm Hexagon SDK: https://www.qualcomm.com/developer/software/list
+- Qualcomm QAIRT HTP custom-op tutorial: https://docs.qualcomm.com/nav/home/htp_auto_tutorial_3_la_gvm.html?product=924033590759186372
+- Qualcomm QAIRT operation-package generation: https://docs.qualcomm.com/bundle/publicresource/topics/80-63442-10/op_package_gen_example.html
+- ONNX Runtime QNN Execution Provider: https://onnxruntime.ai/docs/execution-providers/QNN-ExecutionProvider.html
+- ExecuTorch Qualcomm custom-op example: https://github.com/pytorch/executorch/tree/main/examples/qualcomm/custom_op
+
+## Relevance to MatrixFlow
+
+MatrixFlow already has a generic LUT2 representation: each four-bit descriptor encodes one two-input Boolean truth table. It composes these into a four-bit ALU and a bit-sliced 64-lane implementation. This is a strong candidate for a backend-neutral graph representation, but the current CPU implementation is not an NPU kernel.
+
+The first mapping classification should be:
+
+| MatrixFlow operation | Initial target | Reason |
+|---|---|---|
+| LUT2 / arbitrary Boolean gate | CPU | Not a standard neural tensor operator; preserve exact logic |
+| FP4 bit-sliced ALU / control | CPU | Small bitwise/control work; avoid quantization and graph-conversion overhead |
+| Large dense INT8 GEMM | NPU candidate | Common tensor-accelerator workload if shape/layout/quantization are supported |
+| Convolution / supported activation | NPU candidate | Common neural-network operators |
+| Reductions / normalization | Conditional | Runtime and SoC support vary |
+| Custom MatrixFlow fused op | Experimental NPU custom-op candidate | Requires a working HTP op package and hardware validation |
+| Unsupported / exact fallback | CPU | Correctness and portability |
+
+Important: the four-bit LUT2 descriptor used by this project is a Boolean truth-table encoding, not IEEE FP4 floating point. Do not silently reinterpret it as a neural-network FP4 datatype.
+
+## Proposed execution model
+
+1. MatrixFlow owns the canonical graph, operation semantics, data dependencies and distributed scheduling.
+2. A capability probe reports backend identity, operation support, precision, shape/layout limits, memory constraints, runtime version and device identity.
+3. A planner partitions the graph only where the backend explicitly advertises support.
+4. A QNN adapter lowers eligible graph segments to QNN/QAIRT graphs or registered custom operation packages.
+5. CPU backends retain FP4 logic, control flow, exact operations and unsupported nodes.
+6. HyperCloud treats an NPU as a worker capability, not as a different source of truth. Work is dispatched only after authenticated worker registration and capability negotiation.
+
+Do not move tiny nodes to an NPU merely because a device advertises high TOPS. Graph compilation, quantization, buffer copies, synchronization and launch overhead can dominate. Partitioning should eventually use measured per-operation latency and transfer costs, not peak TOPS.
+
+## Programmability boundaries
+
+| Level | Research conclusion |
+|---|---|
+| Load different models / graphs | Supported through vendor runtimes |
+| Change weights, tensor dimensions and supported graph structure | Supported within device/runtime limits |
+| Add custom neural-network operators | Supported on documented QNN/HTP paths, subject to SDK and target constraints |
+| Write lower-level Hexagon DSP / HVX code | Supported on compatible targets using Hexagon SDK |
+| Arbitrarily rewire HTP tensor hardware | Not exposed as an FPGA-style fabric |
+| Replace the physical NPU datapath with MatrixFlow circuits | Not supported by the public programming model |
+
+## CPU-only prototype in this branch
+
+`experiments/npu_backend/npu_backend_contract.py` is a vendor-neutral capability and graph-partitioning contract. It is deliberately executable on ordinary x86 and ARM CPUs without a Qualcomm SDK. It does not emulate NPU performance or claim that a real device is present.
+
+The tests establish:
+- unsupported operations remain on CPU;
+- standard tensor operations are delegated only when operation, precision and shape constraints match;
+- custom MatrixFlow operators remain on CPU unless an explicit backend capability advertises them;
+- graph order and node identity are preserved.
+
+This is an interface/planning test, not an accelerator benchmark.
+
+## Experimental sequence
+
+### Stage 1 — Interface and mapping (this branch)
+- Document the real Qualcomm software boundary.
+- Define portable backend capability descriptors.
+- Test conservative CPU/NPU partition decisions on x86 and ARM.
+- Preserve exact CPU execution as the reference.
+
+### Stage 2 — SDK feasibility audit
+Without hardware, inspect publicly available SDK headers, examples and licensing/access requirements. Establish which target boards and Hexagon generations are supported. Do not download large proprietary SDKs or add SDK credentials to CI.
+
+### Stage 3 — Hardware-backed proof
+When a compatible Qualcomm board becomes available:
+- identify SoC, HTP architecture, firmware, QAIRT/QNN and Hexagon SDK versions;
+- run Qualcomm-provided samples first;
+- build one simple custom operation package;
+- compare CPU and HTP outputs exactly where semantics allow;
+- record warm-up, compile time, transfer time, execution time, power if measurable, and fallback rate.
+
+### Stage 4 — MatrixFlow mapping
+Try one substantial INT8 GEMM first, then a fused MatrixFlow-specific operation. Keep LUT2 and exact FP4 control on CPU unless a custom-op proof demonstrates correctness and a worthwhile speedup. Benchmark end-to-end latency, not TOPS claims.
+
+## Acceptance criteria
+
+No claim of NPU acceleration until:
+1. a real supported device and runtime are identified;
+2. the operation is confirmed to execute on HTP (not silently fall back to CPU);
+3. output correctness is checked against the CPU reference;
+4. compilation, transfer and execution costs are reported separately;
+5. repeatable end-to-end performance beats the appropriate CPU baseline.
+
+## Current conclusion
+
+The technique is worth pursuing. The practical opportunity is not to turn a Qualcomm NPU into a reconfigurable FPGA. It is to let MatrixFlow preserve its own programmable logic model while offloading selected dense tensor workloads—and possibly carefully designed custom operators—to a fixed, specialised accelerator through a supported programming interface.
