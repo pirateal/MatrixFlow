@@ -1,0 +1,48 @@
+name: MatrixFlow NPU Backend Contract
+
+on:
+  push:
+    branches:
+      - matrixflow-npu-heterogeneous-research-v1
+    paths:
+      - "experiments/npu_backend/**"
+      - "docs/hardware/matrixflow-npu-heterogeneous-research.md"
+      - ".github/workflows/matrixflow-npu-backend-contract.yml"
+  pull_request:
+    paths:
+      - "experiments/npu_backend/**"
+      - "docs/hardware/matrixflow-npu-heterogeneous-research.md"
+      - ".github/workflows/matrixflow-npu-backend-contract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: CPU-only contract (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify runner architecture
+        run: |
+          python3 - <<'PY'
+          import platform
+          expected = "${{ matrix.arch }}"
+          actual = platform.machine().lower()
+          aliases = {"amd64": "x86_64", "arm64": "aarch64"}
+          actual = aliases.get(actual, actual)
+          assert actual == expected, (expected, actual)
+          print(f"runner architecture: {actual}")
+          PY
+      - name: Run backend contract tests
+        working-directory: experiments/npu_backend
+        run: python3 -m unittest -v
