@@ -26,8 +26,10 @@ jobs:
       - name: Install Ollama and OpenCode
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
+          npm config set prefix "$HOME/.local"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           npm install --global opencode-ai
-          opencode --version | tee results/opencode-version.txt
+          "$HOME/.local/bin/opencode" --version | tee results/opencode-version.txt
           ollama serve > results/ollama.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
       - name: Pull Strata Eco
