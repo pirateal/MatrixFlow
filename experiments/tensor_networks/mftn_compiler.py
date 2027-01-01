@@ -129,3 +129,14 @@ def evaluate_boolean_circuit(netlist: dict, values: dict[str, int]) -> dict[str,
             raise ValueError(f"unsupported Boolean gate: {op}")
         wires[str(gate["output"])] = result
     return {name: wires[name] for name in netlist.get("outputs", [])}
+
+
+def compile_boolean_network(netlist: dict):
+    """Compile a Boolean netlist into the validated named-index MFTN IR."""
+    from network_ir import TensorNetwork
+
+    tensors = compile_boolean_circuit(netlist)
+    open_indices = tuple(
+        list(netlist.get("inputs", [])) + list(netlist.get("outputs", []))
+    )
+    return TensorNetwork(tuple(tensors), open_indices)
