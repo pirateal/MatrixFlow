@@ -134,3 +134,30 @@ bound to localhost unless authentication and TLS are configured externally.
 python3 -m unittest discover -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
 python3 -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
 ```
+
+## Eight-worker distributed CPU campaign
+
+A larger qualification suite now uses the existing authenticated
+`pool_fabric.py` worker network and HardwarePool task leases. It submits 53
+deterministic jobs across FP4 arithmetic, INT32 GEMM, Mandelbrot rendering,
+SHA-256, memory scans, prime sieves, sorting, Monte Carlo sampling and all
+16 FP4 Boolean truth tables.
+
+Run the GitHub Actions workflow
+`.github/workflows/matrixflow-hypercloud-compute-campaign.yml` manually to
+provision one controller plus four Ubuntu x86-64 and four Ubuntu ARM64 workers.
+The controller promotes the standby cohort to eight active workers, waits for
+fresh worker heartbeats, runs the campaign, verifies every output against a
+controller-side reference, returns to 4 active + 4 standby, and then runs the
+existing failover and storage-replica qualification.
+
+The workflow stores the controller log, a machine-readable compute report,
+preflight test results and individual worker hardware inventories. It uses
+the existing MatrixFlow pinned-TLS reverse-link/MuxTunnel path; it does not
+create a second networking layer or enable arbitrary shell tasks.
+
+See
+`docs/hypercloud/HYPERCLOUD_DISTRIBUTED_COMPUTE_CAMPAIGN.md` for workload
+sizes, metrics, run conditions and interpretation. A successful local workload
+test is not itself proof of remote scaling: the eight-runner workflow must pass
+and all 53 networked task results must be verified.
