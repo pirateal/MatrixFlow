@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 REPO = "LiquidAI/LFM2-24B-A2B-GGUF"
 FILES = {
     "local": ("LFM2-24B-A2B-Q4_K_M.gguf", 14_000_000_000),
-    "distributed": ("LFM2-24B-A2B-Q8_0.gguf", 25_000_000_000),
+    "distributed": ("LFM2-24B-A2B-Q4_K_M.gguf", 14_000_000_000),
 }
 
 def sha256(path: pathlib.Path) -> str:
@@ -96,9 +96,76 @@ def run_generation(base: str, tokens: int, timeout: int) -> dict:
         "text":((response.get("choices") or [{}])[0].get("message") or {}).get("content","")
     }
 
+
+def run_opencode(base: str, out: pathlib.Path, timeout: int, context: int) -> dict:
+    """Exercise OpenCode's OpenAI-compatible provider and a real file tool."""
+    project = out / "opencode-project"
+    project.mkdir(parents=True, exist_ok=True)
+    config = {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "matrixflow/lfm2",
+        "providers": {
+            "matrixflow": {
+                "name": "MatrixFlow llama.cpp",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": base + "/v1", "apiKey": "matrixflow-local"},
+                "models": {
+                    "lfm2": {
+                        "name": "LFM2-24B-A2B Q4_K_M",
+                        "capabilities": {"tool_call": True},
+                        "limit": {"context": context, "output": 128},
+                    }
+                },
+            }
+        },
+    }
+    (project / "opencode.json").write_text(json.dumps(config, indent=2) + "\n")
+    install_log = out / "opencode-install.log"
+    with install_log.open("w") as log:
+        install = subprocess.run(
+            ["npm", "install", "--global", "@opencode/cli"],
+            stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False,
+        )
+    if install.returncode:
+        raise RuntimeError(f"OpenCode CLI installation failed; see {install_log}")
+    prompt = (
+        "Use your file-writing tool to create opencode-proof.txt in the current "
+        "project with exactly this one line: MATRIXFLOW_LFM2_OPENCODE_TOOL_PASS. "
+        "Then read the file with your file-reading tool and confirm its exact contents. "
+        "Do not just print the line; actually create and read the file."
+    )
+    command = [
+        "opencode", "run", "--model", "matrixflow/lfm2",
+        "--auto", "--format", "json", prompt,
+    ]
+    started = time.monotonic()
+    proc = subprocess.run(
+        command, cwd=project, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, timeout=timeout, check=False,
+    )
+    elapsed = time.monotonic() - started
+    (out / "opencode-run.log").write_text(proc.stdout)
+    proof = project / "opencode-proof.txt"
+    actual = proof.read_text().strip() if proof.exists() else None
+    expected = "MATRIXFLOW_LFM2_OPENCODE_TOOL_PASS."
+    if proc.returncode or actual != expected:
+        raise RuntimeError(
+            f"OpenCode tool smoke test failed rc={proc.returncode}; "
+            f"proof={actual!r}; see {out / 'opencode-run.log'}"
+        )
+    version = subprocess.run(
+        ["opencode", "--version"], text=True, capture_output=True,
+        timeout=30, check=False,
+    ).stdout.strip()
+    return {
+        "status": "PASS", "elapsed_seconds": round(elapsed, 3),
+        "cli_version": version, "provider": "matrixflow/lfm2",
+        "tool_test": "write file then read it back", "proof": actual,
+    }
+
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("--mode",choices=["baseline","replica","distributed"],required=True)
+    ap.add_argument("--mode",choices=["baseline","replica","distributed","opencode"],required=True)
     ap.add_argument("--node",type=int,required=True)
     ap.add_argument("--llama-server",required=True)
     ap.add_argument("--model-dir",default="model-cache")
@@ -129,13 +196,13 @@ def main():
         status["model_bytes"]=model.stat().st_size
         status["model_sha256"]=sha256(model)
         cmd=[a.llama_server,"--model",str(model),"--ctx-size",str(a.context),
-             "--threads",str(a.threads),"--host","127.0.0.1","--port","8080","--jinja"]
+             "--threads",str(a.threads),"--host","127.0.0.1","--port","8080","--jinja",
+             "--flash-attn","on"]
         if a.mode=="distributed":
-            # Row splitting forces every remote CPU RPC device to participate in
-            # each split tensor, rather than relying on layer placement heuristics.
-            # This is a capacity-first diagnostic; expect extra network traffic.
+            # Layer splitting keeps each layer's weights on one remote worker.
+            # This reduces cross-runner activation traffic compared with row splitting.
             cmd += ["--n-gpu-layers","99","--rpc",a.rpc,
-                    "--split-mode","row","--tensor-split","1,1,1,1","-lv","5"]
+                    "--split-mode","layer","--tensor-split","1,1,1,1","-lv","5"]
             cmd[cmd.index("--threads")+1]="1"
         status["server_command"]=cmd
         env=os.environ.copy()
@@ -148,12 +215,18 @@ def main():
         wait_health("http://127.0.0.1:8080",server,log,a.timeout)
         status["model_load_seconds"]=round(time.monotonic()-start,2)
         status["generation"]=run_generation("http://127.0.0.1:8080",a.tokens,a.timeout)
+        if a.mode=="opencode":
+            status["opencode"]=run_opencode(
+                "http://127.0.0.1:8080", out, a.timeout, a.context
+            )
         status["status"]="PASS"
         if a.mode=="distributed":
-            status["rpc_split_mode"]="row"
-            status["interpretation"]="One Q8_0 LFM2-24B-A2B model was loaded through four remote CPU RPC devices using row-split tensor placement."
+            status["rpc_split_mode"]="layer"
+            status["interpretation"]="One Q4_K_M LFM2-24B-A2B model was loaded through four remote CPU RPC devices using layer-split placement to reduce inter-node activation traffic."
         elif a.mode=="baseline":
             status["interpretation"]="One complete Q4_K_M LFM2-24B-A2B model ran on one CPU host."
+        elif a.mode=="opencode":
+            status["interpretation"]="OpenCode connected to the local llama.cpp OpenAI-compatible endpoint and completed a real file-write/read tool cycle."
         else:
             status["interpretation"]="One complete Q4_K_M model ran independently on this replica; compare all four node artifacts for aggregate throughput."
     except Exception as e:
