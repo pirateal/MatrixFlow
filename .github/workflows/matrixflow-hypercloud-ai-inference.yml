@@ -1,0 +1,39 @@
+name: MatrixFlow HyperCloud AI Inference Contracts
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-distributed-ai-v1
+    paths:
+      - "experiments/hypercloud/ai_inference/**"
+      - "experiments/hypercloud/test_ai_model_manifest.py"
+      - "docs/hypercloud/DISTRIBUTED_AI_INFERENCE_PLAN.md"
+      - ".github/workflows/matrixflow-hypercloud-ai-inference.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-ai-inference-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  model-contracts:
+    name: Model manifest contract tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run model manifest tests
+        run: |
+          python -m unittest discover -s experiments/hypercloud -p 'test_ai_model_manifest.py' -v
+      - name: Run existing Hypercloud control-plane tests
+        run: |
+          python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
