@@ -26,7 +26,7 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [x] Compare scalar reference and cache-blocked implementations on identical deterministic inputs; all checksums matched for 128/256/512 matrices and 16/32/64 tiles.
 - [ ] Verify exact checksums before reporting speedup.
 - [x] Initial 128/256/512 matrix and 16/32/64 tile sweep completed on x86-64 and ARM64; larger cache/RAM working-set sweeps remain open.
-- [ ] Add memory bandwidth/latency, sequential scan and pointer-chase diagnostics.
+- [x] Integrate existing sequential-scan and dependent pointer-chase diagnostics (`experiments/cache/cache_workset_bench.c`) into the unified cross-architecture workflow; new run pending.
 - [ ] Capture compiler vectorization reports and inspect generated code.
 - [ ] Add SIMD only after runtime feature detection.
 - [ ] Record hardware counters only when unprivileged access is available.
@@ -35,8 +35,8 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [x] Re-ran exhaustive FP4 SIMD correctness tests: 65,536 byte-pairs per backend passed on both architectures (x86 scalar/AVX2/AVX-512; ARM scalar/NEON/SVE).
 - [x] Re-ran MatrixFlow Cache Compute Engine across five profiles through 64 MiB input arrays; report validators passed on x86-64 and ARM64.
 - [ ] Compare scalar, runtime-selected SIMD and fused/blocked FP4 kernels.
-- [ ] Add deterministic tensor contraction with independent reference.
-- [ ] Measure data movement, working set and exact output equality.
+- [x] Implement exact integer three-tensor contraction with independent direct reference and both contraction orders; cross-architecture workflow validation pending.
+- [x] Tensor contraction lab reports dimensions, estimated FLOPs, timings and checksum; run qualification pending.
 - [ ] Describe software execution accurately; do not claim physical FPGA execution or clock-cycle elimination.
 
 ## Priority 3 — CPU AI qualification
@@ -47,10 +47,10 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - [ ] Compare host and guest only under matched conditions.
 
 ## Priority 4 — compiler and kernel factory
-- [ ] Establish C ABI and kernel metadata contract.
+- [x] Prototype a C ABI descriptor contract for statically linked kernels.
 - [ ] Compare baseline and optimized compiler flags.
 - [ ] Capture vectorization diagnostics.
-- [ ] Prototype a bounded kernel registry and safe precompiled-kernel selection.
+- [x] Implement allowlisted precompiled `add_u32` registry with metadata-based scalar/unrolled selection; cross-architecture qualification pending.
 - [ ] Evaluate LLVM/MLIR only when measurements identify a useful gap.
 - [ ] Defer arbitrary JIT execution until isolation and validation are designed.
 
@@ -91,6 +91,14 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - x86-64 4D-lattice D/A median speedups: 1 MiB 1.122x; 4 MiB 1.169x (range 1.047–1.174x); 16 MiB 1.151x (1.120–1.229x); 64 MiB 1.163x (1.152–1.167x). The 4 MiB and larger profiles showed a consistent positive signal across all three allocations.
 - ARM64 D/A: 4 MiB 1.010x (range 1.001–1.012x) and 64 MiB 1.025x (1.020–1.026x); smaller profiles were neutral or slightly slower. This remains a modest architecture-specific effect.
 - Combined interpretation from two separate campaigns: the 4D layout is now a strong candidate for larger x86-64 working sets, but it is not a universal default. ARM64 benefits are smaller and workload/working-set dependent. Preserve selectable execution strategies and continue testing on additional tensor and logic workloads.
+
+## New kernel-lab extensions — run pending
+
+- Added `experiments/hypercloud/kernel_lab/tensor_contraction_lab.c`: exact integer (A[m,k]B[k,n]C[n,p]) contraction, independent direct reference, left/right association comparison, cost estimates and median timings. Workflow cases intentionally exercise both cheaper contraction orders.
+- Added `experiments/cache/cache_workset_bench.c` to the unified workflow for sequential scan bandwidth and dependent pointer-chase latency at 13 working-set sizes (4 KiB–16 MiB).
+- Added a bounded C ABI kernel registry (`matrixflow_kernel_registry.h/.c`) with statically linked implementations only; no runtime code generation or arbitrary JIT. A correctness test verifies small/large selection, modulo-2^32 addition and unknown-operation rejection.
+- Added compiler vectorization report, assembly output, compiler version and native disassembly to the workflow artifacts.
+- Cross-architecture workflow run for these additions is pending: [latest kernel lab](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-hypercloud-unified-kernel-lab.yml).
 
 ## Remaining high-value work
 - [ ] Add an independent tensor-contraction workload and compare contraction order/layouts.
