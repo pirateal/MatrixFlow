@@ -13,6 +13,7 @@
 #endif
 #define QK 32
 #define REPEATS 9
+/* GGML adapter uses upstream block definitions from quants.h; local layouts are ABI-checked above. */
 typedef struct { uint16_t d; uint8_t qs[16]; } block_q4_0;
 typedef struct { uint16_t d; int8_t qs[32]; } block_q8_0;
 _Static_assert(sizeof(block_q4_0) == 18, "GGML Q4_0 block layout must be 18 bytes");
