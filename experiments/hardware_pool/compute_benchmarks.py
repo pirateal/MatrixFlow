@@ -1,0 +1,447 @@
+"""Deterministic, bounded CPU workloads for MatrixFlow distributed qualification.
+
+Inputs are compact task descriptors. Workers generate fixtures locally and
+return result digests/checksums rather than shipping large input/output arrays.
+All algorithms use Python's standard library and are CPU-first on x86-64/ARM64.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+import random
+import struct
+import time
+import zlib
+from typing import Any
+
+COMPUTE_CAPABILITIES = (
+    "compute.fp4_vector",
+    "compute.int32_gemm",
+    "compute.mandelbrot_tile",
+    "compute.sha256",
+    "compute.memory_scan",
+    "compute.prime_sieve",
+    "compute.sort",
+    "compute.monte_carlo",
+    "compute.truth_table",
+)
+
+
+def _integer(payload: dict, name: str, low: int, high: int) -> int:
+    value = payload.get(name)
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{name} must be an integer in {low}..{high}")
+    return value
+
+
+def _seed(payload: dict) -> int:
+    return _integer(payload, "seed", 0, 0x7FFFFFFF)
+
+
+def _fp4_values(length: int, seed: int, operation: str) -> tuple[dict, int]:
+    if operation not in ("add", "xor"):
+        raise ValueError("FP4 operation must be add or xor")
+    packed = bytearray((length + 1) // 2)
+    total = carry_count = 0
+    for i in range(length):
+        a = (i * 17 + seed * 3 + (i >> 4)) & 15
+        b = (i * 29 + seed * 7 + (i >> 3)) & 15
+        if operation == "add":
+            value = (a + b) & 15
+            carry_count += int(a + b > 15)
+        else:
+            value = a ^ b
+        total += value
+        byte_index = i >> 1
+        if i & 1:
+            packed[byte_index] |= value
+        else:
+            packed[byte_index] = value << 4
+    return {
+        "operation": operation,
+        "cells": length,
+        "sha256": hashlib.sha256(packed).hexdigest(),
+        "sum": total,
+        "carry_count": carry_count,
+        "packed_bytes": len(packed),
+    }, length
+
+
+def _gemm_inputs(size: int, seed: int) -> tuple[list[int], list[int]]:
+    a = [((i * 13 + k * 7 + seed * 3) % 17) - 8
+         for i in range(size) for k in range(size)]
+    b = [((k * 11 + j * 5 + seed * 7) % 17) - 8
+         for k in range(size) for j in range(size)]
+    return a, b
+
+
+def _gemm_fast(size: int, seed: int) -> tuple[dict, int]:
+    a, b = _gemm_inputs(size, seed)
+    c = [0] * (size * size)
+    for i in range(size):
+        row = i * size
+        for k in range(size):
+            av = a[row + k]
+            if av:
+                brow = k * size
+                for j in range(size):
+                    c[row + j] += av * b[brow + j]
+    raw = bytearray()
+    checksum = 0
+    for value in c:
+        raw.extend(struct.pack("<i", value))
+        checksum += value
+    return {
+        "size": size,
+        "elements": size * size,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sum": checksum,
+        "minimum": min(c),
+        "maximum": max(c),
+    }, size ** 3 * 2
+
+
+def _gemm_reference(size: int, seed: int) -> dict:
+    """Independent i-j-k dot-product reference (different loop ordering)."""
+    a, b = _gemm_inputs(size, seed)
+    raw = bytearray()
+    checksum = 0
+    minimum = None
+    maximum = None
+    for i in range(size):
+        for j in range(size):
+            value = 0
+            for k in range(size):
+                value += a[i * size + k] * b[k * size + j]
+            raw.extend(struct.pack("<i", value))
+            checksum += value
+            minimum = value if minimum is None else min(minimum, value)
+            maximum = value if maximum is None else max(maximum, value)
+    return {
+        "size": size,
+        "elements": size * size,
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sum": checksum,
+        "minimum": minimum,
+        "maximum": maximum,
+    }
+
+
+def _mandelbrot_pixels(
+    x0: int, y0: int, width: int, height: int,
+    image_width: int, image_height: int, max_iter: int,
+) -> bytes:
+    pixels = bytearray(width * height)
+    cursor = 0
+    for y in range(y0, y0 + height):
+        cy = (y / image_height) * 2.0 - 1.0
+        for x in range(x0, x0 + width):
+            cx = (x / image_width) * 3.5 - 2.5
+            zx = zy = 0.0
+            iteration = 0
+            while zx * zx + zy * zy <= 4.0 and iteration < max_iter:
+                zx, zy = zx * zx - zy * zy + cx, 2.0 * zx * zy + cy
+                iteration += 1
+            pixels[cursor] = iteration & 255
+            cursor += 1
+    return bytes(pixels)
+
+
+def _mandelbrot_output(payload: dict) -> tuple[dict, int]:
+    image_width = _integer(payload, "image_width", 1, 2048)
+    image_height = _integer(payload, "image_height", 1, 2048)
+    x0 = _integer(payload, "x0", 0, image_width - 1)
+    y0 = _integer(payload, "y0", 0, image_height - 1)
+    width = _integer(payload, "width", 1, 2048)
+    height = _integer(payload, "height", 1, 2048)
+    max_iter = _integer(payload, "max_iter", 1, 512)
+    if x0 + width > image_width or y0 + height > image_height:
+        raise ValueError("Mandelbrot tile exceeds image boundaries")
+    if width * height > 65536:
+        raise ValueError("Mandelbrot tile exceeds 65536 pixels")
+    pixels = _mandelbrot_pixels(
+        x0, y0, width, height, image_width, image_height, max_iter
+    )
+    return {
+        "tile": [x0, y0, width, height],
+        "pixels": len(pixels),
+        "sha256": hashlib.sha256(pixels).hexdigest(),
+        "sum": sum(pixels),
+        "maximum": max(pixels, default=0),
+    }, width * height * max_iter
+
+
+def _sha256_output(payload: dict) -> tuple[dict, int]:
+    size_mib = _integer(payload, "size_mib", 1, 64)
+    seed = _seed(payload)
+    size_bytes = size_mib * 1024 * 1024
+    block = bytes((i * 37 + seed * 13 + 11) & 255 for i in range(65536))
+    digest = hashlib.sha256()
+    remaining = size_bytes
+    while remaining:
+        part = block[:min(len(block), remaining)]
+        digest.update(part)
+        remaining -= len(part)
+    return {
+        "size_bytes": size_bytes,
+        "sha256": digest.hexdigest(),
+        "block_bytes": len(block),
+    }, size_bytes
+
+
+def _memory_scan_output(payload: dict) -> tuple[dict, int]:
+    size_mib = _integer(payload, "size_mib", 1, 64)
+    passes = _integer(payload, "passes", 1, 8)
+    seed = _seed(payload)
+    size_bytes = size_mib * 1024 * 1024
+    pattern = bytes((i * 19 + seed * 23 + 7) & 255 for i in range(65536))
+    buffer = bytearray((pattern * ((size_bytes + len(pattern) - 1) // len(pattern)))[:size_bytes])
+    checksum = 0
+    for _ in range(passes):
+        subtotal = 0
+        for offset in range(0, size_bytes, 64):
+            subtotal += buffer[offset]
+        checksum = (checksum + subtotal) & 0xFFFFFFFFFFFFFFFF
+    return {
+        "size_bytes": size_bytes,
+        "passes": passes,
+        "bytes_scanned": size_bytes * passes,
+        "sample_stride_bytes": 64,
+        "checksum": checksum,
+        "sha256": hashlib.sha256(buffer).hexdigest(),
+    }, size_bytes * passes
+
+
+def _prime_sieve_output(payload: dict) -> tuple[dict, int]:
+    limit = _integer(payload, "limit", 100, 5_000_000)
+    sieve = bytearray(b"\x01") * (limit + 1)
+    sieve[0:2] = b"\x00\x00"
+    for prime in range(2, math.isqrt(limit) + 1):
+        if sieve[prime]:
+            start = prime * prime
+            count = ((limit - start) // prime) + 1
+            sieve[start:limit + 1:prime] = b"\x00" * count
+    digest = hashlib.sha256()
+    count = total = last = 0
+    for value, is_prime in enumerate(sieve):
+        if is_prime:
+            digest.update(struct.pack("<I", value))
+            count += 1
+            total += value
+            last = value
+    return {
+        "limit": limit,
+        "prime_count": count,
+        "sum": total,
+        "largest": last,
+        "sha256": digest.hexdigest(),
+    }, limit * max(1, math.log(max(limit, 2)))
+
+
+def _sort_output(payload: dict) -> tuple[dict, int]:
+    count = _integer(payload, "count", 1, 500_000)
+    seed = _seed(payload)
+    state = (seed ^ 0xA5A5A5A5) & 0xFFFFFFFF
+    values = []
+    for _ in range(count):
+        state = (1664525 * state + 1013904223) & 0xFFFFFFFF
+        values.append(state)
+    values.sort()
+    digest = hashlib.sha256()
+    checksum = 0
+    block = bytearray()
+    for value in values:
+        block.extend(struct.pack("<I", value))
+        checksum += value
+        if len(block) >= 65536:
+            digest.update(block)
+            block.clear()
+    if block:
+        digest.update(block)
+    return {
+        "count": count,
+        "sha256": digest.hexdigest(),
+        "sum": checksum,
+        "minimum": values[0],
+        "maximum": values[-1],
+    }, count * max(1, math.log2(max(count, 2)))
+
+
+def _monte_carlo_output(payload: dict) -> tuple[dict, int]:
+    samples = _integer(payload, "samples", 1, 5_000_000)
+    seed = _seed(payload)
+    state = (seed ^ 0x9E3779B9) & 0xFFFFFFFF
+    inside = 0
+    for _ in range(samples):
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        x = (state & 0xFFFFFF) / 16777216.0
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        y = (state & 0xFFFFFF) / 16777216.0
+        inside += int(x * x + y * y <= 1.0)
+    return {
+        "samples": samples,
+        "inside": inside,
+        "pi_estimate": 4.0 * inside / samples,
+    }, samples * 2
+
+
+def _truth_table_output(payload: dict) -> tuple[dict, int]:
+    function_id = _integer(payload, "function_id", 0, 15)
+    repeats = _integer(payload, "repeats", 1, 1_000_000)
+    # Four-bit truth-table ID selects one of the 16 Boolean functions.
+    counts = [0, 0]
+    digest = hashlib.sha256()
+    block = bytearray()
+    for repeat in range(repeats):
+        for a in range(16):
+            for b in range(16):
+                bit_a = (a >> (repeat & 3)) & 1
+                bit_b = (b >> ((repeat >> 2) & 3)) & 1
+                index = (bit_a << 1) | bit_b
+                value = (function_id >> index) & 1
+                counts[value] += 1
+                block.append(value)
+                if len(block) >= 65536:
+                    digest.update(block)
+                    block.clear()
+    if block:
+        digest.update(block)
+    return {
+        "function_id": function_id,
+        "evaluations": repeats * 256,
+        "zero_count": counts[0],
+        "one_count": counts[1],
+        "sha256": digest.hexdigest(),
+    }, repeats * 256
+
+
+def execute_compute_task(task: dict) -> dict:
+    """Execute one allowlisted workload and return compact, timed evidence."""
+    if not isinstance(task, dict):
+        raise ValueError("task must be an object")
+    capability = task.get("capability")
+    payload = task.get("payload", {})
+    if capability not in COMPUTE_CAPABILITIES:
+        raise PermissionError("compute capability is not allowlisted")
+    if not isinstance(payload, dict):
+        raise ValueError("payload must be an object")
+    started = time.time()
+    clock = time.perf_counter()
+    kernels = {
+        "compute.fp4_vector": lambda: _fp4_values(
+            _integer(payload, "length", 1, 1_048_576),
+            _seed(payload), payload.get("operation"),
+        ),
+        "compute.int32_gemm": lambda: _gemm_fast(
+            _integer(payload, "size", 8, 192), _seed(payload)
+        ),
+        "compute.mandelbrot_tile": lambda: _mandelbrot_output(payload),
+        "compute.sha256": lambda: _sha256_output(payload),
+        "compute.memory_scan": lambda: _memory_scan_output(payload),
+        "compute.prime_sieve": lambda: _prime_sieve_output(payload),
+        "compute.sort": lambda: _sort_output(payload),
+        "compute.monte_carlo": lambda: _monte_carlo_output(payload),
+        "compute.truth_table": lambda: _truth_table_output(payload),
+    }
+    output, work_units = kernels[capability]()
+    return {
+        "status": "success",
+        "output": output,
+        "compute_seconds": round(time.perf_counter() - clock, 6),
+        "started_at": started,
+        "finished_at": time.time(),
+        "work_units": int(work_units),
+    }
+
+
+def reference_compute_output(task: dict) -> dict:
+    """Compute an independent deterministic reference for campaign validation."""
+    capability = task["capability"]
+    payload = task["payload"]
+    if capability == "compute.fp4_vector":
+        return _fp4_values(
+            _integer(payload, "length", 1, 1_048_576),
+            _seed(payload), payload.get("operation"),
+        )[0]
+    if capability == "compute.int32_gemm":
+        return _gemm_reference(_integer(payload, "size", 8, 192), _seed(payload))
+    if capability == "compute.mandelbrot_tile":
+        return _mandelbrot_output(payload)[0]
+    if capability == "compute.sha256":
+        return _sha256_output(payload)[0]
+    if capability == "compute.memory_scan":
+        return _memory_scan_output(payload)[0]
+    if capability == "compute.prime_sieve":
+        return _prime_sieve_output(payload)[0]
+    if capability == "compute.sort":
+        return _sort_output(payload)[0]
+    if capability == "compute.monte_carlo":
+        return _monte_carlo_output(payload)[0]
+    if capability == "compute.truth_table":
+        return _truth_table_output(payload)[0]
+    raise PermissionError("no reference registered for capability")
+
+
+def build_compute_suite() -> list[dict[str, Any]]:
+    """Return the fixed, bounded compute campaign (no arbitrary commands)."""
+    tasks: list[dict[str, Any]] = []
+
+    def add(task_id: str, capability: str, payload: dict) -> None:
+        tasks.append({
+            "task_id": task_id, "capability": capability, "payload": payload,
+            "max_attempts": 3,
+        })
+
+    for index, length in enumerate((65536, 262144, 1048576)):
+        add(f"campaign-fp4-add-{length}", "compute.fp4_vector",
+            {"length": length, "seed": 17 + index, "operation": "add"})
+        add(f"campaign-fp4-xor-{length}", "compute.fp4_vector",
+            {"length": length, "seed": 31 + index, "operation": "xor"})
+
+    for size in (48, 96, 160, 192):
+        add(f"campaign-gemm-int32-{size}", "compute.int32_gemm",
+            {"size": size, "seed": size * 3 + 1})
+
+    width, image_height, tile_height = 320, 192, 16
+    for y0 in range(0, image_height, tile_height):
+        add(f"campaign-mandelbrot-y{y0}", "compute.mandelbrot_tile", {
+            "x0": 0, "y0": y0, "width": width, "height": tile_height,
+            "image_width": width, "image_height": image_height, "max_iter": 128,
+        })
+
+    for size_mib in (1, 16, 64):
+        add(f"campaign-sha256-{size_mib}m", "compute.sha256",
+            {"size_mib": size_mib, "seed": 101 + size_mib})
+
+    for size_mib in (8, 32, 64):
+        add(f"campaign-memory-{size_mib}m", "compute.memory_scan",
+            {"size_mib": size_mib, "passes": 3, "seed": 211 + size_mib})
+
+    for limit in (1_000_000, 3_000_000, 5_000_000):
+        add(f"campaign-primes-{limit}", "compute.prime_sieve", {"limit": limit})
+
+    for count in (100_000, 250_000, 500_000):
+        add(f"campaign-sort-{count}", "compute.sort",
+            {"count": count, "seed": 307 + count})
+
+    for samples in (500_000, 2_000_000, 5_000_000):
+        add(f"campaign-monte-carlo-{samples}", "compute.monte_carlo",
+            {"samples": samples, "seed": 401 + samples})
+
+    for function_id in range(16):
+        add(f"campaign-truth-table-{function_id}", "compute.truth_table",
+            {"function_id": function_id, "repeats": 128})
+
+    return tasks
+
+
+def percentile(values: list[float], fraction: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = max(0, min(len(ordered) - 1, math.ceil(fraction * len(ordered)) - 1))
+    return round(ordered[index], 6)
