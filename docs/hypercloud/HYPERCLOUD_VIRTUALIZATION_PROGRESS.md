@@ -63,7 +63,14 @@ The initial probe was read-only. It did not modify host settings, load modules, 
 
 The dedicated tests create a 1 MiB + 73 byte VM checkpoint, store it on a source node, replicate it to two distinct storage nodes, verify both SHA-256 digests, download both copies and compare the restored bytes. They also verify idempotent retries, reject conflicting reuse of a command ID, reject digest mismatches, reject non-VM blobs, and reject invalid replica placement.
 
-The replication coordinator persists receipts in SQLite and uses the existing storage client interface. The qualification exercises the service and storage protocol with isolated test nodes; it does **not** yet prove that the controller automatically invokes replication after every checkpoint command.
+The replication coordinator persists receipts in SQLite and uses the existing authenticated Mux storage client interface. The controller now starts a background reconciler in its existing eight-worker pool-controller lifecycle. The reconciler scans completed checkpoint commands, selects two online standby workers, skips completed receipts, and retries deferred or failed placements with cooldowns. The controller reconciliation function is exercised with isolated Mux-backed storage nodes; a full live worker-outage/replica-restore scenario remains future qualification.
+
+### Controller-driven replication qualification
+
+- [Controller replication integration — run 53143861260](https://github.com/pirateal/MatrixFlow/actions/runs/53143861260): full qualification passed on both x86-64 and ARM64.
+- Both jobs passed the controller tests for deferring when two replica peers are unavailable and replicating a completed checkpoint to two standby workers.
+- Both emitted `MATRIXFLOW_VM_CHECKPOINT_REPLICATED` with the same checkpoint SHA-256 (`6ea5596a294db9fd689d0572e1b8445af1766a33b059699b786bd56fa96a81f7`) and two verified replica acknowledgements for a 1 MiB test checkpoint.
+- The controller's replication supervisor is wired into the existing pool-controller lifecycle in `experiments/hardware_pool/pool_fabric.py`; it reuses the existing worker Mux streams and HardwarePool registry rather than creating a second network or worker registry.
 
 ### VM execution boundary
 
@@ -73,7 +80,7 @@ This is not KVM acceleration or persistent VM hosting. Hosted-runner KVM remains
 
 ### Remaining engineering work
 
-1. Wire successful checkpoint completion to the replicated-checkpoint coordinator, with explicit replica policy and failure/retry state.
+1. Exercise the background replication supervisor against real remote workers while workers join, disconnect and reconnect during placement.
 2. Add controller-scheduled restore/boot from a verified replica after source-worker loss.
-3. Qualify restart/recovery across a controller process restart and a worker disappearing during replication.
+3. Qualify restart/recovery across a controller process restart and a worker disappearing during replication, including partial-replica cleanup/retry.
 4. Keep guest networking and public exposure disabled until authenticated routing and isolation are separately qualified.
