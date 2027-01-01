@@ -1,0 +1,54 @@
+name: MatrixFlow cache topology and working-set probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-ai-fabric-adaptive-array-v1]
+    paths:
+      - experiments/ai_fabric/cache_working_set_bench.c
+      - .github/workflows/matrixflow-cache-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cache-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cache-probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            label: x86_64
+          - runner: ubuntu-24.04-arm
+            label: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture CPU and cache topology
+        run: |
+          mkdir -p out
+          uname -a > out/system.txt
+          lscpu > out/lscpu.txt
+          (lscpu -C || true) > out/lscpu-cache.txt
+          for d in /sys/devices/system/cpu/cpu0/cache/index*; do
+            [ -d "$d" ] || continue
+            echo "[$d]" >> out/sysfs-cache.txt
+            for f in level type size coherency_line_size ways_of_associativity number_of_sets shared_cpu_list; do
+              [ -r "$d/$f" ] && printf '%s=' "$f" >> out/sysfs-cache.txt && cat "$d/$f" >> out/sysfs-cache.txt
+            done
+          done
+          grep -m2 -E '^(model name|Hardware|Features|flags)' /proc/cpuinfo > out/cpu-features.txt || true
+          getconf _NPROCESSORS_ONLN > out/online-cpus.txt
+      - name: Compile and measure working-set curve
+        run: |
+          cc -O3 -march=native -Wall -Wextra -Werror experiments/ai_fabric/cache_working_set_bench.c -o cache_probe
+          taskset -c 0 ./cache_probe 268435456 > out/working-set.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache-probe-${{ matrix.label }}
+          path: out/
+          if-no-files-found: error
