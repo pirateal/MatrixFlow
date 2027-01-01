@@ -14,11 +14,12 @@ MuxTunnel control streams. The controller and all workers use one SQLite pool
 registry, one bounded task lease protocol, and the existing worker process.
 The controller-side verifier independently recomputes expected outputs.
 
-The workload set contains 53 tasks across nine capability families:
+The workload set contains 54 tasks across ten capability families:
 
 | Family | Jobs | Largest case |
 |---|---:|---|
 | FP4 vector add and XOR | 6 | 1,048,576 cells |
+| FP8 byte-cell vector add | 1 | 1,048,576 cells |
 | Signed INT32 matrix multiplication | 4 | 192 × 192 matrices |
 | Mandelbrot image rendering | 12 | 320 × 192 image, 128 iterations, 16-row tiles |
 | SHA-256 | 3 | 64 MiB per job |
@@ -42,7 +43,7 @@ intermediate matrices/images.
 3. The controller raises active capacity to eight.
 4. It waits for a fresh post-promotion heartbeat from every worker before
    submitting compute jobs.
-5. Fifty-three independent tasks are enqueued through the existing task
+5. Fifty-four independent tasks are enqueued through the existing task
    leases. The first eight are pinned one per worker as an initial participation
    check; the remaining 45 use the ordinary shared queue scheduler. If a
    pinned worker disappears, the existing lease retry path may reassign its
@@ -66,7 +67,7 @@ compute guests, not persistent Hypercloud servers.
 The machine-readable report includes:
 
 - total wall time, tasks/second and total work units;
-- all 53 task outcomes, assigned worker and architecture;
+- all 54 task outcomes, assigned worker and architecture;
 - per-worker task counts, compute seconds and work units;
 - per-capability task counts and compute seconds;
 - queue-wait p50/p95/max and end-to-end p50/p95/max;
