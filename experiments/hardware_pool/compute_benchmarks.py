@@ -6,6 +6,7 @@ All algorithms use Python's standard library and are CPU-first on x86-64/ARM64.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import random
@@ -27,6 +28,7 @@ COMPUTE_CAPABILITIES = (
     "compute.truth_table",
     "compute.cache_layout",
     "compute.cellular_lattice",
+    "image.fractal_tile",
 )
 
 
@@ -202,6 +204,30 @@ def _mandelbrot_output(payload: dict) -> tuple[dict, int]:
         "sha256": hashlib.sha256(pixels).hexdigest(),
         "sum": sum(pixels),
         "maximum": max(pixels, default=0),
+    }, width * height * max_iter
+
+
+
+def _fractal_tile_output(payload: dict) -> tuple[dict, int]:
+    """Return a bounded grayscale Mandelbrot tile for controller-side PNG assembly."""
+    image_width = _integer(payload, "image_width", 1, 2048)
+    image_height = _integer(payload, "image_height", 1, 2048)
+    x0 = _integer(payload, "x0", 0, image_width - 1)
+    y0 = _integer(payload, "y0", 0, image_height - 1)
+    width = _integer(payload, "width", 1, 128)
+    height = _integer(payload, "height", 1, 128)
+    max_iter = _integer(payload, "max_iter", 1, 255)
+    if x0 + width > image_width or y0 + height > image_height:
+        raise ValueError("fractal tile exceeds image boundaries")
+    pixels = _mandelbrot_pixels(
+        x0, y0, width, height, image_width, image_height, max_iter
+    )
+    return {
+        "tile": [x0, y0, width, height],
+        "max_iter": max_iter,
+        "pixel_count": len(pixels),
+        "pixel_sha256": hashlib.sha256(pixels).hexdigest(),
+        "pixels_b64": base64.b64encode(pixels).decode("ascii"),
     }, width * height * max_iter
 
 
@@ -467,6 +493,7 @@ def execute_compute_task(task: dict) -> dict:
         "compute.truth_table": lambda: _truth_table_output(payload),
         "compute.cache_layout": lambda: _cache_layout_output(payload),
         "compute.cellular_lattice": lambda: _cellular_lattice_output(payload),
+        "image.fractal_tile": lambda: _fractal_tile_output(payload),
     }
     output, work_units = kernels[capability]()
     return {
@@ -579,6 +606,40 @@ def reference_compute_output(task: dict) -> dict:
             "sha256": hashlib.sha256(raw).hexdigest(),
             "sum": sum(raw),
             "maximum": max(raw, default=0),
+        }
+
+
+    if capability == "image.fractal_tile":
+        image_width = _integer(payload, "image_width", 1, 2048)
+        image_height = _integer(payload, "image_height", 1, 2048)
+        x0 = _integer(payload, "x0", 0, image_width - 1)
+        y0 = _integer(payload, "y0", 0, image_height - 1)
+        width = _integer(payload, "width", 1, 128)
+        height = _integer(payload, "height", 1, 128)
+        max_iter = _integer(payload, "max_iter", 1, 255)
+        if x0 + width > image_width or y0 + height > image_height:
+            raise ValueError("fractal tile exceeds image boundaries")
+        # Deliberately independent pixel loop for controller-side verification.
+        pixels = bytearray()
+        for row in range(y0, y0 + height):
+            ci = (row / image_height) * 2.0 - 1.0
+            for column in range(x0, x0 + width):
+                cr = (column / image_width) * 3.5 - 2.5
+                zr = zi = 0.0
+                iteration = 0
+                while zr * zr + zi * zi <= 4.0 and iteration < max_iter:
+                    old_r, old_i = zr, zi
+                    zr = old_r * old_r - old_i * old_i + cr
+                    zi = 2.0 * old_r * old_i + ci
+                    iteration += 1
+                pixels.append(iteration & 255)
+        raw = bytes(pixels)
+        return {
+            "tile": [x0, y0, width, height],
+            "max_iter": max_iter,
+            "pixel_count": len(raw),
+            "pixel_sha256": hashlib.sha256(raw).hexdigest(),
+            "pixels_b64": base64.b64encode(raw).decode("ascii"),
         }
 
     if capability == "compute.sha256":
