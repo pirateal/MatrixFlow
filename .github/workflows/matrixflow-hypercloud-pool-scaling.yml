@@ -5,6 +5,7 @@ on:
       - matrixflow-distributed-storage-model-cache-v1
     paths:
       - "experiments/hardware_pool/**"
+      - "experiments/network_node/**"
       - ".github/workflows/matrixflow-hypercloud-pool-scaling.yml"
   workflow_dispatch:
 permissions:
