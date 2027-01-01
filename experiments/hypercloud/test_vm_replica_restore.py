@@ -128,5 +128,25 @@ class VmReplicaRestoreTests(unittest.TestCase):
             self.run_restore(manager=manager, boot_timeout_seconds=0.15, new_vm_id="vm-no-marker")
         self.assertEqual(manager.stopped, ["vm-no-marker"])
         self.assertFalse((self.state / "vm-no-marker.raw").exists())
+    def test_rejects_corrupted_replica_chunk_before_starting_guest(self):
+        manifest = self.client.manifest(self.blob_id)
+        chunk = manifest["chunks"][0]
+        self.store._path(chunk["sha256"]).write_bytes(b"corrupted-replica-chunk")
+        with self.assertRaises(Exception):
+            self.run_restore(new_vm_id="vm-corrupt-replica")
+        self.assertEqual(self.manager.specs, [])
+        self.assertFalse((self.state / "vm-corrupt-replica.raw").exists())
+
+    def test_rejects_incomplete_replica_before_starting_guest(self):
+        incomplete_id = "vm-incomplete-replica"
+        self.store.begin_blob(
+            incomplete_id, "incomplete.raw", len(self.data), 65536,
+            self.digest, self.metadata,
+        )
+        with self.assertRaises(VmReplicaRestoreError):
+            self.run_restore(blob_id=incomplete_id, new_vm_id="vm-incomplete")
+        self.assertEqual(self.manager.specs, [])
+        self.assertFalse((self.state / "vm-incomplete.raw").exists())
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
