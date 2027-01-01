@@ -154,5 +154,6 @@ Implementation and qualification notes:
 - [Virtio disk persistence qualification](../../docs/hypercloud/HYPERCLOUD_QEMU_DISK_QUALIFICATION.md)
 - [Typed microVM profile](../../docs/hypercloud/HYPERCLOUD_MICROVM_PROFILE.md)
 - [Remote VM manager, worker command path and dashboard controls](../../docs/hypercloud/HYPERCLOUD_MICROVM_MANAGER.md)
+- Minimal worker image builder: `build_busybox_vm_image.sh` (same-architecture BusyBox guest; serial marker only, no SSH/network yet).
 
 **Important limitations:** this is TCG software emulation, not KVM acceleration. The qualification installs QEMU inside disposable CI jobs; it does not permanently install a hypervisor into a long-lived worker. The current guest is a minimal kernel/BusyBox environment, and VM disks are local to a runner job. Full guest OS images, persistence across runner cycling, full distribution image provisioning, persistence across runner cycling, worker VM heartbeat/reconciliation and guest networking remain future work. Remote create/stop command delivery and bearer-authenticated dashboard controls are implemented, but require an enabled worker and a pre-provisioned local image catalogue. The main branch is untouched.
