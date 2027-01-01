@@ -1,0 +1,1 @@
+Corrected two-hour pool SQLite soak revision: bounded batch submission and heartbeat maintenance for all eight identities.
