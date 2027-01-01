@@ -359,32 +359,225 @@ def execute_compute_task(task: dict) -> dict:
 
 
 def reference_compute_output(task: dict) -> dict:
-    """Compute an independent deterministic reference for campaign validation."""
+    """Independent controller-side references; do not call worker kernels here."""
     capability = task["capability"]
     payload = task["payload"]
+
     if capability == "compute.fp4_vector":
-        return _fp4_values(
-            _integer(payload, "length", 1, 1_048_576),
-            _seed(payload), payload.get("operation"),
-        )[0]
+        length = _integer(payload, "length", 1, 1_048_576)
+        seed = _seed(payload)
+        operation = payload.get("operation")
+        if operation not in ("add", "xor"):
+            raise ValueError("FP4 operation must be add or xor")
+        values = []
+        carry_count = 0
+        for index in range(length):
+            left = (17 * index + 3 * seed + (index >> 4)) % 16
+            right = (29 * index + 7 * seed + (index >> 3)) % 16
+            if operation == "add":
+                carry_count += int(left + right >= 16)
+                values.append((left + right) % 16)
+            else:
+                values.append(left ^ right)
+        packed = bytes(
+            (values[index] << 4) | (
+                values[index + 1] if index + 1 < length else 0
+            )
+            for index in range(0, length, 2)
+        )
+        return {
+            "operation": operation,
+            "cells": length,
+            "sha256": hashlib.sha256(packed).hexdigest(),
+            "sum": sum(values),
+            "carry_count": carry_count,
+            "packed_bytes": len(packed),
+        }
+
     if capability == "compute.int32_gemm":
         return _gemm_reference(_integer(payload, "size", 8, 192), _seed(payload))
-    if capability == "compute.mandelbrot_tile":
-        return _mandelbrot_output(payload)[0]
-    if capability == "compute.sha256":
-        return _sha256_output(payload)[0]
-    if capability == "compute.memory_scan":
-        return _memory_scan_output(payload)[0]
-    if capability == "compute.prime_sieve":
-        return _prime_sieve_output(payload)[0]
-    if capability == "compute.sort":
-        return _sort_output(payload)[0]
-    if capability == "compute.monte_carlo":
-        return _monte_carlo_output(payload)[0]
-    if capability == "compute.truth_table":
-        return _truth_table_output(payload)[0]
-    raise PermissionError("no reference registered for capability")
 
+    if capability == "compute.mandelbrot_tile":
+        image_width = _integer(payload, "image_width", 1, 2048)
+        image_height = _integer(payload, "image_height", 1, 2048)
+        x0 = _integer(payload, "x0", 0, image_width - 1)
+        y0 = _integer(payload, "y0", 0, image_height - 1)
+        width = _integer(payload, "width", 1, 2048)
+        height = _integer(payload, "height", 1, 2048)
+        max_iter = _integer(payload, "max_iter", 1, 512)
+        if x0 + width > image_width or y0 + height > image_height:
+            raise ValueError("Mandelbrot tile exceeds image boundaries")
+        if width * height > 65536:
+            raise ValueError("Mandelbrot tile exceeds 65536 pixels")
+        reference_pixels = bytearray()
+        for row in range(y0, y0 + height):
+            imaginary = (row / image_height) * 2.0 - 1.0
+            for column in range(x0, x0 + width):
+                real = (column / image_width) * 3.5 - 2.5
+                zr = 0.0
+                zi = 0.0
+                iteration = 0
+                while (zr * zr + zi * zi) <= 4.0 and iteration < max_iter:
+                    old_real = zr
+                    old_imaginary = zi
+                    zr = old_real * old_real - old_imaginary * old_imaginary + real
+                    zi = 2.0 * old_real * old_imaginary + imaginary
+                    iteration += 1
+                reference_pixels.append(iteration & 255)
+        raw = bytes(reference_pixels)
+        return {
+            "tile": [x0, y0, width, height],
+            "pixels": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "sum": sum(raw),
+            "maximum": max(raw, default=0),
+        }
+
+    if capability == "compute.sha256":
+        size_mib = _integer(payload, "size_mib", 1, 64)
+        seed = _seed(payload)
+        size_bytes = size_mib * 1024 * 1024
+        raw = bytes((index * 37 + seed * 13 + 11) & 255
+                    for index in range(size_bytes))
+        return {
+            "size_bytes": size_bytes,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "block_bytes": 65536,
+        }
+
+    if capability == "compute.memory_scan":
+        size_mib = _integer(payload, "size_mib", 1, 64)
+        passes = _integer(payload, "passes", 1, 8)
+        seed = _seed(payload)
+        size_bytes = size_mib * 1024 * 1024
+        pattern = bytes((index * 19 + seed * 23 + 7) & 255
+                        for index in range(65536))
+        raw = (pattern * ((size_bytes + len(pattern) - 1) // len(pattern)))[:size_bytes]
+        one_pass = sum(raw[::64])
+        checksum = (one_pass * passes) & 0xFFFFFFFFFFFFFFFF
+        return {
+            "size_bytes": size_bytes,
+            "passes": passes,
+            "bytes_scanned": size_bytes * passes,
+            "sample_stride_bytes": 64,
+            "checksum": checksum,
+            "sha256": hashlib.sha256(raw).hexdigest(),
+        }
+
+    if capability == "compute.prime_sieve":
+        limit = _integer(payload, "limit", 100, 5_000_000)
+        flags = bytearray(b"\x01") * (limit + 1)
+        flags[0] = 0
+        flags[1] = 0
+        for prime in range(2, math.isqrt(limit) + 1):
+            if flags[prime]:
+                for composite in range(prime * prime, limit + 1, prime):
+                    flags[composite] = 0
+        digest = hashlib.sha256()
+        count = total = largest = 0
+        for value, flag in enumerate(flags):
+            if flag:
+                digest.update(struct.pack("<I", value))
+                count += 1
+                total += value
+                largest = value
+        return {
+            "limit": limit,
+            "prime_count": count,
+            "sum": total,
+            "largest": largest,
+            "sha256": digest.hexdigest(),
+        }
+
+    if capability == "compute.sort":
+        count = _integer(payload, "count", 1, 500_000)
+        seed = _seed(payload)
+        state = (seed ^ 0xA5A5A5A5) & 0xFFFFFFFF
+        values = []
+        for _ in range(count):
+            state = (1664525 * state + 1013904223) & 0xFFFFFFFF
+            values.append(state)
+        # Independent four-pass least-significant-byte radix sort. The worker
+        # uses Python's built-in comparison sort.
+        for shift in (0, 8, 16, 24):
+            frequencies = [0] * 256
+            for value in values:
+                frequencies[(value >> shift) & 255] += 1
+            offsets = [0] * 256
+            running = 0
+            for bucket, frequency in enumerate(frequencies):
+                offsets[bucket] = running
+                running += frequency
+            output = [0] * count
+            for value in values:
+                bucket = (value >> shift) & 255
+                output[offsets[bucket]] = value
+                offsets[bucket] += 1
+            values = output
+        digest = hashlib.sha256()
+        checksum = 0
+        for offset in range(0, count, 16384):
+            block_values = values[offset:offset + 16384]
+            digest.update(b"".join(struct.pack("<I", value) for value in block_values))
+            checksum += sum(block_values)
+        return {
+            "count": count,
+            "sha256": digest.hexdigest(),
+            "sum": checksum,
+            "minimum": values[0],
+            "maximum": values[-1],
+        }
+
+    if capability == "compute.monte_carlo":
+        samples = _integer(payload, "samples", 1, 5_000_000)
+        state = (_seed(payload) ^ 0x9E3779B9) & 0xFFFFFFFF
+        inside = 0
+        mask = 0xFFFFFFFF
+        for _ in range(samples):
+            state = (state ^ ((state << 13) & mask)) & mask
+            state ^= state >> 17
+            state = (state ^ ((state << 5) & mask)) & mask
+            x = (state & 0xFFFFFF) / 16777216.0
+            state = (state ^ ((state << 13) & mask)) & mask
+            state ^= state >> 17
+            state = (state ^ ((state << 5) & mask)) & mask
+            y = (state & 0xFFFFFF) / 16777216.0
+            if x * x + y * y <= 1.0:
+                inside += 1
+        return {
+            "samples": samples,
+            "inside": inside,
+            "pi_estimate": 4.0 * inside / samples,
+        }
+
+    if capability == "compute.truth_table":
+        function_id = _integer(payload, "function_id", 0, 15)
+        repeats = _integer(payload, "repeats", 1, 1_000_000)
+        digest = hashlib.sha256()
+        zero_count = one_count = 0
+        for repeat in range(repeats):
+            bit_a = repeat & 3
+            bit_b = (repeat >> 2) & 3
+            row = bytearray()
+            for left in range(16):
+                for right in range(16):
+                    input_index = (((left >> bit_a) & 1) << 1) | ((right >> bit_b) & 1)
+                    value = (function_id >> input_index) & 1
+                    row.append(value)
+                    if value:
+                        one_count += 1
+                    else:
+                        zero_count += 1
+            digest.update(row)
+        return {
+            "function_id": function_id,
+            "evaluations": repeats * 256,
+            "zero_count": zero_count,
+            "one_count": one_count,
+            "sha256": digest.hexdigest(),
+        }
+
+    raise PermissionError("no independent reference registered for capability")
 
 def build_compute_suite() -> list[dict[str, Any]]:
     """Return the fixed, bounded compute campaign (no arbitrary commands)."""
