@@ -13,8 +13,9 @@ the same HTTPS Cloudflare Quick Tunnel used by the browser desktop.
 SSH itself remains end-to-end encrypted between PuTTY and OpenSSH. The WebSocket
 bridge does not parse or decrypt the SSH protocol. The bridge has a separate
 random per-run bearer ticket, while SSH login requires the operator's Ed25519
-public key. Password login, root login, agent forwarding, X11 forwarding,
-tunnels and direct public TCP port 22 are disabled.
+public key. A separate operator-generated bearer token authenticates the WebSocket
+bridge. Password login, root login, agent forwarding, X11 forwarding, tunnels
+and direct public TCP port 22 are disabled.
 
 The runner, Quick Tunnel URL, SSH host key and bridge ticket are temporary.
 They expire when the GitHub Actions job ends.
@@ -31,10 +32,22 @@ On Windows, open **PuTTYgen**:
    variables → Actions → New repository secret**.
 4. Create the secret named `MATRIXFLOW_SSH_PUBLIC_KEY` and paste only the
    public key line. Never upload or paste the private `.ppk` file.
+5. In PowerShell, generate a separate random bridge token:
+
+   ```powershell
+   $bytes = New-Object byte[] 48
+   $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+   $rng.GetBytes($bytes)
+   $token = [Convert]::ToBase64String($bytes)
+   $token
+   ```
+
+   Save the displayed value somewhere private. Create another GitHub Actions
+   secret named `MATRIXFLOW_SSH_BRIDGE_TOKEN` containing that exact value.
 
 The workflow intentionally leaves SSH disabled when this public-key secret is
-missing. The browser desktop can still start and its Actions summary explains
-what needs configuring.
+missing. Both secrets are required before the SSH endpoint starts. The browser
+desktop can still start and its Actions summary explains what needs configuring.
 
 ## Start the desktop and PuTTY bridge
 
@@ -42,7 +55,9 @@ what needs configuring.
    `matrixflow-cloud-desktop-ssh-bridge-v1` branch using **Actions → Run
    workflow**.
 2. Open the run's **Summary**. It contains the temporary desktop URL and, when
-   SSH is enabled, the one-run bridge ticket. Keep the ticket private.
+   SSH is enabled, the current SSH host-key fingerprint. The bridge token is
+   deliberately not printed; use the private value saved when creating the
+   `MATRIXFLOW_SSH_BRIDGE_TOKEN` secret.
 3. Download both `ssh_bridge_client.py` and `run_matrixflow_ssh_bridge.cmd`
    from `experiments/cloud_desktop/` in this branch into the same folder.
 4. Double-click `run_matrixflow_ssh_bridge.cmd`. It installs the small
@@ -83,9 +98,9 @@ host clipboard permission.
 
 ## Security and lifecycle
 
-- Do not publish the bridge ticket or private SSH key.
-- The public key is stored as a GitHub Actions secret and installed only for
-  the lifetime of that runner.
+- Do not publish the bridge token or private SSH key.
+- The public key and bridge token are stored as GitHub Actions secrets. The
+  public key is installed only for the lifetime of that runner.
 - Only the SSH key holder can authenticate as `alex`; `alex` has passwordless
   sudo on this disposable runner.
 - SSH listens only on loopback. The only external SSH transport is the
