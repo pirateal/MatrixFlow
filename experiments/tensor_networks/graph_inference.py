@@ -234,6 +234,12 @@ def count_boolean_network_models(
         remaining.remove(variable)
         _eliminate_from_adjacency(adjacency, variable, remaining)
         order.append(variable)
+        steps.append(EliminationStep(
+            variable=variable,
+            input_scope=combined.variables,
+            output_scope=output_variables,
+            output_elements=reduced.size,
+        ))
 
         if output_variables:
             new_id = next_factor_id
