@@ -22,12 +22,15 @@ jobs:
           - model_name: DeepSeek-V2-Lite-Chat 16B Q4_K_M
             hf_repo: second-state/DeepSeek-V2-Lite-Chat-GGUF
             model_id: deepseek-v2-lite
+            quant: Q4_K_M
           - model_name: LFM2.5-8B-A1B Q4_K_M
             hf_repo: LiquidAI/LFM2.5-8B-A1B-GGUF
             model_id: lfm2.5-8b-a1b
+            quant: Q4_K_M
           - model_name: Qwen1.5-MoE-A2.7B-Chat Q4_K_M
-            hf_repo: TULLUS/Qwen1.5-MoE-A2.7B-Q4_K_M-GGUF
+            hf_repo: tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF
             model_id: qwen1.5-moe-a2.7b-chat
+            quant: Q3_K_M
     steps:
       - uses: actions/checkout@v4
       - name: Check runner memory
@@ -47,6 +50,7 @@ jobs:
       - name: Download Q4_K_M GGUF
         env:
           HF_REPO: ${{ matrix.hf_repo }}
+          QUANT: ${{ matrix.quant }}
         run: |
           . .venv/bin/activate
           python - <<'PY'
@@ -56,8 +60,8 @@ jobs:
           req=urllib.request.Request("https://huggingface.co/api/models/"+repo,headers={"User-Agent":"MatrixFlow-MoE-Benchmark/1.0"})
           with urllib.request.urlopen(req,timeout=60) as r: info=json.load(r)
           names=[x["rfilename"] for x in info.get("siblings",[])]
-          matches=[x for x in names if x.lower().endswith(".gguf") and "q4_k_m" in x.lower() and ".part" not in x.lower() and "-00001-of-" not in x.lower()]
-          if not matches: raise SystemExit("No single-file Q4_K_M GGUF found: "+str(names[:40]))
+          matches=[x for x in names if x.lower().endswith(".gguf") and os.environ["QUANT"].lower() in x.lower() and ".part" not in x.lower() and "-00001-of-" not in x.lower()]
+          if not matches: raise SystemExit("No single-file "+os.environ["QUANT"]+" GGUF found: "+str(names[:40]))
           name=sorted(matches,key=lambda x:(len(x),x))[0]
           print("Downloading",repo,name)
           path=hf_hub_download(repo_id=repo,filename=name,local_dir="models")
