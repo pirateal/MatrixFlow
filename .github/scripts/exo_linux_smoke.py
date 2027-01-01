@@ -109,6 +109,18 @@ try:
                 if time.monotonic() >= warmup_deadline:
                     raise TimeoutError("EXO model did not finish warm-up within 30 minutes") from exc
                 time.sleep(5)
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+                # EXO's API can briefly reset a request while the CPU worker is
+                # compiling kernels / warming the model. Confirm the API is back
+                # before retrying; a persistent backend failure still times out.
+                if time.monotonic() >= warmup_deadline:
+                    raise TimeoutError("EXO API did not recover during model warm-up") from exc
+                try:
+                    request("GET", "/state", timeout=10)
+                except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+                    time.sleep(5)
+                else:
+                    time.sleep(5)
         with response_context as response:
             for line in response.iter_lines(decode_unicode=True):
                 if not line or not line.startswith("data:"):
