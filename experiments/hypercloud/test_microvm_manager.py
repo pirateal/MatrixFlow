@@ -66,7 +66,6 @@ class MicroVmManagerTests(unittest.TestCase):
             self.database, self.log_root, qemu_binary=str(self.fake_qemu),
             host_architecture="x86_64", stop_grace_seconds=1,
         )
-        print("MICROVM_PID_DEBUG", started["pid"], restarted_manager._pid_command(int(started["pid"])))
         self.assertTrue(restarted_manager.status("manager-test-01")["running"])
         restarted_manager.stop("manager-test-01")
 
