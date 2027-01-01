@@ -8,6 +8,8 @@ int matrixflow_fp4_fused_alu_gate_reference(
     const uint8_t *, const uint8_t *, const uint8_t *, uint8_t *, size_t);
 
 static uint8_t reference(uint8_t a, uint8_t b, uint8_t op) {
+    a &= 15u;
+    b &= 15u;
     switch (op & 3u) {
         case 0u: return (uint8_t)((a + b) & 15u);
         case 1u: return (uint8_t)(a ^ b);
