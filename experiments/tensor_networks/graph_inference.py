@@ -31,6 +31,11 @@ class InferenceResult:
     peak_intermediate_elements: int
     total_table_elements: int
 
+    @property
+    def induced_width(self) -> int:
+        """Maximum eliminated-variable neighbourhood size in the chosen order."""
+        return max((len(step.input_scope) - 1 for step in self.steps), default=0)
+
 
 @dataclass
 class _Factor:
