@@ -1,0 +1,51 @@
+name: MatrixFlow AI Fabric Systolic Experiment
+on:
+  push:
+    branches: [matrixflow-ai-fabric-systolic-v1]
+    paths:
+      - "experiments/ai_fabric/**"
+      - ".github/workflows/matrixflow-ai-fabric-systolic.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-ai-fabric-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gemm:
+    name: AI fabric GEMM / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/ai_fabric
+      - name: Compile optimized portable C benchmark
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror -march=native experiments/ai_fabric/gemm_pe_bench.c -o gemm_pe_bench
+      - name: Run four architectures and validate exact results
+        run: |
+          ./gemm_pe_bench > ai-fabric-gemm.json
+          cat ai-fabric-gemm.json
+          python3 experiments/ai_fabric/validate_gemm.py ai-fabric-gemm.json
+      - name: Preserve benchmark and machine metadata
+        run: |
+          python3 - <<'PY'
+          import json, platform, os
+          d={"system":platform.system(),"machine":platform.machine(),"processor":platform.processor(),"logical_cpus":os.cpu_count()}
+          try:
+            d["cpuinfo"]=open("/proc/cpuinfo").read().splitlines()[:30]
+          except OSError: pass
+          json.dump(d,open("runner-metadata.json","w"),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ai-fabric-gemm-${{ matrix.os }}
+          path: |
+            ai-fabric-gemm.json
+            runner-metadata.json
+          if-no-files-found: error
