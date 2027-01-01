@@ -45,7 +45,7 @@ class VmCommandQueue:
         if type(vcpus) is not int or not 1<=vcpus<=2: raise VmCommandError("vcpus must be 1..2")
         if type(memory_mb) is not int or not 128<=memory_mb<=1024: raise VmCommandError("memory_mb must be 128..1024")
         if acceleration not in ACCELS: raise VmCommandError("invalid acceleration")
-        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=86400: raise VmCommandError("timeout_seconds must be 1..86400")
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=300: raise VmCommandError("timeout_seconds must be 1..300")
         if target_worker is not None and (not isinstance(target_worker,str) or not 1<=len(target_worker)<=128): raise VmCommandError("invalid target_worker")
         payload={"image_id":image_id,"architecture":architecture,"vcpus":vcpus,"memory_mb":memory_mb,
                  "acceleration":acceleration,"timeout_seconds":timeout_seconds}
