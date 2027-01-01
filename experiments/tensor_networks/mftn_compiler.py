@@ -2,12 +2,16 @@
 
 Netlist format:
   inputs: ["a", "b"]
-  outputs: ["sum"]
-  gates: [{"op": "XOR", "inputs": ["a", "b"], "output": "sum"}]
+  outputs: ["z"]
+  gates: [
+    {"op": "XOR", "inputs": ["a", "b"], "output": "x"},
+    {"op": "COPY", "inputs": ["x"], "outputs": ["x0", "x1"]},
+    {"op": "AND", "inputs": ["x0", "x1"], "output": "z"}
+  ]
 
-Each internal wire is represented by a shared dimension-2 index. Boundary
-wires remain open indices in the resulting tensor. This frontend is a simple
-reference compiler; it is not yet a general HDL parser.
+A COPY node is the explicit fan-out primitive: one input wire is copied to
+two separately named output wires. Every wire may have at most one consumer;
+fan-out must be represented by COPY. Boundary wires remain open tensor legs.
 """
 from __future__ import annotations
 
@@ -21,37 +25,50 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
     if len(set(inputs)) != len(inputs) or len(set(outputs)) != len(outputs):
         raise ValueError("input and output wire names must be unique")
     if set(inputs) & set(outputs):
-        # A pass-through output is valid only when explicitly represented by
-        # a COPY/identity gate; this keeps boundary conventions unambiguous.
         raise ValueError("input and output names must be distinct")
 
-    producers: dict[str, int] = {}
+    producers: set[str] = set()
     consumers: dict[str, int] = {}
-    compiled = []
+    compiled: list[Tensor] = []
     available = set(inputs)
+
     for position, gate_spec in enumerate(gates):
         op = str(gate_spec["op"]).upper()
         wire_inputs = list(gate_spec["inputs"])
-        output = str(gate_spec["output"])
         template = boolean_gate(op)
         expected_arity = template.data.ndim - 1
         if len(wire_inputs) != expected_arity:
             raise ValueError(f"{op} expects {expected_arity} inputs")
+        if len(set(wire_inputs)) != len(wire_inputs):
+            raise ValueError("a gate cannot connect the same wire to multiple input legs")
         for wire in wire_inputs:
             if wire not in available:
                 raise ValueError(f"wire {wire!r} is used before it is produced")
-        if output in producers or output in inputs:
-            raise ValueError(f"wire {output!r} has multiple drivers")
-        producers[output] = position
-        available.add(output)
+
+        if op == "COPY":
+            if "output" in gate_spec or "outputs" not in gate_spec:
+                raise ValueError("COPY requires exactly two named outputs")
+            wire_outputs = list(gate_spec["outputs"])
+            if len(wire_outputs) != 2 or len(set(wire_outputs)) != 2:
+                raise ValueError("COPY requires two distinct output wires")
+        else:
+            if "outputs" in gate_spec or "output" not in gate_spec:
+                raise ValueError(f"{op} requires one named 'output'")
+            wire_outputs = [str(gate_spec["output"])]
+
+        for wire in wire_outputs:
+            if wire in available or wire in producers:
+                raise ValueError(f"wire {wire!r} has multiple drivers")
+        producers.update(wire_outputs)
+        available.update(wire_outputs)
+
         for wire in wire_inputs:
             consumers[wire] = consumers.get(wire, 0) + 1
-        if op == "COPY":
-            # COPY's tensor has two output legs. This compact netlist format
-            # models it as a gate with two explicitly named destination wires.
-            raise ValueError("COPY requires outputs=[wire0, wire1] and is not yet in netlist frontend")
-        indices = tuple(wire_inputs) + (output,)
-        compiled.append(Tensor(template.data, indices))
+
+        compiled.append(Tensor(
+            template.data,
+            tuple(wire_inputs + wire_outputs),
+        ))
 
     for wire in outputs:
         if wire not in available:
