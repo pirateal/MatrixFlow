@@ -10,8 +10,10 @@ import argparse, hashlib, json, os, socket, struct, sys, tempfile, threading, ti
 from pathlib import Path
 
 _STORAGE_PATH = str(Path(__file__).resolve().parents[1] / "distributed_storage")
-if _STORAGE_PATH not in sys.path:
-    sys.path.insert(0, _STORAGE_PATH)
+_HYPERCLOUD_PATH = str(Path(__file__).resolve().parents[1] / "hypercloud")
+for _import_path in (_STORAGE_PATH, _HYPERCLOUD_PATH):
+    if _import_path not in sys.path:
+        sys.path.insert(0, _import_path)
 
 from pool_manager import HardwarePool
 from worker import WorkerRuntime
