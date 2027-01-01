@@ -90,6 +90,10 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock, vm_queue=None):
                         request.get("lease_token"),request.get("error","VM command failed"))
                 elif op=="vm_heartbeat" and vm_queue is not None:
                     data=vm_queue.report_worker_state(worker_id,request.get("instances"))
+                elif op=="vm_reconcile_poll" and vm_queue is not None:
+                    data=vm_queue.uncertain_for_worker(worker_id)
+                elif op=="vm_reconcile_result" and vm_queue is not None:
+                    data=vm_queue.resolve_uncertain(request.get("command_id"),worker_id,request.get("evidence"))
                 else:
                     raise PermissionError("unsupported pool operation")
                 send_rpc(sock,{"ok":True,"data":data})
@@ -454,6 +458,14 @@ def run_worker_session(args, record):
                 if vm_executor is not None and now-last_vm_heartbeat>=args.heartbeat_interval:
                     rpc(control,"vm_heartbeat",instances=vm_executor.inventory())
                     last_vm_heartbeat=now
+                if vm_executor is not None:
+                    for uncertain_command in rpc(control,"vm_reconcile_poll") or []:
+                        evidence=vm_executor.reconcile(uncertain_command)
+                        rpc(control,"vm_reconcile_result",command_id=uncertain_command["command_id"],
+                            evidence=evidence)
+                        print("MATRIXFLOW_VM_RECONCILIATION",json.dumps({
+                            "worker_id":args.worker_id,"command_id":uncertain_command["command_id"],
+                            "outcome":evidence.get("outcome")}),flush=True)
                 if role=="active":
                     if vm_executor is not None:
                         vm_command=rpc(control,"vm_claim")
