@@ -26,7 +26,7 @@ jobs:
           sparse-checkout: |
             experiments/ai_fabric
       - name: Compile native packed kernel
-        run: cc -O3 -std=c11 -Wall -Wextra -Werror -march=native experiments/ai_fabric/q4_simd_bench.c -o q4_simd_bench
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror -march=native experiments/ai_fabric/q4_simd_bench.c -o q4_simd_bench -lm
       - name: Check exact output and benchmark
         run: |
           ./q4_simd_bench 16384 > q4-dot.json
