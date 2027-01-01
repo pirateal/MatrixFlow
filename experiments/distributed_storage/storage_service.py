@@ -126,6 +126,23 @@ class StorageNode:
             raise ValueError("node_id must contain 1..128 characters")
         self.node_id = node_id
         self.store = store
+        self.materialized_root = store.root / "materialized"
+
+    def _materialized_path(self, relative_path: str) -> Path:
+        if (not isinstance(relative_path, str) or not relative_path
+                or len(relative_path) > 1024 or relative_path.startswith("/")
+                or "\\" in relative_path or "\x00" in relative_path):
+            raise ValueError("materialized path must be a safe relative POSIX path")
+        parts = relative_path.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            raise ValueError("materialized path contains an unsafe component")
+        root = self.materialized_root.resolve()
+        destination = root.joinpath(*parts).resolve()
+        try:
+            destination.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("materialized path escapes the worker cache root") from exc
+        return destination
 
     def route_open(self, metadata: dict) -> socket.socket:
         """MuxTunnel on_open callback; accept only the exact storage service."""
@@ -299,6 +316,21 @@ class StorageNode:
                         },
                     })
                     sock.sendall(data)
+                elif op == "materialize":
+                    blob_id = request.get("blob_id")
+                    relative_path = request.get("relative_path")
+                    destination = self._materialized_path(relative_path)
+                    assembled = self.store.assemble(blob_id, destination)
+                    verification = self.store.verify_blob(blob_id)
+                    _ok(sock, {
+                        "node_id": self.node_id,
+                        "blob_id": blob_id,
+                        "relative_path": relative_path,
+                        "path": str(assembled),
+                        "size_bytes": verification["size_bytes"],
+                        "sha256": verification["sha256"],
+                        "verified": True,
+                    })
                 elif op == "finalize":
                     _ok(sock, self.store.finalize(request.get("blob_id")))
                 elif op == "verify":
@@ -427,6 +459,16 @@ class StorageClient:
             return data
         finally:
             sock.close()
+
+    def materialize(self, blob_id: str, relative_path: str) -> dict:
+        """Reconstruct one verified blob into the worker's local model-cache tree."""
+        result = self._request({
+            "op": "materialize", "blob_id": blob_id,
+            "relative_path": relative_path,
+        })
+        if result.get("node_id") != self.node_id or not result.get("verified"):
+            raise StorageProtocolError("worker did not verify the materialized file")
+        return result
 
     def finalize(self, blob_id: str) -> dict:
         return self._request({"op": "finalize", "blob_id": blob_id})
