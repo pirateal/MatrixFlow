@@ -129,7 +129,7 @@ jobs:
           else
             echo "SSH_ENABLED=false" >> "$GITHUB_ENV"
             echo "MATRIXFLOW_SSH_HOST_FINGERPRINT=" >> "$GITHUB_ENV"
-            echo "::notice::SSH is disabled. Add the repository Actions secret MATRIXFLOW_SSH_PUBLIC_KEY to enable key-based login."
+            echo "::notice::SSH is disabled. Add repository Actions secrets MATRIXFLOW_SSH_PUBLIC_KEY and MATRIXFLOW_SSH_BRIDGE_TOKEN, then rerun the workflow."
           fi
 
           echo "::add-mask::$AUDIO_TOKEN"
