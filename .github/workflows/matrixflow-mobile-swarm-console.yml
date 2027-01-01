@@ -99,36 +99,39 @@ jobs:
 
           DASH_TUNNEL_PID=""
           RELAY_TUNNEL_PID=""
+          NAMED_TUNNEL=0
           if [ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ] && [ -n "${SWARM_DASHBOARD_URL:-}" ] && [ -n "${SWARM_RELAY_URL:-}" ]; then
-            # Named tunnel: configure two Cloudflare public-hostname routes to
-            # http://localhost:8080 (dashboard) and http://localhost:8765 (relay).
+            # Named tunnel: two Cloudflare public-hostname routes must target
+            # localhost:8080 (dashboard) and localhost:8765 (relay).
+            NAMED_TUNNEL=1
+            DASH_URL="${SWARM_DASHBOARD_URL%/}"
+            RELAY_URL="${SWARM_RELAY_URL%/}"
             "$RUNNER_TEMP/cloudflared" tunnel run --token "$CLOUDFLARE_TUNNEL_TOKEN" \
               > "$RUNNER_TEMP/named-tunnel.log" 2>&1 &
             DASH_TUNNEL_PID=$!
-            DASH_URL="${SWARM_DASHBOARD_URL%/}"
-            RELAY_URL="${SWARM_RELAY_URL%/}"
             echo "Using configured Cloudflare named tunnel hostnames."
           else
-            # Temporary preview fallback. This URL expires with the runner.
-            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
-              > "$RUNNER_TEMP/dashboard-tunnel.log" 2>&1 &
-            DASH_TUNNEL_PID=$!
+            # Bring up only the relay first: the controller needs its public
+            # address to publish authenticated worker rendezvous.
             "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 --no-autoupdate \
               > "$RUNNER_TEMP/relay-tunnel.log" 2>&1 &
             RELAY_TUNNEL_PID=$!
-            DASH_URL=""
             RELAY_URL=""
-            for attempt in $(seq 1 90); do
-              DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
-              RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
-              if [ -n "$DASH_URL" ] && [ -n "$RELAY_URL" ]; then break; fi
+            for attempt in $(seq 1 120); do
+              RELAY_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/relay-tunnel.log" | head -n 1 || true)"
+              if [ -n "$RELAY_URL" ]; then break; fi
+              if ! kill -0 "$RELAY_TUNNEL_PID" 2>/dev/null; then
+                cat "$RUNNER_TEMP/relay-tunnel.log"
+                exit 1
+              fi
               sleep 1
             done
-            if [ -z "$DASH_URL" ] || [ -z "$RELAY_URL" ]; then
-              cat "$RUNNER_TEMP/dashboard-tunnel.log"
+            if [ -z "$RELAY_URL" ]; then
               cat "$RUNNER_TEMP/relay-tunnel.log"
+              echo "Cloudflare relay tunnel did not publish a URL"
               exit 1
             fi
+            DASH_URL=""
           fi
           cleanup() {
             [ -z "$DASH_TUNNEL_PID" ] || kill "$DASH_TUNNEL_PID" 2>/dev/null || true
@@ -136,7 +139,9 @@ jobs:
           }
           trap cleanup EXIT
 
-          # Start the actual application before advertising its public URL.
+          # Start the controller and verify its local health before creating
+          # the public dashboard tunnel. This avoids publishing a URL while
+          # the origin is still starting.
           python experiments/hardware_pool/swarm_console.py \
             --relay-url "${RELAY_URL/https:/wss:}/mfrpc" \
             --tls-cert "$RUNNER_TEMP/controller.crt" \
@@ -151,15 +156,13 @@ jobs:
             --timeout 300 --duration 1800 \
             > "$RUNNER_TEMP/swarm-controller.log" 2>&1 &
           CONTROLLER_PID=$!
-
           cleanup() {
             kill "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" 2>/dev/null || true
           }
           trap cleanup EXIT
 
-          # Require the local app and both public routes to answer correctly.
           LOCAL_READY=0
-          for attempt in $(seq 1 90); do
+          for attempt in $(seq 1 120); do
             if curl --connect-timeout 3 --max-time 5 -fsS http://127.0.0.1:8080/api/v1/health 2>/dev/null | grep -q '"ok": true\|"ok":true'; then
               LOCAL_READY=1
               break
@@ -176,18 +179,53 @@ jobs:
             exit 1
           fi
 
+          if [ "$NAMED_TUNNEL" -ne 1 ]; then
+            # The origin is now healthy; create the public dashboard route.
+            "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
+              > "$RUNNER_TEMP/dashboard-tunnel.log" 2>&1 &
+            DASH_TUNNEL_PID=$!
+            DASH_URL=""
+            for attempt in $(seq 1 120); do
+              DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.trycloudflare\\.com' "$RUNNER_TEMP/dashboard-tunnel.log" | head -n 1 || true)"
+              if [ -n "$DASH_URL" ]; then break; fi
+              if ! kill -0 "$DASH_TUNNEL_PID" 2>/dev/null; then
+                cat "$RUNNER_TEMP/dashboard-tunnel.log"
+                exit 1
+              fi
+              sleep 1
+            done
+            if [ -z "$DASH_URL" ]; then
+              cat "$RUNNER_TEMP/dashboard-tunnel.log"
+              echo "Cloudflare dashboard tunnel did not publish a URL"
+              exit 1
+            fi
+          fi
+
+          # Public edge propagation can lag behind tunnel creation. Retry
+          # with useful diagnostics, and publish nothing until both checks pass.
           PUBLIC_READY=0
-          for attempt in $(seq 1 60); do
-            if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/" 2>/dev/null | grep -q 'MATRIXFLOW / SWARM DECK' &&
-               curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/api/v1/health" 2>/dev/null | grep -q '"ok": true\|"ok":true'; then
+          for attempt in $(seq 1 90); do
+            if curl --connect-timeout 5 --max-time 12 -fsS "$DASH_URL/" -o "$RUNNER_TEMP/public-home.html" 2>"$RUNNER_TEMP/public-home.err" &&
+               grep -q 'MATRIXFLOW / SWARM DECK' "$RUNNER_TEMP/public-home.html" &&
+               curl --connect-timeout 5 --max-time 12 -fsS "$DASH_URL/api/v1/health" -o "$RUNNER_TEMP/public-health.json" 2>"$RUNNER_TEMP/public-health.err" &&
+               grep -q '"ok": true\|"ok":true' "$RUNNER_TEMP/public-health.json"; then
               PUBLIC_READY=1
               break
+            fi
+            if ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/swarm-controller.log"
+              echo "Controller exited during public dashboard verification"
+              exit 1
             fi
             sleep 2
           done
           if [ "$PUBLIC_READY" -ne 1 ]; then
             echo "Public dashboard failed HTTP content/health verification"
-            cat "$RUNNER_TEMP/dashboard-tunnel.log"
+            echo "Dashboard URL: $DASH_URL"
+            cat "$RUNNER_TEMP/public-home.err" 2>/dev/null || true
+            cat "$RUNNER_TEMP/public-health.err" 2>/dev/null || true
+            [ ! -f "$RUNNER_TEMP/dashboard-tunnel.log" ] || tail -n 100 "$RUNNER_TEMP/dashboard-tunnel.log"
+            [ ! -f "$RUNNER_TEMP/named-tunnel.log" ] || tail -n 100 "$RUNNER_TEMP/named-tunnel.log"
             cat "$RUNNER_TEMP/swarm-controller.log"
             exit 1
           fi
