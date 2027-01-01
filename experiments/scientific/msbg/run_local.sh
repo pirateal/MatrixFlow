@@ -13,5 +13,5 @@ sudo apt-get install -y build-essential g++ make libtbb-dev libpng-dev libjpeg-d
 cd "${WORK}/MSBG"
 mkdir -p build
 cd build
-../mk
+bash ../mk
 xvfb-run -a /usr/bin/time -v ./msbg_demo -c1 -r256 -b16 -u4 -i640,480 -v2
