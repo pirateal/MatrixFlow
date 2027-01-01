@@ -23,6 +23,19 @@ class EliminationStep:
     output_elements: int
 
 
+class IntermediateLimitExceeded(MemoryError):
+    """Raised before a contraction would allocate an oversized intermediate."""
+
+    def __init__(self, variable: str, estimated_elements: int, limit: int):
+        self.variable = variable
+        self.estimated_elements = estimated_elements
+        self.limit = limit
+        super().__init__(
+            f"eliminating {variable!r} requires an intermediate with "
+            f"{estimated_elements:,} elements; configured limit is {limit:,}"
+        )
+
+
 @dataclass(frozen=True)
 class InferenceResult:
     count: int
@@ -146,6 +159,8 @@ def _eliminate_from_adjacency(
 def count_boolean_network_models(
     netlist: dict,
     output_values: dict[str, int] | None = None,
+    *,
+    max_intermediate_elements: int | None = 1 << 20,
 ) -> InferenceResult:
     """Count all primary-input assignments yielding selected output values.
 
@@ -158,6 +173,9 @@ def count_boolean_network_models(
         raise ValueError("output_values contains a wire not declared as an output")
     if any(value not in (0, 1) for value in fixed.values()):
         raise ValueError("output values must be Boolean")
+
+    if max_intermediate_elements is not None and max_intermediate_elements < 1:
+        raise ValueError("max_intermediate_elements must be positive or None")
 
     tensors = compile_boolean_circuit(netlist)
     # For at most 63 primary inputs, every partial count is <= 2^63,
@@ -203,6 +221,20 @@ def count_boolean_network_models(
             order.append(variable)
             factors.append(_Factor((), np.asarray(2, dtype=factor_dtype)))
             continue
+
+        combined_scope = []
+        for factor in selected:
+            for name in factor.variables:
+                if name not in combined_scope:
+                    combined_scope.append(name)
+        estimated_elements = 1 << len(combined_scope)
+        if (
+            max_intermediate_elements is not None
+            and estimated_elements > max_intermediate_elements
+        ):
+            raise IntermediateLimitExceeded(
+                variable, estimated_elements, max_intermediate_elements
+            )
 
         combined = _factor_product(selected)
         axis = combined.variables.index(variable)
