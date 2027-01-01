@@ -1,4 +1,5 @@
 import unittest
+import random
 
 import numpy as np
 
@@ -149,6 +150,29 @@ class CompilerTests(unittest.TestCase):
         }
         with self.assertRaises(ValueError):
             compile_boolean_circuit(net)
+
+    def test_seeded_generated_circuits_match_scalar_reference(self):
+        rng = random.Random(20270101)
+        ops = ["AND", "OR", "XOR", "NAND"]
+        for width in range(2, 7):
+            inputs = [f"i{n}" for n in range(width)]
+            gates = [{"op": rng.choice(ops), "inputs": inputs[:2], "output": "w0"}]
+            previous = "w0"
+            for n in range(2, width):
+                output = f"w{n-1}"
+                gates.append({
+                    "op": rng.choice(ops),
+                    "inputs": [previous, inputs[n]],
+                    "output": output,
+                })
+                previous = output
+            net = {"inputs": inputs, "outputs": [previous], "gates": gates}
+            tensor = contract_all(compile_boolean_circuit(net))
+            for bits in __import__("itertools").product((0, 1), repeat=width):
+                values = dict(zip(inputs, bits))
+                expected = evaluate_boolean_circuit(net, values)[previous]
+                self.assertEqual(int(tensor.data[bits + (expected,)]), 1)
+                self.assertEqual(int(tensor.data[bits + (1 ^ expected,)]), 0)
 
     def test_output_cannot_also_be_consumed_without_copy(self):
         net = {
