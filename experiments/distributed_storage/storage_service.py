@@ -551,7 +551,9 @@ class StorageClient:
                 raise StorageProtocolError("remote export manifest is invalid")
             with os.fdopen(fd, "wb") as output:
                 for index in range(total_chunks):
-                    chunk_info = _raise_remote(_recv_frame(sock), "remote chunk export failed")
+                    chunk_info = _recv_frame(sock)
+                    if chunk_info.get("ok") is False:
+                        _raise_remote(chunk_info, "remote chunk export failed")
                     if chunk_info.get("index") != index:
                         raise StorageProtocolError("remote chunk sequence is out of order")
                     expected_size = min(chunk_size, total_size - index * chunk_size)
@@ -618,7 +620,9 @@ def replicate_blob(source: StorageClient, target: StorageClient, blob_id: str) -
             if ready.get("total_chunks") != total_chunks:
                 raise StorageProtocolError("replica prepared a different chunk count")
             for index in range(total_chunks):
-                chunk_info = _raise_remote(_recv_frame(src), "source chunk export failed")
+                chunk_info = _recv_frame(src)
+                if chunk_info.get("ok") is False:
+                    _raise_remote(chunk_info, "source chunk export failed")
                 if chunk_info.get("index") != index:
                     raise StorageProtocolError("source chunk sequence is out of order")
                 expected_size = min(chunk_size, total_size - index * chunk_size)
