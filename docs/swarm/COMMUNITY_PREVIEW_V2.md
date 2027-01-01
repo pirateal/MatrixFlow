@@ -73,3 +73,7 @@ The workflow now supports a Cloudflare named tunnel when all three GitHub settin
 Configure the two public-hostname routes on that named tunnel to forward the dashboard hostname to `http://localhost:8080` and the relay hostname to `http://localhost:8765`. The controller converts the relay URL to WSS for worker transport. The workflow verifies the public dashboard homepage and health endpoint before publishing the URL.
 
 If these settings are absent, the workflow falls back to Cloudflare Quick Tunnels. Those generated `trycloudflare.com` addresses are temporary and expire when the runner or tunnel stops. The current live preview therefore remains temporary until the named tunnel settings are supplied.
+
+## Handshake and acquisition resilience update
+
+The reverse-link controller now welcomes and starts the MuxTunnel for each worker immediately after that worker independently passes the existing run/job identity checks and pinned TLS handshake. The controller's pool-ready gate still requires all eight authenticated links, but a delayed worker no longer prevents the other seven from registering and reporting progress. If a worker disconnects before full pool formation, its pending identity and mux slot are released so that the same authorized worker can reconnect safely. Worker jobs retry transient DNS, tunnel-ingress, and socket failures while emitting bounded diagnostic events. The preview acquisition timeout is now 180 seconds and public dashboard verification is bounded to approximately two minutes after tunnel startup.
