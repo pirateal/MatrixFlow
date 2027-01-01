@@ -41,11 +41,13 @@ def median_ms(fn, repeats: int) -> float:
 
 def run_case(width: int, repeats: int) -> dict:
     dense = low_rank_tensor(width)
-    train = decompose(dense)
+    train = decompose(dense, relative_cutoff=1e-12)
     rebuilt = reconstruct(train)
     error = float(np.linalg.norm(dense - rebuilt))
     if not np.allclose(rebuilt, dense, rtol=1e-10, atol=1e-10):
-        raise AssertionError("exact TT reconstruction mismatch")
+        raise AssertionError("TT reconstruction exceeded the requested tolerance")
+    if error > train.discarded_frobenius_bound + 1e-10:
+        raise AssertionError("TT reconstruction error exceeded its reported bound")
     return {
         "width": width,
         "dense_elements": int(dense.size),
@@ -62,7 +64,7 @@ def run_case(width: int, repeats: int) -> dict:
         ),
         "discarded_frobenius_bound": train.discarded_frobenius_bound,
         "actual_reconstruction_error": error,
-        "exact_reconstruction": True,
+        "reconstruction_within_tolerance": True,
     }
 
 
