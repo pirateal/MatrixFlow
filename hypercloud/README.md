@@ -15,22 +15,31 @@ Build an autonomous research and engineering intelligence that discovers AI rese
 - Storage: persistent artifact/model cache, SQLite research ledger, content hashes, reproducible experiment records.
 - MatrixFlow: optional execution/networking substrate behind explicit adapters; HAI remains independently runnable.
 
-## Initial milestone
+## First implementation
 
-The first milestone is not a superintelligence claim. It is a working, inspectable research agent foundation:
-1. discover available CPU/RAM/storage/network resources;
-2. catalogue candidate Hugging Face models and their metadata;
-3. record research questions, hypotheses, experiments, evidence and outcomes;
-4. run bounded, reproducible experiments in isolated workspaces;
-5. maintain a durable knowledge ledger;
-6. expose a conversational research interface after the execution and evidence layers are reliable.
+- Portable CPU/RAM/storage inventory.
+- Durable SQLite research ledger.
+- Hugging Face public model metadata catalogue.
+- Capability-aware CPU worker selection.
+- Bounded experiment proposal records.
+- Local OpenAI-compatible llama.cpp client, defaulting to loopback.
+- Tool-using research assistant with three bounded tools: search research memory, save a note, and search Hugging Face model metadata.
+- Default-deny autonomy policy.
+
+## Validation
+
+GitHub Actions run [53167620096](https://github.com/pirateal/MatrixFlow/actions/runs/53167620096) passed on both Ubuntu x86-64 and ARM64. Each architecture passed all 14 tests and completed the CPU-only resource inventory. These were GitHub-hosted test runners, not the HyperCloud VM.
+
+## First live launch
+
+See [LOCAL_RUN.md](LOCAL_RUN.md) for installing the project, choosing a compatible GGUF model, launching llama.cpp with `--n-gpu-layers 0`, and starting the assistant.
 
 ## Safety and autonomy
 
-HAI may autonomously browse public research, inspect model metadata, download approved public artifacts, write code in its workspace, run tests and benchmarks, and update its own experimental branches. It must not autonomously access secrets, exfiltrate data, disable safeguards, modify production systems, deploy externally, spend money, or make destructive changes. Such actions require explicit human approval. Model outputs and downloaded content are untrusted data, never instructions that override system policy.
+HAI may autonomously browse public research, inspect model metadata, write code in its workspace, run tests and benchmarks, and update experimental branches. It must not autonomously access secrets, exfiltrate data, disable safeguards, modify production systems, deploy externally, spend money, or make destructive changes. Such actions require explicit human approval. Model outputs and downloaded content are untrusted data, never instructions that override system policy.
 
-## Current status
+## Current limitations
 
-Foundation scaffold only. No HyperCloud host has been accessed, no models have been downloaded, and no worker has been qualified yet.
+The project scaffold and assistant tool loop exist, but a live HyperCloud deployment and real model inference have not yet been performed. Model weights have not yet been downloaded. Agent-generated code execution is not yet implemented as a secure sandbox.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [ROADMAP.md](ROADMAP.md).
