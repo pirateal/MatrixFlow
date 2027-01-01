@@ -226,3 +226,14 @@ Per-level thread creation is generally slower due to dispatch overhead. Persiste
 Full results and method: [parallel graph report](../../experiments/npu_backend/parallel_graph_results.md).
 
 Next: test a persistent pool that splits each large node across tiles, using a cache-aware task-size threshold. This may exploit spare cores without retaining seven full graph outputs.
+
+
+## Cache-thresholded tile-parallel graph execution (2027-01-02)
+
+Added \`experiments/npu_backend/test_fp4_graph_tile_pool.c\`. This keeps the compact three-slot DAG schedule and parallelizes tile ranges within each node using a persistent three-worker pool. Each worker stages and computes disjoint tiles; a barrier separates dependent graph nodes. A 2,048-tile threshold (131,072 lanes) avoids dispatch for smaller graphs. Pool initialization is measured separately, while per-invocation dispatch and synchronization are included.
+
+CPU-only x86_64 and aarch64 qualification passed, including exact comparison of every intermediate node and the final output: [GitHub Actions run 53168584553](https://github.com/pirateal/MatrixFlow/actions/runs/53168584553).
+
+At 1,048,576 lanes, tile-parallel execution measured 9.57 ms on ARM64 versus 10.60 ms sequential (1.108x), and 15.38 ms on x86_64 versus 16.02 ms sequential (1.042x). Crucially, it preserves the same three-slot 5.51 MB working set; it does not expand to the seven-slot layout required for node-level parallel execution. At 262,144 lanes the gain is small; at 65,536 lanes the threshold avoids worker dispatch.
+
+This is currently the strongest graph-parallel result: moderate speedup at large inputs without increasing intermediate storage. The threshold remains provisional and CPU-runner-specific. Next: sweep tile chunk sizes and worker counts, measure stage costs, and adapt to cache capacity and available cores. Full report: [tile-parallel graph results](../../experiments/npu_backend/tile_parallel_graph_results.md).
