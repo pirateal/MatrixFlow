@@ -245,6 +245,28 @@ At 64 inputs, the exact output-one count is 18,446,744,073,709,551,615 (2^64−1
 The next optimisation target is the remaining Python overhead in factor selection and factor-array handling, followed by a native C implementation for bounded-width factors. High-treewidth circuits are still expected to incur exponential intermediate growth; this benchmark only establishes behaviour for this deliberately low-width reconvergent family.
 
 
+### Controlled high-treewidth graph benchmark
+
+To test the other side of the complexity boundary, a second graph family builds a complete pairwise interaction graph: every pair of primary inputs feeds an OR gate, and all pair results are AND-reduced to one output. Explicit COPY trees provide the required per-edge fan-out. The output is true exactly when at most one primary input is zero, giving the closed-form model count (n+1). The runner checks that count against brute force for every benchmark size.
+
+Workflow run [#53098847838](https://github.com/pirateal/MatrixFlow/actions/runs/53098847838) passed on x86-64 and ARM64. The induced width and peak table grow rapidly even though the primary input count is small:
+
+| Inputs | Gates | Induced width | Peak elements | x86-64 inference | ARM64 inference |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 8 | 4 | 32 | 0.435 ms | 0.285 ms |
+| 4 | 19 | 7 | 256 | 1.622 ms | 1.023 ms |
+| 5 | 34 | 10 | 2,048 | 4.698 ms | 3.067 ms |
+| 6 | 53 | 11 | 4,096 | 11.516 ms | 6.783 ms |
+| 7 | 76 | 16 | 131,072 | 20.562 ms | 17.242 ms |
+| 8 | 103 | 18 | 524,288 | 38.076 ms | 31.434 ms |
+| 10 | 169 | — | 2,097,152 requested | capped | capped |
+| 12 | 251 | — | 4,194,304 requested | capped | capped |
+
+The 10- and 12-input cases were stopped before allocation by the new intermediate-size guard. The default limit is 1,048,576 elements; callers may choose a different positive limit or pass `None` to disable it. This avoids repeating the earlier unsafe experiment, which attempted a 32 GiB intermediate on an uncapped run.
+
+This result is important: input count alone does not predict tensor-network cost. The 64-input reconvergent ladder stayed at induced width 3 and 16 peak elements, while this complete-pair family reached width 18 with only eight inputs. The high-width cases are slower than direct Python enumeration at these sizes; the value here is exact graph-structure handling and an explicit memory/complexity boundary, not a claimed speedup. It validates why MatrixFlow needs graph-aware ordering, induced-width reporting, and hard memory budgets before attempting larger arbitrary circuits.
+
+
 ## Direct tree tensor-network execution (2027-01-01)
 
 A new exact tree backend compiles fan-out-free binary Boolean expression trees into a recursive network of local 2×2×2 gate tensors. Unlike the dense MFTN truth-table path, it does not construct a tensor with one physical axis per input assignment. Each leaf sends the exact count vector [1, 1]; each gate contracts its local truth tensor against the two child messages and returns a two-entry output-state count. Python integers preserve arbitrary-precision model counts.
