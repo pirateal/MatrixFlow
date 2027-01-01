@@ -14,7 +14,7 @@ if _STORAGE_PATH not in sys.path:
     sys.path.insert(0, _STORAGE_PATH)
 
 from pool_manager import HardwarePool
-from worker import WorkerRuntime
+from worker import WorkerRuntime, mandelbrot_tile
 from reverse_tcp_bridge import (
     BridgeController, connect_websocket_retry, find_rendezvous,
     publish_rendezvous, token_proof, send_frame, recv_frame,
@@ -234,7 +234,7 @@ def run_controller(args):
     workers=tuple(x.strip() for x in args.workers.split(",") if x.strip())
     if len(workers)!=8 or len(set(workers))!=8:
         raise ValueError("the qualification requires exactly eight unique worker IDs")
-    manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
+    manager=HardwarePool(args.database,active_capacity=args.active_capacity,standby_capacity=args.standby_capacity,
                          heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds)
     registered=threading.Event()
     registration_lock=threading.Lock()
@@ -257,7 +257,7 @@ def run_controller(args):
             deadline=time.monotonic()+args.timeout
             while time.monotonic()<deadline:
                 state=manager.snapshot()
-                if len(state["workers"])==8 and state["pool"]["active_online"]==4 and state["pool"]["standby_online"]==4:
+                if len(state["workers"])==8 and state["pool"]["active_online"]==args.active_capacity and state["pool"]["standby_online"]==args.standby_capacity:
                     break
                 time.sleep(.25)
             else:
@@ -292,11 +292,70 @@ def run_controller(args):
         deadline=time.monotonic()+args.timeout
         while time.monotonic()<deadline:
             snap=manager.snapshot()
-            if len(snap["workers"])==8 and snap["pool"]["active_online"]==4 and snap["pool"]["standby_online"]==4:
+            if len(snap["workers"])==8 and snap["pool"]["active_online"]==args.active_capacity and snap["pool"]["standby_online"]==args.standby_capacity:
                 break
             time.sleep(.25)
         else:
             raise TimeoutError("all eight workers did not register into active/standby slots")
+        if args.phase=="benchmark":
+            active=sorted(w["worker_id"] for w in manager.snapshot()["workers"]
+                          if w["role"]=="active" and w["status"]=="online")
+            if len(active)!=8:
+                raise AssertionError(f"benchmark requires eight active workers, found {len(active)}")
+            stages=[]
+            full_width=512; full_height=512; tile_size=64; max_iter=80
+            for worker_count in (1,2,4,8):
+                selected=active[:worker_count]
+                task_specs=[]
+                tile_index=0
+                for y0 in range(0,full_height,tile_size):
+                    for x0 in range(0,full_width,tile_size):
+                        worker_id=selected[tile_index % worker_count]
+                        payload={"full_width":full_width,"full_height":full_height,
+                                 "x0":x0,"y0":y0,"width":tile_size,"height":tile_size,
+                                 "max_iter":max_iter}
+                        expected=mandelbrot_tile(payload)
+                        task_id=f"hypercloud-mandelbrot-{worker_count}-{tile_index:03d}"
+                        task_specs.append((task_id,worker_id,expected,payload))
+                        tile_index+=1
+                started=time.monotonic()
+                for task_id,worker_id,expected,payload in task_specs:
+                    manager.submit(task_id,"mandelbrot.tile",payload,
+                        requirements={"initial_worker_id":worker_id},max_attempts=2)
+                deadline=time.monotonic()+args.failover_timeout
+                while time.monotonic()<deadline:
+                    states=[manager.task(item[0]) for item in task_specs]
+                    if all(t["status"]=="completed" for t in states):
+                        break
+                    if any(t["status"]=="failed" for t in states):
+                        raise RuntimeError(f"benchmark stage {worker_count} contains failed tasks")
+                    time.sleep(.1)
+                else:
+                    raise TimeoutError(f"{worker_count}-worker Mandelbrot stage timed out")
+                elapsed=time.monotonic()-started
+                states=[manager.task(item[0]) for item in task_specs]
+                distribution={}
+                total_pixels=0
+                for task,(task_id,assigned,expected,payload) in zip(states,task_specs):
+                    result=task["result"] or {}
+                    output=result.get("output",{})
+                    if task["worker_id"] not in selected or task["worker_id"]!=assigned:
+                        raise AssertionError(f"{task_id} executed outside its assigned worker")
+                    if output.get("sha256")!=expected["sha256"] or output.get("pixels")!=expected["pixels"]:
+                        raise AssertionError(f"{task_id} failed deterministic tile verification")
+                    distribution[task["worker_id"]]=distribution.get(task["worker_id"],0)+1
+                    total_pixels+=output["pixels"]
+                if set(distribution)!=set(selected):
+                    raise AssertionError(f"not all selected workers received work: {distribution}")
+                record={"workers":worker_count,"tasks":len(states),"pixels":total_pixels,
+                        "wall_seconds":elapsed,"pixels_per_second":total_pixels/elapsed,
+                        "tasks_per_worker":distribution}
+                stages.append(record)
+                print("MATRIXFLOW_HYPERCLOUD_SCALING_STAGE",json.dumps(record,sort_keys=True),flush=True)
+            print("MATRIXFLOW_HYPERCLOUD_POOL_SCALED_MANDELBROT_PASS",
+                  json.dumps({"workers":active,"stages":stages},sort_keys=True),flush=True)
+            return 0
+
         snap=manager.snapshot()
         active=sorted(w["worker_id"] for w in snap["workers"] if w["role"]=="active" and w["status"]=="online")
         if len(active)!=4: raise AssertionError("expected exactly four online active workers")
@@ -446,7 +505,9 @@ def main():
     c.add_argument("--database",default=os.getenv("MATRIXFLOW_POOL_DB","matrixflow-pool.sqlite3"))
     c.add_argument("--workers",default=",".join(DEFAULT_WORKERS))
     c.add_argument("--generation",type=int,default=1)
-    c.add_argument("--phase",choices=("initial","takeover"),default="initial")
+    c.add_argument("--phase",choices=("initial","takeover","benchmark"),default="initial")
+    c.add_argument("--active-capacity",type=int,default=4)
+    c.add_argument("--standby-capacity",type=int,default=4)
     c.add_argument("--checkpoint",action="store_true")
     c.add_argument("--storage-test-size",type=int,default=5*1024*1024)
     c.add_argument("--storage-chunk-size",type=int,default=1024*1024)
