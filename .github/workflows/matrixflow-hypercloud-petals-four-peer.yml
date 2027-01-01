@@ -83,28 +83,7 @@ jobs:
           MF_CLIENT_JOB_NAME: "Generate through four HyperCloud Petals CPU peers"
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=10s 390s \
-            python -u experiments/petals-eight-worker/run_worker_supervised.py \
-              --max-runtime 360 \
-              --client-job-name "$MF_CLIENT_JOB_NAME" \
-              -- \
-            python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \
-              --initial_peers "$BOOTSTRAP_PEER" \
-              --dht_prefix "$MF_DHT_PREFIX" \
-              --public_name "${{ matrix.peer.name }}" \
-              --daemon_startup_timeout 180 \
-              --throughput 1.0 \
-              --device cpu \
-              --torch_dtype float32 \
-              --block_indices "${{ matrix.peer.blocks }}" \
-              --num_handlers 1 \
-              --sender_threads 1 \
-              --max_batch_size 1 \
-              --inference_max_length 48 \
-              --max_disk_space 3GB \
-              --update_period 15 \
-              --expiration 180 \
-              --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.name }}.log
+          timeout --foreground --signal=TERM --kill-after=10s 390s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 360 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$MF_DHT_PREFIX" --public_name "${{ matrix.peer.name }}" --daemon_startup_timeout 180 --throughput 1.0 --device cpu --torch_dtype float32 --block_indices "${{ matrix.peer.blocks }}" --num_handlers 1 --sender_threads 1 --max_batch_size 1 --inference_max_length 48 --max_disk_space 3GB --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.name }}.log
           server_status=${PIPESTATUS[0]}
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
