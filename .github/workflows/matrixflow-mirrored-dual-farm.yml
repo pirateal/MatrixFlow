@@ -49,6 +49,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pinned network test dependencies
+        run: python -m pip install --disable-pip-version-check "aioquic==1.10.0"
       - name: Compile worker, storage and network fabrics
         env:
           PYTHONPATH: experiments/hardware_pool:experiments/distributed_storage:experiments/network_node
@@ -63,6 +65,7 @@ jobs:
           python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
           python -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
           python -m unittest discover -s experiments/network_node -p 'test_*.py' -v
+          python -m unittest discover -s experiments/network_node -p '*_test.py' -v
       - name: Capture hardware inventory and farm-A replication fixture
         env:
           NODE_ID: ${{ matrix.node_id }}
@@ -131,6 +134,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pinned network test dependencies
+        run: python -m pip install --disable-pip-version-check "aioquic==1.10.0"
       - name: Compile worker, storage and network fabrics
         env:
           PYTHONPATH: experiments/hardware_pool:experiments/distributed_storage:experiments/network_node
@@ -145,6 +150,7 @@ jobs:
           python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
           python -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
           python -m unittest discover -s experiments/network_node -p 'test_*.py' -v
+          python -m unittest discover -s experiments/network_node -p '*_test.py' -v
       - name: Receive Farm A replicated data fixtures
         uses: actions/download-artifact@v4
         with:
