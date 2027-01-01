@@ -763,6 +763,9 @@ class BridgeController:
             if self.ready.is_set() or self.pending.get(node_id) is not stream:
                 return False
             self.pending.pop(node_id, None)
+            session_id = self.route_sessions.pop(node_id, None)
+            if session_id is not None:
+                self.routed_device.unregister_worker(node_id, session_id)
             return True
 
     def route_open(self, source, metadata):
@@ -839,6 +842,11 @@ class BridgeController:
             mux.close(graceful=True, shutdown_timeout=3.0)
         self.server.shutdown()
         self.server.server_close()
+        with self.lock:
+            sessions = list(self.route_sessions.items())
+            self.route_sessions.clear()
+        for worker, session_id in sessions:
+            self.routed_device.unregister_worker(worker, session_id)
 
 
 class EchoHandler(socketserver.BaseRequestHandler):
