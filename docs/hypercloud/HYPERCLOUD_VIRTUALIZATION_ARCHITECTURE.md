@@ -169,13 +169,27 @@ Unknown/unavailable must be shown explicitly; never infer that a VM exists from 
 ### Phase 2b — KVM acceleration qualification — BLOCKED BY HOSTED RUNNER CAPABILITIES
 The initial probe found x86 `/dev/kvm` present but inaccessible, and ARM `/dev/kvm` absent. Do not attempt to bypass runner restrictions. Revisit only if an existing worker environment exposes accessible KVM.
 
-### Phase 3 — Worker-local VM lifecycle and controller integration
-1. Wrap the typed profile in a worker-local lifecycle adapter with idempotent create/start/stop/status/destroy operations.
-2. Add durable VM metadata, leases and resource reservations in the existing control-plane data model.
-3. Accept only authenticated, controller-issued, schema-validated VM requests.
-4. Start with local ephemeral disks and no guest networking.
-5. Require explicit operator enablement and allowlisted images/profiles.
-6. Keep libvirt as an optional lifecycle backend only if it materially improves management on the qualified hosts.
+### Phase 3a — Worker-local VM lifecycle manager — QUALIFIED
+1. Wrap the typed profile in a worker-local manager with start/status/list/stop operations.
+2. Store VM metadata in a `virtual_machines` table in SQLite; the existing HardwarePool database can be reused without creating a second worker registry.
+3. Enforce vCPU, RAM, disk and wall-clock reservations; tag QEMU process identity and verify it before signaling.
+4. Recover a running guest from a newly constructed manager instance using persisted PID and command-line identity.
+5. Keep guest networking disabled and use local ephemeral disks on hosted runners.
+
+**Qualification:** [run 53137691272](https://github.com/pirateal/MatrixFlow/actions/runs/53137691272) passed the actual QEMU start/guest-marker/manager-recreation/stop sequence on x86-64 and ARM64. The manager's unit tests also pass on both architectures. See [worker-local manager report](HYPERCLOUD_MICROVM_MANAGER.md).
+
+### Phase 3b — Read-only VM dashboard inventory — QUALIFIED
+The existing read-only status API and dashboard now expose sanitized VM registry metadata, including VM ID, state, architecture, vCPU, RAM and accelerator mode. Missing VM tables are reported as not configured.
+
+**Qualification:** [run 53137970148](https://github.com/pirateal/MatrixFlow/actions/runs/53137970148) passed on x86-64 and ARM64.
+
+### Phase 3c — Controller-to-worker VM lifecycle integration — NEXT
+1. Extend the existing authenticated MuxTunnel/pool-control protocol with typed VM command polling and result reporting.
+2. Bind every command to the authenticated worker identity from the existing session.
+3. Add a durable controller-side VM request queue with idempotent leases and bounded retries.
+4. Provision and verify guest kernel/initramfs/disk artifacts on the target worker before issuing start.
+5. Expose authenticated operator controls only after command authorization and audit tests pass.
+6. Keep libvirt optional; use the typed QEMU manager as the initial backend.
 
 ### Phase 4 — Storage, network and dashboard
 1. Add closed-image import/export using DistributedStorageVolume with SHA-256 verification.
