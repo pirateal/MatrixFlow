@@ -79,6 +79,26 @@ Corrections committed on this branch:
 
 The corrected qualification has been triggered, but its workflow result is not yet verified. The original 1/2/4/8 PASS above remains the only confirmed scaling result; follow-up run 53123403960 is a failure and no unconstrained placement result is claimed.
 
+## Corrected rerun: controlled and unconstrained scheduling
+
+**PASS** Run 53124326333 completed successfully on the corrected code: https://github.com/pirateal/MatrixFlow/actions/runs/53124326333. Both x86-64 and ARM64 preflight jobs passed; the controller and all eight authenticated worker jobs completed successfully. The controller emitted MATRIXFLOW_HYPERCLOUD_POOL_SCALED_MANDELBROT_PASS.
+
+The same 512×512 image and 64 deterministic 64×64 tiles were processed at each stage. Results from this allocation:
+
+| Workers requested | Workers used | Wall time | Aggregate pixels/s | Speedup vs 1 |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 16.184 s | 16,197.6 | 1.00× |
+| 2 | 2 | 8.289 s | 31,624.6 | 1.95× |
+| 4 | 4 | 4.069 s | 64,431.2 | 3.98× |
+| 8 | 8 | 2.022 s | 129,648.7 | 8.00× |
+| 8, unconstrained scheduler | 8 | 1.793 s | 146,231.5 | 9.03× |
+
+The unconstrained scheduler distributed the 64 tiles as follows: worker-1 6, worker-2 7, worker-3 9, worker-4 8, worker-5 6, worker-6 12, worker-7 9, worker-8 7. All outputs passed independent SHA-256 and pixel-count validation. No affinity fallback was needed in this run.
+
+The unconstrained stage was about 12.8% faster than the affinity-constrained eight-worker stage in this single allocation. This is an observation, not evidence that unpinned placement is generally faster; runner CPU/cache differences, task ordering and measurement noise need repeated trials. The 8-worker stage is heterogeneous x86-64 + ARM64, not a same-architecture scaling curve.
+
+After this successful run, shutdown logs exposed a separate protocol race: while a peer was closing, an in-flight PING could provoke a PONG send after local shutdown had begun, aborting the reader before it consumed SHUTDOWN_ACK. The Mux implementation now suppresses PONG once closing starts and permits the final SHUTDOWN_ACK during simultaneous close. A socket-pair regression test was added and wired into scaling preflight. Its workflow verification is pending; do not treat this last shutdown-race change as validated until that run completes.
+
 ## Next qualification steps
 
 1. Repeat 1/2/4/8 runs with several workload sizes and multiple trials; report median and spread.
