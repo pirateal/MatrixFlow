@@ -1,0 +1,104 @@
+name: MatrixFlow HyperCloud Unified Kernel Lab
+
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: Comma-separated GEMM sizes (16..1024)
+        required: false
+        default: "128,256,512"
+        type: string
+      repeats:
+        description: Timed blocked-kernel repetitions (1..9)
+        required: false
+        default: "3"
+        type: string
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/kernel_lab/**"
+      - "experiments/hypercloud/workstreams/**"
+      - "docs/hypercloud/HYPERCLOUD_UNIFIED_COMPUTE_TODO_20270102.md"
+      - ".github/workflows/matrixflow-hypercloud-unified-kernel-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-unified-kernel-lab
+  cancel-in-progress: false
+
+jobs:
+  kernel-lab:
+    name: Native kernel lab (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture actual hardware and toolchain inventory
+        run: |
+          set -euo pipefail
+          mkdir -p hypercloud-kernel-results
+          {
+            echo "architecture=$(uname -m)"
+            echo "kernel=$(uname -sr)"
+            echo "compiler=$(cc --version | head -n 1)"
+            echo "logical_cpus=$(getconf _NPROCESSORS_ONLN)"
+            echo "memory_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+            echo "cpu_model=$(grep -m1 -E 'model name|Hardware|Processor' /proc/cpuinfo || true)"
+            echo "cpu_flags=$(grep -m1 -E '^flags|^Features' /proc/cpuinfo || true)"
+            echo "kvm_device=$([ -r /dev/kvm ] && [ -w /dev/kvm ] && echo usable || echo unavailable)"
+            echo "qemu=$(command -v qemu-system-x86_64 || command -v qemu-system-aarch64 || echo unavailable)"
+            echo "cache_inventory:"
+            for f in /sys/devices/system/cpu/cpu0/cache/index*/{level,type,size,coherency_line_size,shared_cpu_list}; do
+              [ -r "$f" ] && printf '%s=' "$f" && cat "$f"
+            done
+          } | tee hypercloud-kernel-results/inventory.txt
+      - name: Compile scalar-control and optimized native variants
+        run: |
+          set -euo pipefail
+          SRC=experiments/hypercloud/kernel_lab/gemm_kernel_lab.c
+          cc -O3 -std=c11 -Wall -Wextra -Werror -fno-tree-vectorize "$SRC" -o hypercloud-kernel-results/gemm-scalar-control
+          cc -O3 -std=c11 -Wall -Wextra -Werror -march=native "$SRC" -o hypercloud-kernel-results/gemm-native-optimized
+      - name: Run matrix-size and tile sweeps
+        env:
+          SIZES: ${{ inputs.sizes || '128,256,512' }}
+          REPEATS: ${{ inputs.repeats || '3' }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra sizes <<< "$SIZES"
+          for mode in scalar-control native-optimized; do
+            exe="hypercloud-kernel-results/gemm-$mode"
+            for n in "${sizes[@]}"; do
+              for tile in 16 32 64; do
+                echo "mode=$mode size=$n tile=$tile"
+                "$exe" "$n" "$tile" "$REPEATS" \
+                  | tee -a "hypercloud-kernel-results/gemm-$mode.jsonl"
+              done
+            done
+          done
+      - name: Run HyperCloud and distributed compute correctness suites
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v \
+            2>&1 | tee hypercloud-kernel-results/hypercloud-tests.log
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v \
+            2>&1 | tee hypercloud-kernel-results/hardware-pool-tests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-kernel-lab-${{ matrix.arch }}
+          path: hypercloud-kernel-results/
+          if-no-files-found: warn
+          retention-days: 30
