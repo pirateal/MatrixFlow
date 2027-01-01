@@ -109,6 +109,12 @@ jobs:
             sudo systemctl disable ssh.socket 2>/dev/null || true
             sudo systemctl enable --now ssh.service
             sudo systemctl restart ssh.service
+            SSH_SMOKE_DIR="$(mktemp -d)"
+            cp "/home/$ALEX_USER/.ssh/authorized_keys" "$SSH_SMOKE_DIR/authorized_keys.original"
+            ssh-keygen -q -t ed25519 -N "" -f "$SSH_SMOKE_DIR/id_ed25519"
+            sudo tee -a "/home/$ALEX_USER/.ssh/authorized_keys" < "$SSH_SMOKE_DIR/id_ed25519.pub" >/dev/null
+            sudo chown "$ALEX_USER:$ALEX_USER" "/home/$ALEX_USER/.ssh/authorized_keys"
+            sudo chmod 0600 "/home/$ALEX_USER/.ssh/authorized_keys"
             sudo sshd -T | grep -Fx 'listenaddress 127.0.0.1:22'
             sudo sshd -T | grep -Fx 'passwordauthentication no'
             sudo sshd -T | grep -Fx 'authenticationmethods publickey'
@@ -353,6 +359,41 @@ jobs:
           if [[ "$SSH_ENABLED" == true ]]; then
             ssh-keyscan -T 5 -t ed25519 127.0.0.1 >/tmp/matrixflow-ssh-host-key.txt 2>/dev/null
             test -s /tmp/matrixflow-ssh-host-key.txt
+
+            # Full local integration: PuTTY-compatible client TCP -> Nginx
+            # WebSocket route -> bridge -> loopback sshd -> alex shell.
+            /tmp/matrixflow-audio-venv/bin/python "$GITHUB_WORKSPACE/experiments/cloud_desktop/ssh_bridge_client.py" \
+              --url http://127.0.0.1:8080 --listen 127.0.0.1:2222 --token "$SSH_TOKEN" \
+              >/tmp/matrixflow-ssh-client-smoke.log 2>&1 &
+            LOCAL_SSH_BRIDGE_PID=$!
+            for i in $(seq 1 20); do
+              ss -lnt | grep -q '127.0.0.1:2222' && break
+              sleep 1
+            done
+            if ! ss -lnt | grep -q '127.0.0.1:2222'; then
+              cat /tmp/matrixflow-ssh-client-smoke.log || true
+              cat /tmp/matrixflow-ssh-bridge.log || true
+              exit 1
+            fi
+            if ! timeout 15 ssh -p 2222 \
+              -o BatchMode=yes -o PreferredAuthentications=publickey \
+              -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no \
+              -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              -o IdentitiesOnly=yes -o IdentityAgent=none -o LogLevel=ERROR \
+              -i "$SSH_SMOKE_DIR/id_ed25519" alex@127.0.0.1 'id -un' >/tmp/matrixflow-ssh-smoke-result.txt; then
+              cat /tmp/matrixflow-ssh-client-smoke.log || true
+              cat /tmp/matrixflow-ssh-bridge.log || true
+              sudo tail -n 60 /var/log/auth.log || true
+              kill "$LOCAL_SSH_BRIDGE_PID" 2>/dev/null || true
+              sudo install -o "$ALEX_USER" -g "$ALEX_USER" -m 0600 "$SSH_SMOKE_DIR/authorized_keys.original" "/home/$ALEX_USER/.ssh/authorized_keys"
+              exit 1
+            fi
+            grep -Fx alex /tmp/matrixflow-ssh-smoke-result.txt
+            kill "$LOCAL_SSH_BRIDGE_PID" 2>/dev/null || true
+            wait "$LOCAL_SSH_BRIDGE_PID" 2>/dev/null || true
+            sudo install -o "$ALEX_USER" -g "$ALEX_USER" -m 0600 "$SSH_SMOKE_DIR/authorized_keys.original" "/home/$ALEX_USER/.ssh/authorized_keys"
+            rm -rf "$SSH_SMOKE_DIR"
+            echo "SSH daemon and local WebSocket-to-SSH end-to-end smoke test: PASS" >> "$GITHUB_STEP_SUMMARY"
           fi
           # Start the XFCE clipboard manager in alex's already-running session.
           if ! pgrep -u "$ALEX_USER" -x xfce4-clipman >/dev/null 2>&1; then
