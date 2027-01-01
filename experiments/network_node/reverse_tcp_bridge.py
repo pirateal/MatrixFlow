@@ -482,11 +482,30 @@ def verify_worker_github_token(token, repo, run_id, worker_id, branch, head_sha)
     if run.get("head_branch") != branch or run.get("head_sha") != head_sha:
         raise PermissionError("GitHub Actions run ref does not match this controller")
     jobs_url = f"{API}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
-    jobs = github_api("GET", jobs_url, token).get("jobs", [])
     prefix = f"workers ({worker_id}, "
-    if not any(job.get("name", "").startswith(prefix) and
-               job.get("status") == "in_progress" for job in jobs):
-        raise PermissionError("no active authorized worker job matches this identity")
+    # GitHub's run detail and job-list endpoints can briefly disagree just
+    # after a matrix job starts. Keep the identity gate strict, but allow a
+    # bounded consistency window before rejecting the authenticated session.
+    deadline = time.monotonic() + 12.0
+    observed = []
+    while True:
+        jobs = github_api("GET", jobs_url, token).get("jobs", [])
+        matching = [job for job in jobs
+                    if job.get("name", "").startswith(prefix)]
+        observed = [
+            {"name": job.get("name"), "status": job.get("status")}
+            for job in matching[:4]
+        ]
+        if any(job.get("status") == "in_progress" for job in matching):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(1.0, remaining))
+    raise PermissionError(
+        "no active authorized worker job matches this identity after the "
+        f"consistency window; observed={observed}"
+    )
 
 
 def publish_rendezvous(public_url, github_token, repo, run_id, issue,
