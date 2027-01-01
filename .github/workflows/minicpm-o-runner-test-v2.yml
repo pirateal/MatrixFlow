@@ -1,0 +1,94 @@
+name: MiniCPM-o 2.6 runner smoke test v2
+
+on:
+  push:
+    branches:
+      - matrixflow-minicpm-runner-test-v1
+    paths:
+      - ".github/workflows/minicpm-o-runner-test-v2.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  minicpm-cpu-smoke:
+    name: Ubuntu x86-64 CPU model load and multimodal smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout MatrixFlow experiment
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Record runner hardware
+        shell: bash
+        run: |
+          set -euxo pipefail
+          uname -a
+          lscpu
+          free -h
+          df -h
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git git-lfs ffmpeg pkg-config
+
+      - name: Clone MiniCPM-o.cpp
+        run: |
+          git clone --recurse-submodules --depth 1 https://github.com/360CVGroup/MiniCPM-o.cpp.git /tmp/MiniCPM-o.cpp
+          git -C /tmp/MiniCPM-o.cpp submodule update --init --recursive
+
+      - name: Build CPU inference and Python bindings
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python -m pip install --upgrade pip uv
+          cd /tmp/MiniCPM-o.cpp
+          uv venv --python 3.11
+          source .venv/bin/activate
+          CMAKE_ARGS='-DGGML_CUDA=OFF' uv pip install -e . --verbose
+          python - <<'PY'
+          import minicpmo_cpp
+          print("MINICPMO_CPP_IMPORT_OK", minicpmo_cpp)
+          PY
+
+      - name: Download quantized model from ModelScope
+        shell: bash
+        run: |
+          set -euxo pipefail
+          python -m pip install modelscope
+          mkdir -p /tmp/MiniCPM-o.cpp/models
+          modelscope download --model kkssss/MiniCPM-o.cpp --local_dir /tmp/MiniCPM-o.cpp/models
+          find /tmp/MiniCPM-o.cpp/models -maxdepth 3 -type f -printf '%p %s bytes\\n' | tee /tmp/minicpm-model-files.txt
+          test -s /tmp/MiniCPM-o.cpp/models/Model-7.6B-Q4_K_M.gguf
+          test -s /tmp/MiniCPM-o.cpp/models/minicpmo-audio-encoder_Q4_K.gguf
+          test -s /tmp/MiniCPM-o.cpp/models/minicpmo-image-encoder_Q4_1.gguf
+
+      - name: Run video and multimodal inference smoke test
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd /tmp/MiniCPM-o.cpp
+          source .venv/bin/activate
+          /usr/bin/time -v python test/test_minicpmo.py \
+            --apm-path models/minicpmo-audio-encoder_Q4_K.gguf \
+            --vpm-path models/minicpmo-image-encoder_Q4_1.gguf \
+            --llm-path models/Model-7.6B-Q4_K_M.gguf \
+            --video-path assets/Skiing.mp4 2>&1 | tee /tmp/minicpm-inference.log
+
+      - name: Upload model test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: minicpm-o-runner-smoke-evidence-v2
+          path: |
+            /tmp/minicpm-model-files.txt
+            /tmp/minicpm-inference.log
+          if-no-files-found: warn
+          retention-days: 7
