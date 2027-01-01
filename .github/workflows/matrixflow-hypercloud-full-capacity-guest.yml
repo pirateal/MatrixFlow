@@ -1,0 +1,50 @@
+name: MatrixFlow HyperCloud Full Capacity Linux Guest
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-host-capacity-kvm-v1
+    paths:
+      - "experiments/hypercloud/qemu_capacity_guest_smoke.sh"
+      - ".github/workflows/matrixflow-hypercloud-full-capacity-guest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  full-capacity-guest:
+    name: "Full-capacity Linux guest on ${{ matrix.architecture }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+            qemu_package: qemu-system-x86
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+            qemu_package: qemu-system-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU and guest image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
+      - name: Boot full-capacity Linux guest and attempt KVM
+        env:
+          KEEP_WORK_DIR: "1"
+        run: |
+          WORK="$RUNNER_TEMP/hypercloud-full-guest-${{ matrix.architecture }}"
+          mkdir -p "$WORK"
+          bash experiments/hypercloud/qemu_capacity_guest_smoke.sh ${{ matrix.architecture }} "$WORK"
+      - name: Upload guest boot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-full-capacity-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/hypercloud-full-guest-${{ matrix.architecture }}/*.log
+          if-no-files-found: ignore
+          retention-days: 7
