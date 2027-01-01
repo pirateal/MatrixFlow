@@ -39,6 +39,10 @@ class StorageRemoteError(StorageProtocolError):
     """The remote storage node rejected an operation."""
 
 
+class RangeNotSupported(StorageProtocolError):
+    """The upstream server did not honour a requested byte range."""
+
+
 def _recv_exact(sock: socket.socket, size: int) -> bytes:
     if type(size) is not int or size < 0 or size > MAX_CHUNK_BYTES:
         raise ValueError("invalid storage payload length")
@@ -229,6 +233,49 @@ class StorageNode:
                                 )
                                 chunk = _recv_exact(sock, expected_size)
                                 self.store.put_chunk(blob_id, index, chunk)
+                        self.store.finalize(blob_id)
+                        verification = self.store.verify_blob(blob_id)
+                        _ok(sock, {
+                            "complete": True,
+                            "summary": _blob_summary(self.store.manifest(blob_id)),
+                            "verification": verification,
+                        })
+                elif op == "put_missing_chunks":
+                    blob_id = request.get("blob_id")
+                    manifest = self.store.manifest(blob_id)
+                    if manifest["complete"]:
+                        _ok(sock, {
+                            "complete": True,
+                            "verification": self.store.verify_blob(blob_id),
+                        })
+                    else:
+                        missing = manifest["missing_chunks"]
+                        total_chunks = manifest["total_chunks"]
+                        if len(missing) == total_chunks:
+                            mode, bitmap_text = "all", ""
+                        elif not missing:
+                            mode, bitmap_text = "none", ""
+                        else:
+                            bitmap = bytearray((total_chunks + 7) // 8)
+                            for index in missing:
+                                bitmap[index // 8] |= 1 << (index % 8)
+                            bitmap_text = base64.b64encode(bitmap).decode("ascii")
+                            if len(bitmap_text) > 48 * 1024:
+                                mode, bitmap_text = "all", ""
+                            else:
+                                mode = "bitmap"
+                        _ok(sock, {
+                            "complete": False, "missing_mode": mode,
+                            "missing_bitmap_b64": bitmap_text,
+                            "total_chunks": total_chunks,
+                        })
+                        for index in missing:
+                            expected_size = min(
+                                manifest["chunk_size"],
+                                manifest["total_size"] - index * manifest["chunk_size"],
+                            )
+                            chunk = _recv_exact(sock, expected_size)
+                            self.store.put_chunk(blob_id, index, chunk)
                         self.store.finalize(blob_id)
                         verification = self.store.verify_blob(blob_id)
                         _ok(sock, {
@@ -570,6 +617,111 @@ class StorageClient:
                 "verification": verification,
                 "uploaded_chunks": uploaded_chunks,
                 "already_cached": False,
+            }
+        finally:
+            sock.close()
+
+    def upload_missing_chunks(
+        self, blob_id: str, fetch_range: Callable[[int, int], object],
+        timeout: float | None = None,
+    ) -> dict:
+        """Fetch only missing byte ranges and stream them through one MuxTunnel.
+
+        fetch_range(start, end) must return a context-manageable HTTP response
+        with status 206 and a matching Content-Range header. The storage node
+        verifies the reconstructed whole file against the digest fixed in
+        begin_blob before it marks the blob complete.
+        """
+        if not callable(fetch_range):
+            raise TypeError("fetch_range must be callable")
+        sock = self._open_stream()
+        try:
+            sock.settimeout(self.timeout if timeout is None else float(timeout))
+            _send_frame(sock, {"op": "put_missing_chunks", "blob_id": blob_id})
+            ready = _raise_remote(_recv_frame(sock), "remote chunk upload was rejected")
+            if ready.get("complete"):
+                verification = ready.get("verification") or {}
+                return {
+                    "blob_id": blob_id, "uploaded_chunks": 0,
+                    "verification": verification, "already_complete": True,
+                }
+            total_chunks = ready.get("total_chunks")
+            if type(total_chunks) is not int or total_chunks <= 0:
+                raise StorageProtocolError("remote node returned an invalid chunk count")
+            mode = ready.get("missing_mode")
+            if mode == "all":
+                missing = list(range(total_chunks))
+            elif mode == "none":
+                missing = []
+            elif mode == "bitmap":
+                try:
+                    bitmap = base64.b64decode(
+                        ready.get("missing_bitmap_b64", ""), validate=True,
+                    )
+                except (ValueError, TypeError) as exc:
+                    raise StorageProtocolError("remote missing-chunk bitmap is invalid") from exc
+                if len(bitmap) != (total_chunks + 7) // 8:
+                    raise StorageProtocolError("remote missing-chunk bitmap has an invalid size")
+                missing = [
+                    index for index in range(total_chunks)
+                    if bitmap[index // 8] & (1 << (index % 8))
+                ]
+            else:
+                raise StorageProtocolError("remote node returned an invalid missing-chunk mode")
+
+            manifest = self.head(blob_id)
+            total_size = manifest.get("total_size")
+            chunk_size = manifest.get("chunk_size")
+            if (type(total_size) is not int or total_size <= 0
+                    or type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES
+                    or (total_size + chunk_size - 1) // chunk_size != total_chunks):
+                raise StorageProtocolError("remote blob metadata is invalid")
+            uploaded = 0
+            cursor = 0
+            while cursor < len(missing):
+                first = missing[cursor]
+                last = first
+                cursor += 1
+                while cursor < len(missing) and missing[cursor] == last + 1:
+                    last = missing[cursor]
+                    cursor += 1
+                start = first * chunk_size
+                end = min(total_size, (last + 1) * chunk_size) - 1
+                response = fetch_range(start, end)
+                try:
+                    if getattr(response, "status", None) != 206:
+                        raise RangeNotSupported("upstream server did not return HTTP 206")
+                    headers = getattr(response, "headers", {})
+                    content_range = headers.get("Content-Range") if headers is not None else None
+                    expected_header = f"bytes {start}-{end}/{total_size}"
+                    if content_range != expected_header:
+                        raise StorageProtocolError("upstream Content-Range does not match requested bytes")
+                    expected_total = end - start + 1
+                    content_length = headers.get("Content-Length") if headers is not None else None
+                    if content_length is not None and str(content_length) != str(expected_total):
+                        raise StorageProtocolError("upstream range Content-Length is incorrect")
+                    for index in range(first, last + 1):
+                        expected_size = min(chunk_size, total_size - index * chunk_size)
+                        data = _reader_read_exact(response, expected_size)
+                        if len(data) != expected_size:
+                            raise OSError(f"upstream range ended inside chunk {index}")
+                        sock.sendall(data)
+                        uploaded += 1
+                    if response.read(1):
+                        raise StorageProtocolError("upstream range returned more bytes than requested")
+                finally:
+                    close = getattr(response, "close", None)
+                    if callable(close):
+                        close()
+            result = _raise_remote(_recv_frame(sock), "remote ranged upload did not finalize")
+            verification = result.get("verification") or {}
+            if (not result.get("complete")
+                    or verification.get("sha256") != manifest.get("whole_sha256")
+                    or verification.get("size_bytes") != total_size):
+                raise IntegrityError("ranged upload failed whole-file verification")
+            return {
+                "blob_id": blob_id, "uploaded_chunks": uploaded,
+                "verification": verification, "already_complete": False,
             }
         finally:
             sock.close()
