@@ -1,0 +1,113 @@
+name: MatrixFlow HyperCloud MSBG CPU Demonstration
+
+on:
+  push:
+    branches:
+      - matrixflow-hypercloud-msbg-cpu-lab-v1
+    paths:
+      - ".github/workflows/matrixflow-hypercloud-msbg.yml"
+      - "experiments/scientific/msbg/**"
+      - "docs/scientific/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msbg-hypercloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  msbg-cpu:
+    name: MSBG CPU demo / runner ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4]
+    env:
+      OMP_NUM_THREADS: "4"
+      OMP_DYNAMIC: "FALSE"
+      OMP_PROC_BIND: "close"
+      OMP_PLACES: "cores"
+      TBB_NUM_THREADS: "4"
+    steps:
+      - name: Checkout MatrixFlow experiment harness
+        uses: actions/checkout@v4
+
+      - name: Record runner limits
+        run: |
+          mkdir -p artifacts
+          {
+            echo "runner=${{ matrix.runner }}"
+            date -u +"utc=%Y-%m-%dT%H:%M:%SZ"
+            uname -a
+            lscpu
+            echo "--- cpu quota ---"
+            cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
+            echo "--- effective cpuset ---"
+            cat /sys/fs/cgroup/cpuset.cpus.effective 2>/dev/null || true
+            echo "--- memory ---"
+            free -h
+            cat /sys/fs/cgroup/memory.max 2>/dev/null || true
+            echo "--- disk ---"
+            df -h .
+          } | tee artifacts/runner-inventory.txt
+
+      - name: Install native build and headless-render dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential g++ make libtbb-dev libpng-dev libjpeg-dev \
+            zlib1g-dev libx11-dev libxext-dev xvfb time
+
+      - name: Clone upstream MSBG at pinned revision
+        run: |
+          git clone --depth 1 https://github.com/tum-pbs/MSBG.git upstream/MSBG
+          git -C upstream/MSBG rev-parse HEAD | tee artifacts/msbg-revision.txt
+          cp upstream/MSBG/LICENSE artifacts/MSBG-LICENSE.txt
+
+      - name: Build upstream MSBG demo
+        working-directory: upstream/MSBG
+        run: |
+          mkdir -p build
+          cd build
+          ../mk 2>&1 | tee "${GITHUB_WORKSPACE}/artifacts/build.log"
+          test -x msbg_demo
+          ./msbg_demo -h | tee "${GITHUB_WORKSPACE}/artifacts/demo-help.txt"
+
+      - name: Run bounded bunny-of-bunnies particle reconstruction and PDE demo
+        working-directory: upstream/MSBG/build
+        env:
+          RUNNER_INDEX: ${{ matrix.runner }}
+        run: |
+          set -o pipefail
+          {
+            echo "runner_index=${RUNNER_INDEX}"
+            echo "threads=4"
+            echo "case=1 (low-resolution bunny-of-bunnies)"
+            echo "resolution=256"
+            echo "block_size=16"
+            echo "render=640x480 under Xvfb"
+          } | tee "${GITHUB_WORKSPACE}/artifacts/experiment-config.txt"
+          timeout 25m xvfb-run -a /usr/bin/time -v \
+            ./msbg_demo -c1 -r256 -b16 -u4 -i640,480 -v2 \
+            2>&1 | tee "${GITHUB_WORKSPACE}/artifacts/run.log"
+          test -s msbg.log
+          cp msbg.log "${GITHUB_WORKSPACE}/artifacts/msbg.log"
+          if [ -d out_msbg_demo ]; then
+            cp -a out_msbg_demo "${GITHUB_WORKSPACE}/artifacts/"
+          fi
+          grep -E "nMaxParticles|nActParticles|nActiveBlocks|CPU \(|Mean Curvature|Rendering final|Output images" \
+            "${GITHUB_WORKSPACE}/artifacts/run.log" > "${GITHUB_WORKSPACE}/artifacts/summary.txt" || true
+          test -s "${GITHUB_WORKSPACE}/artifacts/summary.txt"
+
+      - name: Upload MSBG build, logs and visualization
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msbg-runner-${{ matrix.runner }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 14
