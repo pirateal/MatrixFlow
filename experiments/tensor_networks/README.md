@@ -206,30 +206,30 @@ The compiler uses a Z-spider per variable to enforce equality among all clause o
 
 Workflow run [#53093611093](https://github.com/pirateal/MatrixFlow/actions/runs/53093611093) compared three exact paths for the same chain circuit: direct TT physical-mode contraction, generic MFTN network planning/contraction, and scalar assignment enumeration.
 
-| Input width | Direct TT x86 | Generic TN x86 | Scalar x86 | Direct TT ARM | Generic TN ARM | Scalar ARM |
-|---:|---:|---:|---:|---:|---:|---:|
-| 4 | 0.058 ms | 0.503 ms | 0.058 ms | 0.041 ms | 0.387 ms | 0.043 ms |
-| 8 | 0.114 ms | 2.775 ms | 1.584 ms | 0.082 ms | 2.105 ms | 1.233 ms |
-| 12 | 0.123 ms | 6.046 ms | 25.623 ms | 0.130 ms | 6.313 ms | 27.750 ms |
-| 16 | 0.174 ms | 13.777 ms | 510.264 ms | 0.168 ms | 14.432 ms | 568.197 ms |
+| Input width | Precompiled TT x86 | Chain DP x86 | Generic TN x86 | Scalar x86 | Precompiled TT ARM | Chain DP ARM | Generic TN ARM | Scalar ARM |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 0.025 ms | 0.014 ms | 0.773 ms | 0.081 ms | 0.008 ms | 0.005 ms | 0.254 ms | 0.031 ms |
+| 8 | 0.052 ms | 0.027 ms | 4.101 ms | 2.228 ms | 0.017 ms | 0.009 ms | 1.349 ms | 0.863 ms |
+| 12 | 0.051 ms | 0.025 ms | 8.285 ms | 33.060 ms | 0.025 ms | 0.013 ms | 4.225 ms | 19.631 ms |
+| 16 | 0.068 ms | 0.034 ms | 18.768 ms | 665.504 ms | 0.034 ms | 0.017 ms | 9.559 ms | 400.157 ms |
 
-At width 16, direct TT model counting was about 79x faster than generic tensor-network contraction and about 2,900–3,400x faster than the Python scalar enumerator in these jobs. Counts matched exactly across all three paths. This is a specialized linear-chain contraction that sums the TT physical input modes directly; it does not construct a dense truth table or invoke the general pairwise planner.
+At width 16, precompiled TT contraction was about 275x faster than generic tensor-network contraction and roughly 9,700x faster than the Python scalar enumerator on x86-64. The chain-specific two-state DP was faster still. Counts matched exactly across all four paths. The TT query path operates on already compiled cores; compile-plus-count cost is measured separately and remains higher.
 
-This is the strongest current chain result, but it must not be generalized to arbitrary Boolean networks. The direct TT compiler explicitly checks for the supported chain topology. The next step is to extend direct contraction to tree and low-treewidth circuit shapes while retaining a generic fallback.
+This is a specialized linear-chain result, not a general Boolean-network claim. The direct TT compiler checks the supported chain topology. The chain DP should remain the fastest path for strict chains; TT is the reusable representation to extend toward tree and low-treewidth shapes.
 
 
 ## Arbitrary-precision chain scaling (2027-01-01)
 
 Workflow run [#53093908680](https://github.com/pirateal/MatrixFlow/actions/runs/53093908680) verified exact TT-chain counts through 256 Boolean inputs, beyond the 64-bit integer range.
 
-| Inputs | Gates | TT storage elements | Exact count bit length | TT compile + count x86 | TT compile + count ARM |
-|---:|---:|---:|---:|---:|---:|
-| 16 | 15 | 124 | 16 | 0.234 ms | 0.206 ms |
-| 32 | 31 | 252 | 32 | 0.489 ms | 0.424 ms |
-| 64 | 63 | 508 | 64 | 0.975 ms | 0.856 ms |
-| 128 | 127 | 1,020 | 128 | 1.954 ms | 1.715 ms |
-| 256 | 255 | 2,044 | 256 | 3.955 ms | 3.478 ms |
+| Inputs | Gates | TT storage elements | Count bit length | Precompiled TT x86 | Chain DP x86 | TT compile + count x86 | Precompiled TT ARM | Chain DP ARM | TT compile + count ARM |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 15 | 124 | 16 | 0.108 ms | 0.050 ms | 0.250 ms | 0.035 ms | 0.018 ms | 0.080 ms |
+| 32 | 31 | 252 | 32 | 0.257 ms | 0.131 ms | 0.512 ms | 0.070 ms | 0.038 ms | 0.165 ms |
+| 64 | 63 | 508 | 64 | 0.470 ms | 0.248 ms | 1.061 ms | 0.142 ms | 0.088 ms | 0.346 ms |
+| 128 | 127 | 1,020 | 128 | 1.344 ms | 0.627 ms | 2.324 ms | 0.291 ms | 0.223 ms | 0.735 ms |
+| 256 | 255 | 2,044 | 256 | 1.141 ms | 1.178 ms | 3.123 ms | 0.592 ms | 0.652 ms | 1.694 ms |
 
 The dense truth tensor would require 2^(input width + 1) elements; at 256 inputs that is 2^257 elements. The direct TT chain representation stores 8n-4 elements with bond dimension 2, and the model count uses Python arbitrary-precision integers so no count overflow occurs.
 
-The benchmark also includes an independent two-state dynamic-programming reference. That simpler chain-specific DP is about 20x faster than the current TT compile-and-count path, so the TT route is not the best algorithm for this strict chain. Its value is the reusable compact MPS representation and a path toward extending exact contraction to less trivial low-width networks. We should retain the DP as the chain fast path and use TT/general TN for broader graph shapes.
+The benchmark includes a production two-state chain DP as well as an independent reference recurrence. The DP is faster than TT at smaller widths; at 256 inputs, precompiled TT contraction and the production DP are close. Compile-plus-count is slower because it must build the representation first. For a strict chain, retain the DP fast path; TT supplies a reusable compact MPS representation for extension to less trivial low-width networks.
