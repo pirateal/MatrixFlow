@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: matrixflow-agent-harness-compatibility-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   qwen35-ollama:
     runs-on: ubuntu-24.04
