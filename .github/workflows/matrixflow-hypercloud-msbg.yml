@@ -3,7 +3,7 @@ name: MatrixFlow HyperCloud MSBG CPU Demonstration
 on:
   push:
     branches:
-      - matrixflow-hypercloud-msbg-cpu-lab-v1
+      - matrixflow-msbg-particle-index-cache-lab-v1
     paths:
       - ".github/workflows/matrixflow-hypercloud-msbg.yml"
       - "experiments/scientific/msbg/**"
