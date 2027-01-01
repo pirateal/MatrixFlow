@@ -14,7 +14,7 @@ MuxTunnel control streams. The controller and all workers use one SQLite pool
 registry, one bounded task lease protocol, and the existing worker process.
 The controller-side verifier independently recomputes expected outputs.
 
-The workload set contains 54 tasks across ten capability families:
+The workload set contains 65 tasks across twelve capability families:
 
 | Family | Jobs | Largest case |
 |---|---:|---|
@@ -28,6 +28,8 @@ The workload set contains 54 tasks across ten capability families:
 | Integer sorting | 3 | 500,000 elements |
 | Monte Carlo sampling | 3 | 5,000,000 points |
 | FP4 Boolean truth tables | 16 | All 16 two-input Boolean functions |
+| Cache access-pattern comparison | 9 | 64 KiB, 512 KiB and 4 MiB working sets across linear, tiled and cache-line-interleaved walks |
+| 2D cellular lattice evolution | 2 | 32 × 32 and 64 × 64 Conway Life boards |
 
 Inputs are compact deterministic descriptors. Workers generate their fixtures
 locally and return bounded checksums/digests and timing records. The campaign
@@ -43,9 +45,9 @@ intermediate matrices/images.
 3. The controller raises active capacity to eight.
 4. It waits for a fresh post-promotion heartbeat from every worker before
    submitting compute jobs.
-5. Fifty-four independent tasks are enqueued through the existing task
+5. Sixty-five independent tasks are enqueued through the existing task
    leases. The first eight are pinned one per worker as an initial participation
-   check; the remaining 45 use the ordinary shared queue scheduler. If a
+   check; the remaining 57 use the ordinary shared queue scheduler. If a
    pinned worker disappears, the existing lease retry path may reassign its
    task to another compatible worker.
 6. Workers execute only the named allowlisted capabilities. No shell task or
@@ -67,7 +69,7 @@ compute guests, not persistent Hypercloud servers.
 The machine-readable report includes:
 
 - total wall time, tasks/second and total work units;
-- all 54 task outcomes, assigned worker and architecture;
+- all 65 task outcomes, assigned worker and architecture;
 - per-worker task counts, compute seconds and work units;
 - per-capability task counts and compute seconds;
 - queue-wait p50/p95/max and end-to-end p50/p95/max;
@@ -124,3 +126,20 @@ PYTHONPATH=experiments/hardware_pool \
 - The compute phase is not considered a successful remote scale test if any
   worker does not receive work, any task is unverified, or the pool fails to
   return to its 4+4 baseline.
+
+
+## Cache and lattice experiment interpretation
+
+The cache-layout workload uses deterministic working sets of 64 KiB, 512 KiB
+and 4 MiB. It compares linear traversal, 4 KiB tiled traversal and
+cache-line-interleaved traversal while touching the same number of bytes.
+The report includes the working-set size, traversal mode, bytes touched,
+checksum and traversal digest. These are software access-pattern experiments:
+portable Python does not expose reliable per-task hardware cache hit/miss
+counters, so the results must not be presented as measured L1/L2/L3 events.
+Worker inventory supplies guest-visible cache sizes for later interpretation.
+
+The cellular-lattice workload evolves bounded 2D Conway Life boards with a
+non-wrapping dead boundary. It is checked against a separately structured
+controller reference implementation and returns only the final board digest
+and live-cell count.
