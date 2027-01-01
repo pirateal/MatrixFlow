@@ -275,6 +275,11 @@ def run_controller(args):
         routes=routes,expected_reports=1,auth_validator=None,bind="127.0.0.1",port=args.port,
         manager=manager,registered_event=registered,registration_lock=registration_lock,vm_queue=vm_queue)
     controller.start()
+    replication_stop=threading.Event()
+    replication_thread=threading.Thread(target=vm_checkpoint_replication_loop,
+        args=(controller,manager,vm_queue,replication_stop),daemon=True,
+        name="vm-checkpoint-replication")
+    replication_thread.start()
     publish_rendezvous(args.public_url,args.github_token,args.repo,args.run_id,args.issue_number,
         list(workers),args.timeout+90,args.branch,args.head_sha,
         tls_fingerprint=certificate_sha256(args.tls_cert),generation=args.generation)
@@ -385,6 +390,8 @@ def run_controller(args):
         qualify_swarm_storage(controller, manager, args)
         return 0
     finally:
+        replication_stop.set()
+        replication_thread.join(timeout=10)
         controller.close()
         if args.checkpoint:
             with manager._connect() as db:
