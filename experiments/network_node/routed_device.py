@@ -160,6 +160,29 @@ class MatrixFlowRoutedDevice:
                 "run_id": self.run_id,
             }
 
+    def resolve_worker(self, source_worker, destination_ip):
+        """Authorize an L3 destination using the same live worker registry."""
+        self.expire_sessions()
+        with self._lock:
+            source = self._sessions.get(source_worker)
+            if source is None:
+                raise RouteError("source worker is not authenticated or its lease expired")
+            try:
+                target_worker = self.registry.worker_for_address(destination_ip)
+            except PermissionError as exc:
+                raise RouteError(str(exc)) from exc
+            target = self._sessions.get(target_worker)
+            if target is None:
+                raise ConnectionError("destination worker is offline or unregistered")
+            if source_worker == target_worker:
+                raise RouteError("self-routing is not supported by this device")
+            return {
+                "source_worker": source_worker,
+                "destination_worker": target_worker,
+                "destination_ip": target.virtual_ip,
+                "run_id": self.run_id,
+            }
+
     def open_stream(self, source_worker, destination_ip, destination_port,
                     transport_selector, timeout=10):
         route = self.resolve(source_worker, destination_ip, destination_port)
