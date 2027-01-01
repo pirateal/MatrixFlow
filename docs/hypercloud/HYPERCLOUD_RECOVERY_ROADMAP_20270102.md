@@ -1,0 +1,39 @@
+# HyperCloud recovery engineering roadmap
+
+**Date:** 2027-01-02  
+**Branch:** `matrixflow-hypercloud-virtualization-v1`  
+**Policy:** isolated development branch; `main` remains untouched. CPU-first, x86-64 and ARM64 qualification. No automatic lost-worker failover until authoritative fencing is demonstrated.
+
+This is the working checklist for HyperCloud recovery. Status changes only when implementation, focused tests, and the relevant qualification evidence are recorded.
+
+## Recovery roadmap
+
+| ID | Work item | Status | Evidence / exit condition |
+|---|---|---|---|
+| HC-R1 | Define restore evidence contract | **Complete** | Exact restore result schema; command-derived VM identity; source/blob identity; architecture; disk size/SHA-256; verified and guest-ready flags; network disabled. |
+| HC-R2 | Worker-side read-only restore reconciliation | **Complete** | Inspects durable manager record, exact VM spec, allowlisted boot image, deterministic disk, complete authenticated checkpoint manifest, replica verification, local disk digest, current running state and guest serial marker. Restore absence remains ambiguous. |
+| HC-R3 | Controller-side uncertain restore resolution | **Complete — hardening in progress** | Authenticated worker identity and pinned command; deterministic VM ID; source remains controller-recorded stopped; digest/size must match a completed checkpoint receipt; ordinary completion updates inventory. Close the same validation gap for normal leased restore completion before marking fully complete. |
+| HC-R4 | Restore failure-injection coverage | **In progress** | Wrong digest/size, wrong VM identity, wrong source/blob, missing checkpoint receipt, missing manifest, corrupt local disk, missing guest marker, stopped guest, mismatched manager spec, and controller restart all remain fail-closed. |
+| HC-R5 | Full x86-64 + ARM64 qualification | **Previously passed; rerun after hardening** | Full workflow passes both architecture jobs, including queue/worker, API, authenticated fabric, and real QEMU create/stop regressions. |
+| HC-R6 | Recovery runbook and evidence record | **In progress** | Document operator inspection, safe resolution conditions, ambiguous-state handling, and explicit non-goals. |
+| HC-R7 | Authoritative worker fencing design | **Not started** | Select a fencing authority and prove stale/partitioned workers cannot resume or continue guest execution after lease/authority loss. Heartbeats alone do not qualify. |
+| HC-R8 | Operator-controlled lost-worker failover | **Blocked on HC-R7** | Only after fencing, checkpoint freshness, replica selection, controller restart, and split-brain fault-injection tests pass. No automatic failover before then. |
+
+## Safety invariants
+
+1. An expired VM command lease is quarantined as `uncertain`; it is never blindly replayed.
+2. A restore command is never requeued from an absence report. Missing manager metadata does not prove no disk or QEMU side effect occurred.
+3. A restore is accepted only when worker-local evidence matches the deterministic command identity and the controller's completed checkpoint record.
+4. The source VM must remain controller-recorded stopped. This is not proof of physical fencing.
+5. Guest networking remains disabled in this qualification path.
+6. Worker evidence is authenticated transport evidence, not cryptographic hardware attestation.
+7. No claim of automatic failover, exactly-once execution, or durable availability across ephemeral GitHub runner recycling is made.
+
+## Current execution order
+
+- [x] Implement worker-side restore inspection and controller reconciliation.
+- [ ] Harden the ordinary (non-reconciliation) restore completion path to enforce the same checkpoint digest, size, and deterministic identity checks.
+- [ ] Expand adversarial restore result and worker-state tests.
+- [ ] Run the full x86-64 and ARM64 qualification workflow.
+- [ ] Update this checklist and the replica-restore milestone document with exact commit/run evidence.
+- [ ] Design and test authoritative worker fencing as a separate gated workstream.
