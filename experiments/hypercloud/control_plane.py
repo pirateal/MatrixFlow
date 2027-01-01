@@ -180,3 +180,5 @@ class HypercloudControlPlane:
             "elastic": self.elastic_scaler.status(),
             "recent_events": pool["recent_events"],
         }
+
+# HyperCloud compute-campaign trigger: distributed CPU workload qualification.
