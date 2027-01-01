@@ -116,7 +116,9 @@ The existing dashboard now provides:
 - VM create form with image ID, architecture, vCPU, RAM, accelerator, lifetime and optional worker affinity;
 - durable command queue status;
 - central VM inventory with worker and resource metadata;
-- stop controls for running instances.
+- stop controls for running instances;
+- stopped-VM checkpoint controls;
+- verified checkpoint inventory showing source VM/image, guest architecture, replica peers, peer online/role state, disk size and digest prefix.
 
 Enable the write API by setting a strong secret in the environment of the dashboard process:
 
@@ -181,11 +183,11 @@ Main remains untouched. No merge has been made.
 
 ## Stopped-VM checkpoint command and storage replication
 
-The authenticated worker command queue now supports `checkpoint` for a controller-confirmed stopped VM. The dashboard exposes a Checkpoint action only for stopped instances, and the bearer-token API accepts `POST /api/vms/checkpoint` with `request_id`, `vm_id`, and `target_worker` (plus optional `chunk_size`). The API checks the registered owner and active worker before enqueueing.
+The authenticated worker command queue now supports `checkpoint` for a controller-confirmed stopped VM. The dashboard exposes a Checkpoint action only for stopped instances, and the bearer-token API accepts `POST /api/vms/checkpoint` with `request_id`, `vm_id`, and `target_worker` (plus optional `chunk_size`). The API checks the registered owner and active worker before enqueueing. Completed replication receipts are exposed in `/api/vms` and `/api/status`; the dashboard shows each replica peer's observed availability and role.
 
 `VmWorkerExecutor` executes the command using `experiments/hypercloud/vm_disk_checkpoint.py`. The manager must confirm the VM is stopped; the disk must be a regular non-symlink file inside the worker's private VM state root. The exporter stores SHA-256-verified immutable chunks in that worker's existing BlobStore and returns a path-free receipt.
 
 The new `experiments/hypercloud/vm_checkpoint_replication.py` provides a controller-side `VmCheckpointReplicator`. The `pool_fabric` controller starts a background supervisor that discovers online worker Mux storage streams, prefers standby peers, verifies checkpoint metadata and source integrity, replicates to two distinct storage nodes, waits for end-to-end SHA-256 acknowledgements, and records an idempotent receipt in the shared controller SQLite database. If there are not enough peers, it defers and retries.
 
-**Qualification:** [full workflow 53143859075](https://github.com/pirateal/MatrixFlow/actions/runs/53143859075) passed on both architectures, including controller-driven replication to two standby storage nodes and full digest verification. The replicas are on separate worker storage nodes, but this does not yet prove persistence after all GitHub runners recycle. Automatic restore/boot and failover scheduling remain future work.
+**Qualification:** [full workflow 53144592699](https://github.com/pirateal/MatrixFlow/actions/runs/53144592699) passed 110 tests per architecture, including controller-driven replication to two standby storage nodes, full digest verification, and checkpoint replica dashboard telemetry. The replicas are on separate worker storage nodes, but this does not yet prove persistence after all GitHub runners recycle. Automatic restore/boot and failover scheduling remain future work.
 
