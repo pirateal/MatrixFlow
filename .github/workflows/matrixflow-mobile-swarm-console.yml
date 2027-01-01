@@ -36,7 +36,9 @@ jobs:
       - name: Run existing hardware pool and network adapter tests
         env:
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
-        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+          python -m unittest reverse_tcp_bridge_resilience_test -v
       - name: Validate mobile dashboard JavaScript
         run: |
           python - <<'PY' > "$RUNNER_TEMP/swarm.js"
