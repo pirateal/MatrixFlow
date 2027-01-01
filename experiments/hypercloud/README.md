@@ -138,7 +138,7 @@ python3 -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
 ## Eight-worker distributed CPU campaign
 
 A larger qualification suite now uses the existing authenticated
-`pool_fabric.py` worker network and HardwarePool task leases. It submits 54
+`pool_fabric.py` worker network and HardwarePool task leases. It submits 65
 deterministic jobs across FP4 and FP8 byte-cell arithmetic, INT32 GEMM, Mandelbrot rendering,
 SHA-256, memory scans, prime sieves, sorting, Monte Carlo sampling and all
 16 FP4 Boolean truth tables.
@@ -160,7 +160,7 @@ See
 `docs/hypercloud/HYPERCLOUD_DISTRIBUTED_COMPUTE_CAMPAIGN.md` for workload
 sizes, metrics, run conditions and interpretation. A successful local workload
 test is not itself proof of remote scaling: the eight-runner workflow must pass
-and all 54 networked task results must be verified.
+and all 65 networked task results must be verified.
 
 ### Quick FP4 / FP8 comparison
 
@@ -172,3 +172,13 @@ packed 4-bit symbol and FP8 is an 8-bit byte cell; this is not an IEEE E2M1
 versus E4M3/E5M2 floating-point accuracy comparison. See
 `docs/hypercloud/HYPERCLOUD_FP4_FP8_QUICK_BENCHMARK.md`.
 
+
+
+### Cache-layout and lattice qualification
+
+The campaign now also compares 64 KiB, 512 KiB and 4 MiB deterministic working
+sets using linear, 4 KiB tiled and cache-line-interleaved access patterns, plus
+two bounded Conway Life lattice workloads. These characterize software access
+patterns and working-set scaling; they do not claim hardware cache-miss
+counters. See
+`docs/hypercloud/HYPERCLOUD_DISTRIBUTED_COMPUTE_CAMPAIGN.md`.
