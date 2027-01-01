@@ -42,6 +42,8 @@ class ExecutionLeaseGuard:
         self._lock = threading.RLock()
         self._deadline = None
         self._expired_notified = False
+        self._watchdog_thread = None
+        self._watchdog_stop = threading.Event()
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS worker_execution_lease (
                 worker_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL,
@@ -113,6 +115,36 @@ class ExecutionLeaseGuard:
             self._deadline = None
         self._expire_once("controller revoked execution lease")
         return {"revoked": True, "epoch": epoch}
+
+    def start_watchdog(self, interval_seconds=0.25):
+        """Start a daemon watchdog; it remains active while the worker process lives."""
+        if type(interval_seconds) not in (int, float) or not 0.05 <= interval_seconds <= 2:
+            raise ValueError("watchdog interval must be 0.05..2 seconds")
+        with self._lock:
+            if self._watchdog_thread and self._watchdog_thread.is_alive():
+                return False
+            self._watchdog_stop.clear()
+            def run():
+                while not self._watchdog_stop.wait(interval_seconds):
+                    try:
+                        self.tick()
+                    except Exception as exc:
+                        with self._lock:
+                            self._deadline = None
+                            self._expired_notified = True
+                        try:
+                            self.on_expire("watchdog callback failed: " + type(exc).__name__)
+                        except Exception:
+                            pass
+            self._watchdog_thread = threading.Thread(target=run, name="hypercloud-lease-watchdog", daemon=True)
+            self._watchdog_thread.start()
+            return True
+
+    def stop_watchdog(self):
+        self._watchdog_stop.set()
+        thread = self._watchdog_thread
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=2)
 
     def tick(self):
         """Run from a worker-owned periodic loop; callback runs once on expiry."""
