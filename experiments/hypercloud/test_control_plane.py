@@ -55,6 +55,16 @@ class HypercloudControlPlaneTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.api.task_submit("compute.arbitrary_shell", {}, task_id="hc-denied")
 
+    def test_ai_chat_service_is_advertised_only_by_capable_workers(self):
+        self.assertFalse(self.api.services_list()["services"][-1]["available"])
+        self.pool.register("node-ai", inventory(), ["ai.inference.chat"])
+        services = {s["service"]: s for s in self.api.services_list()["services"]}
+        self.assertEqual(services["ai.inference.chat"]["ready_nodes"], ["node-ai"])
+        submitted = self.api.task_submit(
+            "ai.inference.chat", {"request_id": "chat-1"}, task_id="hc-ai-chat-1"
+        )
+        self.assertEqual(submitted["task"]["capability"], "ai.inference.chat")
+
     def test_duplicate_task_id_is_rejected_by_existing_pool(self):
         self.api.task_submit("compute.fp4.vector_add", {}, task_id="hc-duplicate")
         with self.assertRaises(ValueError):
