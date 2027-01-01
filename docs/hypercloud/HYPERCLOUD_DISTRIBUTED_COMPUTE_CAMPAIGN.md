@@ -42,8 +42,11 @@ intermediate matrices/images.
 3. The controller raises active capacity to eight.
 4. It waits for a fresh post-promotion heartbeat from every worker before
    submitting compute jobs.
-5. Fifty-three independent tasks are enqueued and claimed through existing
-   task leases.
+5. Fifty-three independent tasks are enqueued through the existing task
+   leases. The first eight are pinned one per worker as an initial participation
+   check; the remaining 45 use the ordinary shared queue scheduler. If a
+   pinned worker disappears, the existing lease retry path may reassign its
+   task to another compatible worker.
 6. Workers execute only the named allowlisted capabilities. No shell task or
    arbitrary code execution is enabled.
 7. The controller checks each completed output against its deterministic
