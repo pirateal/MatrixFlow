@@ -42,4 +42,10 @@ class BlobStoreTests(unittest.TestCase):
   self.fill(); item=self.store.manifest("model-test-v1")["chunks"][0]
   self.store._path(item["sha256"]).write_bytes(b"corrupt")
   with self.assertRaises(IntegrityError): self.store.verify_blob("model-test-v1")
+ def test_read_chunk_uses_indexed_lookup_not_full_manifest(self):
+  self.fill()
+  expected=self.data[21:28]
+  # Chunk serving must not materialize the entire blob's chunk-row list.
+  self.store._rows=lambda bid: (_ for _ in ()).throw(AssertionError("full manifest lookup"))
+  self.assertEqual(self.store.read_chunk("model-test-v1",3),expected)
 if __name__=="__main__": unittest.main()
