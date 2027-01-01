@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import tempfile
+import sqlite3
 import unittest
 import threading
 from pathlib import Path
@@ -31,6 +32,19 @@ class ExecutionLeaseGuardTests(unittest.TestCase):
     def grant(self, epoch=1, sequence=1, lease_id="lease-identity-0001", ttl=10):
         return {"version": 1, "worker_id": "worker-a", "epoch": epoch,
                 "lease_id": lease_id, "sequence": sequence, "ttl_seconds": ttl}
+
+    def test_existing_worker_lease_database_is_migrated_for_host_supervisor(self):
+        legacy=self.root/"legacy-lease.sqlite3"
+        with sqlite3.connect(legacy) as db:
+            db.execute("""CREATE TABLE worker_execution_lease(
+                worker_id TEXT PRIMARY KEY,epoch INTEGER NOT NULL,lease_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0,updated_at REAL NOT NULL)""")
+        migrated=ExecutionLeaseGuard(legacy,"worker-a",self.expired.append,clock=self.clock)
+        with sqlite3.connect(legacy) as db:
+            columns={row[1] for row in db.execute("PRAGMA table_info(worker_execution_lease)")}
+        self.assertIn("expires_at_boot",columns)
+        self.assertIn("boot_id",columns)
+        self.assertFalse(migrated.status()["authorized"])
 
     def test_accepts_grant_and_strictly_increasing_renewal(self):
         self.guard.accept(self.grant(), authenticated_worker_id="worker-a")
