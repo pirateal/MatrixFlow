@@ -1,8 +1,8 @@
-name: MatrixFlow Petals Four-Peer BLOOM-560M Baseline
+name: MatrixFlow Petals Four-Peer BLOOM-560M CPU Thread Tuning
 
 on:
   push:
-    branches: [matrixflow-four-peer-petals-baseline]
+    branches: [petals-token-speed-tuning-v1]
     paths:
       - .github/workflows/matrixflow-petals-four-peer.yml
       - experiments/petals-eight-worker/run_client_ipfs.py
@@ -23,9 +23,9 @@ env:
   MODEL_NAME: bigscience/bloom-560m
   BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
   MF_DHT_PREFIX: matrixflow-four-peer-${{ github.run_id }}
-  OPENBLAS_NUM_THREADS: "1"
-  OMP_NUM_THREADS: "1"
-  MKL_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "2"
+  OMP_NUM_THREADS: "2"
+  MKL_NUM_THREADS: "2"
   TOKENIZERS_PARALLELISM: "false"
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -76,6 +76,7 @@ jobs:
           echo "BLOCK_RANGE=${{ matrix.peer.blocks }}"
           echo "RELAY_CIRCUIT_REQUIRED=$MFC_REQUIRE_RELAY_CIRCUIT"
           echo "CPU_THREADS=$(nproc)"
+          echo "PETALS_CPU_THREAD_TUNING=2"
           lscpu | grep -E 'Model name|CPU\(s\)|Architecture' || true
           free -h
       - name: Establish inbound relay circuit, load assigned blocks, and serve until inference completes
