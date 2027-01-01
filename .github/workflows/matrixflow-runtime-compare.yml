@@ -1,0 +1,90 @@
+name: MatrixFlow CPU inference runtime comparison
+on:
+  push:
+    branches: [matrixflow-ai-fabric-runtime-compare-v1]
+    paths:
+      - ".github/workflows/matrixflow-runtime-compare.yml"
+      - "experiments/ai_fabric/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-runtime-compare-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compare:
+    name: llama.cpp vs ik_llama.cpp / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake git libcurl4-openssl-dev libgomp1
+      - name: Checkout pinned upstream llama.cpp
+        run: |
+          git clone https://github.com/ggml-org/llama.cpp.git upstream
+          git -C upstream checkout --detach 2836c22f36f803f83b7bf6804f52f3d8ace96562
+          git -C upstream rev-parse HEAD | tee upstream-commit.txt
+      - name: Build upstream CPU benchmark
+        run: |
+          cmake -S upstream -B upstream/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build upstream/build --target llama-bench -j2
+      - name: Checkout pinned ik_llama.cpp
+        run: |
+          git clone https://github.com/ikawrakow/ik_llama.cpp.git ik
+          git -C ik checkout --detach f68c64b7e967d54e85968103ca7fdd1f4884aed2
+          git -C ik rev-parse HEAD | tee ik-commit.txt
+      - name: Build ik_llama CPU benchmark
+        run: |
+          cmake -S ik -B ik/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DGGML_OPENMP=OFF -DGGML_BUILD_TESTS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF
+          cmake --build ik/build --target llama-bench -j2
+      - name: Download and verify identical Qwen model
+        run: |
+          mkdir -p models
+          curl -fL --retry 4 --retry-delay 2 "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" -o models/qwen2.5-0.5b-instruct-q4_k_m.gguf
+          echo "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653  models/qwen2.5-0.5b-instruct-q4_k_m.gguf" | sha256sum -c -
+      - name: Run identical prompt and generation benchmarks
+        run: |
+          set -o pipefail
+          ./upstream/build/bin/llama-bench -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf -p 128 -n 64 -r 5 -t 2 | tee upstream-bench.txt
+          ./ik/build/bin/llama-bench -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf -p 128 -n 64 -r 5 -t 2 | tee ik-bench.txt
+      - name: Capture runner and build metadata
+        run: |
+          python3 - <<'PY'
+          import json, os, platform, subprocess
+          def run(*args):
+              try: return subprocess.check_output(args, text=True).strip()
+              except Exception as e: return str(e)
+          d = {
+            "machine": platform.machine(),
+            "processor": platform.processor(),
+            "logical_cpus": os.cpu_count(),
+            "threads": 2,
+            "prompt_tokens": 128,
+            "generation_tokens": 64,
+            "repetitions": 5,
+            "model": "Qwen2.5-0.5B-Instruct Q4_K_M",
+            "model_sha256": "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653",
+            "upstream_commit": open("upstream-commit.txt").read().strip(),
+            "ik_commit": open("ik-commit.txt").read().strip(),
+            "cpu": run("lscpu"),
+            "cache": run("lscpu", "-C")
+          }
+          json.dump(d, open("runtime-compare-metadata.json", "w"), indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-compare-${{ matrix.os }}
+          path: |
+            upstream-bench.txt
+            ik-bench.txt
+            runtime-compare-metadata.json
+            upstream-commit.txt
+            ik-commit.txt
+          if-no-files-found: error
