@@ -186,13 +186,18 @@ class VmCommandQueueTests(unittest.TestCase):
         lease=self.queue.claim("worker-a","x86_64")
         self.queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
                           {"vm_id":"vm-source-restore","state":"stopped"})
+        checkpoint=self.queue.enqueue_checkpoint("restore-source-checkpoint","vm-source-restore","worker-a",65536)
+        lease=self.queue.claim("worker-a","x86_64")
+        digest="c"*64
+        self.queue.finish(checkpoint["command_id"],"worker-a",lease["lease_token"],
+            {"vm_id":"vm-source-restore","blob_id":"blob-restore","sha256":digest,
+             "size_bytes":1048576,"guest_architecture":"x86_64","verified":True})
         queued=self.queue.enqueue_restore("restore-good","vm-source-restore","blob-restore","ubuntu-minimal",
                                           "x86_64","worker-b")
         self.assertEqual(queued["operation"],"restore")
         self.assertEqual(queued["target_worker"],"worker-b")
         lease=self.queue.claim("worker-b","x86_64")
-        digest="c"*64
-        result={"vm_id":"vm-recovered-restore","source_vm_id":"vm-source-restore",
+        result={"vm_id":"vm-"+queued["command_id"].removeprefix("vmcmd-"),"source_vm_id":"vm-source-restore",
                 "blob_id":"blob-restore","worker_architecture":"x86_64",
                 "guest_architecture":"x86_64","disk_bytes":1048576,"sha256":digest,
                 "verified":True,"guest_boot_verified":True,"state":"running","network":"none"}
@@ -200,8 +205,8 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertEqual(done["state"],"completed")
         rows={x["vm_id"]:x for x in self.queue.list_instances()}
         self.assertEqual(rows["vm-source-restore"]["state"],"stopped")
-        self.assertEqual(rows["vm-recovered-restore"]["worker_id"],"worker-b")
-        self.assertEqual(rows["vm-recovered-restore"]["state"],"running")
+        self.assertEqual(rows[result["vm_id"]]["worker_id"],"worker-b")
+        self.assertEqual(rows[result["vm_id"]]["state"],"running")
 
     def test_restore_rejects_unverified_or_wrong_architecture_result(self):
         create=self.queue.enqueue_create("restore-bad-create","ubuntu-minimal","x86_64",target_worker="worker-a")
