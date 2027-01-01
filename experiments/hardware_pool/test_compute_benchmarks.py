@@ -37,7 +37,7 @@ class DistributedComputeWorkloadTests(unittest.TestCase):
                 self.assertGreaterEqual(result["compute_seconds"], 0)
                 self.assertGreater(result.get("work_units", 0), 0)
                 seen.add(entry["capability"])
-        self.assertEqual(seen, set(COMPUTE_CAPABILITIES))
+        self.assertEqual(seen, set(COMPUTE_CAPABILITIES) - {"image.fractal_tile"})
 
     def test_fp4_and_gemm_are_repeatable(self) -> None:
         tasks = [
@@ -141,6 +141,7 @@ class DistributedComputeWorkloadTests(unittest.TestCase):
             ("compute.cache_layout", {"size_bytes": 4_194_305, "passes": 1, "seed": 1, "traversal": "linear"}),
             ("compute.cache_layout", {"size_bytes": 65536, "passes": 1, "seed": 1, "traversal": "random"}),
             ("compute.cellular_lattice", {"width": 129, "height": 32, "generations": 4, "seed": 1}),
+            ("image.fractal_tile", {"image_width": 256, "image_height": 256, "x0": 0, "y0": 0, "width": 129, "height": 128, "max_iter": 64}),
         ]
         for capability, payload in invalid:
             with self.subTest(capability=capability):
