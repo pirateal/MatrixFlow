@@ -21,6 +21,7 @@ on:
       - "experiments/hardware_pool/distributed_compute_campaign.py"
       - "experiments/hardware_pool/pool_fabric.py"
       - "experiments/hardware_pool/worker.py"
+      - "experiments/hardware_pool/test_distributed_compute_campaign.py"
       - "experiments/hypercloud/control_plane.py"
       - ".github/workflows/matrixflow-hypercloud-compute-campaign.yml"
 
@@ -29,7 +30,7 @@ permissions:
 
 concurrency:
   group: matrixflow-hypercloud-eight-worker-compute
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   preflight:
