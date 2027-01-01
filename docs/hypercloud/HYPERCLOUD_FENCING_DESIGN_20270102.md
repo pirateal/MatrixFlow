@@ -135,4 +135,4 @@ The validator requires an explicitly configured trusted authority, exact receipt
 
 The adapter protocol exposes request and query operations so a provider timeout can be resolved by querying the same operation ID. The coordinator does not call an adapter, start a restore, or authorize failover. A real cloud/BMC adapter, provider credentials, trusted key configuration, and independent provider-side proof verification are still required. The test verifier is only a test fixture and is not suitable for deployment.
 
-The initial CI qualification for this new contract is pending; it must pass on x86-64 and ARM64 before this prototype is marked qualified.
+**Prototype qualification passed:** full HyperCloud workflow [#53156599763](https://github.com/pirateal/MatrixFlow/actions/runs/53156599763) passed on x86-64 and ARM64, including the receipt schema, authority allowlist, proof-verifier callback, source/operation binding, stale/future timestamp rejection, restart-blocked requirement, idempotent operation journal and uncertain-state recovery tests. This validates the provider-neutral contract only; it does not qualify a real provider adapter.
