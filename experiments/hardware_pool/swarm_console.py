@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -84,9 +85,12 @@ def make_handler(manager: HardwarePool):
             self.end_headers()
 
         def do_GET(self):
-            if self.path in ("/api/v1/status", "/api/v1/health"):
+            # Ignore query strings and harmless trailing slashes so public tunnel
+            # requests and browser-added URL suffixes resolve consistently.
+            path = urlsplit(self.path).path.rstrip("/") or "/"
+            if path in ("/api/v1/status", "/api/v1/health"):
                 try:
-                    data = public_snapshot(manager) if self.path.endswith("status") else {
+                    data = public_snapshot(manager) if path.endswith("status") else {
                         "ok": True, "service": "matrixflow-swarm-deck", "read_only": True}
                     raw = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
                     self._headers(200)
@@ -96,7 +100,10 @@ def make_handler(manager: HardwarePool):
                     self._headers(503)
                     self.wfile.write(raw)
                 return
-            if self.path in ("/", "/index.html"):
+            # This is a single-page console: serve the dashboard shell for
+            # browser routes as well as "/" and "/index.html". Keep unknown API
+            # routes as real 404s rather than returning HTML to API clients.
+            if not path.startswith("/api/"):
                 try:
                     raw = INDEX.read_bytes()
                 except OSError:
