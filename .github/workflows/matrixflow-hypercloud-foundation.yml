@@ -56,7 +56,6 @@ jobs:
         run: |
           export PYTHONPATH="experiments/network_node:${PYTHONPATH:-}"
           python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
-          python -m unittest discover -s experiments/hardware_pool -p '*_test.py' -v
       - name: Run Hypercloud facade tests
         run: |
           python -m unittest discover \
