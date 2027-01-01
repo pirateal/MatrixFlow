@@ -439,8 +439,8 @@ def main():
     c.add_argument("--image-suite",action="store_true",
                    help="run the verified eight-worker Mandelbrot image campaign")
     c.add_argument("--image-timeout",type=float,default=900.0)
-    c.add_argument("--image-width",type=int,default=2048)
-    c.add_argument("--image-height",type=int,default=2048)
+    c.add_argument("--image-width",type=int,default=4096)
+    c.add_argument("--image-height",type=int,default=2304)
     c.add_argument("--image-max-iter",type=int,default=180)
     c.add_argument("--image-output",default="hypercloud-fractal.png")
     c.add_argument("--image-report",default="hypercloud-image-report.json")
