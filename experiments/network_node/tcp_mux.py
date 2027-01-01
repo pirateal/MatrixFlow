@@ -239,12 +239,13 @@ class MuxTunnel:
                 else:
                     raise ValueError("unknown multiplex frame")
         except (OSError, ValueError, ConnectionError, json.JSONDecodeError) as exc:
-            if not self._closing.is_set():
+            already_stopping = self._closing.is_set() or self._closed.is_set()
+            if not already_stopping:
                 self._notify_failure(exc)
             self._closed.set()
             with self._lock:
                 states = list(self._streams.values())
-            if not self._closing.is_set():
+            if not already_stopping:
                 print("MUX_READ_ERROR", type(exc).__name__, str(exc)[:200], flush=True)
             for state in states:
                 try:
@@ -374,8 +375,10 @@ class MuxTunnel:
                         sent_shutdown = True
                         print("MUX_SHUTDOWN_SENT", flush=True)
                     except OSError as exc:
-                        print("MUX_SHUTDOWN_SEND_ERROR " + type(exc).__name__ + " " + str(exc)[:160], flush=True)
-                        pass
+                        # The peer may have closed first after the final ACK.
+                        # This is an expected teardown race, not lost payload.
+                        self._closed.set()
+                        print("MUX_SHUTDOWN_SEND_SKIPPED " + type(exc).__name__ + " " + str(exc)[:160], flush=True)
                 else:
                     self._closed.set()
         if sent_shutdown:
