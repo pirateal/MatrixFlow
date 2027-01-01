@@ -83,7 +83,7 @@ def main() -> None:
         run_case(family, size, args.repeats)
         for family in args.families
         for size in args.sizes
-        if size <= 6
+        if size <= 8
     ]
     print(json.dumps(results, indent=2))
 
