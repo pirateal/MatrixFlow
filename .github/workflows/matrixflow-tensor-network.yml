@@ -50,3 +50,6 @@ jobs:
       - name: Benchmark TT compression on MFTN circuit tensors
         working-directory: experiments/tensor_networks
         run: python bench_mftn_tensor_train.py --widths 4 6 8 10 12 --repeats 3
+      - name: Benchmark exact model counting
+        working-directory: experiments/tensor_networks
+        run: python bench_model_counting.py --widths 4 8 12 16 --repeats 3
