@@ -1,0 +1,255 @@
+name: MatrixFlow Mirrored Dual-Farm Qualification
+run-name: Mirrored dual-farm qualification (${{ github.ref_name }})
+
+on:
+  push:
+    branches:
+      - matrixflow-mirrored-dual-farm-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - "experiments/distributed_storage/**"
+      - "experiments/network_node/**"
+      - ".github/workflows/matrixflow-mirrored-dual-farm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-mirrored-dual-farm-v1
+  cancel-in-progress: false
+
+jobs:
+  farm-a:
+    name: Farm A / ${{ matrix.node_id }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: a-x86-01
+            runner: ubuntu-24.04
+            expected_arch: x86_64
+          - node_id: a-arm-01
+            runner: ubuntu-24.04-arm
+            expected_arch: arm64
+          - node_id: a-x86-02
+            runner: ubuntu-24.04
+            expected_arch: x86_64
+          - node_id: a-arm-02
+            runner: ubuntu-24.04-arm
+            expected_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker, storage and network fabrics
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/distributed_storage:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/distributed_storage/*.py
+          python -m py_compile experiments/network_node/*.py
+      - name: Run hardware-pool, distributed-storage and network tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/distributed_storage:experiments/network_node
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+          python -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
+          python -m unittest discover -s experiments/network_node -p 'test_*.py' -v
+      - name: Capture hardware inventory and farm-A replication fixture
+        env:
+          NODE_ID: ${{ matrix.node_id }}
+          FARM: A
+          EXPECTED_ARCH: ${{ matrix.expected_arch }}
+        run: |
+          mkdir -p out
+          python experiments/hardware_pool/worker.py --worker-id "$NODE_ID" --inventory-only > out/inventory.json
+          python - <<'PY'
+          import hashlib, json, os, platform
+          from pathlib import Path
+          inventory = json.loads(Path("out/inventory.json").read_text())
+          expected = os.environ["EXPECTED_ARCH"]
+          actual = inventory["cpu"]["architecture"].lower()
+          if expected == "arm64" and actual not in ("aarch64", "arm64"):
+              raise SystemExit(f"expected ARM64, observed {actual}")
+          if expected == "x86_64" and actual not in ("x86_64", "amd64"):
+              raise SystemExit(f"expected x86_64, observed {actual}")
+          payload = bytes((i * 31 + 7) & 255 for i in range(1024 * 1024))
+          Path("out/replica-fixture.bin").write_bytes(payload)
+          manifest = {
+              "farm": os.environ["FARM"],
+              "node_id": os.environ["NODE_ID"],
+              "expected_arch": expected,
+              "observed_arch": inventory["cpu"]["architecture"],
+              "platform": platform.platform(),
+              "inventory": inventory,
+              "payload_size": len(payload),
+              "payload_sha256": hashlib.sha256(payload).hexdigest()
+          }
+          Path("out/manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))
+          print(json.dumps({k: manifest[k] for k in ("farm", "node_id", "observed_arch", "payload_size", "payload_sha256")}, sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-farm-a-${{ matrix.node_id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  farm-b:
+    name: Farm B / ${{ matrix.node_id }}
+    needs: farm-a
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: b-x86-01
+            runner: ubuntu-24.04
+            expected_arch: x86_64
+          - node_id: b-arm-01
+            runner: ubuntu-24.04-arm
+            expected_arch: arm64
+          - node_id: b-x86-02
+            runner: ubuntu-24.04
+            expected_arch: x86_64
+          - node_id: b-arm-02
+            runner: ubuntu-24.04-arm
+            expected_arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Receive Farm A replicated data fixtures
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-farm-a-*
+          path: farm-a-input
+          merge-multiple: false
+      - name: Verify Farm A data and capture Farm B inventory
+        env:
+          NODE_ID: ${{ matrix.node_id }}
+          EXPECTED_ARCH: ${{ matrix.expected_arch }}
+        run: |
+          mkdir -p out
+          python experiments/hardware_pool/worker.py --worker-id "$NODE_ID" --inventory-only > out/inventory.json
+          python - <<'PY'
+          import hashlib, json, os, platform
+          from pathlib import Path
+          expected = os.environ["EXPECTED_ARCH"]
+          inventory = json.loads(Path("out/inventory.json").read_text())
+          actual = inventory["cpu"]["architecture"].lower()
+          if expected == "arm64" and actual not in ("aarch64", "arm64"):
+              raise SystemExit(f"expected ARM64, observed {actual}")
+          if expected == "x86_64" and actual not in ("x86_64", "amd64"):
+              raise SystemExit(f"expected x86_64, observed {actual}")
+          manifests = []
+          for manifest_path in sorted(Path("farm-a-input").glob("*/manifest.json")):
+              manifest = json.loads(manifest_path.read_text())
+              payload_path = manifest_path.parent / "replica-fixture.bin"
+              payload = payload_path.read_bytes()
+              digest = hashlib.sha256(payload).hexdigest()
+              if len(payload) != manifest["payload_size"] or digest != manifest["payload_sha256"]:
+                  raise SystemExit(f"replica integrity failure: {manifest['node_id']}")
+              manifests.append({"node_id": manifest["node_id"], "sha256": digest, "size": len(payload)})
+          if len(manifests) != 4:
+              raise SystemExit(f"expected 4 Farm A replicas, received {len(manifests)}")
+          Path("out/manifest.json").write_text(json.dumps({
+              "farm": "B", "node_id": os.environ["NODE_ID"],
+              "expected_arch": expected, "observed_arch": inventory["cpu"]["architecture"],
+              "platform": platform.platform(), "inventory": inventory
+          }, indent=2, sort_keys=True))
+          Path("out/replication-ack.json").write_text(json.dumps({
+              "farm": "B", "node_id": os.environ["NODE_ID"],
+              "verified_farm_a_nodes": manifests
+          }, indent=2, sort_keys=True))
+          print(json.dumps({"farm": "B", "node_id": os.environ["NODE_ID"],
+                            "verified_farm_a_replicas": len(manifests),
+                            "verified_bytes": sum(x["size"] for x in manifests)}, sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-farm-b-${{ matrix.node_id }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+
+  aggregate:
+    name: Aggregate mirrored-farm results
+    if: always()
+    needs: [farm-a, farm-b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: matrixflow-farm-*
+          path: all-farms
+          merge-multiple: false
+      - name: Validate topology, replication acknowledgements and test status
+        env:
+          FARM_A_RESULT: ${{ needs.farm-a.result }}
+          FARM_B_RESULT: ${{ needs.farm-b.result }}
+        run: |
+          python - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          root = Path("all-farms")
+          manifests = []
+          acknowledgements = []
+          for path in root.glob("*/manifest.json"):
+              manifests.append(json.loads(path.read_text()))
+          for path in root.glob("*/replication-ack.json"):
+              acknowledgements.append(json.loads(path.read_text()))
+          farm_a = [m for m in manifests if m.get("farm") == "A"]
+          farm_b = [m for m in manifests if m.get("farm") == "B"]
+          errors = []
+          if len(farm_a) != 4: errors.append(f"Farm A manifests: expected 4, got {len(farm_a)}")
+          if len(farm_b) != 4: errors.append(f"Farm B manifests: expected 4, got {len(farm_b)}")
+          if len(acknowledgements) != 4: errors.append(f"Farm B acknowledgements: expected 4, got {len(acknowledgements)}")
+          for farm, entries in (("A", farm_a), ("B", farm_b)):
+              arch = [m.get("observed_arch", "").lower() for m in entries]
+              x86 = sum(a in ("x86_64", "amd64") for a in arch)
+              arm = sum(a in ("aarch64", "arm64") for a in arch)
+              if x86 != 2 or arm != 2:
+                  errors.append(f"Farm {farm} architecture balance incorrect: x86={x86}, arm={arm}")
+          expected_ids = {m["node_id"] for m in farm_a}
+          for ack in acknowledgements:
+              verified = {x["node_id"] for x in ack.get("verified_farm_a_nodes", [])}
+              if verified != expected_ids:
+                  errors.append(f"{ack.get('node_id')} did not verify all Farm A replicas")
+          summary = {
+              "experiment": "matrixflow-mirrored-dual-farm-v1",
+              "farm_a_result": os.environ["FARM_A_RESULT"],
+              "farm_b_result": os.environ["FARM_B_RESULT"],
+              "farm_a_nodes": [m["node_id"] for m in farm_a],
+              "farm_b_nodes": [m["node_id"] for m in farm_b],
+              "farm_b_replication_acks": [a["node_id"] for a in acknowledgements],
+              "farm_a_payload_bytes": sum(m.get("payload_size", 0) for m in farm_a),
+              "verified_replica_copies": sum(len(a.get("verified_farm_a_nodes", [])) for a in acknowledgements),
+              "errors": errors,
+              "status": "PASS" if not errors and os.environ["FARM_A_RESULT"] == "success" and os.environ["FARM_B_RESULT"] == "success" else "FAIL"
+          }
+          Path("summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True))
+          print(json.dumps(summary, indent=2, sort_keys=True))
+          if summary["status"] != "PASS":
+              sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-mirrored-dual-farm-summary
+          path: summary.json
+          if-no-files-found: warn
+          retention-days: 30
