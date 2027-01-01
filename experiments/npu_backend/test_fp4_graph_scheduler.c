@@ -47,13 +47,21 @@ static int build_plan(graph_plan *p){
     }
     unsigned free_slots[GRAPH_NODES],free_count=0;
     for(unsigned pos=0;pos<GRAPH_NODES;pos++){
-        unsigned n=p->order[pos],slot;
-        if(free_count)slot=free_slots[--free_count];
-        else slot=p->slot_count++;
+        unsigned n=p->order[pos],slot=GRAPH_NODES;
+        int srcs[2]={graph[n].a,graph[n].b};
+        /* If a source dies at this node, its output plane can become the
+         * destination after both operands have been copied into tile inputs. */
+        for(unsigned k=0;k<2;k++)if(srcs[k]>=0&&p->last_use[(unsigned)srcs[k]]==pos){
+            slot=p->slot[(unsigned)srcs[k]];break;
+        }
+        if(slot==GRAPH_NODES){
+            if(free_count)slot=free_slots[--free_count];
+            else slot=p->slot_count++;
+        }
         p->slot[n]=slot;
         for(unsigned k=0;k<2;k++){
-            int src=k?graph[n].b:graph[n].a;
-            if(src>=0&&p->last_use[(unsigned)src]==pos){
+            int src=srcs[k];
+            if(src>=0&&p->last_use[(unsigned)src]==pos&&p->slot[(unsigned)src]!=slot){
                 if(free_count>=GRAPH_NODES)return 0;
                 free_slots[free_count++]=p->slot[(unsigned)src];
             }
