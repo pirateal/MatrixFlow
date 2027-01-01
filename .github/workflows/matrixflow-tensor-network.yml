@@ -52,7 +52,7 @@ jobs:
         run: python bench_mftn_tensor_train.py --widths 4 6 8 10 12 --repeats 3
       - name: Benchmark exact model counting
         working-directory: experiments/tensor_networks
-        run: python bench_model_counting.py --widths 4 8 12 16 --repeats 3
+        run: python bench_model_counting.py --widths 4 8 12 16 --families chain balanced-tree --repeats 3
       - name: Benchmark direct chain-to-TT compilation
         working-directory: experiments/tensor_networks
         run: python bench_direct_chain_tt.py --widths 4 8 12 16 20 --repeats 3
