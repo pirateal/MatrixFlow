@@ -18,6 +18,27 @@ class ZHPrimitiveTests(unittest.TestCase):
         self.assertEqual(int(tensor.data[1, 1, 0]), 1)
         self.assertEqual(int(tensor.data[1, 0, 0]), 0)
 
+    def test_pi_phase_z_spider_and_fusion(self):
+        phased = spider("Z", ("a", "b", "bond"), phase=1)
+        self.assertEqual(int(phased.data[1, 1, 1]), -1)
+        left = spider("Z", ("a", "bond"), phase=1)
+        right = spider("Z", ("bond", "b"), phase=1)
+        fused = fuse_spiders(left, right, "bond", "Z", 1, 1)
+        np.testing.assert_array_equal(fused.data, spider("Z", ("a", "b")).data)
+
+    def test_pi_phase_x_spider_and_fusion(self):
+        phased = spider("X", ("a", "b", "c"), phase=1)
+        self.assertEqual(int(phased.data[1, 0, 0]), 1)
+        self.assertEqual(int(phased.data[0, 0, 0]), 0)
+        left = spider("X", ("a", "bond"), phase=0)
+        right = spider("X", ("bond", "b"), phase=1)
+        fused = fuse_spiders(left, right, "bond", "X", 0, 1)
+        np.testing.assert_array_equal(fused.data, spider("X", ("a", "b"), 1).data)
+
+    def test_zero_leg_pi_phase_spiders_are_zero(self):
+        self.assertEqual(int(spider("Z", (), phase=1).data), 0)
+        self.assertEqual(int(spider("X", (), phase=1).data), 0)
+
     def test_h_box_all_ones_exception(self):
         tensor = h_box(("a", "b", "c"))
         self.assertEqual(int(tensor.data[1, 1, 1]), -1)
