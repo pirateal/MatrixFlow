@@ -77,6 +77,48 @@ class CompilerTests(unittest.TestCase):
                 self.assertEqual(int(result.data[a, b, 1 ^ (a ^ b)]), 1)
                 self.assertEqual(int(result.data[a, b, a ^ b]), 0)
 
+    def test_explicit_copy_supports_fanout(self):
+        net = {
+            "inputs": ["a", "b"],
+            "outputs": ["z"],
+            "gates": [
+                {"op": "XOR", "inputs": ["a", "b"], "output": "x"},
+                {"op": "COPY", "inputs": ["x"], "outputs": ["x0", "x1"]},
+                {"op": "AND", "inputs": ["x0", "x1"], "output": "z"},
+            ],
+        }
+        tensors = compile_boolean_circuit(net)
+        result = contract_all(tensors)
+        self.assertEqual(set(result.indices), {"a", "b", "z"})
+        for a in (0, 1):
+            for b in (0, 1):
+                expected = a ^ b
+                self.assertEqual(int(result.data[a, b, expected]), 1)
+                self.assertEqual(int(result.data[a, b, 1 ^ expected]), 0)
+
+    def test_copy_requires_two_distinct_outputs(self):
+        net = {
+            "inputs": ["a"],
+            "outputs": ["z"],
+            "gates": [
+                {"op": "COPY", "inputs": ["a"], "outputs": ["z", "z"]}
+            ],
+        }
+        with self.assertRaises(ValueError):
+            compile_boolean_circuit(net)
+
+    def test_fanout_without_copy_rejected(self):
+        net = {
+            "inputs": ["a", "b"],
+            "outputs": ["x", "y"],
+            "gates": [
+                {"op": "NOT", "inputs": ["a"], "output": "x"},
+                {"op": "AND", "inputs": ["a", "b"], "output": "y"},
+            ],
+        }
+        with self.assertRaises(ValueError):
+            compile_boolean_circuit(net)
+
     def test_undefined_wire_rejected(self):
         net = {
             "inputs": ["a"],
