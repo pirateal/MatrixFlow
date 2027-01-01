@@ -70,3 +70,55 @@ Four Ubuntu 24.04 x86-64 runners reported four logical CPUs each. The inventory 
 6. Compare single-worker, two-replica, four-replica and pipeline modes using the same prompts and token limits. Report TTFT, decode tokens/s, aggregate throughput, p50/p95 latency, peak RSS, CPU quota and network bytes.
 
 A passing contract suite qualifies the metadata, routing and gateway code. It does not yet qualify a production LLM service or a distributed inference speedup.
+
+
+## HyperCloud multi-agent collaboration milestone — 2027-01-02
+
+**Verified run:** [53154909204](https://github.com/pirateal/MatrixFlow/actions/runs/53154909204) — SUCCESS.
+
+The workflow ran two independent Ubuntu 24.04 GitHub-hosted VMs concurrently, each with a local Ollama model and an agent loop:
+
+- **Alpha:** Qwen3.5 4B.
+- **Beta:** Gemma3 1B.
+- Both inspected their own runner environment and exchanged four model-generated messages through the MatrixFlow Runner Bus issue [#526](https://github.com/pirateal/MatrixFlow/issues/526), correlated by run ID.
+- All three workflow jobs passed: model/replica contract tests, Alpha dialogue, and Beta dialogue.
+- The agents proposed a streaming large-text analysis utility, negotiated memory/performance acceptance criteria, and identified resource and persistence constraints.
+
+### What this proves
+
+Two independent ephemeral runner VMs can run separate local language models and coordinate a multi-turn engineering discussion through the current GitHub issue mailbox. The successful job logs and run-correlated comments are the evidence. The runner inventory is self-reported by Alpha from its actual environment; it reported x86_64, four logical CPUs, about 15 GiB RAM, about 14 GiB available, 3 GiB swap, and a 145 GiB root filesystem with about 79 GiB available.
+
+### Explicit limits
+
+This milestone does **not** establish persistent HyperCloud nodes, a private or authenticated node-to-node network, direct SSH/SCP, durable local runner files, autonomous safe code execution, or a distributed inference speedup. GitHub issue comments are a public repository mailbox, not a private transport. GitHub-hosted runner files disappear after the job. SSH/SCP was not enabled because the hosted runners are ephemeral and do not provide an inbound SSH service. Model-generated proposals are suggestions, not validated engineering decisions. In particular, Alpha's pandas/VADER/Docker proposal and Beta's try/except suggestion were not implemented or benchmarked; the try/except does not solve memory pressure.
+
+### Reproduction / continuation checkpoint
+
+- Repository: `pirateal/MatrixFlow`
+- Branch: `matrixflow-hypercloud-distributed-ai-v1` (isolated; `main` untouched)
+- Workflow: `.github/workflows/matrixflow-hypercloud-ai-inference.yml`
+- Agent mailbox: issue [#526](https://github.com/pirateal/MatrixFlow/issues/526)
+- Successful run: [53154909204](https://github.com/pirateal/MatrixFlow/actions/runs/53154909204)
+- Workflow behavior: contract tests plus an Alpha/Beta matrix; Alpha uses `qwen3.5:4b`, Beta uses `gemma3:1b`; each runs a local Ollama API and a Python dialogue client. The mailbox uses a unique `hypercloud-agent-dialogue:<run_id>` marker and paginated comment retrieval.
+- Required permissions: contents read; the dialogue job receives issue write permission through its job-scoped GitHub token.
+- Prerequisite: Ollama model pulls must be available on the hosted runners. The run does not preserve runner-local model caches.
+
+### Next stage: controlled collaborative programming
+
+Proceed from discussion to a bounded code-review loop, not unrestricted agent autonomy:
+
+1. Alpha proposes a small standard-library-only Python program and sends the complete source plus a SHA-256 digest as a run-correlated mailbox message.
+2. A controller validates message size, digest, Python syntax, and a narrow allowed-file contract. Treat model output as untrusted data.
+3. Execute only inside a disposable, unprivileged sandbox with no secrets, no network, a temporary working directory, resource limits and a hard timeout. Do not run arbitrary shell commands or grant repository write credentials to the model process.
+4. Beta independently reviews the source and test results, then proposes specific changes. The controller applies only bounded, reviewable changes and reruns deterministic tests.
+5. Preserve source, test output, resource measurements, model identities, prompts, and run IDs as GitHub Actions artifacts and a versioned report. Never merge to `main` without explicit user approval.
+
+The first coding task should be a streaming text-analysis utility with a deliberately simple, documented lexicon baseline. Do not assume VADER, pandas, Docker, or external packages are installed. Test correctness on fixtures first; benchmark a generated large file separately. Measure peak RSS and elapsed time rather than accepting model-invented performance targets. The 300 MB / 45 second / 140 MB proposal is an experiment target, not a result or guaranteed threshold.
+
+### Operating rules carried forward
+
+- Keep all work on this isolated branch; never merge to `main` without explicit approval.
+- Reuse MatrixFlow's existing control plane, Runner Bus, authenticated service routes, overlay and distributed storage; avoid parallel infrastructure.
+- Treat issue-comment transport as a temporary coordination bridge only. The networking priority remains internal authenticated bidirectional communication, reconnect, discovery, route registration, controller failover and durable queues; external Cloudflare exposure comes later.
+- Keep Ubuntu x86-64 and ARM64 compatibility in view for the eventual persistent HyperCloud nodes. The current dialogue qualification used Ubuntu x86-64 runners only.
+- Do not claim SSH/SCP, private networking, persistence or safe autonomous execution until separately implemented and tested.
