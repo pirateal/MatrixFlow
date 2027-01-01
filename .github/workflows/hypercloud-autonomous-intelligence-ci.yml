@@ -1,0 +1,35 @@
+name: HyperCloud Autonomous Intelligence CI
+
+on:
+  push:
+    branches: [hypercloud-autonomous-intelligence-v1]
+    paths:
+      - "hypercloud/**"
+      - ".github/workflows/hypercloud-autonomous-intelligence-ci.yml"
+  pull_request:
+    paths:
+      - "hypercloud/**"
+      - ".github/workflows/hypercloud-autonomous-intelligence-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  foundation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: hypercloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install project and test dependencies
+        run: python -m pip install -e ".[test]"
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Verify CPU-only resource inventory
+        run: python -m hypercloud_ai.resource_probe
