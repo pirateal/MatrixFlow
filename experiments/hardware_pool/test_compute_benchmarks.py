@@ -18,7 +18,7 @@ class DistributedComputeWorkloadTests(unittest.TestCase):
 
     def test_every_campaign_workload_matches_reference(self) -> None:
         tasks = build_compute_suite()
-        self.assertGreaterEqual(len(tasks), 35)
+        self.assertEqual(len(tasks), 65)
         seen = set()
         for entry in tasks:
             with self.subTest(task_id=entry["task_id"]):
@@ -58,6 +58,52 @@ class DistributedComputeWorkloadTests(unittest.TestCase):
             first = self.worker.execute(task)
             second = self.worker.execute(task)
             self.assertEqual(first["output"], second["output"])
+
+
+    def test_cache_layouts_touch_identical_data_with_expected_ordering(self) -> None:
+        outputs = {}
+        for traversal in ("linear", "tiled", "line_interleaved"):
+            task = {
+                "protocol_version": 1,
+                "task_id": "cache-" + traversal,
+                "capability": "compute.cache_layout",
+                "payload": {
+                    "size_bytes": 65536, "passes": 2, "seed": 613,
+                    "traversal": traversal,
+                },
+            }
+            result = self.worker.execute(task)
+            self.assertEqual(result["status"], "success", result.get("error"))
+            self.assertEqual(result["output"], reference_compute_output(task))
+            outputs[traversal] = result["output"]
+
+        self.assertEqual(
+            len({item["buffer_sha256"] for item in outputs.values()}), 1
+        )
+        self.assertEqual(len({item["checksum"] for item in outputs.values()}), 1)
+        self.assertEqual(
+            outputs["linear"]["traversal_sha256"],
+            outputs["tiled"]["traversal_sha256"],
+        )
+        self.assertNotEqual(
+            outputs["linear"]["traversal_sha256"],
+            outputs["line_interleaved"]["traversal_sha256"],
+        )
+
+    def test_cellular_lattice_is_repeatable_and_reference_verified(self) -> None:
+        task = {
+            "protocol_version": 1,
+            "task_id": "life-repeat",
+            "capability": "compute.cellular_lattice",
+            "payload": {
+                "width": 48, "height": 40, "generations": 18, "seed": 719,
+            },
+        }
+        first = self.worker.execute(task)
+        second = self.worker.execute(task)
+        self.assertEqual(first["status"], "success", first.get("error"))
+        self.assertEqual(first["output"], reference_compute_output(task))
+        self.assertEqual(first["output"], second["output"])
 
     def test_large_task_descriptors_remain_bounded(self) -> None:
         task = {
