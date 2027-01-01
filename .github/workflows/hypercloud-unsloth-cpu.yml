@@ -1,0 +1,49 @@
+name: HyperCloud Unsloth CPU qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-hypercloud-unsloth-qualification-v1
+    paths:
+      - ".github/workflows/hypercloud-unsloth-cpu.yml"
+      - "experiments/hypercloud/training/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu x86_64 / import
+            runner: ubuntu-24.04
+            stage: import
+          - name: Ubuntu x86_64 / CPU training substrate
+            runner: ubuntu-24.04
+            stage: train
+          - name: Ubuntu ARM64 / import
+            runner: ubuntu-24.04-arm
+            stage: import
+          - name: Ubuntu ARM64 / CPU training substrate
+            runner: ubuntu-24.04-arm
+            stage: train
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Unsloth CPU-compatible package
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -U unsloth
+      - name: Run qualification
+        env:
+          HYPERCLOUD_UNSLOTH_STAGE: ${{ matrix.stage }}
+        run: .venv/bin/python experiments/hypercloud/training/qualify_unsloth_cpu.py
