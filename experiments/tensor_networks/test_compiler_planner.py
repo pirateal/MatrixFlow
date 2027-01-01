@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from mftn import Tensor, contract_all
-from mftn_compiler import compile_boolean_circuit
+from mftn_compiler import compile_boolean_circuit, evaluate_boolean_circuit
 from contraction_planner import execute_plan, greedy_plan, optimal_plan
 
 
@@ -95,6 +95,37 @@ class CompilerTests(unittest.TestCase):
                 expected = a ^ b
                 self.assertEqual(int(result.data[a, b, expected]), 1)
                 self.assertEqual(int(result.data[a, b, 1 ^ expected]), 0)
+
+    def test_tensor_network_matches_independent_scalar_evaluator(self):
+        net = {
+            "inputs": ["a", "b"],
+            "outputs": ["z", "q"],
+            "gates": [
+                {"op": "XOR", "inputs": ["a", "b"], "output": "x"},
+                {"op": "COPY", "inputs": ["x"], "outputs": ["x0", "x1"]},
+                {"op": "AND", "inputs": ["x0", "a"], "output": "z"},
+                {"op": "OR", "inputs": ["x1", "b"], "output": "q"},
+            ],
+        }
+        # Each primary input is consumed twice, so make the fan-out explicit.
+        net["gates"] = [
+            {"op": "COPY", "inputs": ["a"], "outputs": ["a0", "a1"]},
+            {"op": "COPY", "inputs": ["b"], "outputs": ["b0", "b1"]},
+            {"op": "XOR", "inputs": ["a0", "b0"], "output": "x"},
+            {"op": "COPY", "inputs": ["x"], "outputs": ["x0", "x1"]},
+            {"op": "AND", "inputs": ["x0", "a1"], "output": "z"},
+            {"op": "OR", "inputs": ["x1", "b1"], "output": "q"},
+        ]
+        tensors = compile_boolean_circuit(net)
+        result = contract_all(tensors)
+        self.assertEqual(set(result.indices), {"a", "b", "z", "q"})
+        for a in (0, 1):
+            for b in (0, 1):
+                reference = evaluate_boolean_circuit(net, {"a": a, "b": b})
+                for z in (0, 1):
+                    for q in (0, 1):
+                        expected = int(reference == {"z": z, "q": q})
+                        self.assertEqual(int(result.data[a, b, z, q]), expected)
 
     def test_copy_requires_two_distinct_outputs(self):
         net = {
