@@ -411,6 +411,11 @@ def run_worker_session(args, record):
     storage_node = StorageNode(
         args.worker_id, BlobStore(storage_root, chunk_size=args.storage_chunk_size)
     )
+    if vm_executor is not None:
+        # Restore reads from this worker's local replica through the existing
+        # bounded storage protocol over a socketpair; no extra network listener.
+        vm_executor.set_storage_client(StorageClient(
+            args.worker_id, lambda: storage_node.route_open(STORAGE_OPEN), timeout=180))
     expected=set(x.strip() for x in args.workers.split(",") if x.strip())
     if set(record.get("workers",[]))!=expected or args.worker_id not in expected:
         raise PermissionError("pool rendezvous roster mismatch")
