@@ -88,6 +88,8 @@ class VmWorkerExecutor:
                 vm=self.manager.status(expected_vm_id)
             except KeyError:
                 return {"outcome":"ambiguous","reason":"restore manager record is absent; disk side effects may remain"}
+            if vm.get("vm_id")!=expected_vm_id:
+                return {"outcome":"ambiguous","reason":"manager record identity differs from command-derived VM identity"}
             spec=vm.get("spec") or {}
             expected_spec={"architecture":payload.get("architecture"),"vcpus":payload.get("vcpus"),
                            "memory_mb":payload.get("memory_mb"),"acceleration":payload.get("acceleration"),
@@ -102,7 +104,8 @@ class VmWorkerExecutor:
                 or spec.get("initramfs_path")!=str(image_files["initramfs"])):
                 return {"outcome":"ambiguous","reason":"restored VM boot image differs from installed allowlisted image"}
             disk_path=spec.get("disk_path")
-            if not isinstance(disk_path,str) or Path(disk_path).resolve()!=disk.resolve() or not disk.is_file():
+            if (not isinstance(disk_path,str) or Path(disk_path)!=disk
+                or disk.is_symlink() or not disk.is_file()):
                 return {"outcome":"ambiguous","reason":"restored disk identity or file is not verifiable"}
             try:
                 manifest=self.storage_client.manifest(payload["blob_id"])
