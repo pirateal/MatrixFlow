@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only mobile web console plus persistent eight-worker MatrixFlow pool."""
 from __future__ import annotations
-import argparse, json, threading, time
+import argparse, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
@@ -16,6 +16,8 @@ from reverse_tcp_bridge import publish_rendezvous
 from secure_tls_stream import certificate_sha256
 
 INDEX = ROOT / "docs" / "swarm" / "index.html"
+SERVICE_STARTED_AT = time.time()
+SERVICE_ENDS_AT = None
 
 
 def public_snapshot(manager: HardwarePool) -> dict:
@@ -35,6 +37,8 @@ def public_snapshot(manager: HardwarePool) -> dict:
             "architecture": worker["architecture"],
             "capabilities": worker.get("capabilities", []),
             "last_seen": worker["last_seen"],
+            "registered_at": worker["registered_at"],
+            "rotation_expires_at": worker["registered_at"] + float(os.getenv("MATRIXFLOW_ROTATION_SECONDS", "3600")),
             "inventory": {
                 "os": {"system": (inv.get("os") or {}).get("system"),
                        "platform": (inv.get("os") or {}).get("platform")},
@@ -53,6 +57,7 @@ def public_snapshot(manager: HardwarePool) -> dict:
         })
     return {
         "generated_at": time.time(),
+        "controller": {"started_at": SERVICE_STARTED_AT, "ends_at": SERVICE_ENDS_AT, "generation": int(os.getenv("MATRIXFLOW_GENERATION", "1")), "rotation_seconds": int(os.getenv("MATRIXFLOW_ROTATION_SECONDS", "3600"))},
         "pool": snap["pool"],
         "workers": workers,
         "tasks": snap["tasks"],
@@ -115,6 +120,8 @@ def make_handler(manager: HardwarePool):
 
 
 def run_service(args) -> int:
+    global SERVICE_ENDS_AT
+    SERVICE_ENDS_AT = time.time() + args.duration
     workers = tuple(x.strip() for x in args.workers.split(",") if x.strip())
     if len(workers) != 8 or len(set(workers)) != 8:
         raise ValueError("the live swarm console requires exactly eight unique worker IDs")
