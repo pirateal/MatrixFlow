@@ -46,7 +46,7 @@ class ZHPrimitiveTests(unittest.TestCase):
 
     def test_fusion_rejects_noncanonical_input(self):
         left = spider("Z", ("a", "bond"))
-        right = spider("X", ("bond", "b"))
+        right = spider("X", ("bond", "b", "c"))
         with self.assertRaises(ValueError):
             fuse_spiders(left, right, "bond", "Z")
 
