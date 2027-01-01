@@ -1,0 +1,32 @@
+name: MatrixFlow HyperCloud MicroVM Profile Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/qemu_microvm.py"
+      - "experiments/hypercloud/test_qemu_microvm.py"
+      - ".github/workflows/matrixflow-hypercloud-microvm-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: MicroVM profile tests on ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+          - architecture: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run typed VM profile tests
+        run: |
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_qemu_microvm.py' -v
