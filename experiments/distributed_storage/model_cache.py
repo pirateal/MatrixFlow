@@ -11,12 +11,13 @@ import json
 import os
 import re
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Iterable, Mapping
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from storage_service import (
     DistributedStorageVolume,
@@ -29,6 +30,25 @@ from storage_service import (
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _REPO_PART_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
+
+
+class _SafeHubRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Drop bearer credentials whenever a Hub request redirects off-host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        original = urlsplit(req.full_url)
+        redirected = urlsplit(newurl)
+        if redirected.scheme.lower() != "https":
+            raise urllib.error.HTTPError(
+                newurl, code, "refusing non-HTTPS model download redirect", headers, fp,
+            )
+        result = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if result is not None and (
+            redirected.netloc.lower() != original.netloc.lower()
+        ):
+            result.remove_header("Authorization")
+            result.remove_unredirected_header("Authorization")
+        return result
 
 
 @dataclass(frozen=True)
@@ -90,7 +110,10 @@ class ModelCacheGateway:
         self, volume: DistributedStorageVolume, opener=None, durable_store=None,
     ):
         self.volume = volume
-        self._opener = opener or urllib.request.urlopen
+        self._opener = (
+            opener if opener is not None
+            else urllib.request.build_opener(_SafeHubRedirectHandler()).open
+        )
         self.durable_store = durable_store
 
     def _placements(
@@ -274,13 +297,24 @@ class ModelCacheGateway:
             headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(spec.resolve_url, headers=headers, method="GET")
         # Do not log the request, token, redirected URL or signed query parameters.
-        with self._opener(request, timeout=timeout) as response:
+        try:
+            response = self._opener(request, timeout=timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            raise StorageProtocolError(
+                f"Hugging Face model request failed ({type(exc).__name__})"
+            ) from None
+        with response:
             status = getattr(response, "status", 200)
             if status != 200:
                 raise StorageProtocolError(f"unexpected upstream HTTP status {status}")
-            return self.cache_response(
-                spec, response, primary_node, replica_nodes, chunk_size,
-            )
+            try:
+                return self.cache_response(
+                    spec, response, primary_node, replica_nodes, chunk_size,
+                )
+            except (urllib.error.URLError, OSError) as exc:
+                raise StorageProtocolError(
+                    f"Hugging Face model stream failed ({type(exc).__name__})"
+                ) from None
 
     def _hub_model_info(
         self, repository: str, revision: str,
@@ -301,7 +335,13 @@ class ModelCacheGateway:
         url = f"https://huggingface.co/api/models/{path}?{query}"
         request = urllib.request.Request(url, headers=headers, method="GET")
         # Bound metadata responses: model weights are never returned by this API.
-        with self._opener(request, timeout=timeout) as response:
+        try:
+            response = self._opener(request, timeout=timeout)
+        except (urllib.error.URLError, OSError) as exc:
+            raise StorageProtocolError(
+                f"Hugging Face metadata request failed ({type(exc).__name__})"
+            ) from None
+        with response:
             status = getattr(response, "status", 200)
             if status != 200:
                 raise StorageProtocolError(f"unexpected Hugging Face metadata HTTP status {status}")
@@ -359,6 +399,8 @@ class ModelCacheGateway:
                     or base.startswith(("pytorch_model", "model", "adapter_model"))
                     and base.endswith((".bin", ".pt", ".pth"))):
                 weight_names.append(filename)
+        if isinstance(weight_patterns, str):
+            weight_patterns = [weight_patterns]
         patterns = list(weight_patterns or [])
         if patterns:
             if not all(isinstance(pattern, str) and pattern for pattern in patterns):
