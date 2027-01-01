@@ -32,6 +32,42 @@ SERVICE_CATALOG = {
         "protocol_version": 1,
         "description": "Return bounded guest-visible worker inventory.",
     },
+    "compute.fp4.vector": {
+        "capability": "compute.fp4_vector", "protocol_version": 1,
+        "description": "Large deterministic FP4 add and XOR vector workloads.",
+    },
+    "compute.matrix.int32": {
+        "capability": "compute.int32_gemm", "protocol_version": 1,
+        "description": "Deterministic signed INT32 matrix multiplication.",
+    },
+    "compute.mandelbrot.tile": {
+        "capability": "compute.mandelbrot_tile", "protocol_version": 1,
+        "description": "Independent deterministic Mandelbrot image tiles.",
+    },
+    "compute.sha256": {
+        "capability": "compute.sha256", "protocol_version": 1,
+        "description": "Bounded streaming SHA-256 workloads up to 64 MiB.",
+    },
+    "compute.memory.scan": {
+        "capability": "compute.memory_scan", "protocol_version": 1,
+        "description": "Cache-line-stride working-set scans up to 64 MiB.",
+    },
+    "compute.prime.sieve": {
+        "capability": "compute.prime_sieve", "protocol_version": 1,
+        "description": "CPU-bound prime sieves up to five million.",
+    },
+    "compute.sort": {
+        "capability": "compute.sort", "protocol_version": 1,
+        "description": "Deterministic integer sorting up to 500,000 elements.",
+    },
+    "compute.monte_carlo": {
+        "capability": "compute.monte_carlo", "protocol_version": 1,
+        "description": "Deterministic Monte Carlo sampling up to five million points.",
+    },
+    "compute.truth_table": {
+        "capability": "compute.truth_table", "protocol_version": 1,
+        "description": "FP4 Boolean truth-table evaluation for all 16 functions.",
+    },
 }
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
