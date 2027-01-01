@@ -7,6 +7,7 @@ from bench_mftn import make_chain
 from chain_tensor_train import (
     compile_boolean_chain_to_tt,
     reconstruct_chain_truth_tensor,
+    evaluate_chain_tt,
 )
 from contraction_planner import execute_plan, greedy_plan
 from mftn_compiler import compile_boolean_circuit, evaluate_boolean_circuit
@@ -36,6 +37,18 @@ class DirectChainTTTests(unittest.TestCase):
         self.assertEqual(tt.max_bond_dimension, 2)
         self.assertEqual(tt.discarded_frobenius_bound, 0.0)
         self.assertLess(tt.storage_elements, tt.dense_elements)
+
+    def test_width_sixteen_tt_entry_evaluation(self):
+        width = 16
+        net = make_chain(width)
+        tt = compile_boolean_chain_to_tt(net)
+        rng = np.random.default_rng(20270101)
+        for _ in range(128):
+            bits = tuple(int(bit) for bit in rng.integers(0, 2, size=width))
+            values = dict(zip(net["inputs"], bits))
+            expected = evaluate_boolean_circuit(net, values)[net["outputs"][0]]
+            self.assertEqual(evaluate_chain_tt(tt, bits, expected), 1)
+            self.assertEqual(evaluate_chain_tt(tt, bits, 1 ^ expected), 0)
 
     def test_non_chain_topology_rejected(self):
         net = {
