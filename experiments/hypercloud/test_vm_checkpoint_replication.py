@@ -98,9 +98,9 @@ class VmCheckpointReplicationTests(unittest.TestCase):
         (image_root/"kernel").write_bytes(b"kernel")
         (image_root/"initramfs").write_bytes(b"initramfs")
         class BootingManager:
-            def __init__(self):
+            def __init__(self,root):
                 self.specs=[]
-                self.log_path=self.root/"restore.serial.log"
+                self.log_path=root/"restore.serial.log"
             def start(inner,self_spec):
                 inner.specs.append(self_spec)
                 inner.log_path.parent.mkdir(parents=True,exist_ok=True)
@@ -110,9 +110,7 @@ class VmCheckpointReplicationTests(unittest.TestCase):
                 return {"vm_id":vm_id,"state":"running","running":True}
             def stop(inner,vm_id):
                 return {"vm_id":vm_id,"state":"stopped","running":False}
-        manager=BootingManager()
-        manager.root=self.root
-        manager.log_path=self.root/"restore.serial.log"
+        manager=BootingManager(self.root)
         result=restore_and_start(storage_client=self.clients["replica-b"],manager=manager,
             image_root=self.root/"images",state_root=self.root/"recovered-state",
             blob_id=self.blob_id,source_vm_id="vm-source",new_vm_id="vm-recovered-degraded",
