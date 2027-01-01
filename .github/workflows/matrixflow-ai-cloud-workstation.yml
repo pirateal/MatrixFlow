@@ -1,5 +1,7 @@
 name: MatrixFlow AI Cloud Workstation
 on:
+  push:
+    branches: [matrixflow-ai-cloud-workstation-v1]
   workflow_dispatch:
     inputs:
       session_minutes:
@@ -33,8 +35,8 @@ jobs:
           set -euo pipefail
           curl -fsSL https://ollama.com/install.sh | sh
           curl -fsSL https://opencode.ai/install | bash
-          sudo apt-get update
-          sudo apt-get install -y cloudflared
+          curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
           mkdir -p "$HOME/workspace"
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
       - name: Start local model and download weights
