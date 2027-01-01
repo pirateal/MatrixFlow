@@ -19,8 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  distributed-cpu:
-    name: "LLM node ${{ matrix.node_id }}"
+  workers:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
