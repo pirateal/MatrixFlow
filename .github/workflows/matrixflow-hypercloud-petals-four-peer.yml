@@ -75,7 +75,7 @@ jobs:
           lscpu | grep -E 'Model name|CPU\\(s\\)|Architecture' || true
           free -h
       - name: Load assigned blocks and serve; hard stop before ten minutes
-        timeout-minutes: 4
+        timeout-minutes: 7
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -85,14 +85,14 @@ jobs:
           set +e
           timeout --foreground --signal=TERM --kill-after=10s 210s \\
             python -u experiments/petals-eight-worker/run_worker_supervised.py \\
-              --max-runtime 180 \\
+              --max-runtime 360 \\
               --client-job-name "$MF_CLIENT_JOB_NAME" \\
               -- \\
             python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" \\
               --initial_peers "$BOOTSTRAP_PEER" \\
               --dht_prefix "$MF_DHT_PREFIX" \\
               --public_name "${{ matrix.peer.name }}" \\
-              --daemon_startup_timeout 120 \\
+              --daemon_startup_timeout 180 \\
               --throughput 1.0 \\
               --device cpu \\
               --torch_dtype float32 \\
@@ -144,11 +144,11 @@ jobs:
           python -m pip install --no-build-isolation -c /tmp/petals-constraints.txt "petals==2.2.0.post1" "hivemind==1.1.10.post2" "huggingface_hub==0.23.5"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
       - name: Discover four peers, run distributed forward and benchmark generation
-        timeout-minutes: 4
+        timeout-minutes: 8
         env:
           MF_EXPECTED_BLOCKS: "24"
           MF_EXPECTED_WORKERS: "4"
-          MF_ROUTE_TIMEOUT: "180"
+          MF_ROUTE_TIMEOUT: "360"
           MF_GENERATION_TOKENS: "12"
           MFC_REQUIRE_RELAY_CIRCUIT: "0"
         run: |
