@@ -4,6 +4,9 @@ from pathlib import Path
 from unittest.mock import patch
 from vm_worker import VmWorkerExecutor
 from blob_store import BlobStore
+from storage_service import StorageClient, StorageNode
+from vm_disk_checkpoint import CHECKPOINT_KIND
+import hashlib, socket, threading
 
 class FakeManager:
     def __init__(self,*args,**kwargs): self.started=[]; self.stopped=[]; self.status_records={}
@@ -91,5 +94,39 @@ class VmWorkerExecutorTests(unittest.TestCase):
     def _arch():
         import vm_worker
         return vm_worker.host_arch()
+
+    def test_restore_uses_storage_client_from_authenticated_session(self):
+        arch=self._arch()
+        data=bytes((i*13+5)%256 for i in range(1024*1024+9))
+        digest=hashlib.sha256(data).hexdigest()
+        store=BlobStore(self.root/"replica-store",chunk_size=65536)
+        node=StorageNode("replica-worker",store)
+        def opener():
+            local,remote=socket.socketpair()
+            threading.Thread(target=node._serve,args=(remote,),daemon=True).start()
+            return local
+        client=StorageClient("replica-worker",opener,timeout=5)
+        source=self.root/"source.raw"; source.write_bytes(data)
+        blob_id="restore-"+digest[:16]
+        metadata={"kind":CHECKPOINT_KIND,"source_vm_id":"vm-source",
+                  "guest_architecture":arch,"size_bytes":len(data),"disk_sha256":digest}
+        client.upload_file(source,blob_id,metadata=metadata,chunk_size=65536)
+        self.executor.set_storage_client(client)
+        result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"restore",
+            "payload":{"source_vm_id":"vm-source","blob_id":blob_id,"image_id":"test-image",
+                       "architecture":arch,"vcpus":1,"memory_mb":256,
+                       "acceleration":"tcg","timeout_seconds":120}})
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["state"],"running")
+        self.assertEqual(result["source_vm_id"],"vm-source")
+        self.assertEqual(Path(self.fake.started[-1]["disk_path"]).read_bytes(),data)
+        self.assertEqual(self.fake.started[-1]["network"],"none")
+
+    def test_restore_requires_authenticated_storage_client(self):
+        with self.assertRaises(ValueError):
+            self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"restore",
+                "payload":{"source_vm_id":"vm-source","blob_id":"blob","image_id":"test-image",
+                           "architecture":self._arch(),"vcpus":1,"memory_mb":256,
+                           "acceleration":"tcg","timeout_seconds":120}})
 
 if __name__=="__main__": unittest.main(verbosity=2)
