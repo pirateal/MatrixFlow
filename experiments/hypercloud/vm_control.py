@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS vm_instances(
  worker_seen_at REAL
 );
 CREATE INDEX IF NOT EXISTS vm_instances_worker_state ON vm_instances(worker_id,state);
+CREATE TABLE IF NOT EXISTS vm_worker_execution_leases(
+ worker_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, lease_id TEXT NOT NULL,
+ sequence INTEGER NOT NULL, state TEXT NOT NULL, expires_at REAL NOT NULL,
+ updated_at REAL NOT NULL
+);
+
 """
 class VmCommandError(RuntimeError): pass
 class VmCommandQueue:
@@ -50,6 +56,74 @@ class VmCommandQueue:
     def _event(self,db,cid,wid,event,detail,now):
         db.execute("INSERT INTO vm_command_events(command_id,at,worker_id,event,detail_json) VALUES(?,?,?,?,?)",
                    (cid,now,wid,event,self._json(detail)))
+    def acquire_execution_lease(self,worker_id,ttl_seconds=30):
+        """Allocate a new durable worker execution epoch after any prior lease expires.
+
+        This cooperative lease is defense in depth only; expiry does not prove
+        that a partitioned worker or its QEMU guests have stopped.
+        """
+        if not isinstance(worker_id,str) or not 1<=len(worker_id)<=128:
+            raise VmCommandError("invalid worker_id")
+        if type(ttl_seconds) is not int or not 3<=ttl_seconds<=90:
+            raise VmCommandError("execution lease TTL must be 3..90 seconds")
+        now=time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT epoch,lease_id,sequence,state,expires_at FROM vm_worker_execution_leases WHERE worker_id=?",
+                           (worker_id,)).fetchone()
+            if row and row["state"]=="active" and row["expires_at"]>now:
+                db.rollback()
+                raise VmCommandError("worker already has an unexpired execution lease")
+            epoch=(row["epoch"]+1) if row else 1
+            lease_id=secrets.token_urlsafe(24)
+            expires=now+ttl_seconds
+            db.execute("""INSERT INTO vm_worker_execution_leases(worker_id,epoch,lease_id,sequence,state,expires_at,updated_at)
+                VALUES(?,?,?,1,'active',?,?) ON CONFLICT(worker_id) DO UPDATE SET
+                epoch=excluded.epoch,lease_id=excluded.lease_id,sequence=1,state='active',
+                expires_at=excluded.expires_at,updated_at=excluded.updated_at""",
+                (worker_id,epoch,lease_id,expires,now))
+            db.commit()
+        return {"version":1,"worker_id":worker_id,"epoch":epoch,"lease_id":lease_id,
+                "sequence":1,"ttl_seconds":ttl_seconds}
+
+    def renew_execution_lease(self,worker_id,epoch,lease_id,ttl_seconds=30):
+        if not isinstance(worker_id,str) or not 1<=len(worker_id)<=128:
+            raise VmCommandError("invalid worker_id")
+        if type(epoch) is not int or epoch<1 or not isinstance(lease_id,str):
+            raise VmCommandError("invalid execution lease identity")
+        if type(ttl_seconds) is not int or not 3<=ttl_seconds<=90:
+            raise VmCommandError("execution lease TTL must be 3..90 seconds")
+        now=time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT epoch,lease_id,sequence,state,expires_at FROM vm_worker_execution_leases WHERE worker_id=?",
+                           (worker_id,)).fetchone()
+            if (not row or row["epoch"]!=epoch or row["lease_id"]!=lease_id
+                or row["state"]!="active" or row["expires_at"]<=now):
+                db.rollback()
+                raise VmCommandError("execution lease is expired, revoked, or stale")
+            sequence=row["sequence"]+1
+            expires=now+ttl_seconds
+            db.execute("UPDATE vm_worker_execution_leases SET sequence=?,expires_at=?,updated_at=? WHERE worker_id=?",
+                       (sequence,expires,now,worker_id))
+            db.commit()
+        return {"version":1,"worker_id":worker_id,"epoch":epoch,"lease_id":lease_id,
+                "sequence":sequence,"ttl_seconds":ttl_seconds}
+
+    def revoke_execution_lease(self,worker_id,epoch,lease_id):
+        now=time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT epoch,lease_id,state FROM vm_worker_execution_leases WHERE worker_id=?",
+                           (worker_id,)).fetchone()
+            if not row or row["epoch"]!=epoch or row["lease_id"]!=lease_id or row["state"]!="active":
+                db.rollback()
+                raise VmCommandError("execution lease revoke identity mismatch")
+            db.execute("UPDATE vm_worker_execution_leases SET state='revoked',expires_at=?,updated_at=? WHERE worker_id=?",
+                       (now,now,worker_id))
+            db.commit()
+        return {"revoked":True,"worker_id":worker_id,"epoch":epoch,"lease_id":lease_id}
+
     def enqueue_create(self,request_id,image_id,architecture,vcpus=1,memory_mb=256,acceleration="tcg",timeout_seconds=300,target_worker=None):
         if not isinstance(request_id,str) or not 1<=len(request_id)<=96: raise VmCommandError("invalid request_id")
         if not isinstance(image_id,str) or not IMAGE_ID_RE.fullmatch(image_id): raise VmCommandError("invalid image_id")
