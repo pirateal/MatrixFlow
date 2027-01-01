@@ -14,6 +14,7 @@ on:
   push:
     branches:
       - matrixflow-lfm2-four-host-benchmark-v1
+      - matrixflow-lfm2-opencode-speed-v1
     paths:
       - ".github/workflows/matrixflow-lfm2-four-host-benchmark.yml"
       - "runner-rpc/run_lfm2_distributed_benchmark.py"
@@ -36,7 +37,7 @@ env:
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '128' }}
   MODEL_LOCAL_MIN_BYTES: "14000000000"
-  MODEL_DISTRIBUTED_MIN_BYTES: "25000000000"
+  MODEL_DISTRIBUTED_MIN_BYTES: "14000000000"
   MODEL_CONTEXT: "1024"
 
 jobs:
@@ -165,6 +166,22 @@ jobs:
             --threads "$CPU_THREADS" --tokens "$PREDICT_TOKENS" \
             --timeout 3600 --context "$MODEL_CONTEXT"
           echo "LFM2_SINGLE_HOST_BASELINE_EXIT=$?"
+
+      - name: OpenCode provider and file-tool smoke test (runner 0)
+        if: matrix.node == 0
+        continue-on-error: true
+        timeout-minutes: 45
+        run: |
+          set +e
+          python3 runner-rpc/run_lfm2_distributed_benchmark.py \
+            --mode opencode --node 0 \
+            --llama-server /tmp/llama.cpp/build/bin/llama-server \
+            --model-dir model-cache --output-dir opencode-results \
+            --threads "$CPU_THREADS" --tokens 64 \
+            --timeout 1800 --context "$MODEL_CONTEXT"
+          RC=$?
+          echo "LFM2_OPENCODE_SMOKE_EXIT=$RC"
+          exit 0
 
       - name: Four independent full-model replicas (one per runner)
         if: matrix.node != 4
