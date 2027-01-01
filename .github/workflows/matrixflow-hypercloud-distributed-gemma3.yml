@@ -7,14 +7,15 @@ on:
       - matrixflow-hypercloud-distributed-ai-v1
     paths:
       - ".github/workflows/matrixflow-hypercloud-distributed-gemma3.yml"
-      - "experiments/distributed_llm/**"
+      - "experiments/distributed_llm/run_comparison.py"
       - "experiments/network_node/tun_mux_overlay.py"
+      - ".github/workflows/matrixflow-hypercloud-distributed-gemma3.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-distributed-llama-cpp-${{ github.run_id }}
+  group: hypercloud-gemma3-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -145,6 +146,21 @@ jobs:
             --node-id "$NODE_ID" --virtual-ip "$VIRTUAL_CIDR" --timeout 4200 \
             2>&1 | tee runner-report/worker.log
 
+      - name: Create ephemeral controller TLS certificate
+        if: matrix.node_id == 'worker-01'
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+
       - name: Host controller, connect fourth worker and benchmark Gemma 3 1B model
         if: matrix.node_id == 'worker-01'
         shell: bash
@@ -168,7 +184,7 @@ jobs:
           "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8766 \
             --no-autoupdate --loglevel info > runner-report/cloudflared.log 2>&1 &
           TUNNEL_PID=$!
-          trap 'kill "$WORKER_PID" "$CONTROLLER_PID" "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          trap 'kill "${WORKER_PID:-}" "${CONTROLLER_PID:-}" "${TUNNEL_PID:-}" 2>/dev/null || true; rm -f "$RUNNER_TEMP/matrixflow-controller.key"' EXIT
 
           URL=""
           for attempt in $(seq 1 90); do
@@ -186,7 +202,10 @@ jobs:
           python experiments/network_node/tun_mux_overlay.py controller \
             --bind 127.0.0.1 --port 8766 \
             --workers worker-01,worker-02,worker-03,worker-04 \
-            --public-url "$WS_URL" --github-token "$GITHUB_TOKEN" \
+            --public-url "$WS_URL" \\
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \\
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \\
+            --github-token "$GITHUB_TOKEN" \\
             --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
             --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
             --issue-number 526 --timeout 300 --hold-after-report 3600 \
