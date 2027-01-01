@@ -110,7 +110,7 @@ class BlobStore:
         with self._mutation_lock:
             with self._db() as db:
                 db.execute("BEGIN IMMEDIATE")
-                rows=db.execute("SELECT sha256,size_bytes FROM chunks WHERE blob_id=?",(bid,)).fetchall()
+                rows=db.execute("SELECT DISTINCT sha256,size_bytes FROM chunks WHERE blob_id=?",(bid,)).fetchall()
                 blob=db.execute("SELECT complete FROM blobs WHERE blob_id=?",(bid,)).fetchone()
                 if blob is None:
                     db.rollback()
