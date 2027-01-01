@@ -147,13 +147,8 @@ static int scheduler_case(size_t n,unsigned reps,const graph_plan *p){
     double st[15],rt[15];uint64_t checksum=0;
     for(unsigned r=0;r<reps;r++){
         double t=now_ns();scalar_graph(input,bs,ops,scalar,n,p);st[r]=now_ns()-t;
-        t=now_ns();resident_graph(input,pc,inplanes,slots,nt,n,out,p);rt[r]=now_ns()-t;
-        for(unsigned d=0;d<GRAPH_NODES;d++){
-            unpack_graph(&slots[(size_t)p->slot[d]*nt],scratch,n);
-            if(memcmp(scratch,scalar[d],n)){
-                fprintf(stderr,"lifetime reuse corruption node=%u lanes=%zu rep=%u\n",d,n,r);return 0;
-            }
-        }
+        t=now_ns();resident_graph(input,pc,inplanes,slots,nt,n,out,p,NULL,scratch);rt[r]=now_ns()-t;
+        resident_graph(input,pc,inplanes,slots,nt,n,out,p,scalar,scratch);
         checksum=hash8(scalar[GRAPH_NODES-1],n);
         if(memcmp(out,scalar[GRAPH_NODES-1],n)||hash8(out,n)!=checksum)return 0;
     }
