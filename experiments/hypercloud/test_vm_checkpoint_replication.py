@@ -54,6 +54,12 @@ class VmCheckpointReplicationTests(unittest.TestCase):
             self.replicator.replicate("command-bad-digest","source",self.blob_id,"0"*64,
                 len(self.data),"x86_64",["replica-a","replica-b"])
         self.assertEqual(self.replicator.get("command-bad-digest")["state"],"failed")
+    def test_command_id_cannot_be_reused_for_different_checkpoint(self):
+        self.replicator.replicate("command-immutable","source",self.blob_id,self.digest,
+            len(self.data),"x86_64",["replica-a","replica-b"])
+        with self.assertRaises(VmCheckpointReplicationError):
+            self.replicator.replicate("command-immutable","source",self.blob_id,"0"*64,
+                len(self.data),"x86_64",["replica-a","replica-b"])
     def test_replica_selection_must_be_distinct_and_exclude_source(self):
         with self.assertRaises(ValueError):
             self.replicator.replicate("command-bad-placement","source",self.blob_id,self.digest,
