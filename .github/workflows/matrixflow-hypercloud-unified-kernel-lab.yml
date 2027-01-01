@@ -86,9 +86,32 @@ jobs:
               done
             done
           done
+      - name: Run exhaustive MatrixFlow FP4 kernel tests
+        run: |
+          set -euo pipefail
+          bash experiments/simd/build_fp4_binary.sh test | tee hypercloud-kernel-results/fp4-kernel-tests.txt
+      - name: Compile and run MatrixFlow Cache Compute Engine
+        run: |
+          set -euo pipefail
+          SVE_OBJECT=()
+          if [ "$(uname -m)" = "aarch64" ]; then
+            cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              -c experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
+            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+          fi
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe -Iexperiments/simd \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/simd/matrixflow_fp4_kernels.c \
+            experiments/cache_compute/cache_compute_engine.c \
+            "${SVE_OBJECT[@]}" -o hypercloud-kernel-results/cache-compute-engine
+          hypercloud-kernel-results/cache-compute-engine --max-bytes 16777216 --repeats 3 \
+            > hypercloud-kernel-results/mcce-results.json
+          python experiments/cache_compute/validate_report.py hypercloud-kernel-results/mcce-results.json
       - name: Run HyperCloud and distributed compute correctness suites
         env:
-          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node:experiments/distributed_storage
         run: |
           set -euo pipefail
           python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v \
