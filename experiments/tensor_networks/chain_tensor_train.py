@@ -8,45 +8,53 @@ from __future__ import annotations
 import numpy as np
 
 from mftn import boolean_gate
-from mftn_compiler import compile_boolean_circuit
 from tensor_train import TensorTrain, reconstruct
 
 
 def _validate_chain_netlist(netlist: dict):
+    """Validate the strict chain schema without constructing dense gate tensors."""
     inputs = list(netlist.get("inputs", []))
     outputs = list(netlist.get("outputs", []))
     gates = list(netlist.get("gates", []))
     if len(inputs) < 2:
         raise ValueError("a Boolean chain requires at least two inputs")
+    if any(not isinstance(name, str) or not name for name in inputs + outputs):
+        raise ValueError("wire names must be non-empty strings")
+    if len(set(inputs)) != len(inputs) or len(set(outputs)) != len(outputs):
+        raise ValueError("input and output wire names must be unique")
+    if set(inputs) & set(outputs):
+        raise ValueError("input and output names must be distinct")
     if len(outputs) != 1 or len(gates) != len(inputs) - 1:
         raise ValueError("chain requires one output and exactly n-1 binary gates")
 
-    # Reuse the reference frontend for driver, ordering, fan-out and output checks.
-    compile_boolean_circuit(netlist)
-
-    first = gates[0]
-    if [str(w) for w in first["inputs"]] != inputs[:2]:
-        raise ValueError("first gate must consume the first two declared inputs")
-    first_op = str(first["op"]).upper()
-    if first_op not in {"AND", "OR", "XOR", "NAND"}:
-        raise ValueError("chain supports binary AND/OR/XOR/NAND gates only")
-    previous_wire = str(first["output"])
-    operations = [first_op]
-
-    for input_position, gate_spec in enumerate(gates[1:], start=2):
-        wire_inputs = [str(w) for w in gate_spec["inputs"]]
-        if wire_inputs != [previous_wire, inputs[input_position]]:
-            raise ValueError("gate sequence is not a single-input-advance chain")
+    previous_wire = None
+    operations = []
+    for position, gate_spec in enumerate(gates):
         op = str(gate_spec["op"]).upper()
         if op not in {"AND", "OR", "XOR", "NAND"}:
             raise ValueError("chain supports binary AND/OR/XOR/NAND gates only")
+        wire_inputs = list(gate_spec["inputs"])
+        if any(not isinstance(name, str) or not name for name in wire_inputs):
+            raise ValueError("gate input wire names must be non-empty strings")
+        expected_inputs = (
+            inputs[:2] if position == 0
+            else [previous_wire, inputs[position + 1]]
+        )
+        if wire_inputs != expected_inputs:
+            if position == 0:
+                raise ValueError("first gate must consume the first two declared inputs")
+            raise ValueError("gate sequence is not a single-input-advance chain")
+        output = gate_spec.get("output")
+        if not isinstance(output, str) or not output:
+            raise ValueError("each chain gate must have one named output")
+        if output in inputs or output == previous_wire or output in operations:
+            raise ValueError(f"wire {output!r} has multiple drivers")
         operations.append(op)
-        previous_wire = str(gate_spec["output"])
+        previous_wire = output
 
     if outputs != [previous_wire]:
         raise ValueError("the declared output must be the final chain wire")
     return inputs, gates, operations
-
 
 def compile_boolean_chain_to_tt(netlist: dict) -> TensorTrain:
     """Compile a strict two-input gate chain into exact grouped-mode TT cores.
