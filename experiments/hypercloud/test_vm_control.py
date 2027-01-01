@@ -307,6 +307,12 @@ class VmCommandQueueTests(unittest.TestCase):
             self.queue.finish(restore["command_id"],"worker-b",token,result)
         self.assertEqual(self.queue.get(restore["command_id"])["state"],"leased")
 
+        restore,token,result,digest=self._leased_restore_from_checkpoint("normal-wrong-size")
+        result["disk_bytes"]+=4096
+        with self.assertRaises(VmCommandError):
+            self.queue.finish(restore["command_id"],"worker-b",token,result)
+        self.assertEqual(self.queue.get(restore["command_id"])["state"],"leased")
+
     def test_uncertain_restore_completed_evidence_requires_checkpoint_digest(self):
         restore,digest,source_id=self._uncertain_restore_with_checkpoint("valid")
         vm_id="vm-"+restore["command_id"].removeprefix("vmcmd-")
