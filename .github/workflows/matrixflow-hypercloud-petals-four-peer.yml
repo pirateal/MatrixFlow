@@ -83,7 +83,7 @@ jobs:
           MF_CLIENT_JOB_NAME: "Generate through four HyperCloud Petals CPU peers"
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=10s 210s \\
+          timeout --foreground --signal=TERM --kill-after=10s 390s \
             python -u experiments/petals-eight-worker/run_worker_supervised.py \\
               --max-runtime 360 \\
               --client-job-name "$MF_CLIENT_JOB_NAME" \\
@@ -165,7 +165,7 @@ jobs:
           data = json.loads(p.read_text())
           data["deployment"] = "MatrixFlow HyperCloud"
           data["generation_tokens_per_second_including_session"] = data["generated_tokens"] / data["generation_seconds"]
-          p.write_text(json.dumps(data, indent=2) + "\\n")
+          p.write_text(json.dumps(data, indent=2) + "\n")
           print("HYPERCLOUD_PETALS_METRICS=" + json.dumps(data, sort_keys=True))
           PY
           echo "HYPERCLOUD_PETALS_INFERENCE=PASS"
