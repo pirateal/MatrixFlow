@@ -86,9 +86,12 @@ class HuggingFaceModelFile:
 class ModelCacheGateway:
     """Stream upstream model files into a replicated MatrixFlow file volume."""
 
-    def __init__(self, volume: DistributedStorageVolume, opener=None):
+    def __init__(
+        self, volume: DistributedStorageVolume, opener=None, durable_store=None,
+    ):
         self.volume = volume
         self._opener = opener or urllib.request.urlopen
+        self.durable_store = durable_store
 
     def _placements(
         self, primary_node: str, replica_nodes: list[str] | None,
@@ -136,14 +139,19 @@ class ModelCacheGateway:
     def _reuse_cached(
         self, spec: HuggingFaceModelFile, placements: list[str],
     ) -> dict | None:
-        for source_node in placements:
-            client = self.volume.nodes[source_node]
+        source_node = None
+        client = None
+        verified = None
+        for candidate in placements:
+            candidate_client = self.volume.nodes[candidate]
             try:
-                head = client.head(spec.blob_id)
+                head = candidate_client.head(spec.blob_id)
             except StorageRemoteError as exc:
                 if "KeyError" in str(exc):
                     continue
                 raise
+            if not head:
+                continue
             metadata = head.get("metadata") or {}
             if metadata != spec.metadata:
                 raise IntegrityError(
@@ -151,33 +159,63 @@ class ModelCacheGateway:
                 )
             if not head.get("complete"):
                 continue
-            verified = client.verify(spec.blob_id)
-            if not verified.get("verified"):
+            candidate_verified = candidate_client.verify(spec.blob_id)
+            if not candidate_verified.get("verified"):
                 raise IntegrityError("cached model did not pass node verification")
-            if spec.expected_sha256 and verified.get("sha256") != spec.expected_sha256:
+            if (spec.expected_sha256
+                    and candidate_verified.get("sha256") != spec.expected_sha256):
                 raise IntegrityError("cached model digest does not match the upstream LFS SHA-256")
-            acknowledgements = []
-            for target_node in placements:
-                if target_node == source_node:
-                    continue
-                acknowledgements.append(
-                    replicate_blob(client, self.volume.nodes[target_node], spec.blob_id)
-                )
-            return {
-                "blob_id": spec.blob_id,
-                "provider": "huggingface",
-                "repository": spec.repository,
-                "revision": spec.revision,
-                "filename": spec.filename,
-                "size_bytes": verified["size_bytes"],
-                "sha256": verified["sha256"],
-                "primary_node": placements[0],
-                "source_node": source_node,
-                "replica_nodes": [n for n in placements if n != source_node],
-                "replica_acknowledgements": acknowledgements,
-                "already_cached": True,
-            }
-        return None
+            source_node, client, verified = candidate, candidate_client, candidate_verified
+            break
+
+        # A whole runner cohort may have expired. Restore the immutable blob
+        # from the controller-only durable object archive onto the new primary.
+        if source_node is None and self.durable_store is not None:
+            candidate = placements[0]
+            candidate_client = self.volume.nodes[candidate]
+            try:
+                self.durable_store.restore_blob(candidate_client, spec.blob_id)
+            except KeyError:
+                return None
+            head = candidate_client.head(spec.blob_id)
+            if head.get("metadata") != spec.metadata or not head.get("complete"):
+                raise IntegrityError("durable archive restored an unexpected model identity")
+            candidate_verified = candidate_client.verify(spec.blob_id)
+            if (not candidate_verified.get("verified")
+                    or (spec.expected_sha256
+                        and candidate_verified.get("sha256") != spec.expected_sha256)):
+                raise IntegrityError("restored model file failed upstream digest verification")
+            source_node, client, verified = candidate, candidate_client, candidate_verified
+
+        if source_node is None:
+            return None
+
+        acknowledgements = []
+        for target_node in placements:
+            if target_node == source_node:
+                continue
+            acknowledgements.append(
+                replicate_blob(client, self.volume.nodes[target_node], spec.blob_id)
+            )
+        archived = False
+        if self.durable_store is not None:
+            self.durable_store.archive_blob(client, spec.blob_id)
+            archived = True
+        return {
+            "blob_id": spec.blob_id,
+            "provider": "huggingface",
+            "repository": spec.repository,
+            "revision": spec.revision,
+            "filename": spec.filename,
+            "size_bytes": verified["size_bytes"],
+            "sha256": verified["sha256"],
+            "primary_node": placements[0],
+            "source_node": source_node,
+            "replica_nodes": [n for n in placements if n != source_node],
+            "replica_acknowledgements": acknowledgements,
+            "already_cached": True,
+            "durable_archived": archived,
+        }
 
     def cache_response(
         self, spec: HuggingFaceModelFile, response,
@@ -199,6 +237,9 @@ class ModelCacheGateway:
             replicate_blob(primary, self.volume.nodes[node], spec.blob_id)
             for node in placements[1:]
         ]
+        durable_receipt = None
+        if self.durable_store is not None:
+            durable_receipt = self.durable_store.archive_blob(primary, spec.blob_id)
         return {
             "blob_id": spec.blob_id,
             "provider": "huggingface",
@@ -213,6 +254,7 @@ class ModelCacheGateway:
             "replica_acknowledgements": acknowledgements,
             "uploaded_chunks": uploaded["uploaded_chunks"],
             "already_cached": uploaded["already_cached"],
+            "durable_archive": durable_receipt,
         }
 
     def cache_file(
@@ -511,6 +553,10 @@ class ModelCacheGateway:
                     "repository": repository, "revision": revision,
                 },
                 chunk_size=min(chunk_size, 16 * 1024 * 1024),
+            )
+        if self.durable_store is not None:
+            self.durable_store.archive_blob(
+                self.volume.nodes[primary_node], model_id,
             )
         return {
             "model_blob_id": model_id,
