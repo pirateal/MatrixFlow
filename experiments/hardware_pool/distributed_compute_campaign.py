@@ -45,25 +45,32 @@ def run_campaign(
         raise RuntimeError("compute campaign requires a 4-active / 4-standby starting pool")
 
     campaign_started = time.time()
-    scale = manager.set_active_capacity(8)
+    scale_at = time.time()
+    scale = manager.set_active_capacity(8, now=scale_at)
     if scale["pool"]["active_online"] != 8:
         raise RuntimeError("elastic pool failed to activate all eight workers")
     target_workers = {worker["worker_id"] for worker in worker_rows}
 
-    # Wait until every worker has heartbeated its newly active role. This avoids
-    # submitting work while remote worker loops still believe they are standby.
+    # Wait for a post-promotion heartbeat from every worker. Database roles are
+    # changed atomically by the controller, but each remote worker caches its
+    # claim eligibility until it receives the next heartbeat response.
     ready_deadline = time.monotonic() + min(30.0, timeout_seconds)
     while time.monotonic() < ready_deadline:
         state = manager.snapshot()
-        active_ids = {
+        acknowledged = {
             worker["worker_id"] for worker in state["workers"]
-            if worker["status"] == "online" and worker["role"] == "active"
+            if worker["status"] == "online"
+            and worker["role"] == "active"
+            and worker["last_seen"] >= scale_at + 0.05
         }
-        if active_ids == target_workers:
+        if acknowledged == target_workers:
             break
         time.sleep(0.25)
     else:
-        raise TimeoutError("all eight workers did not acknowledge active capacity")
+        raise TimeoutError(
+            "not all eight remote workers acknowledged the active target: "
+            + json.dumps(sorted(target_workers - acknowledged))
+        )
 
     entries = build_compute_suite()
     expected = {
@@ -216,6 +223,12 @@ def run_campaign(
         worker["compute_seconds"] = round(worker["compute_seconds"], 6)
     for cap in capabilities.values():
         cap["compute_seconds"] = round(cap["compute_seconds"], 6)
+
+    if len(workers) != 8:
+        raise AssertionError(
+            "the distributed campaign did not obtain compute results from all eight workers: "
+            + json.dumps(sorted(target_workers - set(workers)))
+        )
 
     report = {
         "schema_version": 1,
