@@ -84,3 +84,46 @@ has different arithmetic semantics and must not be treated as an apples-to-
 apples correctness substitute for modulo-16 FP4. Timing alone does not prove
 a cache hit-rate improvement. Use available PMU counters and controlled
 same-host repetitions before drawing cache-performance conclusions.
+
+
+## Initial hosted-runner results (2027-01-01)
+
+Workflow run [#53132049590](https://github.com/pirateal/MatrixFlow/actions/runs/53132049590)
+completed successfully on both runner architectures. Each architecture passed
+the strict C11 build, the 100,003-cell exhaustive packed/unpacked self-test,
+and all 12 arithmetic plus 12 traversal result checks across the four working
+sets.
+
+| Measurement | Ubuntu x86-64 | Ubuntu ARM64 |
+|---|---:|---:|
+| Guest-visible L1 data cache | 48 KiB | 64 KiB |
+| Guest-visible L2 cache | 2 MiB | 3 MiB |
+| Guest-visible L3 cache | 480 MiB | 96 MiB |
+| 16 MiB FP4 byte baseline | 7.346 ms | 6.944 ms |
+| 16 MiB packed FP4 | 20.020 ms | 14.865 ms |
+| 16 MiB FP8 byte-carry | 7.995 ms | 7.767 ms |
+| 16 MiB linear traversal | 3.720 ms | 2.645 ms |
+| 16 MiB tiled traversal | 2.763 ms | 2.654 ms |
+| 16 MiB line-interleaved traversal | 36.218 ms | 15.780 ms |
+
+Interpretation is intentionally narrow:
+
+* Packed FP4 used exactly half the output storage, and every unpacked cell
+  matched the byte FP4 baseline. In this scalar C implementation, packing was
+  slower (about 2.7x on this x86 guest and 2.1x on this ARM guest). This is a
+  useful baseline for later SIMD/vectorized packing, not evidence that FP4 is
+  intrinsically slower.
+* The 16 MiB tiled traversal was about 1.35x faster than linear on the x86
+  guest, while effectively tied with linear on ARM. The interleaved traversal
+  was substantially slower on both. This suggests access-order overhead is
+  material, but does not prove cache misses or a universal tile advantage.
+* The FP8 byte-carry kernel has different arithmetic semantics (retains the
+  carry) and is reported for throughput/container comparison only.
+* Hardware PMU counters were unavailable on both hosted guests because
+  `perf stat` could not access the requested events. No cache-miss counts are
+  claimed. Cache sizes above are guest-visible sysfs inventory, not a guarantee
+  of exclusive physical cache allocation.
+
+Raw logs and counter-attempt output are retained in the workflow artifacts:
+[x86-64](https://github.com/pirateal/MatrixFlow/actions/runs/53132049590/artifacts/18398995470)
+and [ARM64](https://github.com/pirateal/MatrixFlow/actions/runs/53132049590/artifacts/18398167440).
