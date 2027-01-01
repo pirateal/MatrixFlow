@@ -8,6 +8,8 @@ on:
     paths:
       - "experiments/hypercloud/qemu_microvm.py"
       - "experiments/hypercloud/test_qemu_microvm.py"
+      - "experiments/hypercloud/microvm_manager.py"
+      - "experiments/hypercloud/test_microvm_manager.py"
       - ".github/workflows/matrixflow-hypercloud-microvm-tests.yml"
 
 permissions:
@@ -30,3 +32,4 @@ jobs:
       - name: Run typed VM profile tests
         run: |
           python3 -m unittest discover -s experiments/hypercloud -p 'test_qemu_microvm.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_microvm_manager.py' -v
