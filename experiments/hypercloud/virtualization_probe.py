@@ -68,8 +68,10 @@ def classify_capability(
     qemu_binaries: list[str],
 ) -> tuple[str, list[str]]:
     reasons: list[str] = []
-    if kvm_usable:
-        return "kvm", ["accessible /dev/kvm character device"]
+    if kvm_usable and qemu_binaries:
+        return "kvm", ["accessible /dev/kvm character device", "matching QEMU system emulator available"]
+    if kvm_usable and not qemu_binaries:
+        return "unavailable", ["KVM device is accessible but the matching QEMU system emulator is missing"]
     if qemu_binaries:
         reasons.append("KVM unavailable; QEMU system emulator is available for TCG")
         return "tcg", reasons
