@@ -181,37 +181,24 @@ def count_boolean_network_models(
     for tensor in tensors:
         all_variables.update(tensor.indices)
     remaining = set(all_variables) - set(fixed)
-
-    # Index factors by ID and maintain variable -> factor adjacency. The
-    # previous implementation scanned every factor at every elimination,
-    # adding O(number_of_variables * number_of_factors) Python work.
-    factors_by_id = {i: factor for i, factor in enumerate(factors)}
-    next_factor_id = len(factors_by_id)
-    variable_to_factors = {name: set() for name in remaining}
-    for factor_id, factor in factors_by_id.items():
-        for name in factor.variables:
-            if name in variable_to_factors:
-                variable_to_factors[name].add(factor_id)
-
     adjacency = _build_primal_adjacency(factors, remaining)
     steps = []
     order = []
-    scalar_multiplier = 1
     peak = max((factor.values.size for factor in factors), default=1)
     total_elements = sum(factor.values.size for factor in factors)
 
     while remaining:
         variable = _min_fill_variable(adjacency, remaining)
-        selected_ids = sorted(variable_to_factors[variable])
-        if not selected_ids:
-            # A declared but unconstrained Boolean input contributes factor 2.
-            scalar_multiplier *= 2
+        selected = [factor for factor in factors if variable in factor.variables]
+        if not selected:
+            # A declared but unconstrained Boolean input contributes a factor
+            # of two when summed.
             remaining.remove(variable)
             _eliminate_from_adjacency(adjacency, variable, remaining)
             order.append(variable)
+            factors.append(_Factor((), np.asarray(2, dtype=factor_dtype)))
             continue
 
-        selected = [factors_by_id[factor_id] for factor_id in selected_ids]
         combined = _factor_product(selected)
         axis = combined.variables.index(variable)
         output_variables = (
@@ -221,19 +208,13 @@ def count_boolean_network_models(
             np.sum(combined.values, axis=axis, dtype=factor_dtype),
             dtype=factor_dtype,
         )
-        peak = max(peak, combined.values.size, reduced.size)
-        total_elements += combined.values.size + reduced.size
-
-        # Remove consumed factors from both indexes.
-        for factor_id in selected_ids:
-            old_factor = factors_by_id.pop(factor_id)
-            for name in old_factor.variables:
-                if name in variable_to_factors:
-                    variable_to_factors[name].discard(factor_id)
-
+        factors = [factor for factor in factors if variable not in factor.variables]
+        factors.append(_Factor(output_variables, reduced))
         remaining.remove(variable)
         _eliminate_from_adjacency(adjacency, variable, remaining)
         order.append(variable)
+        peak = max(peak, combined.values.size, reduced.size)
+        total_elements += combined.values.size + reduced.size
         steps.append(EliminationStep(
             variable=variable,
             input_scope=combined.variables,
@@ -241,21 +222,8 @@ def count_boolean_network_models(
             output_elements=reduced.size,
         ))
 
-        if output_variables:
-            new_id = next_factor_id
-            next_factor_id += 1
-            new_factor = _Factor(output_variables, reduced)
-            factors_by_id[new_id] = new_factor
-            for name in output_variables:
-                if name in variable_to_factors:
-                    variable_to_factors[name].add(new_id)
-        else:
-            # Scalar components are independent of all remaining variables.
-            scalar_multiplier *= int(reduced.reshape(-1)[0])
-
-    final = _factor_product(list(factors_by_id.values()))
+    final = _factor_product(factors)
     count = int(np.asarray(final.values, dtype=object).reshape(-1)[0])
-    count *= scalar_multiplier
     return InferenceResult(
         count=count,
         elimination_order=tuple(order),
