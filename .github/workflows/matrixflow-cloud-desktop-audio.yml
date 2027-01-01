@@ -2,7 +2,7 @@ name: MatrixFlow Cloud Linux Desktop with Audio
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, embodied-live-url-auth]
     paths:
       - '.github/workflows/matrixflow-cloud-desktop-audio.yml'
 permissions:
@@ -22,9 +22,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal dbus-x11 xvfb x11vnc novnc websockify nginx apache2-utils \
-            pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo \
-            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-xserver-utils
+            xfce4 xfce4-terminal dbus-x11 at-spi2-core xvfb x11vnc novnc websockify nginx apache2-utils \
+            pulseaudio pulseaudio-utils ffmpeg mesa-utils pciutils vainfo xterm fonts-liberation fonts-noto-color-emoji \
+            python3-venv python3-pip curl ca-certificates x11-utils x11-xserver-utils x11-apps
           python3 -m venv /tmp/matrixflow-audio-venv
           /tmp/matrixflow-audio-venv/bin/pip install --disable-pip-version-check websockets
 
@@ -32,7 +32,8 @@ jobs:
         id: desktop
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'status=$?; echo "Desktop startup failed (exit $status). Diagnostics:"; for f in /tmp/xfce.log /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout /tmp/xvfb.log; do if [ -f "$f" ]; then echo "--- $f ---"; tail -n 100 "$f"; fi; done; exit "$status"' ERR
           ALEX_USER="alex"
           AUDIO_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
           sudo useradd --create-home --shell /bin/bash "$ALEX_USER"
@@ -45,32 +46,118 @@ jobs:
           export DISPLAY=:99
           export LIBGL_ALWAYS_SOFTWARE=1
           export GALLIUM_DRIVER=llvmpipe
-          sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" "/run/user/$(id -u "$ALEX_USER")"
+          ALEX_UID="$(id -u "$ALEX_USER")"
+          ALEX_RUNTIME="/run/user/$ALEX_UID"
+          sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" -m 0700 "$ALEX_RUNTIME"
+          sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" -m 0700 "/home/$ALEX_USER/.config" "/home/$ALEX_USER/.cache"
           Xvfb :99 -screen 0 1600x900x24 -nolisten tcp +extension GLX +render -noreset >/tmp/xvfb.log 2>&1 &
+          XVFB_PID=$!
           for i in $(seq 1 30); do xdpyinfo -display :99 >/dev/null 2>&1 && break; sleep 1; done
-          xdpyinfo -display :99 >/dev/null 2>&1
+          xdpyinfo -display :99 >/dev/null 2>&1 || { cat /tmp/xvfb.log; exit 1; }
           xhost +SI:localuser:"$ALEX_USER"
-          sudo -u "$ALEX_USER" env DISPLAY=:99 XDG_RUNTIME_DIR="/run/user/$(id -u "$ALEX_USER")" LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe dbus-run-session -- startxfce4 >/tmp/xfce.log 2>&1 &
+
+          # Run the entire desktop inside one real per-user D-Bus session.
+          # PulseAudio is also started as alex so browser audio and the capture
+          # bridge use the same per-user socket and session environment.
+          # Start alex with a clean environment. GitHub runner XDG paths
+          # otherwise leak into PulseAudio and point at /home/runner.
+          sudo -u "$ALEX_USER" env -i \
+            HOME="/home/$ALEX_USER" USER="$ALEX_USER" LOGNAME="$ALEX_USER" \
+            PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+            XDG_CONFIG_HOME="/home/$ALEX_USER/.config" \
+            XDG_CACHE_HOME="/home/$ALEX_USER/.cache" \
+            XDG_DATA_HOME="/home/$ALEX_USER/.local/share" \
+            XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE \
+            LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
+            dbus-run-session -- bash -lc '
+              set -euo pipefail
+              export DISPLAY=:99
+              export XDG_RUNTIME_DIR="'"$ALEX_RUNTIME"'"
+              printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/matrixflow-dbus-address"
+              chmod 0600 "$XDG_RUNTIME_DIR/matrixflow-dbus-address"
+
+              # Avoid the session/systemd autospawn path that failed on the
+              # hosted runner. Start a minimal user PulseAudio server with
+              # only a Unix socket and null sink (no physical sound device).
+              install -d -m 0700 "$XDG_RUNTIME_DIR/pulse"
+              export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+              pulseaudio -n --daemonize=no --exit-idle-time=-1 \
+                --log-target=file:/tmp/matrixflow-pulseaudio.log \
+                --load="module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native" \
+                --load="module-null-sink sink_name=matrixflow sink_properties=device.description=MatrixFlow_Audio" \
+                >/tmp/matrixflow-pulseaudio.stdout 2>&1 &
+              PULSE_PID=$!
+              for i in $(seq 1 30); do
+                if pactl info >/tmp/matrixflow-pactl-info.txt 2>&1; then break; fi
+                kill -0 "$PULSE_PID" 2>/dev/null || { cat /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout 2>/dev/null || true; exit 1; }
+                sleep 1
+              done
+              pactl info
+              pactl set-default-sink matrixflow
+              pactl set-default-source matrixflow.monitor
+              exec startxfce4
+            ' >/tmp/xfce.log 2>&1 &
           XFCE_LAUNCH_PID=$!
-          for i in $(seq 1 30); do
-            pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1 && break
+          for i in $(seq 1 45); do
+            if pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1; then break; fi
             kill -0 "$XFCE_LAUNCH_PID" 2>/dev/null || { cat /tmp/xfce.log; exit 1; }
             sleep 1
           done
-          if ! pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1; then
-            echo "XFCE session did not start"
-            cat /tmp/xfce.log
-            exit 1
-          fi
-          sleep 3
+          pgrep -u "$ALEX_USER" -x xfce4-session >/dev/null 2>&1 || { cat /tmp/xfce.log; exit 1; }
+          DBUS_ADDRESS="$(sudo -u "$ALEX_USER" cat "$ALEX_RUNTIME/matrixflow-dbus-address")"
+          test -n "$DBUS_ADDRESS"
+          echo "Checking PulseAudio virtual sink..."
+          sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_CONFIG_HOME="/home/$ALEX_USER/.config" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+            DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" PULSE_SERVER="unix:$ALEX_RUNTIME/pulse/native" pactl info
+          echo "Checking the D-Bus session bus directly..."
+          for i in $(seq 1 15); do
+            if sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_CONFIG_HOME="/home/$ALEX_USER/.config" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+              DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
+              timeout 5 dbus-send --address="$DBUS_ADDRESS" --print-reply --dest=org.freedesktop.DBus \
+              /org/freedesktop/DBus org.freedesktop.DBus.ListNames >/tmp/dbus-smoke.txt 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/dbus-smoke.txt
+          grep -q org.freedesktop.DBus /tmp/dbus-smoke.txt
+          echo "Checking XFCE configuration service..."
+          for i in $(seq 1 15); do
+            if sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_CONFIG_HOME="/home/$ALEX_USER/.config" DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+              DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
+              timeout 5 xfconf-query -c xfce4-session -lv >/tmp/xfconf-smoke.txt 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          cat /tmp/xfconf-smoke.txt
+          test -s /tmp/xfconf-smoke.txt
+          xwd -root -silent -display :99 -out /tmp/matrixflow-desktop-smoke.xwd
+          test -s /tmp/matrixflow-desktop-smoke.xwd
+          echo "Xvfb, XFCE, per-user D-Bus, xfconf and desktop framebuffer checks passed."
 
-          pulseaudio --start --exit-idle-time=-1
-          pactl info
-          pactl load-module module-null-sink sink_name=matrixflow sink_properties=device.description=MatrixFlow_Audio
-          pactl set-default-sink matrixflow
-          pactl set-default-source matrixflow.monitor
-          pactl list short sinks
-          pactl list short sources
+          # GitHub-hosted Ubuntu images normally include Google Chrome. Install
+          # the official stable build only if the runner image lacks it.
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stable >/dev/null 2>&1; then
+            curl -fsSL --retry 3 https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/google-chrome.deb
+            sudo apt-get install -y /tmp/google-chrome.deb
+          fi
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable)"
+          "$CHROME_BIN" --version
+          sudo install -d -o "$ALEX_USER" -g "$ALEX_USER" "/home/$ALEX_USER/Desktop"
+          sudo tee "/home/$ALEX_USER/Desktop/YouTube.desktop" >/dev/null <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=YouTube (Chrome)
+          Comment=Open YouTube in Google Chrome
+          Exec=$CHROME_BIN --no-sandbox --disable-dev-shm-usage https://www.youtube.com
+          Icon=google-chrome
+          Terminal=false
+          Categories=Network;WebBrowser;
+          DESKTOP
+          sudo chown "$ALEX_USER:$ALEX_USER" "/home/$ALEX_USER/Desktop/YouTube.desktop"
+          sudo chmod +x "/home/$ALEX_USER/Desktop/YouTube.desktop"
 
           x11vnc -display :99 -localhost -forever -shared \
             -nopw -rfbport 5900 >/tmp/x11vnc.log 2>&1 &
@@ -102,7 +189,9 @@ jobs:
                   await asyncio.Future()
           asyncio.run(main())
           PY
-          MATRIXFLOW_AUDIO_TOKEN="$AUDIO_TOKEN" /tmp/matrixflow-audio-venv/bin/python /tmp/matrixflow-audio-server.py >/tmp/matrixflow-audio.log 2>&1 &
+          sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
+            PULSE_SERVER="unix:$ALEX_RUNTIME/pulse/native" MATRIXFLOW_AUDIO_TOKEN="$AUDIO_TOKEN" \
+            /tmp/matrixflow-audio-venv/bin/python /tmp/matrixflow-audio-server.py >/tmp/matrixflow-audio.log 2>&1 &
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
             listen 127.0.0.1:8080;
@@ -160,14 +249,16 @@ jobs:
             nvidia-smi 2>&1 || echo "No NVIDIA GPU/driver exposed to this GitHub-hosted runner."
             echo "**OpenGL renderer (software Mesa requested):**"
             DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B 2>&1 | grep -E 'OpenGL vendor|OpenGL renderer|OpenGL version' || true
+            echo "**D-Bus and XFCE smoke tests:**"
+            echo "D-Bus session bus: PASS; xfconf-query: PASS; X framebuffer: PASS"
             echo "**XFCE session log:**"
-            tail -n 80 /tmp/xfce.log || true
+            tail -n 100 /tmp/xfce.log || true
             echo "**OpenGL details:**"
             DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1 glxinfo -B 2>&1 | head -n 30 || true
             echo "**Audio sinks:**"
-            pactl list short sinks
+            sudo -u alex env XDG_RUNTIME_DIR="/run/user/$(id -u alex)" PULSE_SERVER="unix:/run/user/$(id -u alex)/pulse/native" pactl list short sinks
             echo "**Audio capture test:**"
-            timeout 3 parec --device=matrixflow.monitor --format=s16le --rate=48000 --channels=2 --raw >/tmp/audio-test.raw || true
+            sudo -u alex env XDG_RUNTIME_DIR="/run/user/$(id -u alex)" PULSE_SERVER="unix:/run/user/$(id -u alex)/pulse/native" timeout 3 parec --device=matrixflow.monitor --format=s16le --rate=48000 --channels=2 --raw >/tmp/audio-test.raw || true
             wc -c /tmp/audio-test.raw
           } >> "$GITHUB_STEP_SUMMARY"
 

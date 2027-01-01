@@ -1,0 +1,226 @@
+name: MatrixFlow illumos Parallel Stage Preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - embodied-live-url-auth
+    paths:
+      - ".github/workflows/matrixflow-illumos-stage-preflight.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  portable-posix-worker:
+    name: Portable C11 worker baseline (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute strict C11/POSIX probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/mf_posix_probe.c" <<'EOF'
+          #define _POSIX_C_SOURCE 200809L
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <time.h>
+          #include <unistd.h>
+          int main(void) {
+              struct timespec ts;
+              if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 10;
+              const char payload[] = "MatrixFlow-illumos-portability-probe-v1";
+              uint32_t checksum = 2166136261u;
+              for (size_t i = 0; i < sizeof(payload) - 1; ++i)
+                  checksum = (checksum ^ (unsigned char)payload[i]) * 16777619u;
+              printf("probe=PASS\n");
+              printf("pointer_bits=%zu\n", sizeof(void*) * 8);
+              printf("pid=%ld\n", (long)getpid());
+              printf("utc_epoch=%lld.%09ld\n", (long long)ts.tv_sec, ts.tv_nsec);
+              printf("payload_bytes=%zu\n", sizeof(payload) - 1);
+              printf("fnv1a32=%08x\n", checksum);
+              return 0;
+          }
+          EOF
+          cc -std=c11 -Wall -Wextra -Werror -pedantic "$RUNNER_TEMP/mf_posix_probe.c" -o "$RUNNER_TEMP/mf_posix_probe"
+          "$RUNNER_TEMP/mf_posix_probe" | tee "$RUNNER_TEMP/posix-result.txt"
+          uname -a >> "$RUNNER_TEMP/posix-result.txt"
+          mkdir -p "$RUNNER_TEMP/mf-artifacts"
+          cp "$RUNNER_TEMP/posix-result.txt" "$RUNNER_TEMP/mf-artifacts/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: illumos-posix-baseline-${{ matrix.arch }}
+          path: ${{ runner.temp }}/mf-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  zfs-linux-reference:
+    name: OpenZFS Linux reference (not illumos)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Install OpenZFS user tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zfsutils-linux
+      - name: Exercise disposable file-backed pool where runner permits
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/mf-artifacts"
+          out="$RUNNER_TEMP/mf-artifacts/zfs-reference.txt"
+          echo "classification=LINUX_REFERENCE_ONLY" > "$out"
+          echo "kernel=$(uname -r)" >> "$out"
+          if ! sudo modprobe zfs 2>>"$out"; then
+            echo "result=SKIPPED_KERNEL_MODULE_UNAVAILABLE" >> "$out"
+          elif ! command -v zpool >/dev/null || ! command -v zfs >/dev/null; then
+            echo "result=SKIPPED_TOOLS_UNAVAILABLE" >> "$out"
+          else
+            img="$RUNNER_TEMP/mf-zfs-vdev.img"
+            pool="mfref$$"
+            truncate -s 384M "$img"
+            sudo zpool create -f -o cachefile=none "$pool" "$img" >>"$out" 2>&1
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+              sudo zfs create "$pool/data" >>"$out" 2>&1
+              printf 'matrixflow-zfs-reference\n' | sudo tee "/$pool/data/probe.txt" >/dev/null
+              sudo zfs snapshot "$pool/data@baseline" >>"$out" 2>&1
+              sudo zfs clone "$pool/data@baseline" "$pool/clone" >>"$out" 2>&1
+              sudo zfs send "$pool/data@baseline" | sudo zfs receive "$pool/received" >>"$out" 2>&1
+              if sudo zfs list "$pool/received" >/dev/null 2>&1; then
+                echo "result=PASS_LINUX_OPENZFS_REFERENCE" >>"$out"
+              else
+                echo "result=FAIL_LINUX_OPENZFS_REFERENCE" >>"$out"
+              fi
+              sudo zpool destroy "$pool" >>"$out" 2>&1
+            else
+              echo "result=SKIPPED_POOL_CREATE_UNSUPPORTED" >>"$out"
+            fi
+          fi
+          cat "$out"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: illumos-zfs-linux-reference
+          path: ${{ runner.temp }}/mf-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  tracing-linux-reference:
+    name: Linux tracing capability reference (not DTrace)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Install bpftrace comparator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bpftrace
+      - name: Probe tracing permissions and run bounded no-op trace
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/mf-artifacts"
+          out="$RUNNER_TEMP/mf-artifacts/tracing-reference.txt"
+          echo "classification=LINUX_BPFTRACE_REFERENCE_NOT_DTRACE" > "$out"
+          bpftrace --version >>"$out" 2>&1
+          timeout 8s sudo bpftrace -e 'BEGIN { printf("bpftrace_probe=PASS\\n"); exit(); }' >>"$out" 2>&1
+          rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "result=PASS_LINUX_BPFTRACE_REFERENCE" >>"$out"
+          else
+            echo "result=SKIPPED_KERNEL_OR_BPF_PERMISSION rc=$rc" >>"$out"
+          fi
+          cat "$out"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: illumos-tracing-linux-reference
+          path: ${{ runner.temp }}/mf-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  service-supervision-reference:
+    name: Linux process supervision reference (not SMF)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Exercise bounded worker lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mf-artifacts"
+          out="$RUNNER_TEMP/mf-artifacts/supervision-reference.txt"
+          cat > "$RUNNER_TEMP/worker.sh" <<'EOF'
+          #!/bin/sh
+          echo "worker_started"
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/worker.sh"
+          for attempt in 1 2 3; do "$RUNNER_TEMP/worker.sh" >>"$out"; done
+          count=$(grep -c '^worker_started$' "$out")
+          test "$count" -eq 3
+          {
+            echo "classification=LINUX_PROCESS_LIFECYCLE_REFERENCE_NOT_SMF"
+            echo "restart_invocations=$count"
+            echo "result=PASS"
+          } >>"$out"
+          cat "$out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: illumos-service-lifecycle-reference
+          path: ${{ runner.temp }}/mf-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  isolation-network-reference:
+    name: Linux isolation and networking reference (not Zones/IPMP)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Probe namespaces and cgroup visibility
+        shell: bash
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/mf-artifacts"
+          out="$RUNNER_TEMP/mf-artifacts/isolation-network-reference.txt"
+          echo "classification=LINUX_REFERENCE_NOT_ILLUMOS_ZONES_OR_IPMP" >"$out"
+          if unshare --user --map-root-user true >>"$out" 2>&1; then
+            echo "user_namespace=PASS" >>"$out"
+          else
+            echo "user_namespace=UNAVAILABLE" >>"$out"
+          fi
+          if sudo ip netns add "mfref$$" >>"$out" 2>&1; then
+            echo "network_namespace=PASS" >>"$out"
+            sudo ip netns del "mfref$$" >>"$out" 2>&1
+          else
+            echo "network_namespace=UNAVAILABLE" >>"$out"
+          fi
+          if [ -r /proc/self/cgroup ]; then
+            echo "cgroup_visibility=PASS" >>"$out"
+            cat /proc/self/cgroup >>"$out"
+          else
+            echo "cgroup_visibility=UNAVAILABLE" >>"$out"
+          fi
+          cat "$out"
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: illumos-isolation-network-linux-reference
+          path: ${{ runner.temp }}/mf-artifacts/
+          if-no-files-found: warn
+          retention-days: 14

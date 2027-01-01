@@ -1,0 +1,249 @@
+name: MatrixFlow Embodied Intelligence Live DayZ Observer (single-user test)
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_minutes:
+        description: 'How long to keep the live observer service available (1–330 minutes)'
+        required: false
+        default: '60'
+        type: string
+  push:
+    branches:
+      - embodied-live-url-auth
+    paths:
+      - '.github/dispatch/START_DAYZ_OBSERVER'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-embodied-live-url-auth
+  cancel-in-progress: false
+
+jobs:
+  client-package:
+    name: Build Windows-safe DayZ observer client
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Validate client and server Python syntax
+        run: |
+          python -m py_compile \
+            experiments/embodied_intelligence/live/relay_path.py \
+            experiments/embodied_intelligence/live/worker_path.py \
+            experiments/embodied_intelligence/live/screen_tracker.py \
+            experiments/embodied_intelligence/live/test_screen_tracker.py \
+            experiments/embodied_intelligence/live/windows_observer_v2.py \
+            experiments/embodied_intelligence/live/dayz_npc_console_v2.py
+          cd experiments/embodied_intelligence/live
+          python -m unittest -v test_screen_tracker.py
+      - name: Build Windows-safe client ZIP
+        run: |
+          set -euo pipefail
+          cd experiments/embodied_intelligence/live
+          zip -j "$RUNNER_TEMP/MatrixFlow-DayZ-Observer-v2.zip" \
+            windows_observer_v2.py \
+            dayz_npc_console_v2.py \
+            requirements-console-v2.txt \
+            run_dayz_npc_console_v2.bat \
+            README_DAYZ_OBSERVER_V2.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-DayZ-Observer-v2.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-DayZ-Observer-v2
+          path: ${{ runner.temp }}/MatrixFlow-DayZ-Observer-v2.zip
+          retention-days: 7
+      - name: Validate and build MatrixFlow Agent Operator Console v3
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/embodied_intelligence/operator_console/matrixflow_operator_console.py \
+            experiments/embodied_intelligence/operator_console/console_protocol.py \
+            experiments/embodied_intelligence/operator_console/tests/test_console_protocol.py
+          cd experiments/embodied_intelligence/operator_console
+          python -m unittest discover -s tests -p 'test_*.py' -v
+          zip -j "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip" \
+            matrixflow_operator_console.py \
+            console_protocol.py \
+            requirements.txt \
+            run_operator_console.bat \
+            README.md
+          unzip -l "$RUNNER_TEMP/MatrixFlow-Agent-Operator-Console-v3.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatrixFlow-Agent-Operator-Console-v3
+          path: ${{ runner.temp }}/MatrixFlow-Agent-Operator-Console-v3.zip
+          retention-days: 7
+
+  coordinator:
+    name: Runner 0 — temporary relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Python syntax and protocol files
+        run: python -m py_compile experiments/embodied_intelligence/live/relay_path.py experiments/embodied_intelligence/live/worker_path.py experiments/embodied_intelligence/live/windows_observer_path.py experiments/embodied_intelligence/live/dayz_npc_console.py experiments/embodied_intelligence/live/windows_observer_v2.py experiments/embodied_intelligence/live/dayz_npc_console_v2.py experiments/embodied_intelligence/live/screen_tracker.py experiments/embodied_intelligence/live/test_screen_tracker.py
+      - name: Install relay dependencies and tunnel
+        run: |
+          set -euo pipefail
+          python -m pip install --user 'websockets==12.0' 'PyJWT[crypto]'
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+      - name: Start authenticated relay and publish non-secret endpoint
+        env:
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          SESSION_MINUTES: ${{ github.event.inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          case "$SESSION_MINUTES" in *[!0-9]*|'') echo "::error::session_minutes must be an integer"; exit 1;; esac
+          if [ "$SESSION_MINUTES" -lt 1 ] || [ "$SESSION_MINUTES" -gt 330 ]; then echo "::error::session_minutes must be between 1 and 330"; exit 1; fi
+          MF_EI_PATH="$(openssl rand -hex 32)"
+          echo "::add-mask::$MF_EI_PATH"
+          export MF_EI_PATH GITHUB_RUN_ID GITHUB_WORKFLOW_REF
+          nohup env MF_EI_PATH="$MF_EI_PATH" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_WORKFLOW_REF="$GITHUB_WORKFLOW_REF" python experiments/embodied_intelligence/live/relay_path.py >/tmp/mf-ei-relay.log 2>&1 &
+          for i in $(seq 1 30); do
+            grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log && break
+            sleep 1
+          done
+          grep -q MF_EI_RELAY_READY /tmp/mf-ei-relay.log
+
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 >/tmp/mf-ei-tunnel.log 2>&1 &
+          for i in $(seq 1 60); do
+            URL="$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/mf-ei-tunnel.log | head -n1 || true)"
+            test -n "$URL" && break
+            sleep 2
+          done
+          test -n "${URL:-}"
+
+          WSS_HOST="${URL/https:/wss:}"
+          mkdir -p /tmp/mf-ei-bootstrap
+          printf '%s/%s\n' "$WSS_HOST" "$MF_EI_PATH" > /tmp/mf-ei-bootstrap/endpoint.txt
+          {
+            echo "## MatrixFlow live browser observer"
+            echo
+            echo "**Relay:** ready"
+            echo
+            echo "Download `mf-ei-bootstrap` for the session endpoint and `MatrixFlow-DayZ-Observer-v2` for the Windows client. Enter the endpoint in the console."
+            echo
+            echo "The temporary session URL is the single-user bearer credential. Worker roles authenticate with run-scoped GitHub OIDC identities."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mf-ei-bootstrap
+          path: /tmp/mf-ei-bootstrap/endpoint.txt
+          retention-days: 1
+      - name: Wait until all remote modules are genuinely ready
+        run: |
+          set -euo pipefail
+          echo "Waiting for vision model and spatial worker readiness..."
+          READY=0
+          for i in $(seq 1 600); do
+            if curl -fsS http://127.0.0.1:8766/health >/tmp/mf-ei-health.json 2>/dev/null; then
+              cat /tmp/mf-ei-health.json
+              READY=1
+              break
+            fi
+            if [ "$((i % 15))" -eq 0 ]; then
+              echo "Still waiting for modules: $(cat /tmp/mf-ei-health.json 2>/dev/null || echo booting)"
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "::error::Required vision and spatial modules did not become ready."
+            cat /tmp/mf-ei-health.json 2>/dev/null || true
+            exit 1
+          fi
+          echo "CONDUCTOR: All required modules are booted and working."
+          {
+            echo "## MatrixFlow module readiness"
+            echo
+            echo "Vision model and spatial worker both registered as ready."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep relay alive for the requested session duration
+        env:
+          SESSION_MINUTES: ${{ github.event.inputs.session_minutes || '60' }}
+        run: |
+          set -euo pipefail
+          echo "Relay will remain available for ${SESSION_MINUTES} minutes after all workers are ready."
+          sleep "$((SESSION_MINUTES * 60))"
+      - name: Stop relay and tunnel
+        if: always()
+        run: |
+          pkill -f cloudflared || true
+          pkill -f 'experiments/embodied_intelligence/live/relay_path.py' || true
+
+  vision:
+    name: Runner 1 — vision worker
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CPU-only vision dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --user --extra-index-url https://download.pytorch.org/whl/cpu \
+            'torch==2.5.1+cpu' 'torchvision==0.20.1+cpu'
+          python -m pip install --user 'websockets==12.0' 'ultralytics==8.3.0' pillow
+          python -c "import torch; print('TORCH_VERSION=' + torch.__version__); print('CUDA_AVAILABLE=' + str(torch.cuda.is_available())); assert not torch.cuda.is_available()"
+      - name: Wait for endpoint artifact and run YOLO worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-ei-bootstrap
+          for i in $(seq 1 120); do
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test -s /tmp/mf-ei-bootstrap/endpoint.txt
+          export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
+          export MF_EI_ROLE=vision
+          export MF_EI_CONNECT_ATTEMPTS=120
+          python experiments/embodied_intelligence/live/worker_path.py
+      - name: Stop vision worker
+        if: always()
+        run: pkill -f 'live/worker_path.py' || true
+
+  spatial:
+    name: Runner 2 — spatial worker
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install spatial dependencies
+        run: python -m pip install --user 'websockets==12.0'
+      - name: Wait for endpoint artifact and run spatial worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/mf-ei-bootstrap
+          for i in $(seq 1 120); do
+            if gh run download "$GH_RUN_ID" --repo "$GH_REPOSITORY" --name mf-ei-bootstrap --dir /tmp/mf-ei-bootstrap >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          test -s /tmp/mf-ei-bootstrap/endpoint.txt
+          export MF_EI_RELAY="$(cat /tmp/mf-ei-bootstrap/endpoint.txt)"
+          export MF_EI_ROLE=spatial
+          export MF_EI_CONNECT_ATTEMPTS=120
+          python experiments/embodied_intelligence/live/worker_path.py
+      - name: Stop spatial worker
+        if: always()
+        run: pkill -f 'live/worker_path.py' || true
