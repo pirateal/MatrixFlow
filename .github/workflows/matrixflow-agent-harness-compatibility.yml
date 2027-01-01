@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: matrixflow-agent-harness-compatibility-${{ github.ref }}
@@ -21,6 +22,13 @@ jobs:
     timeout-minutes: 35
     name: Qwen3.5 4B / Ollama / both harnesses
     steps:
+      - name: Cancel duplicate qualification runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run list --workflow matrixflow-agent-harness-compatibility.yml --branch "$GITHUB_REF_NAME" --json databaseId,status --jq ".[] | select(.databaseId != $GITHUB_RUN_ID and .status != \\\"completed\\\") | .databaseId" | while read run_id; do
+            [ -n "$run_id" ] && gh run cancel "$run_id" || true
+          done
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
