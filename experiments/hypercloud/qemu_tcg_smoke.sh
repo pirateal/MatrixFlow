@@ -20,6 +20,7 @@ HOST_ARCH="$(uname -m)"
 [[ "$ARCH" == "$HOST_ARCH" ]] || { echo "Refusing cross-architecture guest: requested=$ARCH host=$HOST_ARCH" >&2; exit 5; }
 install -m 0755 "$(command -v busybox)" "$ROOTFS/bin/busybox"
 busybox --install -s "$ROOTFS/bin"
+ln -sf busybox "$ROOTFS/bin/sh"
 sudo mknod -m 600 "$ROOTFS/dev/console" c 5 1
 sudo mknod -m 666 "$ROOTFS/dev/null" c 1 3
 cat > "$ROOTFS/init" <<'INIT'
@@ -36,8 +37,10 @@ poweroff -f
 INIT
 chmod 0755 "$ROOTFS/init"
 sudo chown -R root:root "$ROOTFS"
-(cd "$ROOTFS"; sudo find . -print0 | sudo cpio --null -o --format=newc 2>/dev/null | gzip -1) > "$WORK_DIR/initramfs.cpio.gz"
-sudo chown "$(id -u):$(id -g)" "$WORK_DIR/initramfs.cpio.gz"
+(cd "$ROOTFS"; find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1) > "$WORK_DIR/initramfs.cpio.gz"
+gzip -dc "$WORK_DIR/initramfs.cpio.gz" | cpio --quiet -it > "$WORK_DIR/initramfs.contents.txt"
+grep -qx './init' "$WORK_DIR/initramfs.contents.txt" || { echo "Initramfs is missing ./init." >&2; exit 10; }
+grep -qx './bin/sh' "$WORK_DIR/initramfs.contents.txt" || { echo "Initramfs is missing ./bin/sh." >&2; exit 11; }
 # The hosted runner keeps /boot kernel images root-readable only. Copy the
 # selected same-architecture kernel into the disposable work directory.
 sudo cp "$KERNEL" "$WORK_DIR/guest-kernel"
