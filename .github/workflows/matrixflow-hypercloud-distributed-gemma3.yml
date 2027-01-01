@@ -243,13 +243,13 @@ jobs:
                   raise SystemExit("remote RPC endpoint unreachable: " + endpoint)
           PY
 
-          echo "Downloading Gemma 3 1B Q4_K_M GGUF model (about 19.85 GB)..."
+          echo "Downloading Gemma 3 1B Q4_K_M GGUF model (about 806 MB)..."
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/powershell || true
           python -m pip install --user -U huggingface_hub
-          mkdir -p /tmp/matrixflow-qwen32b
-          hf download bartowski/Qwen2.5-Gemma 3 1B-Instruct-GGUF \
-            Qwen2.5-32B-Instruct-Q4_K_M.gguf \
-            --local-dir /tmp/matrixflow-qwen32b --max-workers 8
+          mkdir -p /tmp/matrixflow-gemma3-1b
+          hf download bartowski/google_gemma-3-1b-it-GGUF \
+            google_gemma-3-1b-it-Q4_K_M.gguf \
+            --local-dir /tmp/matrixflow-gemma3-1b --max-workers 8
           MODEL="/tmp/matrixflow-gemma3-1b/google_gemma-3-1b-it-Q4_K_M.gguf"
           test -s "$MODEL"
           stat "$MODEL" | tee runner-report/model-file.txt
