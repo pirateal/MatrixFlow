@@ -15,7 +15,8 @@ class MatrixFlowExoRouterTests(unittest.TestCase):
             parse_service("zenoh=127.0.0.1:0")
 
     def test_bidirectional_stream_preserves_half_close(self):
-        left, right = socket.socketpair()
+        client, left = socket.socketpair()
+        right, server = socket.socketpair()
         finished = threading.Event()
         errors = []
 
@@ -30,12 +31,12 @@ class MatrixFlowExoRouterTests(unittest.TestCase):
         thread = threading.Thread(target=run)
         thread.start()
         # The bridge forwards bytes independently in both directions.
-        left.sendall(b"worker-to-router")
-        self.assertEqual(right.recv(64), b"worker-to-router")
-        right.sendall(b"router-to-worker")
-        self.assertEqual(left.recv(64), b"router-to-worker")
-        left.shutdown(socket.SHUT_WR)
-        right.shutdown(socket.SHUT_WR)
+        client.sendall(b"worker-to-router")
+        self.assertEqual(server.recv(64), b"worker-to-router")
+        server.sendall(b"router-to-worker")
+        self.assertEqual(client.recv(64), b"router-to-worker")
+        client.shutdown(socket.SHUT_WR)
+        server.shutdown(socket.SHUT_WR)
         thread.join(3)
         self.assertTrue(finished.is_set())
         self.assertFalse(errors)
