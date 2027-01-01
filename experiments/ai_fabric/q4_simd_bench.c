@@ -15,6 +15,8 @@
 #define REPEATS 9
 typedef struct { uint16_t d; uint8_t qs[16]; } block_q4_0;
 typedef struct { uint16_t d; int8_t qs[32]; } block_q8_0;
+_Static_assert(sizeof(block_q4_0) == 18, "GGML Q4_0 block layout must be 18 bytes");
+_Static_assert(sizeof(block_q8_0) == 34, "GGML Q8_0 block layout must be 34 bytes");
 #ifdef MATRIXFLOW_WITH_GGML
 void ggml_vec_dot_q4_0_q8_0(int n, float *s, size_t bs, const void *vx, size_t bx, const void *vy, size_t by, int nrc);
 static float dot_ggml(const block_q4_0 *a, const block_q8_0 *b, int nb) {
