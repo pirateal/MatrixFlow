@@ -14,10 +14,10 @@ import traceback
 from datetime import datetime, timezone
 
 
-MODEL_REPO = "ggml-org/gemma-3-1b-it-GGUF"
+MODEL_REPO = "QuantFactory/DeepSeek-R1-Distill-Qwen-14B-GGUF"
 MODEL_REVISION = "main"
-MODEL_FILE = "gemma-3-1b-it-Q4_K_M.gguf"
-MODEL_MIN_BYTES = 750_000_000
+MODEL_FILE = "DeepSeek-R1-Distill-Qwen-14B.Q4_K_M.gguf"
+MODEL_MIN_BYTES = 8_500_000_000
 PROMPT = (
     "Explain how four separate computers can cooperate to run a 32-billion-parameter "
     "language model. Describe how model weights and the KV cache are divided, and "
