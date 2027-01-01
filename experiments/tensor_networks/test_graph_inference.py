@@ -76,6 +76,19 @@ class GraphInferenceTests(unittest.TestCase):
         self.assertEqual(count_boolean_network_models(net, {"z": 0}).count, 4)
         self.assertEqual(count_boolean_network_models(net, {"z": 1}).count, 4)
 
+    def test_uint64_and_arbitrary_precision_boundaries_are_exact(self):
+        for width in (63, 64):
+            inputs = [f"i{i}" for i in range(width)]
+            net = {
+                "inputs": inputs,
+                "outputs": ["z"],
+                "gates": [
+                    {"op": "NOT", "inputs": [inputs[0]], "output": "z"},
+                ],
+            }
+            got = count_boolean_network_models(net, {"z": 1})
+            self.assertEqual(got.count, 1 << (width - 1))
+
     def test_invalid_output_condition_rejected(self):
         net = reconvergent_netlist()
         with self.assertRaises(ValueError):
