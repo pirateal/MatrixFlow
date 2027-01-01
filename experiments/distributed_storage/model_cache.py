@@ -279,6 +279,88 @@ class ModelCacheGateway:
             "durable_archive": durable_receipt,
         }
 
+    def _resume_partial(
+        self, spec: HuggingFaceModelFile, primary_node: str,
+        replica_nodes: list[str], token_env: str = "HF_TOKEN",
+        timeout: float = 120.0,
+    ) -> dict | None:
+        """Complete an interrupted model upload using only missing HTTP byte ranges."""
+        primary = self.volume.nodes[primary_node]
+        try:
+            head = primary.head(spec.blob_id)
+        except StorageRemoteError as exc:
+            if "KeyError" in str(exc):
+                return None
+            raise
+        if not head:
+            return None
+        if head.get("metadata") != spec.metadata:
+            raise IntegrityError("partial model cache identity differs from requested model file")
+        if head.get("complete"):
+            return None
+        total_size = head.get("total_size")
+        expected_sha = head.get("whole_sha256")
+        if (type(total_size) is not int or total_size <= 0
+                or not isinstance(expected_sha, str)
+                or not _SHA256_RE.fullmatch(expected_sha)):
+            # A ranged reconstruction is safe only when the original upload
+            # fixed both the complete size and whole-file digest.
+            return None
+        if spec.expected_sha256 and spec.expected_sha256 != expected_sha:
+            raise IntegrityError("partial model cache digest differs from requested SHA-256")
+
+        headers = {"User-Agent": "MatrixFlow-Model-Cache/1.0"}
+        token = os.environ.get(token_env) if token_env else None
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        def fetch_range(start: int, end: int):
+            range_headers = dict(headers)
+            range_headers["Range"] = f"bytes={start}-{end}"
+            request = urllib.request.Request(
+                spec.resolve_url, headers=range_headers, method="GET",
+            )
+            try:
+                return self._opener(request, timeout=timeout)
+            except (urllib.error.URLError, OSError) as exc:
+                raise StorageProtocolError(
+                    f"Hugging Face ranged model request failed ({type(exc).__name__})"
+                ) from None
+
+        try:
+            uploaded = primary.upload_missing_chunks(spec.blob_id, fetch_range)
+        except RangeNotSupported:
+            # Some mirrors/CDNs ignore Range. Fall back to the existing
+            # sequential streaming path, which still avoids retransmitting
+            # chunks already held by the worker.
+            return None
+
+        verification = uploaded["verification"]
+        acknowledgements = [
+            replicate_blob(primary, self.volume.nodes[node], spec.blob_id)
+            for node in replica_nodes
+        ]
+        archived = None
+        if self.durable_store is not None:
+            archived = self.durable_store.archive_blob(primary, spec.blob_id)
+        return {
+            "blob_id": spec.blob_id,
+            "provider": "huggingface",
+            "repository": spec.repository,
+            "revision": spec.revision,
+            "filename": spec.filename,
+            "size_bytes": verification["size_bytes"],
+            "sha256": verification["sha256"],
+            "primary_node": primary_node,
+            "source_node": primary_node,
+            "replica_nodes": replica_nodes,
+            "replica_acknowledgements": acknowledgements,
+            "uploaded_chunks": uploaded["uploaded_chunks"],
+            "already_cached": False,
+            "resumed_ranges": True,
+            "durable_archive": archived,
+        }
+
     def cache_file(
         self, spec: HuggingFaceModelFile, primary_node: str,
         replica_nodes: list[str] | None = None, chunk_size: int = 8 * 1024 * 1024,
@@ -289,6 +371,13 @@ class ModelCacheGateway:
         cached = self._reuse_cached(spec, placements)
         if cached is not None:
             return cached
+
+        resumed = self._resume_partial(
+            spec, primary_node, placements[1:], token_env=token_env,
+            timeout=timeout,
+        )
+        if resumed is not None:
+            return resumed
 
         headers = {"User-Agent": "MatrixFlow-Model-Cache/1.0"}
         token = os.environ.get(token_env) if token_env else None
