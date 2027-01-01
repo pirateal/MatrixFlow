@@ -63,7 +63,7 @@ class BridgeHandler(socketserver.BaseRequestHandler):
             finally:
                 stop.set()
                 try:
-                    self.request.shutdown(socket.SHUT_WR)
+                    self.request.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
 
