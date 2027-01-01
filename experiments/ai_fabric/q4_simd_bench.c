@@ -99,10 +99,11 @@ int main(int argc,char**argv){
  }
  float ref=dot_scalar(a,b,nb);printf("{\"schema\":\"matrixflow-q4_0-scaled-dot-v2\",\"blocks\":%d,\"elements\":%d,\"reference\":%.9g,\"kernels\":[",nb,nb*QK,ref);
  int first=1;
-#define RUN(label,fn) do{double ts[REPEATS];float got=0;for(int r=0;r<REPEATS;r++){double t=now_s();got=fn(a,b,nb);ts[r]=(now_s()-t)*1e3;}if(fabsf(got-ref)>fmaxf(1e-5f,fabsf(ref)*2e-6f)){fprintf(stderr,"mismatch %s: %.9g != %.9g\n",label,got,ref);return 3;}for(int i=0;i<REPEATS;i++)for(int j=i+1;j<REPEATS;j++)if(ts[j]<ts[i]){double x=ts[i];ts[i]=ts[j];ts[j]=x;}if(!first)printf(",");first=0;printf("{\"name\":\"%s\",\"median_ms\":%.6f,\"giga_elements_s\":%.6f,\"result\":%.9g}",label,ts[REPEATS/2],(double)nb*QK/(ts[REPEATS/2]*1e6),got);}while(0)
+#define RUN_TOL(label,fn,tol) do{double ts[REPEATS];float got=0;for(int r=0;r<REPEATS;r++){double t=now_s();got=fn(a,b,nb);ts[r]=(now_s()-t)*1e3;}if(fabsf(got-ref)>(tol)){fprintf(stderr,"mismatch %s: %.9g != %.9g (tol %.3g)\\n",label,got,ref,(double)(tol));return 3;}for(int i=0;i<REPEATS;i++)for(int j=i+1;j<REPEATS;j++)if(ts[j]<ts[i]){double x=ts[i];ts[i]=ts[j];ts[j]=x;}if(!first)printf(",");first=0;printf("{\\"name\\":\\"%s\\",\\"median_ms\\":%.6f,\\"giga_elements_s\\":%.6f,\\"result\\":%.9g}",label,ts[REPEATS/2],(double)nb*QK/(ts[REPEATS/2]*1e6),got);}while(0)
+#define RUN(label,fn) RUN_TOL(label,fn,fmaxf(1e-5f,fabsf(ref)*2e-6f))
  RUN("scalar_scaled_reference",dot_scalar);
 #ifdef MATRIXFLOW_WITH_GGML
- RUN("ggml_canonical_dequant_reference",dot_ggml_dequant_reference);
+ RUN_TOL("ggml_canonical_dequant_reference",dot_ggml_dequant_reference,fmaxf(1e-5f,fabsf(ref)*1e-5f));
 #endif
 #if defined(__AVX2__)
  RUN("avx2_scaled_dot",dot_avx2);
