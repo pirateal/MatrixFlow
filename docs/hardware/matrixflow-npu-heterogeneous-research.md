@@ -208,3 +208,21 @@ At 1,048,576 lanes, the seven-node graph now needs only three intermediate tile 
 The maximum ready frontier is three nodes. The current benchmark remains sequential; this frontier indicates potential concurrency, not achieved parallel speedup. Full methodology and results: [graph scheduler report](../../experiments/npu_backend/graph_scheduler_results.md).
 
 Next: benchmark concurrent branch execution against the sequential memory-minimizing schedule, including thread dispatch, synchronization, and the extra live storage required by simultaneous branches.
+
+
+## Parallel branch execution and persistent workers (2027-01-02)
+
+Added \`experiments/npu_backend/test_fp4_graph_parallel.c\` to compare the compact three-slot sequential schedule with a seven-slot level-scheduled graph. Independent nodes execute in parallel at levels [N0,N1] and [N2,N3,N4]. The benchmark compares per-level pthread creation/join against a persistent three-worker pool with condition-variable dispatch. Thread-pool creation is measured separately; dispatch and synchronization remain inside invocation timing.
+
+Both CPU architectures passed the complete CPU-only workflow and exact per-node output comparisons: [GitHub Actions run 53168151152](https://github.com/pirateal/MatrixFlow/actions/runs/53168151152).
+
+At 1,048,576 lanes:
+- x86_64: compact sequential 19.01 ms; persistent pool 18.97 ms (about 0.2% difference, effectively neutral).
+- aarch64: compact sequential 11.75 ms; persistent pool 11.00 ms (about 6.9% faster).
+- The parallel path requires 12.85 MB of seven-slot storage versus 5.51 MB for compact three-slot execution (2.33x working set).
+
+Per-level thread creation is generally slower due to dispatch overhead. Persistent workers improve ARM performance modestly at the largest size, but do not materially help x86_64. The compact sequential schedule remains the default: it is fast, exact, and uses 57.14% less intermediate storage. Parallelism should be an adaptive option only when the workload is large enough and the additional working set is acceptable.
+
+Full results and method: [parallel graph report](../../experiments/npu_backend/parallel_graph_results.md).
+
+Next: test a persistent pool that splits each large node across tiles, using a cache-aware task-size threshold. This may exploit spare cores without retaining seven full graph outputs.
