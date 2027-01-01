@@ -1,7 +1,7 @@
 name: MatrixFlow Swarm Deck — Community Preview
 on:
   push:
-    branches: [matrixflow-public-pool-rotation-v1, matrixflow-public-pool-rotation-hotfix-v1, matrixflow-swarm-deck-community-v2]
+    branches: [matrixflow-public-pool-rotation-v1, matrixflow-public-pool-rotation-hotfix-v1, matrixflow-swarm-deck-community-v2, matrixflow-swarm-deck-v3]
     paths:
       - "docs/swarm/**"
       - "experiments/hardware_pool/swarm_console.py"
@@ -49,6 +49,10 @@ jobs:
           page = Path("docs/swarm/index.html").read_text()
           assert "MATRIXFLOW / SWARM DECK" in page
           assert "api/v1/status" in page
+          for marker in ('id="observatory"', 'id="research"', 'id="architecture"', 'id="circuit"', 'id="cache"', 'id="distributed"', 'id="ai"', 'id="academy"', 'id="roadmap"', 'id="community"'):
+              assert marker in page, f"Missing V3 section: {marker}"
+          assert "SIMULATION ONLY" in page
+          assert "sandbox" in page
           scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
           assert len(scripts) == 1
           print(scripts[0])
