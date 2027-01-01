@@ -65,7 +65,7 @@ class HypercloudTelemetryTests(unittest.TestCase):
             self.assertEqual(pool["events"][0]["event"], "worker_registered")
             self.assertEqual(pool["virtualization_registry"]["state"], "configured")
             self.assertEqual(pool["virtual_machines"][0]["vm_id"], "vm-arm-1")
-            self.assertEqual(pool["virtual_machines"][0]["architecture"], "aarch64")
+            self.assertEqual(pool["virtual_machines"][0]["guest_architecture"], "aarch64")
             self.assertEqual(pool["virtual_machines"][0]["memory_mb"], 256)
             self.assertNotIn("log_path", pool["virtual_machines"][0])
 
