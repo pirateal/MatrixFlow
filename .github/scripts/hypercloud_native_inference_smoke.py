@@ -60,7 +60,7 @@ def main():
         args.server, "--model", str(model.resolve()), "--host", "127.0.0.1",
         "--port", str(args.port), "--alias", MODEL_ID, "--ctx-size", "2048",
         "--threads", str(min(4, os.cpu_count() or 1)), "--parallel", "1",
-        "--jinja", "--metrics",
+        "--jinja", "--reasoning-format", "none", "--metrics",
     ], stdout=log, stderr=subprocess.STDOUT, text=True)
     base = f"http://127.0.0.1:{args.port}"
     try:
