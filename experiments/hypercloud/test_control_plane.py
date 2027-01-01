@@ -65,6 +65,27 @@ class HypercloudControlPlaneTests(unittest.TestCase):
         self.assertIn("experimental.unknown",
                       self.api.services_list()["unmapped_capabilities"])
 
+    def test_task_backlog_activates_registered_standby_worker(self):
+        standby = self.pool.register("node-standby", inventory("aarch64"),
+                                     ["fp4.vector_add"])
+        self.assertEqual(standby["role"], "standby")
+        submitted = None
+        for index in range(4):
+            submitted = self.api.task_submit(
+                "compute.fp4.vector_add",
+                {"a": [index], "b": [1]},
+                task_id=f"hc-burst-{index}",
+            )
+        self.assertEqual(submitted["elastic"]["action"], "scale_up")
+        self.assertEqual(self.pool.active_capacity, 3)
+        self.assertEqual(self.pool.worker("node-standby")["role"], "active")
+
+    def test_status_snapshot_exposes_elastic_capacity(self):
+        snapshot = self.api.status_snapshot()
+        self.assertEqual(snapshot["elastic"]["minimum_active"], 2)
+        self.assertEqual(snapshot["elastic"]["maximum_active"], 3)
+        self.assertEqual(snapshot["elastic"]["active_online"], 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
