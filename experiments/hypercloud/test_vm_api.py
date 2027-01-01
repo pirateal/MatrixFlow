@@ -74,5 +74,34 @@ class VmApiTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as invalid:
             self.request("/api/vms/create",body,"unit-test-secret")
         self.assertEqual(invalid.exception.code,400)
+    def test_checkpoint_endpoint_queues_only_for_stopped_owned_vm(self):
+        queue=VmCommandQueue(self.db)
+        created=queue.enqueue_create("http-checkpoint-create","ubuntu-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(created["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-checkpoint-api","state":"running","disk_bytes":1048576})
+        stop=queue.enqueue_stop("http-checkpoint-stop","vm-checkpoint-api","active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(stop["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-checkpoint-api","state":"stopped"})
+        body={"request_id":"http-checkpoint","vm_id":"vm-checkpoint-api","target_worker":"active-x86",
+              "chunk_size":65536}
+        with self.request("/api/vms/checkpoint",body,"unit-test-secret") as response:
+            self.assertEqual(response.status,202)
+            accepted=json.loads(response.read())
+        self.assertEqual(accepted["command"]["operation"],"checkpoint")
+        self.assertEqual(accepted["command"]["payload"]["chunk_size"],65536)
+
+    def test_checkpoint_endpoint_rejects_running_vm(self):
+        queue=VmCommandQueue(self.db)
+        created=queue.enqueue_create("http-checkpoint-running","ubuntu-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(created["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-checkpoint-running","state":"running","disk_bytes":1048576})
+        body={"request_id":"http-checkpoint-running-request","vm_id":"vm-checkpoint-running",
+              "target_worker":"active-x86"}
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            self.request("/api/vms/checkpoint",body,"unit-test-secret")
+        self.assertEqual(invalid.exception.code,400)
 
 if __name__=="__main__": unittest.main(verbosity=2)
