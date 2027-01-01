@@ -211,6 +211,7 @@ class MuxTunnel:
                     self._send({"t": "SHUTDOWN_ACK", "id": 0})
                     print("MUX_SHUTDOWN_ACK_SENT", flush=True)
                     print("MUX_SHUTDOWN_RECEIVED", flush=True)
+                    self._closing.set()
                     self._closed.set()
                     with self._lock:
                         states = list(self._streams.values())
@@ -227,6 +228,7 @@ class MuxTunnel:
                         raise ValueError("invalid transport shutdown acknowledgement")
                     self._shutdown_ack.set()
                     print("MUX_SHUTDOWN_ACK_RECEIVED", flush=True)
+                    self._closing.set()
                     self._closed.set()
                     return
                 elif typ == "CLOSE":
@@ -361,9 +363,9 @@ class MuxTunnel:
         # to acknowledge receipt before closing the underlying transport.
         sent_shutdown = False
         with self._send_lock:
+            self._closing.set()
             if not self._closed.is_set():
                 if graceful:
-                    self._closing.set()
                     raw = json.dumps(
                         {"t": "SHUTDOWN", "id": 0}, separators=(",", ":")
                     ).encode("utf-8")
