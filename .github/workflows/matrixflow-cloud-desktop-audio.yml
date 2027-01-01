@@ -123,7 +123,6 @@ jobs:
             SSH_TOKEN="$MATRIXFLOW_SSH_BRIDGE_TOKEN"
             echo "::add-mask::$SSH_TOKEN"
             echo "SSH_ENABLED=true" >> "$GITHUB_ENV"
-            echo "MATRIXFLOW_SSH_TOKEN=$SSH_TOKEN" >> "$GITHUB_ENV"
             echo "MATRIXFLOW_SSH_HOST_FINGERPRINT=$SSH_HOST_FINGERPRINT" >> "$GITHUB_ENV"
             SSH_ENABLED=true
           else
@@ -422,7 +421,7 @@ jobs:
               echo
               echo "Download both experiments/cloud_desktop/ssh_bridge_client.py and experiments/cloud_desktop/run_matrixflow_ssh_bridge.cmd from branch matrixflow-cloud-desktop-ssh-bridge-v1. Run the CMD launcher with this desktop URL, then connect PuTTY to 127.0.0.1:2222 as alex using the matching private key."
             else
-              echo "**SSH:** not enabled. Add the repository Actions secret MATRIXFLOW_SSH_PUBLIC_KEY containing your OpenSSH-format Ed25519 public key, then start this workflow again."
+              echo "**SSH:** not enabled. Add repository Actions secrets MATRIXFLOW_SSH_PUBLIC_KEY (OpenSSH-format Ed25519 public key) and MATRIXFLOW_SSH_BRIDGE_TOKEN (32+ character random token), then start this workflow again."
             fi
             echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
