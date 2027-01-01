@@ -1,0 +1,210 @@
+name: MatrixFlow Ollama Agent Harness Qualification
+
+on:
+  push:
+    branches: [matrixflow-ollama-agent-harness-qualification-v1]
+    paths:
+      - '.github/workflows/matrixflow-ollama-agent-harness-qualification.yml'
+      - 'experiments/agent_harness_qualification/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [ollama-api, aider, goose, deepseek-harness, cline, opencode]
+    name: "${{ matrix.harness }} / qwen3.5 4B"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record runner and install base tools
+        run: |
+          mkdir -p results
+          lscpu > results/cpu.txt
+          free -h > results/memory-before.txt
+          df -h . > results/disk.txt
+          sudo apt-get update
+          sudo apt-get install -y curl jq python3 python3-venv git
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama --version | tee results/ollama-version.txt
+          (ollama serve > results/ollama-server.log 2>&1 &)
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/version >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/version | tee results/ollama-api-version.json
+
+      - name: Pull agentic coding model
+        env:
+          MODEL: qwen3.5:4b
+        run: |
+          ollama pull "$MODEL" 2>&1 | tee results/model-pull.log
+          ollama show "$MODEL" --modelfile > results/model-modelfile.txt
+          ollama show "$MODEL" > results/model-info.txt
+          free -h > results/memory-after-model-load.txt
+
+      - name: Direct Ollama tool-call baseline
+        env:
+          MODEL: qwen3.5:4b
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, pathlib, sys
+          model=os.environ["MODEL"]
+          tool={"type":"function","function":{"name":"write_file","description":"Write exact text to a file in the current working directory","parameters":{"type":"object","properties":{"filename":{"type":"string"},"content":{"type":"string"}},"required":["filename","content"]}}}
+          body={"model":model,"stream":False,"messages":[{"role":"system","content":"You are an agent. Use the supplied tool; do not merely describe the action."},{"role":"user","content":"Call write_file exactly once. filename must be direct-tool-proof.txt and content must be MatrixFlow tool call verified."}],"tools":[tool]}
+          req=urllib.request.Request("http://127.0.0.1:11434/api/chat",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=900) as r: data=json.load(r)
+          pathlib.Path("results/direct-tool-response.json").write_text(json.dumps(data,indent=2))
+          calls=data.get("message",{}).get("tool_calls",[])
+          if not calls:
+              print("DIRECT_TOOL_CALL=FAIL: no tool_calls returned")
+              sys.exit(1)
+          call=calls[0]; fn=call.get("function",{})
+          args=fn.get("arguments",{})
+          if fn.get("name")!="write_file" or args.get("filename")!="direct-tool-proof.txt" or args.get("content")!="MatrixFlow tool call verified":
+              print("DIRECT_TOOL_CALL=FAIL: malformed tool call",json.dumps(call))
+              sys.exit(1)
+          pathlib.Path(args["filename"]).write_text(args["content"])
+          assert pathlib.Path(args["filename"]).read_text()=="MatrixFlow tool call verified"
+          pathlib.Path("results/direct-tool-status.txt").write_text("PASS")
+          print("DIRECT_TOOL_CALL=PASS")
+          PY
+
+      - name: Install Aider
+        if: matrix.harness == 'aider'
+        run: |
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --upgrade pip aider-chat
+          aider --version | tee results/harness-version.txt
+
+      - name: Run Aider file-edit task
+        if: matrix.harness == 'aider'
+        env:
+          MODEL: qwen3.5:4b
+          OLLAMA_API_BASE: http://127.0.0.1:11434
+        run: |
+          mkdir -p workspace
+          cd workspace
+          set +e
+          ../.venv/bin/aider --model "ollama_chat/$MODEL" --message "Create a file named harness-proof.txt containing exactly: MatrixFlow harness execution verified. Do not just show the content; write the file." --yes --no-auto-commits 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          test -f harness-proof.txt && grep -Fxq "MatrixFlow harness execution verified." harness-proof.txt
+          echo "HARNESS_TASK=PASS" > ../results/harness-status.txt
+
+      - name: Install Goose CLI
+        if: matrix.harness == 'goose'
+        run: |
+          curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/goose" --version | tee results/harness-version.txt
+
+      - name: Run Goose tool task
+        if: matrix.harness == 'goose'
+        env:
+          OLLAMA_HOST: http://127.0.0.1:11434
+          GOOSE_PROVIDER: ollama
+          GOOSE_MODEL: qwen3.5:4b
+        run: |
+          mkdir -p workspace
+          cd workspace
+          set +e
+          "$HOME/.local/bin/goose" run --no-session --text "Use your developer tools to create harness-proof.txt containing exactly: MatrixFlow harness execution verified. Read the file back and confirm its contents." --output-format json 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          test -f harness-proof.txt && grep -Fxq "MatrixFlow harness execution verified." harness-proof.txt
+          echo "HARNESS_TASK=PASS" > ../results/harness-status.txt
+
+      - name: Install DeepSeek Harness
+        if: matrix.harness == 'deepseek-harness'
+        run: |
+          npm install --global @deepseek-ai/dsh@latest
+          dsh --version | tee results/harness-version.txt || dsh --help | head -40 | tee results/harness-version.txt
+          ollama launch dsh --model qwen3.5:4b
+
+      - name: Run DeepSeek Harness headless task
+        if: matrix.harness == 'deepseek-harness'
+        run: |
+          mkdir -p workspace
+          cd workspace
+          set +e
+          dsh --profile headless "Use your file and shell tools to create harness-proof.txt containing exactly: MatrixFlow harness execution verified. Read it back and confirm the exact contents." --json 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          test -f harness-proof.txt && grep -Fxq "MatrixFlow harness execution verified." harness-proof.txt
+          echo "HARNESS_TASK=PASS" > ../results/harness-status.txt
+
+      - name: Install Cline CLI
+        if: matrix.harness == 'cline'
+        run: |
+          npm install --global cline
+          cline --version | tee results/harness-version.txt
+          ollama launch cline --model qwen3.5:4b --config
+
+      - name: Run Cline headless task
+        if: matrix.harness == 'cline'
+        run: |
+          mkdir -p workspace
+          cd workspace
+          set +e
+          cline --json --auto-approve true "Use your terminal/file tools to create harness-proof.txt containing exactly: MatrixFlow harness execution verified. Read it back and confirm the exact contents." 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          test -f harness-proof.txt && grep -Fxq "MatrixFlow harness execution verified." harness-proof.txt
+          echo "HARNESS_TASK=PASS" > ../results/harness-status.txt
+
+      - name: Configure OpenCode with Ollama
+        if: matrix.harness == 'opencode'
+        run: |
+          npm install --global opencode-ai
+          opencode --version | tee results/harness-version.txt
+          ollama launch opencode --model qwen3.5:4b --config
+
+      - name: Run OpenCode task
+        if: matrix.harness == 'opencode'
+        run: |
+          mkdir -p workspace
+          cd workspace
+          set +e
+          opencode run --format json -- "Use your bash tool to create harness-proof.txt containing exactly: MatrixFlow harness execution verified. Then read it back and confirm the exact contents." 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          test -f harness-proof.txt && grep -Fxq "MatrixFlow harness execution verified." harness-proof.txt
+          echo "HARNESS_TASK=PASS" > ../results/harness-status.txt
+
+      - name: Record harness outcome
+        if: always()
+        run: |
+          if [ -f results/harness-status.txt ]; then cat results/harness-status.txt; else echo "HARNESS_TASK=FAIL_OR_NOT_REACHED" > results/harness-status.txt; fi
+          free -h > results/memory-after-test.txt
+          ps aux --sort=-rss | head -15 > results/top-processes.txt
+          {
+            echo "## MatrixFlow Ollama agent harness qualification"
+            echo "Harness: ${{ matrix.harness }}"
+            echo "Model: qwen3.5:4b"
+            echo "Direct Ollama function-call baseline: $(cat results/direct-tool-status.txt 2>/dev/null || echo NOT_REACHED)"
+            echo "Harness task: $(cat results/harness-status.txt)"
+            echo '### Versions'
+            cat results/ollama-version.txt results/harness-version.txt 2>/dev/null || true
+            echo '### Harness log (tail)'
+            tail -80 results/harness.log 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload complete diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-harness-${{ matrix.harness }}-qwen35-4b
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
