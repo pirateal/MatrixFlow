@@ -49,6 +49,17 @@ class VmCommandQueueTests(unittest.TestCase):
                        (queued["command_id"],))
         return queued
 
+    def test_uncertain_reconciliation_poll_is_worker_scoped_and_cooldown_limited(self):
+        queued=self._uncertain_create("reconcile-poll")
+        self.assertEqual(self.queue.uncertain_for_worker("worker-b"),[])
+        self.assertEqual(self.queue.uncertain_for_worker("worker-a"),[])
+        # Make it eligible as if the quarantine had aged through its retry window.
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET updated_at=? WHERE command_id=?",
+                       (time.time()-31,queued["command_id"]))
+        rows=self.queue.uncertain_for_worker("worker-a")
+        self.assertEqual([row["command_id"] for row in rows],[queued["command_id"]])
+
     def test_uncertain_create_completed_evidence_updates_inventory(self):
         queued=self._uncertain_create()
         vm_id="vm-"+queued["command_id"].removeprefix("vmcmd-")
