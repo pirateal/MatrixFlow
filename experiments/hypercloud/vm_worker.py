@@ -62,6 +62,63 @@ class VmWorkerExecutor:
             records.append({"vm_id":vm_id,"state":"running" if vm.get("running") else "stopped",
                             "disk_bytes":max(0,min(int(disk_bytes),2*1024*1024*1024))})
         return records[:256]
+    def reconcile(self,command):
+        """Inspect local durable VM state without replaying or mutating a command.
+
+        Returns completed only when process state, immutable spec fields, disk and
+        guest-ready serial evidence agree. Missing metadata is not proof of absence
+        when a disk side effect remains.
+        """
+        if not isinstance(command,dict) or not isinstance(command.get("payload"),dict):
+            raise ValueError("reconciliation requires a typed VM command")
+        operation=command.get("operation"); payload=command["payload"]
+        if operation in {"create","restore"}:
+            command_id=command.get("command_id")
+            if not isinstance(command_id,str) or not command_id.startswith("vmcmd-"):
+                raise ValueError("invalid VM command identity")
+            vm_id="vm-"+command_id.removeprefix("vmcmd-")
+            disk=self.state_root/(vm_id+".raw")
+            try:
+                vm=self.manager.status(vm_id)
+            except KeyError:
+                if disk.exists():
+                    return {"outcome":"ambiguous","reason":"VM metadata is missing but a disk side effect exists"}
+                return {"outcome":"not_executed","reason":"VM metadata and deterministic disk are absent"}
+            spec=vm.get("spec") or {}
+            expected={"architecture":payload.get("architecture"),"vcpus":payload.get("vcpus"),
+                      "memory_mb":payload.get("memory_mb"),"acceleration":payload.get("acceleration"),
+                      "network":"none"}
+            if any(spec.get(key)!=value for key,value in expected.items()):
+                return {"outcome":"ambiguous","reason":"recorded VM specification differs from command"}
+            disk_path=spec.get("disk_path")
+            if not isinstance(disk_path,str) or Path(disk_path).resolve()!=disk.resolve() or not disk.is_file():
+                return {"outcome":"ambiguous","reason":"VM disk identity or file is not verifiable"}
+            try:
+                log_path=Path(vm.get("log_path",""))
+                log_text=log_path.read_text(errors="replace")
+            except OSError:
+                return {"outcome":"ambiguous","reason":"serial log is unavailable"}
+            if GUEST_READY_MARKER not in log_text:
+                return {"outcome":"ambiguous","reason":"guest-ready marker is absent"}
+            if vm.get("state")!="running" or not vm.get("running"):
+                return {"outcome":"ambiguous","reason":"guest booted previously but is not currently running"}
+            if operation=="restore" and (spec.get("architecture")!=payload.get("architecture")):
+                return {"outcome":"ambiguous","reason":"restored guest architecture differs"}
+            return {"outcome":"completed","result":{"vm_id":vm_id,"state":"running",
+                    "disk_bytes":disk.stat().st_size,"guest_boot_verified":True}}
+        if operation=="stop":
+            vm_id=payload.get("vm_id")
+            if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id):
+                raise ValueError("invalid stop VM identity")
+            try:
+                vm=self.manager.status(vm_id)
+            except KeyError:
+                return {"outcome":"ambiguous","reason":"VM metadata is missing; stop outcome cannot be proven"}
+            if vm.get("state")=="stopped" and not vm.get("running"):
+                return {"outcome":"completed","result":{"vm_id":vm_id,"state":"stopped"}}
+            return {"outcome":"ambiguous","reason":"VM is not proven stopped"}
+        return {"outcome":"ambiguous","reason":"operation has no safe local reconciliation proof"}
+
     def execute(self,command):
         if not isinstance(command,dict): raise ValueError("VM command must be an object")
         operation=command.get("operation"); payload=command.get("payload")
