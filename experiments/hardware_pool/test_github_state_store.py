@@ -33,7 +33,7 @@ class GitHubStateStoreTests(unittest.TestCase):
     def test_size_limit(self):
         with self.assertRaises(ValueError): self.store.put("large.bin",b"x"*(MAX_OBJECT_BYTES+1))
     def test_corrupt_digest_rejected(self):
-        path="objects/a.json"
+        path="objects/a"
         self.store.objects[self.store.branches[0]][path]={"key":"a","data":b"bad","sha256":"wrong"}
         with self.assertRaises(ValueError): self.store.get("a")
 
