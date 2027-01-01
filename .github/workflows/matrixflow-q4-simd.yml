@@ -9,11 +9,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-q4-simd-${{ github.ref }}
+  group: matrixflow-q4-scaled-simd-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   q4-kernel:
-    name: Q4_0 dot kernel / ${{ matrix.os }}
+    name: Q4_0 scaled dot kernel / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
