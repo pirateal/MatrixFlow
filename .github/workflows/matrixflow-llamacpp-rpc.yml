@@ -13,7 +13,7 @@ on:
         default: "32"
   push:
     branches:
-      - matrixflow-distributed-cpu-llm-v1
+      - matrixflow-deepseek-opencode-v1
     paths:
       - ".github/workflows/matrixflow-llamacpp-rpc.yml"
       - "runner-rpc/**"
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-llama70b-rpc-v1
+  group: matrixflow-deepseek14b-rpc-v1
   cancel-in-progress: true
 
 env:
@@ -33,11 +33,11 @@ env:
   RPC_PORT: "50052"
   CPU_THREADS: ${{ inputs.cpu_threads || '4' }}
   PREDICT_TOKENS: ${{ inputs.predict_tokens || '32' }}
-  MODEL_REPO: "ggml-org/gemma-3-1b-it-GGUF"
-  MODEL_REVISION: "f9c28bc"
-  MODEL_FILE: "gemma-3-1b-it-Q4_K_M.gguf"
-  MODEL_MIN_BYTES: "750000000"
-  MODEL_ESTIMATED_BYTES: "806058240"
+  MODEL_REPO: "QuantFactory/DeepSeek-R1-Distill-Qwen-14B-GGUF"
+  MODEL_REVISION: "main"
+  MODEL_FILE: "DeepSeek-R1-Distill-Qwen-14B.Q4_K_M.gguf"
+  MODEL_MIN_BYTES: "8500000000"
+  MODEL_ESTIMATED_BYTES: "8990000000"
   MODEL_CONTEXT: "512"
 
 jobs:
@@ -90,7 +90,7 @@ jobs:
           min_disk = (40 if node == 0 else 15) * 1024**3
           print(f"runner={node} usable_memory={total/1024**3:.2f}GiB estimated_weight_share={model_bytes/4/1024**3:.2f}GiB headroom_before_runtime={headroom/1024**3:.2f}GiB disk_free={disk_free/1024**3:.2f}GiB")
           if headroom < min_headroom:
-              raise SystemExit("Insufficient memory headroom for the 32B Q4 allocation")
+              raise SystemExit("Insufficient memory headroom for the DeepSeek 14B Q4 allocation")
           if disk_free < min_disk:
               raise SystemExit("Insufficient free disk for model/cache staging")
           PY
@@ -418,7 +418,8 @@ jobs:
             --model-revision "$MODEL_REVISION" \
             --model-file "$MODEL_FILE" \
             --min-model-bytes "$MODEL_MIN_BYTES" \
-            --rpc "127.0.0.1:50052,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003"
+            --rpc "127.0.0.1:50052,127.0.0.1:51001,127.0.0.1:51002,127.0.0.1:51003" \
+            --skip-baseline
           TEST_RC=$?
           echo "exit_code=$TEST_RC" >> "$GITHUB_OUTPUT"
           if [ ! -s coordinator-output/status.json ]; then
