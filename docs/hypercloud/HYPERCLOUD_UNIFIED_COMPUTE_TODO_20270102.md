@@ -85,6 +85,13 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - Interpretation: the 4D lattice has a repeatable positive signal for larger x86-64 working sets; ARM64 shows small gains, with the 64 MiB profile positive across all three allocations. Cache-blocking alone and fusion alone do not show a consistent win. Keep the layouts selectable; do not make the lattice a universal default yet.
 - The six allocations are an initial repeatability sample. CPU models, cache capacities and ISA backends differ between allocations, so the results are per-architecture engineering evidence, not a controlled x86-versus-ARM comparison.
 
+## Second repeatability campaign — run 53170472501
+
+- [x] A second independent six-allocation campaign completed successfully, including checksum validation and aggregate report: [GitHub Actions run 53170472501](https://github.com/pirateal/MatrixFlow/actions/runs/53170472501).
+- x86-64 4D-lattice D/A median speedups: 1 MiB 1.122x; 4 MiB 1.169x (range 1.047–1.174x); 16 MiB 1.151x (1.120–1.229x); 64 MiB 1.163x (1.152–1.167x). The 4 MiB and larger profiles showed a consistent positive signal across all three allocations.
+- ARM64 D/A: 4 MiB 1.010x (range 1.001–1.012x) and 64 MiB 1.025x (1.020–1.026x); smaller profiles were neutral or slightly slower. This remains a modest architecture-specific effect.
+- Combined interpretation from two separate campaigns: the 4D layout is now a strong candidate for larger x86-64 working sets, but it is not a universal default. ARM64 benefits are smaller and workload/working-set dependent. Preserve selectable execution strategies and continue testing on additional tensor and logic workloads.
+
 ## Remaining high-value work
 - [ ] Add an independent tensor-contraction workload and compare contraction order/layouts.
 - [ ] Add memory bandwidth, latency and pointer-chase tests with repeatability.
