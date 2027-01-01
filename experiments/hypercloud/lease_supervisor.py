@@ -41,14 +41,15 @@ class HostLeaseSupervisor:
         self.manager = manager or MicroVmManager(vm_database, log_root)
 
     def _lease_is_valid(self):
-        db = sqlite3.connect(self.lease_database, timeout=5)
         try:
-            row = db.execute("""SELECT epoch,lease_id,sequence,revoked,expires_at_boot,boot_id
-                FROM worker_execution_lease WHERE worker_id=?""", (self.worker_id,)).fetchone()
+            db = sqlite3.connect(self.lease_database, timeout=5)
+            try:
+                row = db.execute("""SELECT epoch,lease_id,sequence,revoked,expires_at_boot,boot_id
+                    FROM worker_execution_lease WHERE worker_id=?""", (self.worker_id,)).fetchone()
+            finally:
+                db.close()
         except sqlite3.Error:
             return False, "lease record unavailable"
-        finally:
-            db.close()
         if not row:
             return False, "lease record absent"
         epoch, lease_id, sequence, revoked, expires_at, boot_id = row
