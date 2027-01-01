@@ -510,6 +510,10 @@ def run_worker_session(args, record):
                         if vm_command:
                             try:
                                 vm_result=vm_executor.execute(vm_command)
+                                if not lease_guard.status()["authorized"]:
+                                    stop_result=vm_executor.stop_all_for_lease_expiry()
+                                    raise RuntimeError("execution lease expired during VM command; guest stop result: "+
+                                                       json.dumps(stop_result,sort_keys=True))
                                 rpc(control,"vm_complete",command_id=vm_command["command_id"],
                                     lease_token=vm_command["lease_token"],result=vm_result)
                                 print("MATRIXFLOW_VM_COMMAND_RESULT",json.dumps({
