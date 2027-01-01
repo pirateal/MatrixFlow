@@ -23,52 +23,29 @@ concurrency:
   cancel-in-progress: true
 jobs:
   workstation:
-    name: Start temporary AI workstation
+    name: Publish browser workstation immediately
     runs-on: ubuntu-latest
     timeout-minutes: 70
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
-      - name: Install workstation services
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL https://ollama.com/install.sh | sh
-          curl -fsSL https://opencode.ai/install | bash
-          curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
-          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
-          mkdir -p "$HOME/workspace"
-          echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
-      - name: Start local model and download weights
-        env:
-          MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
-            sleep 2
-          done
-          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
-          ollama pull "$MODEL"
-          ollama list
-      - name: Publish workstation address and access token
+      - name: Install tunnel and publish browser interface
         env:
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
           OLLAMA_MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$HOME/workspace"
+          curl -fsSL -o "$RUNNER_TEMP/cloudflared" https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
           TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$TOKEN"
           export WORKSTATION_TOKEN="$TOKEN"
           export WORKSTATION_ROOT="$HOME/workspace"
           export SESSION_MINUTES OLLAMA_MODEL
           nohup python3 experiments/ai_cloud_workstation/server.py > "$RUNNER_TEMP/workstation.log" 2>&1 < /dev/null &
-          SERVER_PID=$!
           nohup cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 < /dev/null &
-          TUNNEL_PID=$!
           URL=""
           for i in $(seq 1 90); do
             URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -1 || true)"
@@ -84,25 +61,37 @@ jobs:
             printf '%s\n' '## MatrixFlow AI Cloud Workstation' ''
             printf '**Open workstation:** %s\n\n' "$URL"
             printf '**Session access token:** `%s`\n\n' "$TOKEN"
-            printf '**Model:** %s\n\n' "$OLLAMA_MODEL"
+            printf '**Model:** %s (loading in background)\n\n' "$OLLAMA_MODEL"
             printf '**Duration:** %s minutes\n\n' "$SESSION_MINUTES"
-            printf '%s\n' 'The workstation is ready now. Open the address above and enter the token. Keep this workflow run open; do not share the URL or token.'
+            printf '%s\n' 'The browser interface is ready. Connect with the token; the local model will become available after background setup. Keep this workflow run open and do not share the URL or token.'
           } >> "$GITHUB_STEP_SUMMARY"
-          {
-            echo "### Workstation ready"
-            echo "- URL: $URL"
-            echo "- Model: $OLLAMA_MODEL"
-            echo "- Session: $SESSION_MINUTES minutes"
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "Workstation is READY: $URL"
-          echo "The next workflow step keeps the session alive."
-      - name: Keep workstation online
+          echo "WORKSTATION_READY=$URL" >> "$GITHUB_ENV"
+          echo "Browser workstation is READY: $URL"
+      - name: Provision local AI model in background
         env:
-          SESSION_MINUTES: ${{ inputs.session_minutes }}
+          OLLAMA_MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "Workstation is published. Session remains available for $SESSION_MINUTES minutes."
+          (
+            curl -fsSL https://ollama.com/install.sh | sh
+            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+            for i in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+              sleep 2
+            done
+            ollama pull "$OLLAMA_MODEL"
+            ollama list
+            echo "Model provisioning complete: $OLLAMA_MODEL"
+          ) > "$RUNNER_TEMP/model-setup.log" 2>&1 &
+          echo "Local AI model setup started in background."
+      - name: Keep workstation online
+        env:
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Workstation is published at $WORKSTATION_READY"
           sleep "$((SESSION_MINUTES * 60))"
       - name: Export workspace and diagnostic logs
         if: always()
@@ -112,6 +101,7 @@ jobs:
           path: |
             /home/runner/workspace
             ${{ runner.temp }}/ollama.log
+            ${{ runner.temp }}/model-setup.log
             ${{ runner.temp }}/workstation.log
             ${{ runner.temp }}/cloudflared.log
           if-no-files-found: ignore
