@@ -1,4 +1,5 @@
 name: MatrixFlow EXO Apple Silicon Qualification
+# Qualification runner: standard macos-26 ARM64; workflow_dispatch scales 2/4/8.
 
 on:
   push:
