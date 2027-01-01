@@ -731,7 +731,9 @@ class BridgeController:
                     self.ready.set()
                     print("ALL_WORKERS_READY", flush=True)
             if self.ready.wait(180):
-                self.done.wait(180)
+                # Keep the authenticated MuxTunnel alive until the controller explicitly
+                # closes the generation. A fixed handler lifetime silently kills long jobs.
+                self.done.wait()
         except Exception as exc:
             print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
             if ws is not None and not self.ready.is_set():
