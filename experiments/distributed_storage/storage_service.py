@@ -594,6 +594,120 @@ class StorageClient:
                 expected_sha256=expected,
             )
 
+    def export_blob(self, blob_id: str, on_chunk: Callable[[dict, bytes], None]) -> dict:
+        """Stream a verified blob to a sink one bounded chunk at a time."""
+        if not callable(on_chunk):
+            raise TypeError("on_chunk must be callable")
+        sock = self._open_stream()
+        whole = hashlib.sha256()
+        total = 0
+        try:
+            sock.settimeout(self.timeout)
+            _send_frame(sock, {"op": "export_blob", "blob_id": blob_id})
+            response = _raise_remote(_recv_frame(sock), "remote export failed")
+            summary = response.get("summary") or {}
+            if response.get("node_id") != self.node_id or not summary.get("complete"):
+                raise StorageProtocolError("remote export identity or completion state is invalid")
+            total_size = summary.get("total_size")
+            chunk_size = summary.get("chunk_size")
+            total_chunks = summary.get("total_chunks")
+            expected_sha = summary.get("whole_sha256")
+            if (type(total_size) is not int or total_size <= 0
+                    or type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES
+                    or type(total_chunks) is not int
+                    or total_chunks != (total_size + chunk_size - 1) // chunk_size):
+                raise StorageProtocolError("remote export manifest is invalid")
+            for index in range(total_chunks):
+                info = _recv_frame(sock)
+                if info.get("ok") is False:
+                    _raise_remote(info, "remote chunk export failed")
+                expected_size = min(chunk_size, total_size - index * chunk_size)
+                if info.get("index") != index or info.get("size_bytes") != expected_size:
+                    raise StorageProtocolError("remote export chunk index or size is invalid")
+                data = _recv_exact(sock, expected_size)
+                digest = hashlib.sha256(data).hexdigest()
+                if digest != info.get("sha256"):
+                    raise IntegrityError(f"remote export chunk {index} failed SHA-256")
+                on_chunk(info, data)
+                whole.update(data)
+                total += len(data)
+            final = _raise_remote(_recv_frame(sock), "remote export did not finish cleanly")
+            digest = whole.hexdigest()
+            if (total != total_size or digest != expected_sha
+                    or final.get("sha256") != expected_sha
+                    or final.get("exported") != total_chunks):
+                raise IntegrityError("remote export failed whole-file verification")
+            return summary
+        finally:
+            sock.close()
+
+    def import_blob(
+        self, manifest: dict, chunk_reader: Callable[[dict], bytes],
+    ) -> dict:
+        """Import a manifest plus chunk reader over one target stream."""
+        if not isinstance(manifest, dict) or not callable(chunk_reader):
+            raise TypeError("manifest and chunk_reader are required")
+        summary = {
+            key: manifest.get(key) for key in (
+                "blob_id", "filename", "total_size", "chunk_size",
+                "total_chunks", "whole_sha256", "metadata", "complete",
+                "verified_at",
+            )
+        }
+        total_size = summary.get("total_size")
+        chunk_size = summary.get("chunk_size")
+        total_chunks = summary.get("total_chunks")
+        chunks = manifest.get("chunks")
+        if (not summary.get("complete") or not isinstance(chunks, list)
+                or type(total_size) is not int or total_size <= 0
+                or type(chunk_size) is not int or not 1 <= chunk_size <= MAX_CHUNK_BYTES
+                or type(total_chunks) is not int
+                or total_chunks != (total_size + chunk_size - 1) // chunk_size
+                or len(chunks) != total_chunks):
+            raise StorageProtocolError("import manifest is invalid or incomplete")
+        sock = self._open_stream()
+        try:
+            sock.settimeout(self.timeout)
+            _send_frame(sock, {"op": "import_blob", "manifest": summary})
+            ready = _raise_remote(_recv_frame(sock), "remote import was rejected")
+            if ready.get("already_complete"):
+                verification = ready.get("verification") or {}
+            else:
+                if ready.get("total_chunks") != total_chunks:
+                    raise StorageProtocolError("remote import prepared a different chunk count")
+                whole = hashlib.sha256()
+                for index, expected in enumerate(chunks):
+                    if expected.get("index") != index:
+                        raise StorageProtocolError("import manifest chunk order is invalid")
+                    data = chunk_reader(expected)
+                    if not isinstance(data, bytes):
+                        raise TypeError("chunk_reader must return bytes")
+                    if (len(data) != expected.get("size_bytes")
+                            or hashlib.sha256(data).hexdigest() != expected.get("sha256")):
+                        raise IntegrityError(f"durable chunk {index} failed verification")
+                    _send_frame(sock, {
+                        "index": index, "size_bytes": len(data),
+                        "sha256": expected["sha256"],
+                    })
+                    sock.sendall(data)
+                    whole.update(data)
+                if whole.hexdigest() != summary.get("whole_sha256"):
+                    raise IntegrityError("import source chunks do not match whole-file SHA-256")
+                imported = _raise_remote(_recv_frame(sock), "remote import finalization failed")
+                if imported.get("node_id") != self.node_id:
+                    raise StorageProtocolError("import target identity mismatch")
+                verification = imported.get("verification") or {}
+            if (verification.get("sha256") != summary.get("whole_sha256")
+                    or verification.get("size_bytes") != summary.get("total_size")):
+                raise IntegrityError("restored object failed target verification")
+            return {
+                "node_id": self.node_id, "blob_id": summary["blob_id"],
+                "sha256": verification["sha256"], "size_bytes": verification["size_bytes"],
+                "verified": True, "already_complete": bool(ready.get("already_complete")),
+            }
+        finally:
+            sock.close()
+
     def download_file(self, blob_id: str, destination: str | Path) -> dict:
         """Stream a large blob through one authenticated storage tunnel."""
         sock = self._open_stream()
