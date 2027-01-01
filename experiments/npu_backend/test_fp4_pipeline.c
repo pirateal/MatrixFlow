@@ -69,8 +69,8 @@ int main(int argc,char **argv){
     const size_t lanes[]={65536,262144,1048576};
     const unsigned depths[]={1,2,4,8,16,32};
     puts("{\"type\":\"pipeline_header\",\"schema\":\"matrixflow-fp4-pipeline-v1\","
-         "\"timed_stages\":\"one allocation+pack+dependent ALU stages+unpack+free\","
-         "\"scalar\":\"same dependent ALU stages; allocation of working buffers excluded\","
+         "\"timed_stages\":\"pack+dependent ALU stages+unpack; reusable workspace allocation excluded for both paths\","
+         "\"scalar\":\"same dependent ALU stages; working buffers allocated outside timing\","
          "\"input_generation\":\"excluded and common to both paths\"}");
     if(!check_gates()||!check_cpu())return 1;
     for(size_t i=0;i<sizeof(lanes)/sizeof(lanes[0]);i++)
