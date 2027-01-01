@@ -100,6 +100,20 @@ class BlobStore:
             rows=db.execute("SELECT * FROM chunks WHERE blob_id=? ORDER BY chunk_index",(bid,)).fetchall()
         if blob is None: raise KeyError(bid)
         return blob,rows
+    def read_chunk(self,bid,index):
+        """Read one stored chunk only after validating its size and content digest."""
+        blob,rows=self._rows(bid)
+        if not isinstance(index,int) or not 0<=index<blob["total_chunks"]:
+            raise IndexError("invalid chunk index")
+        row=next((item for item in rows if item["chunk_index"]==index),None)
+        if row is None: raise IncompleteBlobError(f"missing chunk {index}")
+        path=self._path(row["sha256"])
+        if not path.is_file(): raise IncompleteBlobError(f"chunk {index} absent")
+        data=path.read_bytes()
+        expected=min(blob["chunk_size"],blob["total_size"]-index*blob["chunk_size"])
+        if len(data)!=expected or len(data)!=row["size_bytes"] or sha256_bytes(data)!=row["sha256"]:
+            raise IntegrityError(f"chunk {index} corrupt")
+        return data
     def manifest(self,bid):
         blob,rows=self._rows(bid)
         chunks=[{"index":r["chunk_index"],"sha256":r["sha256"],"size_bytes":r["size_bytes"]} for r in rows]
