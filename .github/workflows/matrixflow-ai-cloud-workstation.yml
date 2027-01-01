@@ -1,5 +1,7 @@
 name: MatrixFlow AI Cloud Workstation
 on:
+  push:
+    branches: [matrixflow-ai-cloud-workstation-v1]
   workflow_dispatch:
     inputs:
       session_minutes:
@@ -39,7 +41,7 @@ jobs:
           echo "$HOME/.opencode/bin" >> "$GITHUB_PATH"
       - name: Start local model and download weights
         env:
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -53,8 +55,8 @@ jobs:
           ollama list
       - name: Publish workstation address and access token
         env:
-          SESSION_MINUTES: ${{ inputs.session_minutes }}
-          OLLAMA_MODEL: ${{ inputs.model }}
+          SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
+          OLLAMA_MODEL: ${{ inputs.model || 'qwen2.5:1.5b' }}
         shell: bash
         run: |
           set -euo pipefail
