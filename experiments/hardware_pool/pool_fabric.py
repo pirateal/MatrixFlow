@@ -248,7 +248,7 @@ def run_controller(args):
         list(workers),args.timeout+90,args.branch,args.head_sha,
         tls_fingerprint=certificate_sha256(args.tls_cert),generation=args.generation)
     print("MATRIXFLOW_EIGHT_WORKER_CONTROLLER_READY",json.dumps({
-        "workers":workers,"active_capacity":4,"standby_capacity":4,
+        "workers":workers,"active_capacity":args.active_capacity,"standby_capacity":args.standby_capacity,
         "heartbeat_timeout":args.heartbeat_timeout,"lease_seconds":args.lease_seconds}),flush=True)
     try:
         if args.phase=="takeover":
