@@ -1,6 +1,15 @@
 name: MatrixFlow Hypercloud Distributed Fractal Image Campaign
 
 on:
+  push:
+    branches:
+      - matrixflow-hypercloud-image-generation-v1
+    paths:
+      - "experiments/hardware_pool/compute_benchmarks.py"
+      - "experiments/hardware_pool/image_generation_campaign.py"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/test_image_generation_campaign.py"
+      - ".github/workflows/matrixflow-hypercloud-fractal-image.yml"
   workflow_dispatch:
     inputs:
       image_width:
@@ -96,10 +105,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
-          IMAGE_WIDTH: ${{ inputs.image_width }}
-          IMAGE_HEIGHT: ${{ inputs.image_height }}
-          IMAGE_ITERATIONS: ${{ inputs.max_iterations }}
-          IMAGE_TIMEOUT: ${{ inputs.image_timeout }}
+          IMAGE_WIDTH: ${{ inputs.image_width || '2048' }}
+          IMAGE_HEIGHT: ${{ inputs.image_height || '2048' }}
+          IMAGE_ITERATIONS: ${{ inputs.max_iterations || '180' }}
+          IMAGE_TIMEOUT: ${{ inputs.image_timeout || '900' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -142,10 +151,10 @@ jobs:
         with:
           name: matrixflow-hypercloud-fractal-image
           path: |
-            $RUNNER_TEMP/matrixflow-fractal.png
-            $RUNNER_TEMP/matrixflow-fractal-report.json
-            $RUNNER_TEMP/hypercloud-image-controller.log
-            $RUNNER_TEMP/hypercloud-image-tunnel.log
+            ${{ runner.temp }}/matrixflow-fractal.png
+            ${{ runner.temp }}/matrixflow-fractal-report.json
+            ${{ runner.temp }}/hypercloud-image-controller.log
+            ${{ runner.temp }}/hypercloud-image-tunnel.log
           if-no-files-found: warn
           retention-days: 30
 
