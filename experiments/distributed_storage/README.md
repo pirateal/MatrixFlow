@@ -28,7 +28,7 @@ Allowlisted operations are `ping`, `begin_blob`, `manifest`, `put_chunk`, `get_c
 - Manifests are paginated so large models do not create oversized control frames.
 - Uploads stream over one MuxTunnel stream; the controller does not need a full temporary copy of a model.
 - Replication pipes source chunks to the target over paired streams, verifying each chunk and the final whole-file digest.
-- Interrupted uploads resume from a storage-node missing-chunk bitmap. The upstream HTTP source is currently read again from its beginning after a controller restart; the node skips retransmission of chunks it already has. Selective HTTP Range resume is future work.
+- Interrupted uploads resume from a storage-node missing-chunk bitmap. When a partial blob has a fixed whole-file SHA-256 and size, the model gateway now requests only contiguous missing byte ranges from Hugging Face, validates every HTTP 206 `Content-Range`, streams those ranges directly through the existing MuxTunnel, and requires whole-file verification before replication. If the upstream ignores Range, the gateway falls back to the existing sequential streaming path; it never treats a partial blob as complete.
 - Worker identity comes from the authenticated MuxTunnel session. The storage protocol does not accept arbitrary shell commands, host/port forwarding, or user-supplied worker identities.
 
 ## Hugging Face model cache API
@@ -128,3 +128,10 @@ No Hugging Face token, signed CDN URL, object-store secret, session token or pri
 6. Add storage quotas, cache pinning/eviction, replica health, measured throughput, read latency, replication overhead and recovery time.
 
 The existing MatrixFlow network and controller handover work remain the source of truth. No parallel overlay or general-purpose public file server is introduced.
+
+
+## Selective HTTP Range recovery (2027-01-02)
+
+`ModelCacheGateway.cache_file" now detects an incomplete primary-worker blob and resumes it from the missing-chunk manifest when the original upload fixed a whole-file SHA-256 and total size. Adjacent missing chunks are coalesced into one HTTP Range request. Each response must be HTTP 206 with an exact `Content-Range" and matching byte count; the storage node then finalizes and verifies the complete file before replicas or the optional durable archive are updated.
+
+The deterministic regression test interrupts a 91,337-byte synthetic model after its first 8 KiB chunk, then verifies that the gateway requests only the remaining byte range, uploads the 11 missing chunks, and obtains identical whole-file SHA-256 receipts from all three storage workers. The test uses an in-memory HTTP response and local MuxTunnel peers; it does not download a real model from Hugging Face.
