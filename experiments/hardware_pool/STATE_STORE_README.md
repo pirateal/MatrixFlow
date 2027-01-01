@@ -11,3 +11,6 @@ The current hosted qualification is rerun after the exact-key-path fix and the g
 
 
 Workflow command cleanup: the duplicate timeout invocation has been removed; the next hosted run will validate both controller generations and all eight worker exits.
+
+
+The last complete qualification passed: run 53111280593 (13/13 jobs). It verified the remote worker state write/read and identical primary/mirror Git blob SHA-1s. The next qualification additionally publishes a run-scoped configuration from x86-64 worker 1 and restores it on ARM64 worker 5, checking the restored bytes.
