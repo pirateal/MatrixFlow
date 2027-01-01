@@ -335,6 +335,12 @@ def run_worker_session(args, record):
         send_frame(stream,{"type":"hello","node_id":args.worker_id,"repo":args.repo,
             "run_id":str(args.run_id),"github_token":args.github_token,
             "proof":token_proof(args.github_token,nonce,args.worker_id,str(args.run_id))})
+        # The controller waits for the entire worker cohort before sending the
+        # welcome frame. Hosted ARM64 jobs can be queued longer than the short
+        # TLS challenge timeout, so use the configured rendezvous/join timeout
+        # here to keep early authenticated workers reserved until the cohort is
+        # complete. This does not extend the initial TLS challenge timeout.
+        stream.settimeout(max(25, args.timeout))
         welcome=recv_frame(stream)
         if welcome.get("type")!="welcome" or welcome.get("worker")!=args.worker_id:
             raise PermissionError("controller did not authorize this worker")
