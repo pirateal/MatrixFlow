@@ -188,6 +188,45 @@ def qualify_swarm_storage(controller, manager, args):
             "verified": readback["verified"] and materialized["verified"],
         }
         print("MATRIXFLOW_SWARM_STORAGE_PASS", json.dumps(record, sort_keys=True), flush=True)
+
+        if args.hf_repository:
+            from model_cache import ModelCacheGateway
+            durable_store = None
+            if args.hf_durable_archive:
+                from object_store import S3CompatibleObjectStore
+                durable_store = S3CompatibleObjectStore.from_environment()
+            gateway = ModelCacheGateway(volume, durable_store=durable_store)
+            hf_receipt = gateway.cache_huggingface_model(
+                args.hf_repository,
+                args.hf_revision,
+                primary_node=primary,
+                replica_nodes=replicas,
+                weight_patterns=args.hf_weight_pattern or None,
+                max_total_bytes=args.hf_max_total_bytes or None,
+            )
+            materialize_node = args.hf_materialize_node or replicas[0]
+            if materialize_node not in clients:
+                raise ValueError("requested model materialization node is not online")
+            local_model = gateway.materialize_model_files(
+                hf_receipt, materialize_node,
+            )
+            hf_record = {
+                "repository": hf_receipt["repository"],
+                "requested_revision": hf_receipt["requested_revision"],
+                "resolved_revision": hf_receipt["resolved_revision"],
+                "file_count": hf_receipt["file_count"],
+                "selected_weight_files": hf_receipt["selected_weight_files"],
+                "known_total_size_bytes": hf_receipt["known_total_size_bytes"],
+                "primary_node": primary, "replica_nodes": replicas,
+                "materialized_on": materialize_node,
+                "materialized_file_count": local_model["file_count"],
+                "verified": local_model["verified"],
+                "durable_archive_enabled": durable_store is not None,
+                "manifest_sha256": hf_receipt["manifest_sha256"],
+            }
+            print("MATRIXFLOW_LLM_MODEL_CACHE_PASS", json.dumps(hf_record, sort_keys=True), flush=True)
+        elif args.hf_durable_archive:
+            raise ValueError("--hf-durable-archive requires --hf-repository")
         return record
 
 
@@ -411,6 +450,12 @@ def main():
     c.add_argument("--checkpoint",action="store_true")
     c.add_argument("--storage-test-size",type=int,default=5*1024*1024)
     c.add_argument("--storage-chunk-size",type=int,default=1024*1024)
+    c.add_argument("--hf-repository",default=os.getenv("MATRIXFLOW_HF_REPOSITORY"))
+    c.add_argument("--hf-revision",default=os.getenv("MATRIXFLOW_HF_REVISION","main"))
+    c.add_argument("--hf-weight-pattern",action="append",default=[])
+    c.add_argument("--hf-max-total-bytes",type=int,default=0)
+    c.add_argument("--hf-materialize-node",default=os.getenv("MATRIXFLOW_HF_MATERIALIZE_NODE",""))
+    c.add_argument("--hf-durable-archive",action="store_true")
     w=sub.add_parser("worker")
     w.add_argument("--worker-id",choices=DEFAULT_WORKERS,required=True)
     w.add_argument("--github-token",default=os.getenv("GITHUB_TOKEN"))
@@ -439,6 +484,10 @@ def main():
             parser.error("storage test size must be between 1 byte and 128 MiB")
         if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
             parser.error("storage chunk size must be between 1 byte and 16 MiB")
+        if args.hf_max_total_bytes < 0:
+            parser.error("--hf-max-total-bytes cannot be negative")
+        if args.hf_durable_archive and not args.hf_repository:
+            parser.error("--hf-durable-archive requires --hf-repository")
         raise SystemExit(run_controller(args))
     last_generation=0
     completed=0
