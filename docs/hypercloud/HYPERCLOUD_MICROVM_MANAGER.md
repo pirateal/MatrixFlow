@@ -103,7 +103,7 @@ python3 experiments/hypercloud/server.py --host 127.0.0.1 --port 8787 \
   --pool-db /var/lib/matrixflow/pool.sqlite3
 ```
 
-Enter that token in the dashboard's VM control section. Without the environment variable, all VM write requests are disabled (HTTP 503). Missing or incorrect bearer tokens are rejected (HTTP 401). The API accepts only typed JSON payloads and rejects unknown fields. Keep the dashboard bound to localhost or place it behind an authenticated HTTPS access layer; do not expose the control endpoint publicly without access protection.
+Enter that token in the dashboard's VM control section. The server enables the write API only for tokens at least 32 characters long. Without a valid environment token, all VM write requests are disabled (HTTP 503). Missing or incorrect bearer tokens are rejected (HTTP 401). Targeted creates must name an online active worker with a matching architecture; stop requests must match a controller-registered running VM and its owning worker. The API accepts only typed JSON payloads and rejects unknown fields. Keep the dashboard bound to localhost or place it behind an authenticated HTTPS access layer; do not expose the control endpoint publicly without access protection.
 
 ## Qualification evidence
 
