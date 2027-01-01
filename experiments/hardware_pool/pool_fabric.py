@@ -6,8 +6,12 @@ MuxTunnel session and a single bounded control stream. No new public listener,
 arbitrary shell, or worker-to-host port forwarding is introduced.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, socket, struct, tempfile, threading, time
+import argparse, hashlib, json, os, socket, struct, sys, tempfile, threading, time
 from pathlib import Path
+
+_STORAGE_PATH = str(Path(__file__).resolve().parents[1] / "distributed_storage")
+if _STORAGE_PATH not in sys.path:
+    sys.path.insert(0, _STORAGE_PATH)
 
 from pool_manager import HardwarePool
 from worker import WorkerRuntime
@@ -170,9 +174,8 @@ def qualify_swarm_storage(controller, manager, args):
             "replica_count": receipt["replica_count"],
             "size_bytes": receipt["size_bytes"], "sha256": receipt["sha256"],
             "chunk_size": args.storage_chunk_size,
-            "chunks": len(receipt["replica_acknowledgements"][0].get("replicated_chunks", []))
-                if isinstance(receipt["replica_acknowledgements"][0].get("replicated_chunks"), list)
-                else None,
+            "chunks": (receipt["size_bytes"] + args.storage_chunk_size - 1)
+                // args.storage_chunk_size,
             "replica_acks": len(receipt["replica_acknowledgements"]),
             "recovered_from": readback["source_node"], "verified": readback["verified"],
         }
@@ -419,13 +422,13 @@ def main():
     args=parser.parse_args()
     if not all((args.github_token,args.repo,args.run_id)):
         parser.error("GitHub token, repository and run ID are required")
+    if args.mode=="worker":
+        if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
+            parser.error("storage chunk size must be between 1 byte and 16 MiB")
     if args.mode=="controller":
         if not all((args.branch,args.head_sha)): parser.error("controller requires branch and head SHA")
         if args.storage_test_size <= 0 or args.storage_test_size > 128 * 1024 * 1024:
             parser.error("storage test size must be between 1 byte and 128 MiB")
-        if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
-            parser.error("storage chunk size must be between 1 byte and 16 MiB")
-    else:
         if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
             parser.error("storage chunk size must be between 1 byte and 16 MiB")
         raise SystemExit(run_controller(args))
