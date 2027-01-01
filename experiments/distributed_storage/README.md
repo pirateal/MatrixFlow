@@ -1,6 +1,6 @@
 # MatrixFlow Distributed Storage and Model Cache
 
-**Status:** Initial local storage engine and unit tests. Hosted replication is not yet qualified.
+**Status:** Initial local storage engine and unit tests pass on GitHub-hosted Ubuntu x86-64 and ARM64. Remote replication and failover are not yet qualified.
 
 This subsystem provides durable file/chunk semantics to the existing MatrixFlow worker pool and handover controller. It is not a new networking stack and does not make a temporary GitHub runner's local disk permanent.
 
@@ -42,3 +42,8 @@ Reuse the existing authenticated MatrixFlow reverse-link/MuxTunnel fabric. Bind 
 ## Next qualification
 
 Two-store replication, process restart/resume, primary-loss promotion, replacement-worker retrieval, then x86-64 and ARM64 hosted tests. Add real model acquisition only after storage and handover pass.
+
+
+## Hosted foundation result
+
+GitHub Actions run 53117017532 passed on both Ubuntu 24.04 x86-64 and Ubuntu 24.04 ARM64. Each architecture ran all seven unit tests successfully. This qualifies the storage primitive across the two supported runner architectures; it does not yet qualify network replication, durable handover, or model-download proxying.
