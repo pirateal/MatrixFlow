@@ -78,6 +78,18 @@ def main():
                 seq=batch_no*args.batch+j
                 payload=make_payload(seq)
                 pool.submit(f"task-{seq:09d}","fp4.vector_add",payload,max_attempts=3)
+            # Keep the queue bounded: wait for this batch to finish before
+            # submitting the next one, so the test measures sustained service
+            # rather than creating an unbounded backlog.
+            batch_deadline=time.monotonic()+90
+            while time.monotonic()<batch_deadline:
+                states=[pool.task(f"task-{batch_no*args.batch+j:09d}")["status"]
+                        for j in range(args.batch)]
+                if all(state=="completed" for state in states):
+                    break
+                time.sleep(.1)
+            else:
+                raise TimeoutError(f"batch {batch_no} did not drain within 90 seconds")
             if batch_no%20==0:
                 # Reopen the same durable database through a fresh manager object.
                 pool=HardwarePool(db,active_capacity=4,standby_capacity=4,
@@ -90,7 +102,6 @@ def main():
                 elapsed=time.monotonic()-started
                 print("SOAK_PROGRESS",json.dumps({"elapsed_s":round(elapsed,1),"batch":batch_no,
                       "submitted":batch_no*args.batch,**counts}),flush=True)
-            time.sleep(.02)
         # Drain all submitted work before stopping workers.
         drain_deadline=time.monotonic()+180
         while time.monotonic()<drain_deadline:
