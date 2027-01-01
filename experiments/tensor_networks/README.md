@@ -30,10 +30,10 @@ This isolated research track follows the 2027-01-01 Tensor Networks + ZH-Calculu
 - Add treewidth-inspired heuristics only after a reliable baseline exists.
 
 ### B2 — ZH rewrite research
-- Implemented a first exact phase-free subset: Z spiders, X spiders (unnormalised parity convention), H-box tensors, and a normalized Hadamard edge.
-- Implemented local same-colour spider fusion across exactly one shared leg. The rewrite checks the input generators and verifies the contracted tensor equals the fused canonical generator before returning it.
-- This is a small, tested generator/rewrite subset, not a complete ZH-calculus implementation. Phases, general graph rewriting, and a complete calculus rule set remain out of scope until specified.
-- Next: add phase labels and a formally defined scalar/normalization policy, then test additional identities with exact or high-precision semantics.
+- Implemented a real 0/pi phase subset: Z spiders, X spiders (unnormalised parity convention), H-box tensors, and a normalized Hadamard edge.
+- Implemented local same-colour spider fusion across exactly one shared leg. The rewrite checks the input generators and verifies the contracted tensor equals the fused canonical generator before returning it; 0/pi phases add modulo two.
+- This is a small, tested generator/rewrite subset, not a complete ZH-calculus implementation. General phases, arbitrary graph rewriting, and a complete calculus rule set remain out of scope until specified.
+- Scalar and normalization conventions are explicit: the X spider uses an unnormalised parity tensor; the two-leg Hadamard is normalized.
 
 ### Later gates
 - MPS/TT and tree tensor-network forms; compression only with explicit error bounds.
