@@ -84,3 +84,18 @@ This is not KVM acceleration or persistent VM hosting. Hosted-runner KVM remains
 2. Add controller-scheduled restore/boot from a verified replica after source-worker loss.
 3. Qualify restart/recovery across a controller process restart and a worker disappearing during replication, including partial-replica cleanup/retry.
 4. Keep guest networking and public exposure disabled until authenticated routing and isolation are separately qualified.
+
+## 2027-01-02 follow-up — checkpoint replica dashboard telemetry
+
+**Qualification:** [full run 53144592699](https://github.com/pirateal/MatrixFlow/actions/runs/53144592699) passed on Ubuntu x86-64 and ARM64.
+
+- 110 tests passed on each architecture (220 total test executions).
+- Both jobs passed checkpoint export, replication, controller reconciliation, dashboard/API telemetry, HardwarePool regressions and the real queued QEMU guest lifecycle.
+- Both emitted `MATRIXFLOW_VM_CHECKPOINT_REPLICATED` for a 1 MiB checkpoint with two verified peer acknowledgements.
+- Both emitted `MATRIXFLOW_HYPERCLOUD_REMOTE_VM_COMMAND_START_GUEST_RECOVER_STOP_PASS`.
+- The dashboard and `/api/vms` endpoint now expose completed checkpoint receipts, source VM/image, guest architecture, replica worker identities, each peer's current online/role state, disk size and SHA-256 prefix.
+- Missing checkpoint replication tables remain a valid not-yet-configured state; the dashboard does not invent checkpoint records.
+
+### Next engineering step
+
+Implement typed restore-from-replica commands. A restore must be pinned to a worker that actually holds a verified replica, enforce matching guest architecture and an installed allowlisted kernel/initramfs image, create a new VM identity, verify the restored disk before QEMU start, and update VM inventory only after guest startup succeeds. Then qualify source-worker loss during replication and controller restart during restore. Guest networking remains disabled.
