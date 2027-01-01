@@ -36,6 +36,10 @@ SERVICE_CATALOG = {
         "capability": "compute.fp4_vector", "protocol_version": 1,
         "description": "Large deterministic FP4 add and XOR vector workloads.",
     },
+    "compute.fp8.vector": {
+        "capability": "compute.fp8_vector", "protocol_version": 1,
+        "description": "Deterministic eight-bit byte-cell add and XOR comparison workload.",
+    },
     "compute.matrix.int32": {
         "capability": "compute.int32_gemm", "protocol_version": 1,
         "description": "Deterministic signed INT32 matrix multiplication.",
