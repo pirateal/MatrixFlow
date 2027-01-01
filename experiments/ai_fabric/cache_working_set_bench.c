@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
            This measures latency sensitivity, not bulk memory bandwidth. */
         size_t stride=64/sizeof(uint64_t), slots=n/stride;
         size_t *next=malloc(slots*sizeof(*next));
-        if(!next || slots<2) { free(perm); free(next); free(a); return 3; }
+        if(!next || slots<2) { free(next); free(a); return 3; }
         size_t *perm=malloc(slots*sizeof(*perm));
         if(!perm) { free(next); free(a); return 4; }
         for(size_t i=0;i<slots;++i) perm[i]=i;
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         sink^=checksum^(uint64_t)p;
         printf("{\"working_set_bytes\":%zu,\"stream_repetitions\":%d,\"stream_median_GB_per_s\":%.4f,\"dependent_chase_median_ns\":%.3f,\"samples\":7,\"checksum\":%" PRIu64 "}\n",
                bytes,reps,median(bw,7),median(lat,7),checksum);
-        free(next); free(a);
+        free(perm); free(next); free(a);
     }
     fprintf(stderr,"sink=%" PRIu64 "\n",(uint64_t)sink);
     return 0;
