@@ -1,9 +1,9 @@
-name: MatrixFlow Eight-Worker Autonomous Hardware Pool
+name: MatrixFlow GitHub State Network Qualification
 on:
   workflow_dispatch:
   push:
     branches:
-      - matrixflow-hardware-pool-remote-v2
+      - matrixflow-github-state-network-v1
     paths:
       - "experiments/hardware_pool/**"
       - ".github/workflows/matrixflow-eight-worker-pool.yml"
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-hardware-pool-remote-v2
+          ref: matrixflow-github-state-network-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-hardware-pool-remote-v2
+          ref: matrixflow-github-state-network-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -79,7 +79,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-hardware-pool-remote-v2
+          ref: matrixflow-github-state-network-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -146,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-hardware-pool-remote-v2
+          ref: matrixflow-github-state-network-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-hardware-pool-remote-v2
+          ref: matrixflow-github-state-network-v1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
