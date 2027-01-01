@@ -1,0 +1,28 @@
+name: MatrixFlow Distributed Storage Foundation
+on:
+  push:
+    branches: [matrixflow-distributed-storage-model-cache-v1]
+    paths: [experiments/distributed_storage/**, .github/workflows/matrixflow-distributed-storage.yml]
+  pull_request:
+    paths: [experiments/distributed_storage/**, .github/workflows/matrixflow-distributed-storage.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify runner
+        run: python3 -c "import platform; print(platform.machine(), platform.platform())"
+      - name: Run storage tests
+        run: python3 -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
