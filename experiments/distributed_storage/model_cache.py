@@ -47,7 +47,6 @@ class _SafeHubRedirectHandler(urllib.request.HTTPRedirectHandler):
             redirected.netloc.lower() != original.netloc.lower()
         ):
             result.remove_header("Authorization")
-            result.remove_unredirected_header("Authorization")
         return result
 
 
