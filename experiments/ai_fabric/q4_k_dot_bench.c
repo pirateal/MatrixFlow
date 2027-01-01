@@ -11,6 +11,7 @@
 #define REPS 9
 
 static uint32_t state = 0x4d46504bu;
+static volatile float benchmark_sink;
 static uint32_t rnd(void) {
     state ^= state << 13; state ^= state >> 17; state ^= state << 5;
     return state;
@@ -48,7 +49,7 @@ static void unpack_scale_min(const uint8_t packed[12], uint8_t scales[8], uint8_
         }
     }
 }
-static float matrixflow_dot_q4k_q8k(const block_q4_K *x, const block_q8_K *y, int nb) {
+static __attribute__((noinline)) float matrixflow_dot_q4k_q8k(const block_q4_K *x, const block_q8_K *y, int nb) {
     float total = 0.0f;
     for (int b = 0; b < nb; ++b) {
         uint8_t scales[8], mins[8];
@@ -77,7 +78,7 @@ static float matrixflow_dot_q4k_q8k(const block_q4_K *x, const block_q8_K *y, in
     }
     return total;
 }
-static float ggml_dot_q4k_q8k(const block_q4_K *x, const block_q8_K *y, int nb) {
+static __attribute__((noinline)) float ggml_dot_q4k_q8k(const block_q4_K *x, const block_q8_K *y, int nb) {
     float result = 0.0f;
     ggml_vec_dot_q4_K_q8_K_generic(nb * KQ, &result, sizeof(float),
                                   x, sizeof(block_q4_K), y, sizeof(block_q8_K), 1);
@@ -110,9 +111,11 @@ int main(int argc, char **argv) {
     for (int r = 0; r < REPS; ++r) {
         double t = now_s();
         got = matrixflow_dot_q4k_q8k(qa, qb, nb);
+        benchmark_sink = got;
         mt[r] = (now_s() - t) * 1e3;
         t = now_s();
         float check = ggml_dot_q4k_q8k(qa, qb, nb);
+        benchmark_sink = check;
         gt[r] = (now_s() - t) * 1e3;
         if (fabsf(check - ref) > tolerance) return 4;
     }
