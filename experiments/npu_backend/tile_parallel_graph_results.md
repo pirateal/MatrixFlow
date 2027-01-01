@@ -101,3 +101,27 @@ With three workers, the repeated chunk sweep was nearly flat:
 The first sweep had wider variation and suggested different apparent winners. The repeat shows that chunk-size differences are within a narrow band and should not be over-interpreted. Three workers remains the best measured choice in this repeat, but the gain is modest (about 3.5% x86_64 and 8.8% ARM64). At 65,536 lanes, pool dispatch remains slower than sequential; at 262,144 lanes the result is close to break-even. Keep sequential as default until a runtime policy can amortize setup and dispatch reliably.
 
 A compile-time reporting-format defect was caught in a follow-up strict build and fixed before this repeat run. The earlier successful sweep run (53169736906) validated the compute configurations, but its JSON header still printed the default worker label; the repeat run records the actual compile-time worker and chunk values explicitly. No computation mismatch was observed.
+
+
+## Conservative size threshold and crossover test (2027-01-02)
+
+Based on the repeat sweeps, raised the sequential-to-parallel threshold from 2,048 to 8,192 tiles and added a 524,288-lane test (exactly 8,192 64-lane tiles). The workflow passed on both architectures: [run 53170305760](https://github.com/pirateal/MatrixFlow/actions/runs/53170305760).
+
+With three workers and a 256-tile chunk, the new threshold keeps 65,536 and 262,144 lanes on the sequential path, and dispatches the pool at 524,288 lanes and above.
+
+| Lanes | Tiles | ARM64 speedup | x86_64 speedup |
+|---:|---:|---:|---:|
+| 65,536 | 1,024 | 1.008x | 0.986x |
+| 262,144 | 4,096 | 1.034x | 1.009x |
+| 524,288 | 8,192 | **1.096x** | 1.016x |
+| 1,048,576 | 16,384 | **1.109x** | 1.014x |
+
+This is a conservative size gate, not proof of a universal cache boundary. ARM64 sees a useful gain at 8,192 tiles; x86_64 sees only about 1–2%, which is close enough to measurement noise that a calibrated runtime should be allowed to keep sequential execution on that architecture. The current benchmark pool is still created before each case and initialization is reported separately; a production runtime should create/reuse workers lazily and amortize startup across graph invocations.
+
+The current policy remains provisional:
+- Always retain a sequential exact path.
+- Do not dispatch below 8,192 tiles by default.
+- At or above that size, enable parallelism only when runtime calibration on the current CPU shows a stable benefit.
+- Preserve the three-slot graph memory layout.
+
+The next step is to implement the calibrated runtime policy and compare it against these fixed configurations over repeated invocations. No Qualcomm accelerator has been exercised.
