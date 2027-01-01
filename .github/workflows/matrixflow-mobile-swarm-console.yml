@@ -54,7 +54,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     permissions:
-      contents: read
+      contents: write
       issues: write
       actions: read
     steps:
@@ -72,6 +72,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
+          MATRIXFLOW_STATE_REPOSITORY: ${{ vars.MATRIXFLOW_STATE_REPOSITORY }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -184,6 +186,10 @@ jobs:
           python experiments/hardware_pool/pool_fabric.py worker \
             --worker-id "${{ matrix.worker_id }}" \
             --issue-number 526 \
+            --restore-config-prefix "swarm/config/" \
+            --restore-config-dir "$RUNNER_TEMP/matrixflow-config" \
+            --restore-required \
+            --restore-wait-seconds 120 \
             --timeout 240 \
             --duration 1800 \
             --max-generations 1
