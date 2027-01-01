@@ -48,7 +48,7 @@ jobs:
             -I llama.cpp/ggml/src -I llama.cpp/ggml/include -I llama.cpp/ggml/src/ggml-cpu \
             experiments/ai_fabric/q4_simd_bench.c "$CPU_LIB" "$BASE_LIB" \
             -lstdc++ -lm -lpthread -o q4_ggml_compare
-          ./q4_ggml_compare 16384 > q4-ggml-compare.json
+          LD_LIBRARY_PATH="$PWD/llama.cpp/build/bin:${LD_LIBRARY_PATH:-}" ./q4_ggml_compare 16384 > q4-ggml-compare.json
           python3 experiments/ai_fabric/validate_q4_simd.py q4-ggml-compare.json
       - name: Capture runner features
         run: |
