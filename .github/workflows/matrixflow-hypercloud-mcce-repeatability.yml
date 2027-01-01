@@ -1,0 +1,306 @@
+name: MatrixFlow HyperCloud MCCE Repeatability
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/cache_compute/**"
+      - ".github/workflows/matrixflow-cache-compute-repeatability.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-cache-compute-repeatability-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  repeatability:
+    name: "Repeat ${{ matrix.replicate }} / ${{ matrix.profile }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - profile: ubuntu-x64-standard
+            runner: ubuntu-latest
+            expected_arch: x86_64
+            replicate: 1
+            order_seed: 17
+          - profile: ubuntu-x64-standard
+            runner: ubuntu-latest
+            expected_arch: x86_64
+            replicate: 2
+            order_seed: 31
+          - profile: ubuntu-x64-standard
+            runner: ubuntu-latest
+            expected_arch: x86_64
+            replicate: 3
+            order_seed: 47
+          - profile: ubuntu-arm64-standard
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+            replicate: 1
+            order_seed: 61
+          - profile: ubuntu-arm64-standard
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+            replicate: 2
+            order_seed: 73
+          - profile: ubuntu-arm64-standard
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+            replicate: 3
+            order_seed: 89
+    steps:
+      - name: Checkout MCCE and existing FP4/cache sources
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/cache
+            experiments/cache_compute
+            experiments/runner_probe
+            experiments/simd
+
+      - name: Record this allocation's actual hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/runner_probe/probe.py > runner-inventory.json
+          cc -O2 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/runner_probe/cpu_feature_probe.c \
+            -o cpu_feature_probe
+          ./cpu_feature_probe > cpu-features.json
+          python experiments/runner_probe/validate_cpu_features.py cpu-features.json
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+          echo "MCCE_REPLICATE=${{ matrix.replicate }}"
+          echo "MCCE_ORDER_SEED=${{ matrix.order_seed }}"
+
+      - name: Compile with runtime-dispatched FP4 kernels
+        shell: bash
+        run: |
+          set -euo pipefail
+          SVE_OBJECT=()
+          if [ "$(uname -m)" = "aarch64" ]; then
+            cc -O3 -std=c11 -Wall -Wextra -Werror -march=armv8.2-a+sve \
+              -Iexperiments/runner_probe -Iexperiments/simd \
+              -c experiments/simd/matrixflow_fp4_sve.c -o "$RUNNER_TEMP/matrixflow_fp4_sve.o"
+            SVE_OBJECT+=("$RUNNER_TEMP/matrixflow_fp4_sve.o")
+          fi
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            -Iexperiments/runner_probe -Iexperiments/simd \
+            experiments/runner_probe/matrixflow_cpu_features.c \
+            experiments/simd/matrixflow_fp4_kernels.c \
+            experiments/cache_compute/cache_compute_engine.c \
+            "${SVE_OBJECT[@]}" -o cache_compute_engine
+
+      - name: Run randomized-order repeatability benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./cache_compute_engine --max-bytes 67108864 --repeats 3 \
+            --order-seed "${{ matrix.order_seed }}" > mcce-results.json
+          python -m json.tool mcce-results.json > /dev/null
+          python experiments/cache_compute/validate_report.py mcce-results.json
+          cat mcce-results.json
+
+      - name: Upload independent allocation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mcce-repeat-${{ matrix.profile }}-r${{ matrix.replicate }}
+          path: |
+            runner-inventory.json
+            cpu-features.json
+            mcce-results.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  aggregate:
+    name: Aggregate six independent allocations
+    needs: repeatability
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout MCCE report validator
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/cache_compute
+
+      - name: Download all six allocation reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: matrixflow-mcce-repeat-*
+          path: repeatability-artifacts
+          merge-multiple: false
+
+      - name: Compare allocation-to-allocation repeatability
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, json, os, re, statistics
+          from collections import defaultdict
+
+          paths = glob.glob(
+              "repeatability-artifacts/**/mcce-results.json", recursive=True
+          )
+          assert len(paths) == 6, f"Expected six independent reports, found {paths}"
+
+          runs = defaultdict(list)
+          for path in paths:
+              artifact = os.path.basename(os.path.dirname(path))
+              match = re.search(r"-r([123])$", artifact)
+              assert match, f"Cannot parse replicate from {artifact}"
+              repeat = int(match.group(1))
+              with open(path, encoding="utf-8") as stream:
+                  report = json.load(stream)
+              inventory_path = os.path.join(os.path.dirname(path), "runner-inventory.json")
+              with open(inventory_path, encoding="utf-8") as stream:
+                  inventory = json.load(stream)
+              lscpu = inventory.get("cpu", {}).get("lscpu", "")
+              model = next(
+                  (line.split(":", 1)[1].strip()
+                   for line in lscpu.splitlines()
+                   if line.strip().startswith("Model name:")),
+                  inventory.get("cpu", {}).get("processor") or "model unavailable",
+              )
+              runner_name = inventory.get("runner", {}).get("RUNNER_NAME", "unknown")
+              arch = report["architecture"]
+              assert arch in {"x86_64", "aarch64"}
+              assert report["correctness"] == "passed"
+              runs[arch].append((repeat, report, artifact, model, runner_name))
+
+          assert len(runs["x86_64"]) == 3, runs.keys()
+          assert len(runs["aarch64"]) == 3, runs.keys()
+
+          for arch in ("x86_64", "aarch64"):
+              runs[arch].sort(key=lambda item: item[0])
+              assert [x[0] for x in runs[arch]] == [1, 2, 3]
+
+          profile_maps = {}
+          for arch in ("x86_64", "aarch64"):
+              profile_maps[arch] = []
+              for repeat, report, artifact, model, runner_name in runs[arch]:
+                  profiles = {
+                      item["bytes_per_input_array"]: item
+                      for item in report["profiles"]
+                  }
+                  profile_maps[arch].append(
+                      (repeat, report, profiles, artifact, model, runner_name)
+                  )
+              reference_sizes = set(profile_maps[arch][0][2])
+              for _, _, profiles, _, _, _ in profile_maps[arch][1:]:
+                  assert set(profiles) == reference_sizes, "profile coverage differs"
+
+          def strategies(profile):
+              return {item["id"]: item for item in profile["strategies"]}
+
+          # Verify every run is computing identical logical results, then verify
+          # the results are also byte-identical across all six allocations.
+          all_checksums = {}
+          for arch in ("x86_64", "aarch64"):
+              for repeat, report, profiles, artifact, model, runner_name in profile_maps[arch]:
+                  for size, profile in profiles.items():
+                      for sid, item in strategies(profile).items():
+                          key = (size, sid)
+                          previous = all_checksums.get(key)
+                          if previous is None:
+                              all_checksums[key] = item["checksums"]
+                          else:
+                              assert item["checksums"] == previous, (
+                                  f"cross-allocation output differs: {arch} "
+                                  f"repeat {repeat}, {size} bytes, {sid}"
+                              )
+
+          sizes = sorted(profile_maps["x86_64"][0][2])
+          lines = [
+              "# MatrixFlow Cache Compute Engine — repeatability report",
+              "",
+              "- Three independent x86-64 runner allocations and three independent ARM64 allocations.",
+              "- Strategy order A/B/C is deterministically shuffled per replicate and profile; D is staged last to bound peak memory.",
+              "- All four strategies passed scalar-reference checks.",
+              "- Intermediate and final output checksums match across all six allocations.",
+              "- Timings are per-allocation medians of three runs; they are not pooled across architectures.",
+              "",
+              "## Hardware allocations",
+              "",
+              "| Architecture | Replicate | Runner | CPU model | L1 data | L2 | L3 | FP4 backend |",
+              "|---|---:|---|---|---:|---:|---:|---|",
+          ]
+
+          for arch in ("x86_64", "aarch64"):
+              for repeat, report, profiles, artifact, model, runner_name in profile_maps[arch]:
+                  cache = report["cache"]
+                  lines.append(
+                      f"| {arch} | {repeat} | {runner_name} | {model} | "
+                      f"{cache['l1_data_bytes']:,} | {cache['l2_bytes']:,} | "
+                      f"{cache['l3_bytes']:,} | {report['backend']} |"
+                  )
+
+          lines += [
+              "",
+              "## Strategy timings and speedups",
+              "",
+              "Speedup is baseline A time divided by strategy time; values above 1.0 are faster.",
+              "",
+              "| Arch | Input bytes / array | B/A median | C/A median | D/A median | D/A range across 3 allocations | D result |",
+              "|---|---:|---:|---:|---:|---:|---|",
+          ]
+
+          for arch in ("x86_64", "aarch64"):
+              for size in sizes:
+                  speedups = {"B": [], "C": [], "D": []}
+                  for repeat, report, profiles, artifact, model, runner_name in profile_maps[arch]:
+                      item = strategies(profiles[size])
+                      baseline = item["A"]["median_ms"]
+                      for sid in speedups:
+                          speedups[sid].append(baseline / item[sid]["median_ms"])
+                  median_values = {
+                      sid: statistics.median(values)
+                      for sid, values in speedups.items()
+                  }
+                  d_values = speedups["D"]
+                  if all(value > 1.0 for value in d_values) and median_values["D"] >= 1.03:
+                      verdict = "consistent positive signal"
+                  elif sum(value > 1.0 for value in d_values) >= 2:
+                      verdict = "mixed / modest signal"
+                  else:
+                      verdict = "not established"
+                  lines.append(
+                      f"| {arch} | {size:,} | {median_values['B']:.3f}x "
+                      f"| {median_values['C']:.3f}x | {median_values['D']:.3f}x "
+                      f"| {min(d_values):.3f}–{max(d_values):.3f}x | {verdict} |"
+                  )
+
+          lines += [
+              "",
+              "## Interpretation guardrails",
+              "",
+              "- Three allocations are an initial repeatability sample, not a final statistical characterization.",
+              "- A positive result must be checked against CPU model, cache topology, selected ISA backend and execution order.",
+              "- Do not use a single runner label as a permanent CPU/cache identity.",
+              "- Do not promote a strategy to the universal default from this sample alone.",
+          ]
+
+          os.makedirs("repeatability-summary", exist_ok=True)
+          with open("repeatability-summary/REPEATABILITY.md", "w", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload repeatability report
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mcce-repeatability-summary
+          path: repeatability-summary/REPEATABILITY.md
+          if-no-files-found: error
+          retention-days: 30
