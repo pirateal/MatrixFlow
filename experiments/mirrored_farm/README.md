@@ -64,3 +64,22 @@ These results reinforce the need for per-node hardware discovery and cache-aware
 ### Scope boundary
 
 The successful Farm A-to-Farm B transfer used GitHub Actions artifacts as the handoff/storage relay. It proves independent runner execution, mirrored x86/ARM membership, and integrity-checked cross-farm data exchange. It does **not** prove a live worker-to-worker network path, independent farm controllers, or controller failover. Those remain separate qualification stages. A direct UDP/QUIC peer test is being run separately without Cloudflare ingress.
+
+## Direct peer networking result — run 53118471710
+
+The cross-farm x86-64/ARM64 direct-UDP experiment completed successfully as a workflow, including both worker jobs, cryptographic unit tests, STUN discovery, run-scoped X25519/AES-GCM rendezvous, and synchronized punch scheduling.
+
+The actual data-plane result was negative:
+
+- x86-64 sent 100 probes; received 0 peer probes and 0 acknowledgements.
+- ARM64 sent 100 probes; received 0 peer probes and 0 acknowledgements.
+- Both measured 100% probe loss; no RTT samples were available.
+- No invalid packets were received.
+- Both workers completed the 25-second probe window.
+- The direct QUIC data transfer was not attempted because the UDP path prerequisite did not pass.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53118471710
+
+Interpretation: authenticated control-plane rendezvous and synchronized coordination work, but this x86/ARM hosted-runner pair did not establish a direct UDP data path. NAT/firewall behavior or hosted-runner network policy may be preventing peer datagrams. This single run does not prove that every runner pair is incapable of direct UDP. A relay remains necessary as the reliable fallback; Cloudflare ingress has deliberately not been introduced in this experiment.
+
+The first attempt failed before networking because the runner image lacked the `cryptography` dependency. The workflow now installs the existing pinned `aioquic==1.10.0` dependency, after which both cryptographic test suites passed and the network probe ran.
