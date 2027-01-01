@@ -14,7 +14,7 @@ from worker import WorkerRuntime
 
 
 class DistributedComputeCampaignTests(unittest.TestCase):
-    def test_fifty_jobs_use_all_eight_leased_worker_runtimes(self) -> None:
+    def test_fifty_three_jobs_use_all_eight_leased_worker_runtimes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pool = HardwarePool(
                 Path(tmp) / "campaign.sqlite3",
