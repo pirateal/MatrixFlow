@@ -1,0 +1,168 @@
+name: MatrixFlow CPU MoE OpenCode Benchmark
+
+on:
+  push:
+    branches: [matrixflow-moe-opencode-benchmark-v1]
+    paths:
+      - '.github/workflows/matrixflow-moe-opencode-benchmark.yml'
+      - 'experiments/moe_opencode_benchmark/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model_name: DeepSeek-V2-Lite-Chat 16B Q4_K_M
+            hf_repo: tensorblock/DeepSeek-V2-Lite-Chat-GGUF
+            model_id: deepseek-v2-lite
+          - model_name: LFM2.5-8B-A1B Q4_K_M
+            hf_repo: LiquidAI/LFM2.5-8B-A1B-GGUF
+            model_id: lfm2.5-8b-a1b
+          - model_name: Qwen1.5-MoE-A2.7B-Chat Q4_K_M
+            hf_repo: tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF
+            model_id: qwen1.5-moe-a2.7b-chat
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check runner memory
+        run: |
+          mkdir -p results
+          free -h | tee results/runner-memory.txt
+          lscpu | tee results/cpu.txt
+          df -h . | tee results/disk.txt
+          python3 -c "import re; t=int(re.search(r'MemTotal:\\s+(\\d+)',open('/proc/meminfo').read()).group(1)); print(f'{t/1048576:.2f} GiB RAM'); assert t < 18*1024*1024"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git curl jq python3-venv libcurl4-openssl-dev libssl-dev
+          python3 -m venv .venv
+          . .venv/bin/activate
+          pip install --upgrade pip huggingface_hub
+      - name: Download Q4_K_M GGUF
+        env:
+          HF_REPO: ${{{ matrix.hf_repo }
+        run: |
+          . .venv/bin/activate
+          python - <<'PY'
+          import json, os, urllib.request
+          from huggingface_hub import hf_hub_download
+          repo=os.environ["HF_REPO"]
+          req=urllib.request.Request("https://huggingface.co/api/models/"+repo,headers={"User-Agent":"MatrixFlow-MoE-Benchmark/1.0"})
+          with urllib.request.urlopen(req,timeout=60) as r: info=json.load(r)
+          names=[x["rfilename"] for x in info.get("siblings",[])]
+          matches=[x for x in names if x.lower().endswith(".gguf") and "q4_k_m" in x.lower() and ".part" not in x.lower() and "-00001-of-" not in x.lower()]
+          if not matches: raise SystemExit("No single-file Q4_K_M GGUF found: "+str(names[:40]))
+          name=sorted(matches,key=lambda x:(len(x),x))[0]
+          print("Downloading",repo,name)
+          path=hf_hub_download(repo_id=repo,filename=name,local_dir="models")
+          json.dump({"repo":repo,"filename":name,"path":path},open("results/model.json","w"),indent=2)
+          PY
+          du -h models/*
+      - name: Build llama.cpp CPU server
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build llama.cpp/build --config Release -j2
+      - name: Start local CPU inference server
+        run: |
+          MODEL_PATH="$(find models -type f -name '*.gguf' | head -n1)"
+          nohup llama.cpp/build/bin/llama-server --model "$MODEL_PATH" --host 127.0.0.1 --port 8080 --ctx-size 2048 --threads 4 --threads-batch 4 --n-gpu-layers 0 --jinja > results/server.log 2>&1 &
+          echo $! > results/server.pid
+          for i in $(seq 1 180); do
+            curl -fsS http://127.0.0.1:8080/health >/dev/null && break
+            kill -0 "$(cat results/server.pid)" 2>/dev/null || { cat results/server.log; exit 1; }
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:8080/health
+          ps -o pid,rss,vsz,comm -p "$(cat results/server.pid)" | tee results/process-memory.txt
+          free -h | tee results/loaded-memory.txt
+      - name: Measure tokens per second
+        run: |
+          python3 - <<'PY'
+          import json,time,urllib.request
+          payload={"prompt":"You are a programming assistant. Explain how a C function safely checks a null pointer before dereferencing it.\n","n_predict":128,"temperature":0,"cache_prompt":False,"stream":False}
+          req=urllib.request.Request("http://127.0.0.1:8080/completion",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
+          start=time.time()
+          with urllib.request.urlopen(req,timeout=900) as r: result=json.load(r)
+          timing=result.get("timings",{})
+          out={"elapsed_seconds":round(time.time()-start,3),"prompt_tokens":timing.get("prompt_n"),"prompt_tokens_per_second":timing.get("prompt_per_second"),"generated_tokens":timing.get("predicted_n"),"generation_tokens_per_second":timing.get("predicted_per_second"),"timings":timing,"sample":result.get("content","")}
+          print(json.dumps(out,indent=2))
+          json.dump(out,open("results/speed.json","w"),indent=2)
+          assert out["generated_tokens"], "No generated tokens"
+          PY
+          curl -fsS http://127.0.0.1:8080/v1/models | tee results/openai-models.json
+      - name: Install OpenCode
+        run: |
+          npm install --global opencode-ai
+          opencode --version | tee results/opencode-version.txt
+      - name: Configure OpenCode
+        run: |
+          cat > opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "matrixflow/local-moe",
+            "providers": {
+              "matrixflow": {
+                "name": "MatrixFlow local llama.cpp",
+                "env": ["MATRIXFLOW_LOCAL_API_KEY"],
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": "http://127.0.0.1:8080/v1"},
+                "models": {
+                  "local-moe": {
+                    "name": "Local MoE benchmark model",
+                    "limit": {"context": 2048, "output": 512}
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          echo "MATRIXFLOW_LOCAL_API_KEY=local-test-key" >> "$GITHUB_ENV"
+          mkdir -p opencode-test
+      - name: Verify OpenCode tool calling
+        id: opencode_test
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          set +e
+          opencode run --format json --model matrixflow/local-moe --auto "Use your bash tool to create TOOL_CALL_SUCCESS.txt containing exactly: MatrixFlow OpenCode tool call passed. Then use bash to read it and report the exact contents. Execute the commands; do not merely describe them." 2>&1 | tee results/opencode-run.jsonl
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > results/opencode-exit-code.txt
+          if [ "$rc" -eq 0 ] && [ -f TOOL_CALL_SUCCESS.txt ] && grep -q "MatrixFlow OpenCode tool call passed" TOOL_CALL_SUCCESS.txt; then
+            echo "OPENCODE_TOOL_CALL=PASS" | tee results/opencode-status.txt
+          else
+            echo "OPENCODE_TOOL_CALL=FAIL" | tee results/opencode-status.txt
+          fi
+          exit 0
+      - name: Publish summary
+        if: always()
+        env:
+          MODEL_NAME: ${{{ matrix.model_name }
+          HF_REPO: ${{{ matrix.hf_repo }
+          OPENCODE_OUTCOME: ${{{ steps.opencode_test.outcome }
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import os,pathlib
+          print("## MatrixFlow CPU MoE benchmark")
+          print("Model: "+os.getenv("MODEL_NAME","unknown"))
+          print("Repository: "+os.getenv("HF_REPO","unknown"))
+          print("OpenCode step: "+os.getenv("OPENCODE_OUTCOME","unknown"))
+          for name,title in [("results/speed.json","Inference speed"),("results/process-memory.txt","Process RSS"),("results/loaded-memory.txt","System memory after load"),("results/opencode-status.txt","OpenCode tool-call result"),("results/opencode-version.txt","OpenCode version")]:
+            p=pathlib.Path(name)
+            if p.exists():
+              print("\n### "+title+"\n"+p.read_text()[:12000])
+          PY
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moe-opencode-${{{ matrix.model_id }
+          path: results/
+          if-no-files-found: warn
+          retention-days: 30
