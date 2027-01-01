@@ -63,13 +63,44 @@ def hardware_inventory() -> dict[str, Any]:
         "GPU tool presence is not proof of usable acceleration.",
         "Interface speed is not measured network throughput."]}
 
+def mandelbrot_tile(payload: dict[str, Any]) -> dict[str, Any]:
+    """Compute one deterministic Mandelbrot image tile; no filesystem or network access."""
+    full_width=payload.get("full_width"); full_height=payload.get("full_height")
+    x0=payload.get("x0"); y0=payload.get("y0")
+    width=payload.get("width"); height=payload.get("height")
+    max_iter=payload.get("max_iter",100)
+    values=(full_width,full_height,x0,y0,width,height,max_iter)
+    if any(type(v) is not int for v in values):
+        raise ValueError("Mandelbrot tile dimensions and coordinates must be integers")
+    if not (1<=full_width<=2048 and 1<=full_height<=2048 and
+            0<=x0<full_width and 0<=y0<full_height and
+            1<=width<=256 and 1<=height<=256 and
+            x0+width<=full_width and y0+height<=full_height and
+            1<=max_iter<=1000):
+        raise ValueError("Mandelbrot tile is outside bounded execution limits")
+    buf=bytearray(); total=0
+    for y in range(y0,y0+height):
+        cy=(y-full_height/2)*3.0/full_height
+        for x in range(x0,x0+width):
+            cx=(x-full_width/2)*3.5/full_width
+            zx=zy=0.0; k=0
+            while zx*zx+zy*zy<=4.0 and k<max_iter:
+                old_zx=zx
+                zx=zx*zx-zy*zy+cx
+                zy=2*old_zx*zy+cy
+                k+=1
+            buf.append(k&255); total+=k
+    return {"width":width,"height":height,"pixels":width*height,
+            "pixel_iterations":total,"sha256":hashlib.sha256(buf).hexdigest()}
+
+
 def validate_task(task: Any) -> dict[str, Any]:
     if not isinstance(task,dict): raise ValueError("task must be a JSON object")
     if task.get("protocol_version",1)!=1: raise ValueError("unsupported protocol_version")
     task_id=task.get("task_id")
     if not isinstance(task_id,str) or not task_id or len(task_id)>128: raise ValueError("invalid task_id")
     capability=task.get("capability")
-    if capability not in {"system.inspect","fp4.vector_add"}:
+    if capability not in {"system.inspect","fp4.vector_add","mandelbrot.tile"}:
         raise PermissionError("capability is not enabled on this worker")
     payload=task.get("payload",{})
     if not isinstance(payload,dict): raise ValueError("payload must be an object")
@@ -84,7 +115,7 @@ class WorkerRuntime:
         if not self.worker_id or len(self.worker_id)>128: raise ValueError("worker_id must contain 1..128 characters")
         self.inventory=hardware_inventory()
         self.inventory["worker_id"]=self.worker_id
-        self.capabilities=["system.inspect","fp4.vector_add"]
+        self.capabilities=["system.inspect","fp4.vector_add","mandelbrot.tile"]
         self.status="ready"; self.registered_at=time.time()
     def heartbeat(self) -> dict[str,Any]:
         return {"worker_id":self.worker_id,"status":self.status,
