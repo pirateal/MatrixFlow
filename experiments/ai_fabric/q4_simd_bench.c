@@ -11,6 +11,10 @@
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #endif
+#define QK 32
+#define REPEATS 9
+typedef struct { uint16_t d; uint8_t qs[16]; } block_q4_0;
+typedef struct { uint16_t d; int8_t qs[32]; } block_q8_0;
 #ifdef MATRIXFLOW_WITH_GGML
 void ggml_vec_dot_q4_0_q8_0(int n, float *s, size_t bs, const void *vx, size_t bx, const void *vy, size_t by, int nrc);
 static float dot_ggml(const block_q4_0 *a, const block_q8_0 *b, int nb) {
@@ -19,10 +23,6 @@ static float dot_ggml(const block_q4_0 *a, const block_q8_0 *b, int nb) {
  return result;
 }
 #endif
-#define QK 32
-#define REPEATS 9
-typedef struct { uint16_t d; uint8_t qs[16]; } block_q4_0;
-typedef struct { uint16_t d; int8_t qs[32]; } block_q8_0;
 static double now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (double)t.tv_sec+(double)t.tv_nsec/1e9;}
 static uint32_t rng=0x4d465034u;
 static uint32_t rnd(void){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return rng;}
