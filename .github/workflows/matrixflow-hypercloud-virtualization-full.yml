@@ -84,7 +84,7 @@ jobs:
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_api.py' -v
       - name: Run existing HardwarePool and authenticated fabric tests
         run: python3 -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
-      - name: Boot real guest through queued VM create and stop commands
+      - name: Boot guest, run identical native/TCG compute benchmark, then stop through queue
         env:
           KEEP_WORK_DIR: "1"
         run: |
@@ -106,5 +106,7 @@ jobs:
           path: |
             ${{ runner.temp }}/hypercloud-full-${{ matrix.architecture }}/logs/*.serial.log
             ${{ runner.temp }}/hypercloud-full-${{ matrix.architecture }}/vm-spec.json
+            ${{ runner.temp }}/hypercloud-full-${{ matrix.architecture }}/native-bench.json
+            ${{ runner.temp }}/hypercloud-full-${{ matrix.architecture }}/guest-bench.json
           if-no-files-found: ignore
           retention-days: 14
