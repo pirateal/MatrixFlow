@@ -59,3 +59,6 @@ jobs:
       - name: Benchmark exact CNF model counting
         working-directory: experiments/tensor_networks
         run: python bench_cnf_model_counting.py --widths 4 8 12 16 --repeats 3
+      - name: Benchmark direct TT model counting
+        working-directory: experiments/tensor_networks
+        run: python bench_chain_tt_counting.py --widths 4 8 12 16 --repeats 3
