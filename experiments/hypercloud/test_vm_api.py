@@ -130,4 +130,54 @@ class VmApiTests(unittest.TestCase):
             self.request("/api/vms/checkpoint",body,"unit-test-secret")
         self.assertEqual(invalid.exception.code,400)
 
+    def test_restore_endpoint_requires_stopped_source_and_acknowledged_replica(self):
+        self.pool.register("restore-target",{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
+        self.pool.set_active_capacity(2)
+        queue=VmCommandQueue(self.db)
+        created=queue.enqueue_create("api-restore-create","ubuntu-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(created["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-source","state":"running","disk_bytes":1048576})
+        stopped=queue.enqueue_stop("api-restore-stop","vm-api-restore-source","active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(stopped["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-source","state":"stopped"})
+        with __import__("sqlite3").connect(self.db) as db:
+            db.execute("CREATE TABLE vm_checkpoint_replications(command_id TEXT PRIMARY KEY,blob_id TEXT NOT NULL,source_worker TEXT NOT NULL,replica_workers_json TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,guest_architecture TEXT NOT NULL,state TEXT NOT NULL,error TEXT,updated_at REAL NOT NULL)")
+            db.execute("INSERT INTO vm_checkpoint_replications VALUES(?,?,?,?,?,?,?,'complete',NULL,?)",
+                ("checkpoint-api-restore","vm-api-restore-blob","active-x86",'["restore-target"]',
+                 "e"*64,1048576,"x86_64",__import__("time").time()))
+        body={"request_id":"api-restore-request","source_vm_id":"vm-api-restore-source",
+              "blob_id":"vm-api-restore-blob","image_id":"ubuntu-minimal",
+              "target_worker":"restore-target"}
+        with self.request("/api/vms/restore",body,"unit-test-secret") as response:
+            self.assertEqual(response.status,202)
+            accepted=json.loads(response.read())
+        self.assertEqual(accepted["command"]["operation"],"restore")
+        self.assertEqual(accepted["command"]["target_worker"],"restore-target")
+        self.assertEqual(accepted["command"]["payload"]["source_vm_id"],"vm-api-restore-source")
+
+    def test_restore_endpoint_rejects_worker_without_replica(self):
+        self.pool.register("restore-no-replica",{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
+        self.pool.set_active_capacity(2)
+        queue=VmCommandQueue(self.db)
+        created=queue.enqueue_create("api-restore-no-replica-create","ubuntu-minimal","x86_64",target_worker="active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(created["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-no-replica","state":"running","disk_bytes":1048576})
+        stopped=queue.enqueue_stop("api-restore-no-replica-stop","vm-api-restore-no-replica","active-x86")
+        lease=queue.claim("active-x86","x86_64")
+        queue.finish(stopped["command_id"],"active-x86",lease["lease_token"],
+                     {"vm_id":"vm-api-restore-no-replica","state":"stopped"})
+        with __import__("sqlite3").connect(self.db) as db:
+            db.execute("CREATE TABLE vm_checkpoint_replications(command_id TEXT PRIMARY KEY,blob_id TEXT NOT NULL,source_worker TEXT NOT NULL,replica_workers_json TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,guest_architecture TEXT NOT NULL,state TEXT NOT NULL,error TEXT,updated_at REAL NOT NULL)")
+            db.execute("INSERT INTO vm_checkpoint_replications VALUES(?,?,?,?,?,?,?,'complete',NULL,?)",
+                ("checkpoint-api-restore-2","vm-api-restore-blob-2","active-x86",'["another-worker"]',
+                 "f"*64,1048576,"x86_64",__import__("time").time()))
+        body={"request_id":"api-restore-no-replica","source_vm_id":"vm-api-restore-no-replica",
+              "blob_id":"vm-api-restore-blob-2","image_id":"ubuntu-minimal",
+              "target_worker":"restore-no-replica"}
+        with self.assertRaises(urllib.error.HTTPError) as invalid:
+            self.request("/api/vms/restore",body,"unit-test-secret")
+        self.assertEqual(invalid.exception.code,400)
 if __name__=="__main__": unittest.main(verbosity=2)
