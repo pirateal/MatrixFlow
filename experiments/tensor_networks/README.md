@@ -63,6 +63,7 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 - An exact contraction-order oracle uses subset dynamic programming (O(3^n)), searches up to eight tensors, and minimizes peak intermediate elements first and estimated multiply-add work second. Planning uses shape-only metadata and does not contract or copy tensor data. It is a small-network reference, not a production planner.
 - The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
 - A tensor-train/MPS path now supports exact TT-SVD and optional bond-dimension or relative-cutoff truncation, with a conservative accumulated Frobenius-error bound.
+- An initial #SAT-style model counter now counts satisfying assignments for supported deterministic acyclic Boolean circuits by contracting input-sum and output-selector vectors directly, without constructing the full truth table.
 - GitHub Actions runs exact tests and benchmark sweeps on Ubuntu x86-64 and ARM64.
 
 ## Verified benchmark snapshot (2027-01-01)
@@ -139,3 +140,19 @@ Workflow run [#53092771481](https://github.com/pirateal/MatrixFlow/actions/runs/
 At width 12, the dense circuit truth tensor was represented by 166 TT elements, a 49.35x storage reduction, with a reported Frobenius error bound around 1.5e-12 and measured reconstruction error around 1.9e-12.
 
 Important limitation: this experiment first materializes the dense MFTN output tensor and then compresses it. It proves the circuit function has a compact TT representation, but does not yet reduce the peak memory required to produce that dense tensor. The next step is direct TT-aware contraction or streaming construction so the dense intermediate can be avoided.
+
+
+## Exact model-counting prototype (2027-01-01)
+
+Workflow run [#53092801049](https://github.com/pirateal/MatrixFlow/actions/runs/53092801049) passed exact count comparisons against independent scalar enumeration on both architectures.
+
+| Input width | Gate count | Models (output=1) | Tensor contraction x86-64 | Scalar enumeration x86-64 | Tensor contraction ARM64 | Scalar enumeration ARM64 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 3 | 10 / 16 | 0.729 ms | 0.083 ms | 0.248 ms | 0.030 ms |
+| 8 | 7 | 176 / 256 | 4.021 ms | 2.335 ms | 1.366 ms | 0.851 ms |
+| 12 | 11 | 2,816 / 4,096 | 7.406 ms | 28.796 ms | 4.278 ms | 19.073 ms |
+| 16 | 15 | 45,056 / 65,536 | 16.917 ms | 591.821 ms | 9.644 ms | 394.390 ms |
+
+The tensor-contraction path was slower on the small cases because of setup and planning overhead, but at width 16 it was about 35x faster than the Python scalar enumerator on x86-64 and 41x on ARM64. Its reported peak intermediate tensor size remained 8 elements in this chain, and the symbolic work estimate grew linearly with gate count.
+
+This is a promising result for low-treewidth structured circuits, not a general #SAT speedup. The scalar comparison is a Python reference enumerator, not an optimized native solver or a state-of-the-art SAT/#SAT engine. The implemented scope is deterministic acyclic Boolean netlists with explicit COPY semantics; arbitrary CNF, cyclic constraints and general #SAT remain future work.
