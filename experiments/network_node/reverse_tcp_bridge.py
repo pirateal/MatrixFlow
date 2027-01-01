@@ -706,26 +706,17 @@ class BridgeController:
                 raise PermissionError("worker proof-of-possession failed")
             self.auth_validator(github_token, self.repo, self.run_id, node_id,
                                 self.branch, self.head_sha)
-            with self.lock:
-                if node_id in self.pending:
-                    raise PermissionError("duplicate worker identity")
-                self.pending[node_id] = ws
-                print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
-                if len(self.pending) == len(self.workers) and not self.ready.is_set():
-                    # Deliver the last raw control frame before MuxTunnel
-                    # starts consuming the same TLS byte stream.
-                    for worker in self.workers:
-                        send_frame(self.pending[worker], {"type": "welcome", "worker": worker})
-                    for worker in self.workers:
-                        self.muxes[worker] = MuxTunnel(
-                            self.pending[worker],
-                            on_open=lambda meta, source=worker: self.route_open(source, meta),
-                            stream_id_start=1,
-                        )
-                    self.ready.set()
-                    print("ALL_WORKERS_READY", flush=True)
-            if self.ready.wait(180):
-                self.wait_for_session_end()
+            mux = self.register_authenticated_worker(node_id, ws)
+            # Form each authenticated link independently. A slow or failed peer
+            # must not hold already-authenticated workers before their welcome
+            # frame and MuxTunnel startup.
+            while not self.ready.wait(0.25):
+                if mux._closed.is_set():
+                    self.release_pending_worker(node_id, ws)
+                    print(json.dumps({"event": "worker_disconnected_before_pool_ready",
+                                      "worker": node_id}), flush=True)
+                    return
+            self.wait_for_session_end()
         except Exception as exc:
             print(json.dumps({"event": "worker_connection_error", "error": str(exc)[:240]}), flush=True)
             if ws is not None and not self.ready.is_set():
@@ -740,6 +731,27 @@ class BridgeController:
                 except OSError:
                     pass
 
+    def register_authenticated_worker(self, node_id, stream):
+        """Welcome and mux one authenticated worker without waiting for its peers."""
+        with self.lock:
+            if node_id in self.pending:
+                raise PermissionError("duplicate worker identity")
+            self.pending[node_id] = stream
+            print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
+            # The welcome frame must be the final raw frame before the mux reader
+            # starts consuming this TLS stream.
+            send_frame(stream, {"type": "welcome", "worker": node_id})
+            mux = MuxTunnel(
+                stream,
+                on_open=lambda meta, source=node_id: self.route_open(source, meta),
+                stream_id_start=1,
+            )
+            self.muxes[node_id] = mux
+            if len(self.muxes) == len(self.workers) and not self.ready.is_set():
+                self.ready.set()
+                print("ALL_WORKERS_READY", flush=True)
+            return mux
+
     def wait_for_session_end(self):
         """Keep authenticated worker sockets alive until explicit controller shutdown."""
         self.done.wait()
@@ -752,6 +764,9 @@ class BridgeController:
             if self.ready.is_set() or self.pending.get(node_id) is not stream:
                 return False
             self.pending.pop(node_id, None)
+            mux = self.muxes.pop(node_id, None)
+            if mux is not None:
+                mux.close()
             return True
 
     def route_open(self, source, metadata):
