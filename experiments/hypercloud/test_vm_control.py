@@ -244,6 +244,57 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertEqual(second_restart.get(queued["command_id"])["state"],"uncertain")
 
 
+    def _uncertain_restore_with_checkpoint(self,request_suffix="reconcile"):
+        source_id="vm-source-"+request_suffix
+        create=self.queue.enqueue_create("restore-reconcile-create-"+request_suffix,"ubuntu-minimal",
+                                         "x86_64",target_worker="worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":source_id,"state":"running","disk_bytes":1048576})
+        stop=self.queue.enqueue_stop("restore-reconcile-stop-"+request_suffix,source_id,"worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":source_id,"state":"stopped"})
+        checkpoint=self.queue.enqueue_checkpoint("restore-reconcile-checkpoint-"+request_suffix,
+                                                 source_id,"worker-a",65536)
+        lease=self.queue.claim("worker-a","x86_64")
+        digest="e"*64
+        self.queue.finish(checkpoint["command_id"],"worker-a",lease["lease_token"],
+            {"vm_id":source_id,"blob_id":"checkpoint-"+request_suffix,"sha256":digest,
+             "size_bytes":1048576,"guest_architecture":"x86_64","verified":True})
+        restore=self.queue.enqueue_restore("restore-reconcile-request-"+request_suffix,source_id,
+            "checkpoint-"+request_suffix,"ubuntu-minimal","x86_64","worker-b")
+        lease=self.queue.claim("worker-b","x86_64")
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET state='uncertain',lease_token=NULL,lease_until=NULL WHERE command_id=?",
+                       (restore["command_id"],))
+        return restore,digest,source_id
+
+    def test_uncertain_restore_completed_evidence_requires_checkpoint_digest(self):
+        restore,digest,source_id=self._uncertain_restore_with_checkpoint("valid")
+        vm_id="vm-"+restore["command_id"].removeprefix("vmcmd-")
+        result={"vm_id":vm_id,"source_vm_id":source_id,"blob_id":"checkpoint-valid",
+            "worker_architecture":"x86_64","guest_architecture":"x86_64","disk_bytes":1048576,
+            "sha256":digest,"verified":True,"guest_boot_verified":True,"state":"running","network":"none"}
+        done=self.queue.resolve_uncertain(restore["command_id"],"worker-b",
+                                          {"outcome":"completed","result":result})
+        self.assertEqual(done["state"],"completed")
+        instances={item["vm_id"]:item for item in self.queue.list_instances()}
+        self.assertEqual(instances[source_id]["state"],"stopped")
+        self.assertEqual(instances[vm_id]["worker_id"],"worker-b")
+        self.assertEqual(instances[vm_id]["state"],"running")
+
+    def test_uncertain_restore_rejects_digest_not_in_checkpoint_record(self):
+        restore,digest,source_id=self._uncertain_restore_with_checkpoint("bad-digest")
+        vm_id="vm-"+restore["command_id"].removeprefix("vmcmd-")
+        result={"vm_id":vm_id,"source_vm_id":source_id,"blob_id":"checkpoint-bad-digest",
+            "worker_architecture":"x86_64","guest_architecture":"x86_64","disk_bytes":1048576,
+            "sha256":"f"*64,"verified":True,"guest_boot_verified":True,"state":"running","network":"none"}
+        with self.assertRaises(VmCommandError):
+            self.queue.resolve_uncertain(restore["command_id"],"worker-b",
+                                         {"outcome":"completed","result":result})
+        self.assertEqual(self.queue.get(restore["command_id"])["state"],"uncertain")
+
     def test_uncertain_restore_stays_quarantined_after_controller_restart(self):
         create=self.queue.enqueue_create("restore-restart-source","ubuntu-minimal","x86_64",
                                          target_worker="worker-a")
