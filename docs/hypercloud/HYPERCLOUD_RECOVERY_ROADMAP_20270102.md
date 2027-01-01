@@ -16,7 +16,7 @@ This is the working checklist for HyperCloud recovery. Status changes only when 
 | HC-R4 | Restore failure-injection coverage | **Complete for current reconciliation/completion contract** | Wrong digest/size, wrong VM identity, wrong source/blob, missing checkpoint receipt, missing manifest, corrupt local disk, missing guest marker, stopped guest, mismatched manager spec, and controller restart all remain fail-closed. |
 | HC-R5 | Full x86-64 + ARM64 qualification | **Passed after hardening** | Full workflow passes both architecture jobs, including queue/worker, API, authenticated fabric, and real QEMU create/stop regressions. |
 | HC-R6 | Recovery runbook and evidence record | **In progress** | Document operator inspection, safe resolution conditions, ambiguous-state handling, and explicit non-goals. |
-| HC-R7 | Authoritative worker fencing design | **Worker leases and host supervisor qualified; provider-neutral fence receipt journal implemented, qualification pending; real infrastructure adapter still required** | Select a fencing authority and prove stale/partitioned workers cannot resume or continue guest execution after lease/authority loss. Heartbeats alone do not qualify. |
+| HC-R7 | Authoritative worker fencing design | **Worker leases, host supervisor and provider-neutral fence receipt contract qualified on x86-64 + ARM64; real infrastructure adapter still required** | Select a fencing authority and prove stale/partitioned workers cannot resume or continue guest execution after lease/authority loss. Heartbeats alone do not qualify. |
 | HC-R8 | Operator-controlled lost-worker failover | **Blocked on HC-R7** | Only after fencing, checkpoint freshness, replica selection, controller restart, and split-brain fault-injection tests pass. No automatic failover before then. |
 
 ## Safety invariants
@@ -48,6 +48,6 @@ This is the working checklist for HyperCloud recovery. Status changes only when 
 - [x] Initial host supervisor expiry/revocation/boot-generation tests and real managed QEMU stop path passed on x86-64 + ARM64: [run #53156076315](https://github.com/pirateal/MatrixFlow/actions/runs/53156076315).
 - [x] Complete follow-up x86-64 + ARM64 qualification including legacy worker-lease DB migration: [run #53156251229](https://github.com/pirateal/MatrixFlow/actions/runs/53156251229).
 - [x] Implement provider-neutral fence receipt validation and durable request/uncertain/fenced journal; no adapter or failover action is wired.
-- [ ] Qualify fence receipt contract on x86-64 and ARM64.
+- [x] Qualify fence receipt contract on x86-64 and ARM64: [run #53156599763](https://github.com/pirateal/MatrixFlow/actions/runs/53156599763).
 - [ ] Select and test a real Level 2 infrastructure adapter; do not enable failover.
 - [ ] Fault-inject reconnect, delayed/replayed renewals, controller restart and worker watchdog behavior on x86-64 and ARM64.
