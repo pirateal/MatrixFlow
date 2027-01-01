@@ -111,7 +111,25 @@ After this successful run, shutdown logs exposed a protocol race: an in-flight P
 
 The unconstrained distribution was worker-1 10, worker-2 9, worker-3 6, worker-4 9, worker-5 8, worker-6 8, worker-7 8, worker-8 6. Every tile passed SHA-256 and pixel-count verification. The unpinned stage was 24.0% faster than the affinity-constrained eight-worker stage in this allocation; this is not a stable placement advantage claim. The eight-worker set remains heterogeneous x86-64 + ARM64.
 
-A further logging cleanup is now committed after this run: a socket EOF caused by our own graceful shutdown is classified as MUX_PEER_CLOSED_DURING_SHUTDOWN, not MUX_READ_ERROR. This distinction does not hide unexpected failures: non-shutdown EOFs and other reader exceptions remain errors. A focused socket-pair regression test checks the expected-close classification. These last logging/test commits still require their own workflow run; the 53125098624 PASS predates them.
+A further logging cleanup classifies a socket EOF caused by our own graceful shutdown as MUX_PEER_CLOSED_DURING_SHUTDOWN rather than MUX_READ_ERROR. Unexpected non-shutdown EOFs and other reader exceptions remain errors.
+
+The first test for this classification exposed a mismatch: the Mux layer reports its closed-state exception as "multiplexed transport closed", not the lower-level "peer closed" string. Both x86 and ARM preflight jobs caught the mismatch in run 53126168941. The predicate and regression test were corrected to cover the actual Mux exception.
+
+**PASS — current shutdown/logging correction.** Run 53126343011 completed on commit 14a030cfbcc0937e9ec3b26079ad5b09b1c25c4f: https://github.com/pirateal/MatrixFlow/actions/runs/53126343011. Both architecture preflights, controller, and all eight workers passed. The focused expected-peer-close test passed on x86 and ARM, and the controller emitted MATRIXFLOW_HYPERCLOUD_POOL_SCALED_MANDELBROT_PASS.
+
+Latest repeated allocation:
+
+| Workers requested | Workers used | Wall time | Aggregate pixels/s | Speedup vs 1 |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 17.918 s | 14,629.9 | 1.00× |
+| 2 | 2 | 9.456 s | 27,723.7 | 1.90× |
+| 4 | 4 | 4.599 s | 56,994.5 | 3.90× |
+| 8 | 8 | 2.256 s | 116,197.1 | 7.95× |
+| 8, unconstrained scheduler | 8 | 1.140 s | 230,019.2 | 15.72× |
+
+The unconstrained distribution was worker-1 3, worker-2 5, worker-3 9, worker-4 7, worker-5 11, worker-6 9, worker-7 7, worker-8 13. All 320 outputs across the four controlled stages and unconstrained stage were independently checked by digest and pixel count. The very large apparent speedup in the unpinned stage is one short-run observation and must not be interpreted as a stable scaling factor. Hosted-runner contention and heterogeneous x86/ARM allocation cause substantial baseline variation; use repeated trials and medians for comparisons.
+
+The same revision also passed the eight-worker distributed storage swarm: https://github.com/pirateal/MatrixFlow/actions/runs/53126343001, and distributed storage foundation tests: https://github.com/pirateal/MatrixFlow/actions/runs/53126343161.
 
 ## Next qualification steps
 
