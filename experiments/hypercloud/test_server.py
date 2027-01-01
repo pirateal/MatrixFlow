@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from server import read_pool, read_storage, snapshot
+from hardware_pool.pool_manager import HardwarePool
 
 
 class HypercloudTelemetryTests(unittest.TestCase):
@@ -46,6 +47,27 @@ class HypercloudTelemetryTests(unittest.TestCase):
             self.assertTrue(pool["workers"][0]["online"])
             self.assertEqual(pool["tasks"]["completed"], 1)
             self.assertEqual(pool["events"][0]["event"], "worker_registered")
+
+    def test_reports_elastic_capacity_from_pool_settings_and_worker_roles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "pool.sqlite3"
+            pool = HardwarePool(db_path, active_capacity=2, standby_capacity=2,
+                                heartbeat_timeout=3600)
+            now = time.time()
+            for index in range(4):
+                pool.register(
+                    f"worker-{index}",
+                    {"cpu": {"architecture": "aarch64", "cache": []}},
+                    ["fp4.vector_add"],
+                    now=now,
+                )
+            pool.set_active_capacity(3, now=now + 1)
+            observed = read_pool(db_path)
+            self.assertEqual(observed["elastic"]["base_active_capacity"], 2)
+            self.assertEqual(observed["elastic"]["target_active_capacity"], 3)
+            self.assertEqual(observed["elastic"]["max_capacity"], 4)
+            self.assertEqual(observed["elastic"]["active_online"], 3)
+            self.assertEqual(observed["elastic"]["standby_online"], 1)
 
     def test_discovers_storage_node_from_blob_index(self):
         with tempfile.TemporaryDirectory() as tmp:
