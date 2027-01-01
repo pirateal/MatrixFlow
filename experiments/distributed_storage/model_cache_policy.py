@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Controller-side policy index for the MatrixFlow distributed model cache.
+
+This catalog stores small scheduling metadata only. Model bytes remain in the
+existing worker BlobStores and optional durable object archive.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+
+class CachePolicyError(RuntimeError):
+    pass
+
+
+class ModelCacheIndex:
+    """Track cache residency, pins, LRU access, quotas and replica health."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.executescript("""
+                PRAGMA journal_mode=WAL;
+                PRAGMA synchronous=FULL;
+                CREATE TABLE IF NOT EXISTS cache_entries (
+                    blob_id TEXT NOT NULL,
+                    node TEXT NOT NULL,
+                    repository TEXT NOT NULL,
+                    revision TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
+                    sha256 TEXT NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    healthy INTEGER NOT NULL DEFAULT 1,
+                    last_access REAL NOT NULL,
+                    last_verified REAL,
+                    PRIMARY KEY(blob_id, node)
+                );
+                CREATE INDEX IF NOT EXISTS cache_entries_lru
+                    ON cache_entries(node, pinned, last_access);
+                CREATE TABLE IF NOT EXISTS node_policy (
+                    node TEXT PRIMARY KEY,
+                    quota_bytes INTEGER,
+                    measured_used_bytes INTEGER,
+                    latency_ms REAL,
+                    healthy INTEGER NOT NULL DEFAULT 1,
+                    updated_at REAL NOT NULL
+                );
+            """)
+
+    def _db(self):
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout=30000")
+        return db
+
+    @staticmethod
+    def _positive_int(value, name):
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{name} must be a positive integer")
+
+    def register(self, receipt, nodes=None, now=None):
+        """Record a verified cache receipt on its primary and replica nodes."""
+        required = ("blob_id", "repository", "revision", "filename",
+                    "size_bytes", "sha256")
+        if any(key not in receipt for key in required):
+            raise ValueError("receipt is missing model identity or verification fields")
+        self._positive_int(receipt["size_bytes"], "size_bytes")
+        if len(receipt["sha256"]) != 64 or any(
+            ch not in "0123456789abcdef" for ch in receipt["sha256"]
+        ):
+            raise ValueError("receipt sha256 must be lowercase hexadecimal")
+        placements = list(nodes) if nodes is not None else [
+            receipt.get("primary_node"), *receipt.get("replica_nodes", [])
+        ]
+        placements = [node for node in placements if node]
+        if not placements or len(set(placements)) != len(placements):
+            raise ValueError("receipt must identify unique cache nodes")
+        stamp = time.time() if now is None else float(now)
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for node in placements:
+                db.execute("""
+                    INSERT INTO cache_entries
+                    (blob_id,node,repository,revision,filename,size_bytes,sha256,
+                     pinned,healthy,last_access,last_verified)
+                    VALUES(?,?,?,?,?,?,?,0,1,?,?)
+                    ON CONFLICT(blob_id,node) DO UPDATE SET
+                      repository=excluded.repository, revision=excluded.revision,
+                      filename=excluded.filename, size_bytes=excluded.size_bytes,
+                      sha256=excluded.sha256, healthy=1,
+                      last_access=excluded.last_access,
+                      last_verified=excluded.last_verified
+                """, (receipt["blob_id"], node, receipt["repository"],
+                      receipt["revision"], receipt["filename"], receipt["size_bytes"],
+                      receipt["sha256"], stamp, stamp))
+            db.commit()
+        return self.get(receipt["blob_id"])
+
+    def get(self, blob_id):
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM cache_entries WHERE blob_id=? ORDER BY node",
+                (blob_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def touch(self, blob_id, node, now=None):
+        stamp = time.time() if now is None else float(now)
+        with self._db() as db:
+            cur = db.execute(
+                "UPDATE cache_entries SET last_access=? WHERE blob_id=? AND node=? AND healthy=1",
+                (stamp, blob_id, node),
+            )
+        return cur.rowcount == 1
+
+    def pin(self, blob_id, node, pinned=True):
+        if type(pinned) is not bool:
+            raise ValueError("pinned must be boolean")
+        with self._db() as db:
+            cur = db.execute(
+                "UPDATE cache_entries SET pinned=? WHERE blob_id=? AND node=?",
+                (int(pinned), blob_id, node),
+            )
+        if cur.rowcount != 1:
+            raise KeyError((blob_id, node))
+        return {"blob_id": blob_id, "node": node, "pinned": pinned}
+
+    def set_node_policy(self, node, quota_bytes=None, measured_used_bytes=None,
+                        latency_ms=None, healthy=True, now=None):
+        if quota_bytes is not None and (type(quota_bytes) is not int or quota_bytes < 0):
+            raise ValueError("quota_bytes must be a non-negative integer")
+        if measured_used_bytes is not None and (
+            type(measured_used_bytes) is not int or measured_used_bytes < 0
+        ):
+            raise ValueError("measured_used_bytes must be a non-negative integer")
+        if latency_ms is not None and (
+            isinstance(latency_ms, bool) or not isinstance(latency_ms, (int, float))
+            or latency_ms < 0
+        ):
+            raise ValueError("latency_ms must be non-negative")
+        if type(healthy) is not bool:
+            raise ValueError("healthy must be boolean")
+        stamp = time.time() if now is None else float(now)
+        with self._db() as db:
+            db.execute("""
+                INSERT INTO node_policy
+                (node,quota_bytes,measured_used_bytes,latency_ms,healthy,updated_at)
+                VALUES(?,?,?,?,?,?)
+                ON CONFLICT(node) DO UPDATE SET
+                  quota_bytes=excluded.quota_bytes,
+                  measured_used_bytes=excluded.measured_used_bytes,
+                  latency_ms=excluded.latency_ms,
+                  healthy=excluded.healthy, updated_at=excluded.updated_at
+            """, (node, quota_bytes, measured_used_bytes, latency_ms,
+                  int(healthy), stamp))
+
+    def mark_replica_health(self, blob_id, node, healthy, now=None):
+        if type(healthy) is not bool:
+            raise ValueError("healthy must be boolean")
+        stamp = time.time() if now is None else float(now)
+        with self._db() as db:
+            cur = db.execute("""
+                UPDATE cache_entries SET healthy=?, last_verified=?
+                WHERE blob_id=? AND node=?
+            """, (int(healthy), stamp, blob_id, node))
+        if cur.rowcount != 1:
+            raise KeyError((blob_id, node))
+        return self.get(blob_id)
+
+    def healthy_nodes(self, blob_id):
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT e.node FROM cache_entries e
+                LEFT JOIN node_policy p ON p.node=e.node
+                WHERE e.blob_id=? AND e.healthy=1
+                  AND COALESCE(p.healthy,1)=1
+                ORDER BY e.node
+            """, (blob_id,)).fetchall()
+        return [row["node"] for row in rows]
+
+    def eviction_plan(self, node, incoming_bytes=0):
+        """Return an LRU deletion plan; pinned entries are never candidates.
+
+        measured_used_bytes and quota_bytes must be configured for the node.
+        This method plans only; callers must delete through the storage service
+        and then reconcile the catalog after successful remote deletion.
+        """
+        if type(incoming_bytes) is not int or incoming_bytes < 0:
+            raise ValueError("incoming_bytes must be a non-negative integer")
+        with self._db() as db:
+            policy = db.execute(
+                "SELECT * FROM node_policy WHERE node=?", (node,)
+            ).fetchone()
+            entries = db.execute("""
+                SELECT * FROM cache_entries
+                WHERE node=? AND pinned=0 AND healthy=1
+                ORDER BY last_access ASC, blob_id ASC
+            """, (node,)).fetchall()
+        if policy is None or policy["quota_bytes"] is None or policy["measured_used_bytes"] is None:
+            raise CachePolicyError(f"node {node} has no measured quota/usage policy")
+        needed = max(0, policy["measured_used_bytes"] + incoming_bytes - policy["quota_bytes"])
+        selected = []
+        freed = 0
+        for row in entries:
+            if freed >= needed:
+                break
+            selected.append(dict(row))
+            freed += row["size_bytes"]
+        return {
+            "node": node, "quota_bytes": policy["quota_bytes"],
+            "measured_used_bytes": policy["measured_used_bytes"],
+            "incoming_bytes": incoming_bytes, "required_reclaim_bytes": needed,
+            "planned_reclaim_bytes": freed, "fits": freed >= needed,
+            "evictions": selected,
+        }
+
+    def rank_nodes(self, required_bytes=0, exclude=()):
+        """Rank healthy workers by latency, then remaining configured capacity."""
+        if type(required_bytes) is not int or required_bytes < 0:
+            raise ValueError("required_bytes must be a non-negative integer")
+        excluded = set(exclude)
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT * FROM node_policy WHERE healthy=1
+                  AND quota_bytes IS NOT NULL AND measured_used_bytes IS NOT NULL
+            """).fetchall()
+        candidates = []
+        for row in rows:
+            if row["node"] in excluded:
+                continue
+            remaining = row["quota_bytes"] - row["measured_used_bytes"]
+            if remaining < required_bytes:
+                continue
+            latency = row["latency_ms"]
+            candidates.append({
+                "node": row["node"], "remaining_bytes": remaining,
+                "latency_ms": latency,
+            })
+        candidates.sort(key=lambda item: (
+            float("inf") if item["latency_ms"] is None else item["latency_ms"],
+            -item["remaining_bytes"], item["node"],
+        ))
+        return candidates
+
+    def forget_replica(self, blob_id, node):
+        """Remove catalog residency only after the caller confirms remote deletion."""
+        with self._db() as db:
+            cur = db.execute(
+                "DELETE FROM cache_entries WHERE blob_id=? AND node=?",
+                (blob_id, node),
+            )
+        return cur.rowcount == 1
