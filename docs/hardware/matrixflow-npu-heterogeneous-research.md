@@ -132,3 +132,27 @@ No claim of NPU acceleration until:
 ## Current conclusion
 
 The technique is worth pursuing. The practical opportunity is not to turn a Qualcomm NPU into a reconfigurable FPGA. It is to let MatrixFlow preserve its own programmable logic model while offloading selected dense tensor workloads—and possibly carefully designed custom operators—to a fixed, specialised accelerator through a supported programming interface.
+
+
+## Full-path and resident-pipeline measurements (2027-01-02)
+
+Added \`experiments/npu_backend/test_fp4_end_to_end.c\` and \`test_fp4_pipeline.c\`, both run on native x86_64 and aarch64 CI.
+
+The isolated one-operation full path is slower because packing and unpacking dominate. At 1,048,576 lanes, the measured bit-sliced path was 0.182x scalar on x86_64 and 0.224x scalar on aarch64. The initial one-shot comparison includes bit-sliced tile allocation in its timed region while scalar working buffers are preallocated; it is therefore conservative toward bit-slicing.
+
+The resident-layout pipeline is the more relevant result. Both paths allocate working buffers outside timing. The timed scalar path performs N dependent ALU stages; the bit-sliced path packs once, performs N dependent stages while retaining intermediate state in bit planes, and unpacks once. At 1,048,576 lanes:
+
+| Stages | x86_64 | aarch64 |
+|---:|---:|---:|
+| 1 | 0.183x | 0.228x |
+| 2 | 0.347x | 0.406x |
+| 4 | 0.674x | 0.805x |
+| 8 | 1.326x | 1.559x |
+| 16 | 2.583x | 2.896x |
+| 32 | 5.024x | 5.135x |
+
+All output comparisons passed. Break-even occurs between four and eight dependent stages in this workload. This supports retaining intermediate data in the packed layout across fused stages; it does not imply a universal speedup for arbitrary workloads.
+
+Full details and measurement boundaries: [full-path and resident-pipeline report](../../experiments/npu_backend/full_path_pipeline_results.md). CI: [run 53165206037](https://github.com/pirateal/MatrixFlow/actions/runs/53165206037).
+
+The next experiment is a mixed-operation graph pipeline with explicit intermediate reuse and three comparable paths (scalar, bit-sliced with per-stage conversion, and bit-sliced resident/fused). Qualcomm HTP remains untested pending suitable hardware and SDK.
