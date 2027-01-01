@@ -1,0 +1,168 @@
+name: MatrixFlow Routed Device - Remote Four Runner Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-routed-device-v1
+    paths:
+      - "experiments/network_node/routed_device.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/routed_device_test.py"
+      - "experiments/network_node/routed_device_fabric_test.py"
+      - ".github/workflows/matrixflow-routed-device-remote.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-routed-device-remote-v1
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and qualify routed-device components
+        env:
+          PYTHONPATH: experiments/network_node
+        run: |
+          python -m py_compile experiments/network_node/routed_device.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py
+          python experiments/network_node/routed_device_test.py
+          python experiments/network_node/virtual_port_map_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create ephemeral pinned controller certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller.key" \
+            -out "$RUNNER_TEMP/controller.crt" \
+            -subj "/CN=matrixflow-routed-device-ci" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller.key"
+      - name: Start temporary CI-only ingress and authenticated routed controller
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 \
+            --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            echo "Temporary CI ingress failed to publish"
+            exit 1
+          fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          echo "Temporary CI-only controller ingress ready"
+          python experiments/network_node/reverse_tcp_bridge.py controller \
+            --bind 127.0.0.1 --port 8765 \
+            --workers farm-a-x86,farm-a-arm,farm-b-x86,farm-b-arm \
+            --source-workers farm-a-x86,farm-a-arm,farm-b-x86,farm-b-arm \
+            --routes farm-a-x86:farm-b-x86,farm-a-arm:farm-b-arm,farm-b-x86:farm-a-x86,farm-b-arm:farm-a-arm \
+            --expected-reports 8 \
+            --public-url "$WS_URL" \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-number 526 \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --tls-cert "$RUNNER_TEMP/controller.crt" \
+            --tls-key "$RUNNER_TEMP/controller.key" \
+            --timeout 210
+
+  workers:
+    needs: preflight
+    name: workers (${{ matrix.node_id }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: farm-a-x86
+            farm: A
+            runner: ubuntu-24.04
+            target_worker: farm-b-x86
+            target_address: 10.254.0.3
+          - node_id: farm-a-arm
+            farm: A
+            runner: ubuntu-24.04-arm
+            target_worker: farm-b-arm
+            target_address: 10.254.0.4
+          - node_id: farm-b-x86
+            farm: B
+            runner: ubuntu-24.04
+            target_worker: farm-a-x86
+            target_address: 10.254.0.1
+          - node_id: farm-b-arm
+            farm: B
+            runner: ubuntu-24.04-arm
+            target_worker: farm-a-arm
+            target_address: 10.254.0.2
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Connect from independent runner and route bidirectional TCP streams
+        run: |
+          python experiments/network_node/reverse_tcp_bridge.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --role peer \
+            --target-worker "${{ matrix.target_worker }}" \
+            --target-address "${{ matrix.target_address }}" \
+            --streams 2 \
+            --github-token "$GITHUB_TOKEN" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --issue-number 526 \
+            --timeout 210
