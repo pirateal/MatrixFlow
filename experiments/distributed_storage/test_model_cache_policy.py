@@ -92,5 +92,67 @@ class ModelCacheIndexTests(unittest.TestCase):
         self.assertEqual(plan["evictions"], [])
         self.assertEqual(plan["planned_reclaim_bytes"], 0)
 
+
+    def test_replica_audit_checks_worker_identity_and_full_digest(self):
+        receipt = self.receipts[0]
+
+        class FakeClient:
+            def __init__(self, node_id, digest):
+                self.node_id, self.digest = node_id, digest
+            def ping(self):
+                return {"node_id": self.node_id}
+            def verify(self, blob_id):
+                return {"verified": True, "sha256": self.digest,
+                        "size_bytes": receipt["size_bytes"]}
+
+        clients = {
+            "worker-a": FakeClient("worker-a", receipt["sha256"]),
+            "worker-b": FakeClient("worker-b", "f" * 64),
+        }
+        audit = self.index.audit_replicas(clients, [receipt["blob_id"]], now=99)
+        self.assertEqual(audit["checked_replicas"], 2)
+        self.assertEqual(audit["healthy_replicas"], 1)
+        self.assertEqual(
+            {item["node"]: item["healthy"] for item in audit["results"]},
+            {"worker-a": True, "worker-b": False},
+        )
+        self.assertEqual(self.index.healthy_nodes(receipt["blob_id"]), ["worker-a"])
+
+    def test_replica_audit_marks_unreachable_worker_unhealthy(self):
+        receipt = self.receipts[0]
+
+        class LiveClient:
+            node_id = "worker-a"
+            def ping(self):
+                return {"node_id": self.node_id}
+            def verify(self, blob_id):
+                return {"verified": True, "sha256": receipt["sha256"],
+                        "size_bytes": receipt["size_bytes"]}
+
+        audit = self.index.audit_replicas(
+            {"worker-a": LiveClient()}, [receipt["blob_id"]], now=100,
+        )
+        self.assertEqual(audit["unhealthy_nodes"], ["worker-b"])
+        self.assertEqual(self.index.healthy_nodes(receipt["blob_id"]), ["worker-a"])
+
+    def test_recovery_plan_uses_measured_capacity_and_excludes_existing_nodes(self):
+        receipt = self.receipts[0]
+        self.index.mark_replica_health(receipt["blob_id"], "worker-b", False)
+        self.index.set_node_policy(
+            "worker-c", quota_bytes=1000, measured_used_bytes=100,
+            latency_ms=2.5,
+        )
+
+        class Client:
+            def __init__(self, node_id):
+                self.node_id = node_id
+
+        clients = {name: Client(name) for name in ("worker-a", "worker-c")}
+        plan = self.index.recovery_plan(clients)
+        selected = next(item for item in plan if item["blob_id"] == receipt["blob_id"])
+        self.assertEqual(selected["source_node"], "worker-a")
+        self.assertEqual(selected["target_node"], "worker-c")
+        self.assertEqual(selected["size_bytes"], 100)
+
 if __name__ == "__main__":
     unittest.main()
