@@ -63,7 +63,7 @@ class VmCheckpointControllerReplicationTests(unittest.TestCase):
         metadata={"kind":CHECKPOINT_KIND,"source_vm_id":"vm-checkpointed",
                   "guest_architecture":"x86_64","size_bytes":len(self.data),
                   "disk_sha256":self.digest}
-        self.source_client=StorageClient("worker-a",self.controller.muxes["worker-a"].open_stream,timeout=5)
+        self.source_client=StorageClient("worker-a",lambda:self.controller.muxes["worker-a"].open_stream(STORAGE_OPEN),timeout=5)
         self.source_client.upload_file(self.disk,self.blob_id,metadata=metadata,chunk_size=65536)
         checkpoint=self.queue.enqueue_checkpoint("checkpoint-vm","vm-checkpointed","worker-a",65536)
         lease=self.queue.claim("worker-a","x86_64")
