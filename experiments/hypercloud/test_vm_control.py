@@ -41,6 +41,45 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertEqual(state["attempts"],1)
         self.assertIsNone(self.queue.claim("worker-a","x86_64"))
 
+    def _uncertain_create(self,request_id="reconcile-create"):
+        queued=self.queue.enqueue_create(request_id,"ubuntu-minimal","x86_64",target_worker="worker-a")
+        self.queue.claim("worker-a","x86_64")
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET state='uncertain',lease_token=NULL,lease_until=NULL WHERE command_id=?",
+                       (queued["command_id"],))
+        return queued
+
+    def test_uncertain_create_completed_evidence_updates_inventory(self):
+        queued=self._uncertain_create()
+        vm_id="vm-"+queued["command_id"].removeprefix("vmcmd-")
+        done=self.queue.resolve_uncertain(queued["command_id"],"worker-a",
+            {"outcome":"completed","result":{"vm_id":vm_id,"state":"running","disk_bytes":1048576}})
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(self.queue.list_instances()[0]["vm_id"],vm_id)
+
+    def test_uncertain_create_not_executed_can_be_requeued_only_by_owner(self):
+        queued=self._uncertain_create("reconcile-absent")
+        evidence={"outcome":"not_executed","reason":"manager record and disk absent"}
+        with self.assertRaises(VmCommandError):
+            self.queue.resolve_uncertain(queued["command_id"],"worker-b",evidence)
+        done=self.queue.resolve_uncertain(queued["command_id"],"worker-a",evidence)
+        self.assertEqual(done["state"],"queued")
+        self.assertEqual(done["attempts"],1)
+
+    def test_uncertain_create_ambiguous_stays_quarantined(self):
+        queued=self._uncertain_create("reconcile-ambiguous")
+        done=self.queue.resolve_uncertain(queued["command_id"],"worker-a",
+            {"outcome":"ambiguous","reason":"partial disk exists"})
+        self.assertEqual(done["state"],"uncertain")
+        self.assertIsNone(self.queue.claim("worker-a","x86_64"))
+
+    def test_uncertain_create_rejects_wrong_deterministic_vm_identity(self):
+        queued=self._uncertain_create("reconcile-wrong-id")
+        with self.assertRaises(VmCommandError):
+            self.queue.resolve_uncertain(queued["command_id"],"worker-a",
+                {"outcome":"completed","result":{"vm_id":"vm-forged","state":"running","disk_bytes":1024}})
+        self.assertEqual(self.queue.get(queued["command_id"])["state"],"uncertain")
+
     def test_lease_cannot_be_completed_by_another_worker(self):
         self.queue.enqueue_create("request-002","ubuntu-minimal","x86_64")
         lease=self.queue.claim("worker-a","x86_64")
