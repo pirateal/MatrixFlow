@@ -106,7 +106,7 @@ class ReplicaGatewayTests(unittest.TestCase):
             self.gateway.chat(dict(self.request, max_tokens=99999), [REPLICA], {"worker-a": self.endpoint})
 
     def test_rejects_message_payload_with_non_string_content(self):
-        with self.assertRaisesRegex(GatewayError, "string content"):
+        with self.assertRaisesRegex(GatewayError, "content must be text"):
             self.gateway.chat({"messages": [{"role": "user", "content": {"bad": True}}]}, [REPLICA], {"worker-a": self.endpoint})
 
 
