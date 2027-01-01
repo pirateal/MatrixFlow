@@ -83,6 +83,7 @@ def run_benchmark(width: int, repeats: int = 3) -> dict:
         "compile_median_ms": round(compile_ms, 6),
         "greedy_plan_median_ms": round(plan_ms, 6),
         "planned_contract_median_ms": round(contraction_ms, 6),
+        "planned_end_to_end_median_ms": round(compile_ms + plan_ms + contraction_ms, 6),
         "scalar_truth_table_median_ms": round(scalar_ms, 6),
         "peak_intermediate_elements_estimate": plan.peak_intermediate_elements,
         "estimated_multiply_adds": plan.estimated_multiply_adds,
