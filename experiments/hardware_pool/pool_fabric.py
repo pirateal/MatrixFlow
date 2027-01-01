@@ -6,7 +6,7 @@ MuxTunnel session and a single bounded control stream. No new public listener,
 arbitrary shell, or worker-to-host port forwarding is introduced.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, socket, struct, threading, time
+import argparse, base64, hashlib, json, os, socket, struct, threading, time
 from pathlib import Path
 
 from pool_manager import HardwarePool
