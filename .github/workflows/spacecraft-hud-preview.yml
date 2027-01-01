@@ -15,22 +15,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate HUD page structure
+      - name: Validate HUD page and JavaScript
         run: |
           python - <<'PY'
           from pathlib import Path
           from html.parser import HTMLParser
+          import re
           page = Path("experiments/spacecraft_hud_web/index.html").read_text()
           class Check(HTMLParser):
               def error(self, message):
                   raise AssertionError(message)
           Check().feed(page)
+          scripts = re.findall(r'<script type="module">\s*(.*?)\s*</script>', page, re.S)
+          if len(scripts) != 1:
+              raise SystemExit("Expected one module script")
+          Path("/tmp/spacecraft-hud.mjs").write_text(scripts[0])
           required = ["three.module.js", "WebGLRenderer", "Proximity radar", "THROTTLE", "CYCLE TARGET", "RESET FLIGHT"]
           missing = [item for item in required if item not in page]
           if missing:
               raise SystemExit(f"Missing HUD features: {missing}")
           print("HUD HTML parsed; required 3D and interaction markers found.")
           PY
+          node --check /tmp/spacecraft-hud.mjs
   deploy-preview:
     needs: validate
     runs-on: ubuntu-latest
