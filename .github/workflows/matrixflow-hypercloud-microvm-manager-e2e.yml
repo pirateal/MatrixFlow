@@ -7,6 +7,8 @@ on:
       - matrixflow-hypercloud-virtualization-v1
     paths:
       - "experiments/hypercloud/microvm_manager.py"
+      - "experiments/hypercloud/vm_control.py"
+      - "experiments/hypercloud/vm_worker.py"
       - "experiments/hypercloud/qemu_microvm.py"
       - "experiments/hypercloud/qemu_microvm_manager_smoke.sh"
       - ".github/workflows/matrixflow-hypercloud-microvm-manager-e2e.yml"
