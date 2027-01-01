@@ -94,7 +94,9 @@ class VmWorkerExecutorTests(unittest.TestCase):
                  "architecture":arch,"vcpus":1,"memory_mb":256,"acceleration":"tcg","timeout_seconds":120}
         self.fake.status_records[vm_id]={"vm_id":vm_id,"state":"running","running":True,
             "log_path":str(log),"spec":{"architecture":arch,"vcpus":1,"memory_mb":256,
-            "acceleration":"tcg","timeout_seconds":120,"network":"none","disk_path":str(disk)}}
+            "acceleration":"tcg","timeout_seconds":120,"network":"none","disk_path":str(disk),
+            "kernel_path":str(self.root/"images"/"test-image"/"kernel"),
+            "initramfs_path":str(self.root/"images"/"test-image"/"initramfs")}}
         class VerifiedStorage:
             def manifest(inner,self_blob):
                 return {"complete":True,"total_size":len(data),"metadata":{
