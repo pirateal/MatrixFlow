@@ -45,6 +45,10 @@ class ZHPrimitiveTests(unittest.TestCase):
         self.assertEqual(int(tensor.data[1, 1, 0]), 1)
         self.assertEqual(int(tensor.data[0, 0, 0]), 1)
 
+    def test_rank_two_h_box_is_unnormalized_hadamard(self):
+        box = h_box(("in", "out"))
+        np.testing.assert_allclose(box.data / np.sqrt(2.0), hadamard().data)
+
     def test_hadamard_is_normalized_and_involutory(self):
         h = hadamard()
         np.testing.assert_allclose(h.data.T @ h.data, np.eye(2), atol=1e-15)
