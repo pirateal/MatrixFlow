@@ -127,7 +127,11 @@ class WorkerRuntime:
             if task["capability"]=="system.inspect":
                 output={"inventory":self.inventory}
             elif task["capability"]=="mandelbrot.tile":
-                output=mandelbrot_tile(task["payload"])
+                if os.environ.get("MATRIXFLOW_NAKENGINE_NATIVE_LIB"):
+                    from native_kernel import mandelbrot_tile_native
+                    output=mandelbrot_tile_native(task["payload"])
+                else:
+                    output=mandelbrot_tile(task["payload"])
             else:
                 left=task["payload"].get("a"); right=task["payload"].get("b")
                 if not isinstance(left,list) or not isinstance(right,list):

@@ -515,7 +515,8 @@ def run_worker_session(args, record):
                                 lease_token=lease["lease_token"],error=result.get("error","execution failed"))
                         print("MATRIXFLOW_POOL_TASK_RESULT",json.dumps({
                             "worker_id":args.worker_id,"task_id":lease["task_id"],
-                            "status":result["status"],"sha256":result.get("output",{}).get("sha256")}),flush=True)
+                            "status":result["status"],"backend":result.get("output",{}).get("backend","python-reference"),
+                            "sha256":result.get("output",{}).get("sha256")}),flush=True)
                 time.sleep(args.poll_interval)
             except (BrokenPipeError, ConnectionError, OSError):
                 # Controller shutdown closes the control stream before the

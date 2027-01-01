@@ -138,10 +138,21 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build native C++ NakEngine Mandelbrot kernel
+        run: |
+          g++ -std=c++20 -O3 -fPIC -shared -ffp-contract=off -Wall -Wextra -Werror \
+            experiments/nakengine_hypercloud_pilot/src/mandelbrot_kernel.cpp \
+            -o "$RUNNER_TEMP/libnakengine_mandelbrot.so"
+      - name: Verify native kernel against Python reference
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/nakengine_hypercloud_pilot
+          MATRIXFLOW_NAKENGINE_NATIVE_LIB: ${{ runner.temp }}/libnakengine_mandelbrot.so
+        run: python experiments/nakengine_hypercloud_pilot/verify_native_kernel.py
       - name: Join authenticated Hypercloud worker pool and execute assigned tiles
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node:experiments/nakengine_hypercloud_pilot
+          MATRIXFLOW_NAKENGINE_NATIVE_LIB: ${{ runner.temp }}/libnakengine_mandelbrot.so
         run: |
           python experiments/hardware_pool/pool_fabric.py worker \
             --worker-id "${{ matrix.node_id }}" \
