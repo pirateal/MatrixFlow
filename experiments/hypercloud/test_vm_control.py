@@ -50,6 +50,31 @@ class VmCommandQueueTests(unittest.TestCase):
         )):
             with self.assertRaises(VmCommandError):
                 self.queue.enqueue_create("bad-"+str(index),**kwargs)
+    def test_worker_heartbeat_reconciles_running_stopped_and_missing_vms(self):
+        for request_id in ("heartbeat-a","heartbeat-b"):
+            queued=self.queue.enqueue_create(request_id,"ubuntu-minimal","x86_64",target_worker="worker-a")
+            lease=self.queue.claim("worker-a","x86_64")
+            self.queue.finish(queued["command_id"],"worker-a",lease["lease_token"],
+                {"vm_id":"vm-"+request_id,"state":"running","disk_bytes":1048576})
+        report=self.queue.report_worker_state("worker-a",[
+            {"vm_id":"vm-heartbeat-a","state":"stopped","disk_bytes":2097152}])
+        self.assertEqual(report,{"worker_id":"worker-a","updated":1,"missing":1})
+        rows={row["vm_id"]:row for row in self.queue.list_instances()}
+        self.assertEqual(rows["vm-heartbeat-a"]["state"],"stopped")
+        self.assertEqual(rows["vm-heartbeat-a"]["disk_bytes"],2097152)
+        self.assertEqual(rows["vm-heartbeat-b"]["state"],"lost")
+        self.assertIsNotNone(rows["vm-heartbeat-a"]["worker_seen_at"])
+    def test_worker_heartbeat_rejects_duplicate_or_unbounded_entries(self):
+        bad=[
+            [{"vm_id":"vm-a","state":"running","disk_bytes":1},
+             {"vm_id":"vm-a","state":"stopped","disk_bytes":1}],
+            [{"vm_id":"vm-a","state":"running","disk_bytes":3*1024*1024*1024}],
+            [{"vm_id":"../escape","state":"running","disk_bytes":1}],
+            [{"vm_id":"vm-a","state":"starting","disk_bytes":1}],
+        ]
+        for entries in bad:
+            with self.assertRaises(VmCommandError):
+                self.queue.report_worker_state("worker-a",entries)
     def test_request_id_cannot_be_reused_for_different_operation(self):
         first=self.queue.enqueue_create("same-id","ubuntu-minimal","x86_64")
         second=self.queue.enqueue_stop("same-id","vm-other","worker-a")
