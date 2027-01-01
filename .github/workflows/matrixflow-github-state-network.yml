@@ -254,7 +254,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         run: |
+          STATE_ARGS=()
+          if [ "${{ matrix.node_id }}" = "pool-worker-1" ]; then STATE_ARGS+=(--state-smoke-test); fi
           python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.node_id }}" \
+            --enable-fault-injection \
+            "${STATE_ARGS[@]}" \
+            --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 2
             --worker-id "${{ matrix.node_id }}" \
             --enable-fault-injection \
             --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 2
