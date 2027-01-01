@@ -8,6 +8,28 @@ class VmCommandQueueTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory()
         self.queue=VmCommandQueue(Path(self.temp.name)/"pool.sqlite3",lease_seconds=5,max_attempts=2)
     def tearDown(self): self.temp.cleanup()
+    def test_worker_execution_epochs_are_durable_monotonic_and_replay_safe(self):
+        first=self.queue.acquire_execution_lease("worker-epoch",ttl_seconds=30)
+        self.assertEqual(first["epoch"],1)
+        self.assertEqual(first["sequence"],1)
+        with self.assertRaises(VmCommandError):
+            self.queue.acquire_execution_lease("worker-epoch",ttl_seconds=30)
+        renewed=self.queue.renew_execution_lease("worker-epoch",first["epoch"],first["lease_id"],ttl_seconds=30)
+        self.assertEqual(renewed["sequence"],2)
+        restarted=VmCommandQueue(self.queue.database,lease_seconds=5,max_attempts=2)
+        renewed_again=restarted.renew_execution_lease("worker-epoch",first["epoch"],first["lease_id"],ttl_seconds=30)
+        self.assertEqual(renewed_again["sequence"],3)
+        with restarted._connect() as db:
+            db.execute("UPDATE vm_worker_execution_leases SET expires_at=? WHERE worker_id=?",
+                       (time.time()-1,"worker-epoch"))
+        second=restarted.acquire_execution_lease("worker-epoch",ttl_seconds=30)
+        self.assertEqual(second["epoch"],2)
+        with self.assertRaises(VmCommandError):
+            restarted.renew_execution_lease("worker-epoch",first["epoch"],first["lease_id"])
+        restarted.revoke_execution_lease("worker-epoch",second["epoch"],second["lease_id"])
+        with self.assertRaises(VmCommandError):
+            restarted.renew_execution_lease("worker-epoch",second["epoch"],second["lease_id"])
+
     def test_create_is_idempotent_and_claim_is_architecture_bound(self):
         first=self.queue.enqueue_create("request-001","ubuntu-minimal","x86_64",target_worker=None)
         again=self.queue.enqueue_create("request-001","ubuntu-minimal","x86_64",target_worker=None)
