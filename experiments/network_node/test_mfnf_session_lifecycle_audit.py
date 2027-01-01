@@ -68,3 +68,5 @@ class LifecycleAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# Offline regression suite; no network services are opened.
