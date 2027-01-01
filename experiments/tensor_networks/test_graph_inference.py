@@ -84,7 +84,11 @@ class GraphInferenceTests(unittest.TestCase):
                 result = count_boolean_network_models(net, {"z": z, "q": q})
                 self.assertEqual(result.count, reference[(z, q)])
                 self.assertEqual(len(result.elimination_order), 11)
-                self.assertGreaterEqual(result.peak_intermediate_elements, 1)
+                self.assertGreaterEqual(result.induced_width, 0)
+                self.assertGreaterEqual(
+                    result.peak_intermediate_elements,
+                    1 << (result.induced_width + 1),
+                )
 
     def test_single_output_condition_matches_scalar_enumeration(self):
         net = reconvergent_netlist()
