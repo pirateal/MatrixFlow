@@ -47,12 +47,18 @@ def run_capture(command, timeout, log_path):
 
 
 def parse_rate(output, label):
-    match = re.search(
-        rf"{label}[^\n]*?\(\s*([0-9]+(?:\.[0-9]+)?)\s+tokens per second\s*\)",
-        output, re.IGNORECASE,
-    )
-    return float(match.group(1)) if match else None
-
+    """Parse both current llama.cpp interactive summaries and legacy timings."""
+    is_prompt = "prompt" in label.lower()
+    markers = ("prompt eval time", "prompt") if is_prompt else ("eval time", "generation")
+    for marker in markers:
+        match = re.search(
+            rf"{re.escape(marker)}[^\\n]*?(?:\\(\\s*)?"
+            rf"([0-9]+(?:\\.[0-9]+)?)\\s*(?:tokens per second|t/s)",
+            output, re.IGNORECASE,
+        )
+        if match:
+            return float(match.group(1))
+    return None
 
 def main():
     parser = argparse.ArgumentParser()
