@@ -15,26 +15,26 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 
 ## Priority 0 — trustworthy baseline
 - [x] Record OS, kernel, architecture, CPU model where exposed, core visibility, CPU flags, RAM, NUMA/cache topology and virtualization permissions (initial x86-64/ARM64 inventory captured; KVM unavailable on both hosted runners).
-- [ ] Record compiler versions and exact flags.
-- [ ] Separate native-host execution from QEMU guest execution.
+- [x] Record GCC 13.3.0 and exact compiler flags in the kernel-lab artifacts; capture vectorization reports and assembly.
+- [x] Keep native kernel runs and full QEMU guest lifecycle qualification in separate workflows and reports.
 - [ ] Detect KVM; do not require it. Record TCG when used.
-- [ ] Capture at least three timed repetitions; report median and spread.
+- [x] Kernel and contraction experiments use repeated timed samples and median reporting; cache diagnostics use three repeats and medians.
 - [ ] Keep x86-64 and ARM64 results separate unless conditions are controlled.
 
 ## Priority 1 — native kernel laboratory
 - [x] Build a portable C11 correctness-first GEMM microbenchmark (`experiments/hypercloud/kernel_lab/gemm_kernel_lab.c`).
 - [x] Compare scalar reference and cache-blocked implementations on identical deterministic inputs; all checksums matched for 128/256/512 matrices and 16/32/64 tiles.
-- [ ] Verify exact checksums before reporting speedup.
+- [x] GEMM, tensor contraction and kernel registry validate exact output equality/checksums before accepting results.
 - [x] Initial 128/256/512 matrix and 16/32/64 tile sweep completed on x86-64 and ARM64; larger cache/RAM working-set sweeps remain open.
 - [x] Integrate existing sequential-scan and dependent pointer-chase diagnostics (`experiments/cache/cache_workset_bench.c`) into the unified cross-architecture workflow; new run pending.
 - [ ] Capture compiler vectorization reports and inspect generated code.
-- [ ] Add SIMD only after runtime feature detection.
+- [x] Existing MatrixFlow FP4 SIMD paths use runtime feature detection; compiler-generated GEMM vectorization is captured separately.
 - [ ] Record hardware counters only when unprivileged access is available.
 
 ## Priority 2 — MatrixFlow fabric
 - [x] Re-ran exhaustive FP4 SIMD correctness tests: 65,536 byte-pairs per backend passed on both architectures (x86 scalar/AVX2/AVX-512; ARM scalar/NEON/SVE).
 - [x] Re-ran MatrixFlow Cache Compute Engine across five profiles through 64 MiB input arrays; report validators passed on x86-64 and ARM64.
-- [ ] Compare scalar, runtime-selected SIMD and fused/blocked FP4 kernels.
+- [ ] Extend FP4 comparison to per-backend scalar/SIMD/fused/blocked timing (correctness qualification already passes).
 - [x] Implement exact integer three-tensor contraction with independent direct reference and both contraction orders; cross-architecture workflow validation pending.
 - [x] Tensor contraction lab reports dimensions, estimated FLOPs, timings and checksum; run qualification pending.
 - [ ] Describe software execution accurately; do not claim physical FPGA execution or clock-cycle elimination.
@@ -99,6 +99,20 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - Added a bounded C ABI kernel registry (`matrixflow_kernel_registry.h/.c`) with statically linked implementations only; no runtime code generation or arbitrary JIT. A correctness test verifies small/large selection, modulo-2^32 addition and unknown-operation rejection.
 - Added compiler vectorization report, assembly output, compiler version and native disassembly to the workflow artifacts.
 - Cross-architecture workflow run for these additions is pending: [latest kernel lab](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-hypercloud-unified-kernel-lab.yml).
+
+## Extended kernel and memory qualification — run 53171341305
+
+- [x] Cross-architecture kernel lab passed on x86-64 and ARM64: [GitHub Actions run 53171341305](https://github.com/pirateal/MatrixFlow/actions/runs/53171341305).
+- [x] 171 HyperCloud tests and 39 HardwarePool tests passed on each architecture in this run.
+- [x] Exact tensor contraction tests selected the lower-cost association in both deliberately asymmetric cases. For dimensions [64,16,64,16], right association estimated 65,536 FLOPs versus 262,144 and measured 22.2 us vs 74.6 us on x86-64, 13.8 us vs 53.9 us on ARM64. For [16,64,16,64], left association estimated 65,536 vs 262,144 and measured 18.7 us vs 64.3 us on x86-64, 13.6 us vs 52.7 us on ARM64. Both associations matched an independent direct integer reference exactly. These are small-kernel samples, not general tensor-library speedups.
+- [x] Sequential scan and dependent pointer-chase diagnostics passed at 13 working-set sizes from 4 KiB to 16 MiB. Initial one-allocation measurements:
+  - x86-64 sequential scan: approximately 32.4–34.4 GB/s; dependent-load latency increased from 1.8 ns at 4–32 KiB to 27.9 ns at 16 MiB.
+  - ARM64 sequential scan: approximately 12.2–14.5 GB/s; dependent-load latency increased from 1.5 ns at 4–64 KiB to 107.1 ns at 16 MiB.
+  - Treat these as preliminary virtualized-runner diagnostics, not calibrated DRAM bandwidth or absolute hardware latency. Repeatability and frequency/NUMA controls remain open.
+- [x] Bounded C ABI kernel registry passed on both architectures: scalar implementation for small arrays, unrolled implementation above 256 elements, exact modulo-2^32 output checks and rejection of unknown operations. The registry only selects statically linked functions; it does not JIT or execute downloaded code.
+- [x] GCC 13.3.0 vectorization reports and generated assembly captured on both architectures. GEMM inner loops vectorized using 32-byte vectors on x86-64 and variable-length vectors on ARM64.
+- [x] Full QEMU VM lifecycle qualification passed again on x86-64 and ARM64: [GitHub Actions run 53171341365](https://github.com/pirateal/MatrixFlow/actions/runs/53171341365).
+- [ ] CPU-only Qwen2.5-0.5B GGUF inference workflow added with accelerator backends explicitly disabled. Corrected workflow-expression run is queued: [AI inference qualification](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-hypercloud-cpu-ai-inference.yml). No inference performance claim until the model actually runs.
 
 ## Remaining high-value work
 - [ ] Add an independent tensor-contraction workload and compare contraction order/layouts.
