@@ -263,8 +263,6 @@ jobs:
             --enable-fault-injection \
             "${STATE_ARGS[@]}" \
             --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 2
-            --worker-id "${{ matrix.node_id }}" \
-            --enable-fault-injection \
             --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 2
       - uses: actions/upload-artifact@v4
         if: always()
