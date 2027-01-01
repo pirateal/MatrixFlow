@@ -61,6 +61,24 @@ The timing includes task submission, control-plane polling, lease/dispatch, remo
 The previous eight-worker pool/storage swarm separately verified active/standby promotion, task recovery after worker loss, replicated object storage and SHA-verified replica retrieval:
 https://github.com/pirateal/MatrixFlow/actions/runs/53122252066
 
+## Follow-up failure analysis and corrections
+
+Follow-up run 53123403960 attempted to add unconstrained placement after the controlled scaling stages. It failed in the four-worker stage and did not produce an unconstrained result.
+
+The controller log establishes one deterministic lifecycle defect: all eight worker Mux sessions closed at approximately 180 seconds after ALL_WORKERS_READY, while the benchmark was allowed to wait up to 240 seconds. BridgeController.handle_client had a fixed done.wait(180); when that handler returned, the socketserver closed its connection. This made a valid longer benchmark impossible. The handler now waits for the controller's explicit shutdown event after the worker cohort forms.
+
+The same run also recorded one worker session (pool-worker-3) closing early, before its affinity-assigned four-worker tasks could be claimed. The logs do not establish why that individual transport closed, so it is treated as a transient worker loss rather than attributed to a specific Cloudflare or runner fault. The scheduler had a second recovery gap: unclaimed tasks with initial_worker_id remained pinned forever even after the target worker became offline. The pool now honors affinity while the target is healthy, then allows only an explicitly configured fallback set to claim its queued tasks after the target is offline or its heartbeat expires.
+
+A regression test covers both sides of this rule: a healthy affinity target cannot have its work stolen, and an approved fallback can claim the task after the target becomes stale. The benchmark records any affinity fallback and actual workers used, rather than silently presenting a degraded stage as a clean worker-count result.
+
+Corrections committed on this branch:
+- 9d738e1 — keep formed controller sessions alive until explicit shutdown.
+- 42c25df — allow bounded fallback for queued tasks whose affinity target is offline.
+- 15bfb43 — add scheduler affinity-fallback regression test.
+- 457a898 — integrate fallback accounting into the scaling benchmark.
+
+The corrected qualification has been triggered, but its workflow result is not yet verified. The original 1/2/4/8 PASS above remains the only confirmed scaling result; follow-up run 53123403960 is a failure and no unconstrained placement result is claimed.
+
 ## Next qualification steps
 
 1. Repeat 1/2/4/8 runs with several workload sizes and multiple trials; report median and spread.
