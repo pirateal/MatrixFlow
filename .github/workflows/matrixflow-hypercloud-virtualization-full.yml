@@ -87,6 +87,7 @@ jobs:
           grep -q 'id="vmCreateForm"' experiments/hypercloud/web/index.html
           grep -q 'id="vmToken"' experiments/hypercloud/web/index.html
           grep -q 'id="vmCommandTable"' experiments/hypercloud/web/index.html
+          grep -q 'id="vmCheckpointTable"' experiments/hypercloud/web/index.html
           grep -q '/api/vms/create' experiments/hypercloud/web/index.html
       - name: Upload complete qualification evidence
         if: always()
