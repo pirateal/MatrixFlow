@@ -47,3 +47,5 @@ jobs:
           path: soak-output/
           if-no-files-found: error
           retention-days: 14
+
+# Endurance qualification revision: heartbeat all pool identities and bound the task queue.
