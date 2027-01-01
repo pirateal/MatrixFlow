@@ -1,4 +1,4 @@
-name: MatrixFlow NPU Backend Contract
+name: MatrixFlow NPU Backend Contract v2
 
 on:
   push:
