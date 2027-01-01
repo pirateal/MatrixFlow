@@ -113,6 +113,16 @@ jobs:
           assert a["selected_order"] == "A*(B*C)"
           assert b["selected_order"] == "(A*B)*C"
           PY
+      - name: Test safe precompiled kernel registry
+        run: |
+          set -euo pipefail
+          cc -O3 -std=c11 -Wall -Wextra -Werror -pedantic \
+            -Iexperiments/hypercloud/kernel_lab \
+            experiments/hypercloud/kernel_lab/matrixflow_kernel_registry.c \
+            experiments/hypercloud/kernel_lab/test_kernel_registry.c \
+            -o hypercloud-kernel-results/kernel-registry-test
+          hypercloud-kernel-results/kernel-registry-test \
+            | tee hypercloud-kernel-results/kernel-registry-results.json
       - name: Capture compiler vectorization diagnostics and assembly
         run: |
           set -euo pipefail
