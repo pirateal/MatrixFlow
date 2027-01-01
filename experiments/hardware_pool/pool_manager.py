@@ -183,9 +183,24 @@ class HardwarePool:
             for row in rows:
                 req=json.loads(row["requirements_json"])
                 if row["capability"] not in caps: continue
-                # Initial worker affinity applies only to the first lease. After
-                # failure, any compatible active worker may recover the task.
-                if row["attempts"]==0 and req.get("initial_worker_id") and req["initial_worker_id"]!=worker_id: continue
+                # Honor initial placement while its target is healthy. If that
+                # worker disappears before claiming the task, permit only the
+                # explicitly approved fallback set (or any compatible worker
+                # when no set was supplied) to prevent stranded queued work.
+                affinity_fallback=False
+                initial_worker=req.get("initial_worker_id")
+                if row["attempts"]==0 and initial_worker and initial_worker!=worker_id:
+                    target=db.execute("SELECT status,role,last_seen FROM workers WHERE worker_id=?",
+                                      (initial_worker,)).fetchone()
+                    target_available=bool(target and target["status"]=="online"
+                        and target["role"]=="active"
+                        and now-target["last_seen"]<=self.heartbeat_timeout)
+                    if target_available:
+                        continue
+                    allowed=req.get("fallback_worker_ids")
+                    if allowed is not None and worker_id not in allowed:
+                        continue
+                    affinity_fallback=True
                 if row["attempts"]>0 and req.get("recovery_only_promoted") and worker["promoted_at"] is None: continue
                 if req.get("architecture") and req["architecture"]!=worker["architecture"]: continue
                 min_l3=int(req.get("min_l3_cache_bytes",0))
@@ -198,11 +213,14 @@ class HardwarePool:
             db.execute("""UPDATE tasks SET status='leased',worker_id=?,lease_token=?,lease_until=?,
               attempts=attempts+1,updated_at=? WHERE task_id=? AND status='queued'""",
               (worker_id,token,until,now,chosen["task_id"]))
-            self._event(db,"task_leased",worker_id,chosen["task_id"],{"lease_until":until},now)
+            self._event(db,"task_leased",worker_id,chosen["task_id"],
+              {"lease_until":until,"affinity_fallback":affinity_fallback,
+               "initial_worker_id":json.loads(chosen["requirements_json"]).get("initial_worker_id")},now)
             db.commit()
             return {"task_id":chosen["task_id"],"capability":chosen["capability"],
               "payload":json.loads(chosen["payload_json"]),"lease_token":token,
-              "lease_until":until,"attempt":chosen["attempts"]+1}
+              "lease_until":until,"attempt":chosen["attempts"]+1,
+              "affinity_fallback":affinity_fallback}
 
     def complete(self,worker_id: str,task_id: str,lease_token: str,result: dict,now: float|None=None):
         now=now or time.time()
