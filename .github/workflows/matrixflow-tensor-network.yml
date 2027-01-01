@@ -73,4 +73,4 @@ jobs:
         run: python bench_graph_inference.py --widths 4 8 12 16 24 32 64 --repeats 3
       - name: Benchmark increasing graph treewidth
         working-directory: experiments/tensor_networks
-        run: python bench_graph_treewidth.py --widths 3 4 5 6 7 8 10 12 --repeats 3
+        run: python bench_graph_treewidth.py --widths 3 4 5 6 7 8 10 12 13 14 --repeats 3
