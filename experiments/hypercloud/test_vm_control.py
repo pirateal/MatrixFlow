@@ -110,4 +110,52 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertEqual(done["state"],"completed")
         self.assertEqual(done["operation"],"checkpoint")
 
+    def test_restore_requires_stopped_source_and_records_verified_destination(self):
+        create=self.queue.enqueue_create("restore-source-create","ubuntu-minimal","x86_64",target_worker="worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-source-restore","state":"running","disk_bytes":1048576})
+        with self.assertRaises(VmCommandError):
+            self.queue.enqueue_restore("restore-too-early","vm-source-restore","blob-restore","ubuntu-minimal",
+                                       "x86_64","worker-b")
+        stop=self.queue.enqueue_stop("restore-source-stop","vm-source-restore","worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-source-restore","state":"stopped"})
+        queued=self.queue.enqueue_restore("restore-good","vm-source-restore","blob-restore","ubuntu-minimal",
+                                          "x86_64","worker-b")
+        self.assertEqual(queued["operation"],"restore")
+        self.assertEqual(queued["target_worker"],"worker-b")
+        lease=self.queue.claim("worker-b","x86_64")
+        digest="c"*64
+        result={"vm_id":"vm-recovered-restore","source_vm_id":"vm-source-restore",
+                "blob_id":"blob-restore","worker_architecture":"x86_64",
+                "guest_architecture":"x86_64","disk_bytes":1048576,"sha256":digest,
+                "verified":True,"state":"running","network":"none"}
+        done=self.queue.finish(queued["command_id"],"worker-b",lease["lease_token"],result)
+        self.assertEqual(done["state"],"completed")
+        rows={x["vm_id"]:x for x in self.queue.list_instances()}
+        self.assertEqual(rows["vm-source-restore"]["state"],"stopped")
+        self.assertEqual(rows["vm-recovered-restore"]["worker_id"],"worker-b")
+        self.assertEqual(rows["vm-recovered-restore"]["state"],"running")
+
+    def test_restore_rejects_unverified_or_wrong_architecture_result(self):
+        create=self.queue.enqueue_create("restore-bad-create","ubuntu-minimal","x86_64",target_worker="worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-source-bad","state":"running","disk_bytes":1048576})
+        stop=self.queue.enqueue_stop("restore-bad-stop","vm-source-bad","worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-source-bad","state":"stopped"})
+        queued=self.queue.enqueue_restore("restore-bad","vm-source-bad","blob-bad","ubuntu-minimal",
+                                          "x86_64","worker-b")
+        lease=self.queue.claim("worker-b","x86_64")
+        invalid={"vm_id":"vm-recovered-bad","source_vm_id":"vm-source-bad","blob_id":"blob-bad",
+                 "worker_architecture":"aarch64","guest_architecture":"x86_64",
+                 "disk_bytes":1048576,"sha256":"d"*64,"verified":False,
+                 "state":"running","network":"none"}
+        with self.assertRaises(VmCommandError):
+            self.queue.finish(queued["command_id"],"worker-b",lease["lease_token"],invalid)
+        self.assertEqual(self.queue.get(queued["command_id"])["state"],"leased")
 if __name__=="__main__": unittest.main(verbosity=2)
