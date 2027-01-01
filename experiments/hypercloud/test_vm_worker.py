@@ -110,7 +110,18 @@ class VmWorkerExecutorTests(unittest.TestCase):
         self.assertEqual(result["outcome"],"completed")
         self.assertEqual(result["result"]["sha256"],digest)
         self.assertTrue(result["result"]["guest_boot_verified"])
+        record=self.fake.status_records[vm_id]
+        record["spec"]["vcpus"]=2
+        self.assertEqual(self.executor.reconcile({"command_id":"vmcmd-0123456789abcdef",
+            "operation":"restore","payload":payload})["outcome"],"ambiguous")
+        record["spec"]["vcpus"]=1
         disk.write_bytes(b"x"*len(data))
+        self.assertEqual(self.executor.reconcile({"command_id":"vmcmd-0123456789abcdef",
+            "operation":"restore","payload":payload})["outcome"],"ambiguous")
+        disk.unlink()
+        external=self.root/"external-disk.raw"
+        external.write_bytes(data)
+        disk.symlink_to(external)
         self.assertEqual(self.executor.reconcile({"command_id":"vmcmd-0123456789abcdef",
             "operation":"restore","payload":payload})["outcome"],"ambiguous")
 
