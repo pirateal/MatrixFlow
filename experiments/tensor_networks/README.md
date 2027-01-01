@@ -64,7 +64,7 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 - An exact contraction-order oracle uses subset dynamic programming (O(3^n)), searches up to eight tensors, and minimizes peak intermediate elements first and estimated multiply-add work second. Planning uses shape-only metadata and does not contract or copy tensor data. It is a small-network reference, not a production planner.
 - The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
 - A tensor-train/MPS path now supports exact TT-SVD and optional bond-dimension or relative-cutoff truncation, with a conservative accumulated Frobenius-error bound.
-- An initial #SAT-style model counter now counts satisfying assignments for supported deterministic acyclic Boolean circuits by contracting input-sum and output-selector vectors directly, without constructing the full truth table.
+- Exact model counting now covers both supported deterministic Boolean circuits and a CNF frontend. The CNF compiler creates clause truth tensors and one Z-spider equality tensor per variable, then contracts the network to a scalar count.
 - GitHub Actions runs exact tests and benchmark sweeps on Ubuntu x86-64 and ARM64.
 
 ## Verified benchmark snapshot (2027-01-01)
@@ -183,3 +183,19 @@ This is a specialized result for strict linear gate chains, not arbitrary circui
 The expanded model-count benchmark in workflow run [#53093243847](https://github.com/pirateal/MatrixFlow/actions/runs/53093243847) also tested balanced binary trees, not just chains. At 16 inputs and 15 gates, tensor contraction returned the exact count (41,728 satisfying assignments out of 65,536) with a peak intermediate estimate of 8 elements. It took 14.43 ms on ARM64 and 19.28 ms on x86-64, compared with 586.95 ms and 663.86 ms for the Python scalar enumerator. Small widths remained slower due to contraction setup overhead.
 
 This supports the early hypothesis that bounded-width tree structures can be counted without enumerating all input assignments. It is still a small circuit experiment, not evidence for arbitrary #SAT instances.
+
+
+## CNF #SAT prototype (2027-01-01)
+
+Workflow run [#53093436742](https://github.com/pirateal/MatrixFlow/actions/runs/53093436742) passed exact CNF counts against brute-force enumeration on x86-64 and ARM64. The benchmark uses a structured low-width 3-CNF chain (two clauses per three-variable window).
+
+| Variables | Clauses | Satisfying assignments | Tensor x86 | Scalar x86 | Tensor ARM | Scalar ARM | Peak elements |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 4 | 9 / 16 | 1.233 ms | 0.070 ms | 0.613 ms | 0.038 ms | 16 |
+| 8 | 12 | 56 / 256 | 9.743 ms | 1.336 ms | 7.584 ms | 1.090 ms | 64 |
+| 12 | 20 | 378 / 4,096 | 37.843 ms | 25.311 ms | 29.435 ms | 20.577 ms | 64 |
+| 16 | 28 | 2,585 / 65,536 | 95.121 ms | 427.168 ms | 75.270 ms | 348.384 ms | 64 |
+
+The tensor-network path is slower for small cases, reaches parity around 12 variables, and is about 4.5–4.6x faster than this Python brute-force reference at 16 variables. Its peak intermediate estimate stays at 64 elements across the larger cases in this low-width family.
+
+The compiler uses a Z-spider per variable to enforce equality among all clause occurrences. This is exact CNF model counting, but the benchmark is deliberately structured and low-treewidth. Random or dense high-treewidth CNF can create much larger intermediates; this is not a claim of superiority to optimized SAT/#SAT solvers. The next work is to test varied clause graphs and improve contraction ordering before scaling the formula sizes.
