@@ -2,52 +2,49 @@
 
 ## What it is
 
-The optional operator workspace launches a temporary Ubuntu 24.04 XFCE desktop on the same GitHub-hosted runner as the Swarm Deck controller. It includes xfce4-terminal and opens a terminal in the checked-out MatrixFlow repository.
+The workspace launches a temporary Ubuntu 24.04 XFCE desktop on the same GitHub-hosted runner as the Swarm Deck controller. It includes xfce4-terminal, opens in the checked-out MatrixFlow repository, and runs as the temporary Linux account `alex` with passwordless sudo.
 
-This provides a real Linux desktop and terminal for inspecting the controller checkout, running tests, using Python and preparing changes. It is not a shell on each worker runner. Work for the worker pool is dispatched through the task API and existing authenticated reverse-link/MuxTunnel transport.
+This is a real desktop and terminal for inspecting the controller checkout, running tests, using Python and preparing changes. It is not a shell on each worker runner. Work for the worker pool is dispatched through the task API and existing authenticated reverse-link/MuxTunnel transport.
 
-## Enable the workspace
+## Enable and connect
 
-1. Generate a token locally, for example:
+No repository secret is required to start the desktop.
 
-   ```bash
-   python -c "import secrets; print(secrets.token_urlsafe(48))"
-   ```
+1. Dispatch the **MatrixFlow Swarm Deck — Community Preview** workflow on `matrixflow-swarm-deck-v3`.
+2. Open that run's **Summary** tab.
+3. Under **MatrixFlow Swarm Deck — operator access**, open the **Ubuntu desktop** URL.
+4. The page opens directly in noVNC. There is no browser username or password prompt. NoVNC should connect automatically; if it shows a Connect button, select it.
+5. The Linux desktop session runs as `alex`. Open the terminal; `sudo` is available without a password.
 
-2. In GitHub, open **Settings → Secrets and variables → Actions → New repository secret**.
-3. Name it `SWARM_OPERATOR_TOKEN` and paste the generated value into the secret field.
-4. The supported token format is 32–128 characters using letters, digits, underscore and hyphen.
-5. Push or dispatch the `matrixflow-swarm-deck-v3` preview workflow.
+The desktop uses a separate temporary Cloudflare Quick Tunnel. Its random HTTPS URL is a bearer credential: anyone who obtains the URL can control the desktop as `alex` and use sudo. Keep the URL private; do not post it in issues, chat, screenshots or public logs. Cancelling the workflow or allowing the runner to stop immediately ends access. The address changes on every run.
 
-Do not paste the token into ChatGPT, an issue comment, a commit, a workflow variable or a public log. The repository is public, so credentials are never printed by the workflow.
+## Operator task API
 
-## Connect
+The external task API remains separately protected by the repository Actions secret `SWARM_OPERATOR_TOKEN`. The desktop does not use that secret. Without the secret, the public dashboard remains read-only and the operator task API stays disabled, but the desktop can still run.
 
-The current workflow run summary contains the temporary desktop URL. Open `/vnc.html` in a browser. When prompted for HTTP Basic credentials, use:
-
-- Username: `matrixflow`
-- Password: the value stored in `SWARM_OPERATOR_TOKEN`
-
-The same secret is the Bearer token for the operator task API. The desktop URL is temporary and changes between runs. Do not assume it survives workflow cancellation or the preview window.
+Generate the API token locally and add it under **Settings → Secrets and variables → Actions**. Never paste it into chat, issue comments, commits or workflow logs.
 
 ## Isolation and boundaries
 
 - Xvfb hosts the desktop display.
-- XFCE and xfce4-terminal run on the controller runner.
-- x11vnc binds to `127.0.0.1` only.
-- websockify binds to `127.0.0.1` only and requires HTTP Basic authentication for static content and WebSocket connections.
-- Cloudflare exposes only the authenticated noVNC web endpoint over HTTPS.
+- XFCE and xfce4-terminal run as the temporary `alex` account on the controller runner.
+- `alex` has passwordless sudo for this disposable runner.
+- The MatrixFlow checkout is writable by `alex`.
+- x11vnc and websockify bind to `127.0.0.1` only; Cloudflare exposes the noVNC web endpoint over HTTPS.
+- The random tunnel URL is the only desktop access gate. This is convenient bearer-link access, not identity-based authentication or a multi-user security boundary.
 - The public status dashboard does not expose shell, SSH, VNC or worker RPC.
 - The desktop session is disposable. Files not committed or otherwise exported disappear with the runner.
-- The workspace is a shared controller-runner context, not a hardened multi-tenant machine. Keep credentials out of terminal history and logs.
+- Do not sign in to sensitive personal accounts or place long-lived credentials on this temporary machine.
 
 ## Suggested first commands
 
 ```bash
+whoami
 pwd
 git status --short --branch
 python --version
 python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+sudo -n true
 ```
 
 Use the Task Control page or authenticated HTTP API when you want work executed by the worker pool. Do not use the controller terminal as a substitute for authenticated worker RPC.
