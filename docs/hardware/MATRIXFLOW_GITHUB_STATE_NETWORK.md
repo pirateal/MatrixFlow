@@ -77,3 +77,30 @@ agreement and mirror fallback. Hosted cross-architecture tests validate the
 Python client/protocol on Ubuntu x86-64 and ARM64. A full end-to-end hosted
 network test is required before treating remote configuration handoff as
 operationally qualified.
+
+
+## Worker configuration handoff
+
+The worker CLI can restore or publish a directory over the authenticated pool-control stream.
+
+Restore on a newly launched worker:
+
+```bash
+python experiments/hardware_pool/pool_fabric.py worker \
+  --worker-id pool-worker-5 \
+  --restore-config-prefix shared-config/ \
+  --restore-config-dir ./matrixflow-config
+```
+
+Publish reviewed, non-secret configuration from an existing worker:
+
+```bash
+python experiments/hardware_pool/pool_fabric.py worker \
+  --worker-id pool-worker-1 \
+  --publish-config-dir ./matrixflow-config \
+  --config-prefix shared-config/
+```
+
+Restore happens immediately after authenticated registration, before the worker begins its task loop. Publishing writes each file to both branches and fails if the two-replica acknowledgement is not obtained. Files larger than 40 KiB are rejected in this first bounded-RPC version. Common secret filenames (.env*, token/credential/secret names, private-key and certificate bundles) are skipped, but this is only a filename filter, not secret detection. Review configuration contents before publishing.
+
+For confidential configuration, create a separate private GitHub state repository and set the repository secret MATRIXFLOW_STATE_TOKEN to a narrowly scoped token with Contents read/write access to that private repository. Set MATRIXFLOW_STATE_REPOSITORY=owner/private-state-repo. Never put the token inside the state repository or worker configuration.
