@@ -602,5 +602,37 @@ class SwarmStorageServiceTests(unittest.TestCase):
         with self.assertRaises(CachePolicyError):
             index.evict_replica(self.nodes["node-standby-b"], receipt["blob_id"])
 
+
+    def test_policy_recovers_missing_replica_from_verified_worker(self):
+        source, expected = self.make_source()
+        uploaded = self.volume.upload_file(
+            source, "recover-replica-test", primary_node="node-primary",
+            replica_nodes=["node-standby-a", "node-standby-b"],
+            chunk_size=4096,
+        )
+        index = ModelCacheIndex(self.root / "replica-recovery.sqlite3")
+        index.register({
+            "blob_id": uploaded["blob_id"], "repository": "org/model",
+            "revision": "immutable-revision", "filename": "model.gguf",
+            "size_bytes": uploaded["size_bytes"], "sha256": uploaded["sha256"],
+            "primary_node": "node-primary",
+            "replica_nodes": ["node-standby-a", "node-standby-b"],
+        })
+        replacement = self.add_node("node-replacement")
+        recovered = index.recover_replica(
+            self.nodes["node-primary"], replacement, uploaded["blob_id"],
+        )
+        self.assertTrue(recovered["verified"])
+        self.assertEqual(recovered["sha256"], hashlib.sha256(expected).hexdigest())
+        self.assertEqual(recovered["target_node"], "node-replacement")
+        self.assertIn("node-replacement", index.healthy_nodes(uploaded["blob_id"]))
+        destination = self.root / "recovered-replica.gguf"
+        replacement.materialize(uploaded["blob_id"], "recovered/model.gguf")
+        materialized = (
+            self.stores["node-replacement"].root / "materialized"
+            / "recovered" / "model.gguf"
+        )
+        self.assertEqual(materialized.read_bytes(), expected)
+
 if __name__ == "__main__":
     unittest.main()
