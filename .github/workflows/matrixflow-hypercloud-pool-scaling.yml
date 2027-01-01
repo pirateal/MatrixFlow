@@ -41,6 +41,10 @@ jobs:
         env:
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+      - name: Test graceful Mux shutdown under simultaneous close
+        env:
+          PYTHONPATH: experiments/network_node
+        run: python -m unittest discover -s experiments/network_node -p 'test_tcp_mux_shutdown.py' -v
 
   controller:
     needs: preflight
