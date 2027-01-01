@@ -100,11 +100,11 @@ jobs:
       - name: Benchmark particle-to-block indexing layouts
         run: |
           set -euo pipefail
-          g++ -O3 -march=native -std=c++17 -fopenmp \\
-            experiments/scientific/msbg/particle_index_bench.cpp \\
+          g++ -O3 -march=native -std=c++17 -fopenmp \
+            experiments/scientific/msbg/particle_index_bench.cpp \
             -o artifacts/particle_index_bench
-          OMP_NUM_THREADS=4 timeout 20m /usr/bin/time -v \\
-            artifacts/particle_index_bench 66765241 4096 477 4 \\
+          OMP_NUM_THREADS=4 timeout 20m /usr/bin/time -v \
+            artifacts/particle_index_bench 66765241 4096 477 4 \
             2>&1 | tee artifacts/particle-index-benchmark.log
       - name: Upload MSBG build, logs and visualization
         if: always()
