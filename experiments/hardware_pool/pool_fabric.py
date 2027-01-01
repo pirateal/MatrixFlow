@@ -136,7 +136,7 @@ def run_controller(args):
         raise ValueError("the qualification requires exactly eight unique worker IDs")
     manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
                          heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds)
-    state_store=GitHubBranchStore(args.github_token,args.state_repository or args.repo,
+    state_store=GitHubBranchStore(args.state_token or args.github_token,args.state_repository or args.repo,
         primary=args.state_primary_branch,mirror=args.state_mirror_branch)
     state_info=state_store.bootstrap()
     print("MATRIXFLOW_GITHUB_STATE_STORE_READY",json.dumps(state_info),flush=True)
@@ -313,10 +313,12 @@ def run_worker_session(args, record):
                     continue
                 relative=item.relative_to(source).as_posix()
                 lower=relative.lower()
-                if any(part in (".git",".ssh","__pycache__") for part in Path(relative).parts) or lower.endswith((".pem",".key",".p12",".pfx")) or any(x in Path(relative).name.lower() for x in ("secret","token","credential")) or Path(relative).name==".env":
+                if any(part in (".git",".ssh","__pycache__") for part in Path(relative).parts) or lower.endswith((".pem",".key",".p12",".pfx")) or any(x in Path(relative).name.lower() for x in ("secret","token","credential")) or Path(relative).name.startswith(".env"):
                     skipped.append(relative)
                     continue
                 raw=item.read_bytes()
+                if len(raw)>40*1024:
+                    raise ValueError("configuration file exceeds 40 KiB state-object limit: "+relative)
                 key=args.config_prefix.rstrip("/")+"/"+relative
                 result=rpc(control,"state_put",key=key,payload_b64=base64.b64encode(raw).decode("ascii"))
                 if not result.get("protected"):
@@ -395,6 +397,7 @@ def main():
     c.add_argument("--lease-seconds",type=float,default=30)
     c.add_argument("--database",default=os.getenv("MATRIXFLOW_POOL_DB","matrixflow-pool.sqlite3"))
     c.add_argument("--state-repository",default=os.getenv("MATRIXFLOW_STATE_REPOSITORY"))
+    c.add_argument("--state-token",default=os.getenv("MATRIXFLOW_STATE_TOKEN"),help="optional token for a separate private state repository")
     c.add_argument("--state-primary-branch",default=os.getenv("MATRIXFLOW_STATE_PRIMARY_BRANCH","matrixflow-state-primary"))
     c.add_argument("--state-mirror-branch",default=os.getenv("MATRIXFLOW_STATE_MIRROR_BRANCH","matrixflow-state-mirror"))
     c.add_argument("--workers",default=",".join(DEFAULT_WORKERS))
