@@ -1,7 +1,7 @@
 name: MatrixFlow Mobile Swarm Deck — One-Hour Rotating Pool Test
 on:
   push:
-    branches: [matrixflow-public-pool-rotation-v1]
+    branches: [matrixflow-public-pool-rotation-v1, matrixflow-public-pool-rotation-hotfix-v1]
     paths:
       - "docs/swarm/**"
       - "experiments/hardware_pool/swarm_console.py"
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-mobile-swarm-console
+  group: matrixflow-mobile-swarm-console-${{ github.ref }}
   # Never kill a live controller/worker pool because a dashboard commit arrived.
   # GitHub keeps one active run and the newest pending run.
   cancel-in-progress: false
