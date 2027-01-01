@@ -21,17 +21,13 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 350
     steps:
-      - name: Validate access secret
-        env:
-          MAC_DESKTOP_PASSWORD: ${{ secrets.MAC_DESKTOP_PASSWORD }}
+      - name: Generate temporary desktop password
+        shell: bash
         run: |
           set -euo pipefail
-          if [ -z "$MAC_DESKTOP_PASSWORD" ] || [ "${#MAC_DESKTOP_PASSWORD}" -lt 16 ]; then
-            echo "::error::Create repository Actions secret MAC_DESKTOP_PASSWORD (at least 16 characters) before launching."
-            exit 1
-          fi
-          echo "::add-mask::$MAC_DESKTOP_PASSWORD"
-          echo "Remote desktop access secret is configured."
+          MAC_DESKTOP_PASSWORD="$(openssl rand -hex 16)"
+          echo "MAC_DESKTOP_PASSWORD=$MAC_DESKTOP_PASSWORD" >> "$GITHUB_ENV"
+          echo "Temporary access password generated for this runner session."
 
       - name: Install remote desktop components
         shell: bash
@@ -43,8 +39,6 @@ jobs:
           git clone --depth 1 https://github.com/novnc/noVNC.git "$RUNNER_TEMP/noVNC"
 
       - name: Enable macOS screen sharing
-        env:
-          MAC_DESKTOP_PASSWORD: ${{ secrets.MAC_DESKTOP_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -62,8 +56,6 @@ jobs:
           nc -z 127.0.0.1 5900
 
       - name: Start authenticated browser gateway
-        env:
-          MAC_DESKTOP_PASSWORD: ${{ secrets.MAC_DESKTOP_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -109,9 +101,11 @@ jobs:
             echo
             echo "**Browser URL:** $URL/vnc.html?autoconnect=true&resize=remote"
             echo
-            echo "**Browser authentication:** username `matrixflow`, password is the repository Actions secret `MAC_DESKTOP_PASSWORD`."
+            echo "**Browser username:** `matrixflow`"
             echo
-            echo "**VNC prompt:** use the first eight characters of that same password."
+            echo "**Browser password:** `$MAC_DESKTOP_PASSWORD`"
+            echo
+            echo "**VNC password:** first eight characters of the browser password."
             echo
             echo "**Runner:** macOS 26 Intel (x86-64)."
             echo
