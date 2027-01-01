@@ -286,3 +286,16 @@ The public HTTP qualification must report DNS answers/errors, curl exit status, 
 
 
 The verifier itself has since been improved on the separate Swarm UI branch: [commit 6f01270](https://github.com/pirateal/MatrixFlow/commit/6f01270eb345318176efeb9e1ba81bc6c72ad1af) records DNS lookup, curl exit, HTTP status, redirect, remote IP, response marker and origin logs. The follow-up runner attempt is [run 52567054021](https://github.com/pirateal/MatrixFlow/actions/runs/52567054021); it had reached public-response verification at the time of this update, but no externally verified URL was yet available.
+
+
+## Operations runbook
+
+The maintained operator-facing workflow is now consolidated in
+[NETWORK_OPERATIONS_RUNBOOK.md](NETWORK_OPERATIONS_RUNBOOK.md). It maps each
+networking responsibility to its existing implementation, defines worker and
+controller lifecycle, documents generation-based reconnect, distinguishes
+relay/TUN/direct/artifact paths, and records the operational safety rules.
+
+The runbook is additive to this architecture record. If a historical section
+describes an earlier prototype, use the current component map and explicit
+qualification boundaries in the runbook before deploying or extending it.
