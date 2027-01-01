@@ -24,6 +24,7 @@ are verified:
 
 ```bash
 python3 experiments/hardware_pool/test_native_cache_compute.py
+python3 experiments/hardware_pool/test_native_cache_compute.py --full
 ```
 
 ## Compared paths
@@ -45,7 +46,8 @@ integrity claim; distributed campaign tasks continue to use SHA-256.
 ## Working sets and host inventory
 
 The full run uses 64 KiB, 512 KiB, 4 MiB and 16 MiB arrays. The quick CI run
-uses 64 KiB and 512 KiB to keep runner time short. The program records the
+uses 64 KiB and 512 KiB to keep runner time short. CI now runs the full
+four-size set on both architectures. The program records the
 kernel-reported machine architecture and reads Linux cache level, type, size,
 and coherency-line-size metadata from sysfs when exposed.
 
