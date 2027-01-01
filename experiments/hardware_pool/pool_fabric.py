@@ -362,7 +362,15 @@ def main():
             run_worker_session(args,record)
             last_generation=generation
             completed+=1
-        except TimeoutError:
+        except TimeoutError as exc:
+            print(json.dumps({"event":"worker_rendezvous_retry","worker":args.worker_id,
+                              "error":str(exc)[:240]}),flush=True)
+            time.sleep(args.reconnect_poll)
+        except (OSError, ConnectionError) as exc:
+            # DNS, tunnel ingress and mid-handshake socket failures are transient.
+            # Keep the worker job alive and reacquire the current controller record.
+            print(json.dumps({"event":"worker_transport_retry","worker":args.worker_id,
+                              "error":type(exc).__name__,"detail":str(exc)[:200]}),flush=True)
             time.sleep(args.reconnect_poll)
     if completed<args.max_generations:
         raise TimeoutError(f"worker completed {completed} of {args.max_generations} controller generations")
