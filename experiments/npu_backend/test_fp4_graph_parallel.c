@@ -226,7 +226,8 @@ static int run_case(size_t n,unsigned reps){
     printf("{\"type\":\"parallel_graph\",\"lanes\":%zu,\"prep_ns\":%.0f,"
       "\"scalar_ns\":%.0f,\"compact_3slot_ns\":%.0f,\"full_serial_7slot_ns\":%.0f,"
       "\"parallel_7slot_ns\":%.0f,\"parallel_vs_full_serial\":%.6f,"
-      "\"parallel_vs_compact\":%.6f,\"compact_bytes\":%zu,\"parallel_bytes\":%zu,"
+      "\"parallel_vs_compact\":%.6f,\"pool_init_ns\":%.0f,\"persistent_pool_7slot_ns\":%.0f,"
+      "\"pool_vs_full_serial\":%.6f,\"pool_vs_compact\":%.6f,\"compact_bytes\":%zu,\"parallel_bytes\":%zu,"
       "\"checksum\":\"%016" PRIx64 "\",\"status\":\"PASS\"}\n",
       n,prep,sm,cm,fm,pm,fm/pm,cm/pm,pool_init_ns,ppm,fm/ppm,cm/ppm,
       (size_t)3*nt*sizeof(tile),(size_t)GN*nt*sizeof(tile),sum);
@@ -241,7 +242,7 @@ int main(int argc,char **argv){
     if(reps<3||reps>15||!(reps&1u))return 2;
     if(!check_gates()||!check_cpu())return 1;
     puts("{\"type\":\"parallel_graph_header\",\"levels\":[[0,1],[2,3,4],[5],[6]],"
-      "\"parallelism\":\"pthread workers per ready level; thread creation and join included\"}");
+      "\"parallelism\":\"per-level pthread creation plus persistent three-worker pool; dispatch and synchronization included\"}");
     const size_t sizes[]={65536,262144,1048576};
     for(size_t i=0;i<sizeof(sizes)/sizeof(sizes[0]);i++)if(!run_case(sizes[i],reps))return 1;
     return 0;
