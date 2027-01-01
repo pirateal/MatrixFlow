@@ -32,6 +32,7 @@ This isolated research track follows the 2027-01-01 Tensor Networks + ZH-Calculu
 ### B2 — ZH rewrite research
 - Implemented a real 0/pi phase subset: Z spiders, X spiders (unnormalised parity convention), H-box tensors, and a normalized Hadamard edge.
 - Implemented local same-colour spider fusion across exactly one shared leg. The rewrite checks the input generators and verifies the contracted tensor equals the fused canonical generator before returning it; 0/pi phases add modulo two.
+- Verified the exact Hadamard color-change identity: conjugating a Z spider by rank-two H-box legs produces twice the corresponding X spider under the unnormalised H-box convention.
 - This is a small, tested generator/rewrite subset, not a complete ZH-calculus implementation. General phases, arbitrary graph rewriting, and a complete calculus rule set remain out of scope until specified.
 - Scalar and normalization conventions are explicit: the X spider uses an unnormalised parity tensor; the two-leg Hadamard is normalized.
 
@@ -175,3 +176,10 @@ All direct TT representations had maximum bond dimension 2. At width 20, the com
 Correctness coverage: unit tests exhaustively compare small chains (2–8 inputs) against both dense MFTN contraction and the independent scalar evaluator. The benchmark additionally checked 128 sampled assignments at each tested width, including 16 and 20.
 
 This is a specialized result for strict linear gate chains, not arbitrary circuit graphs. The timing compares construction of two different representations of the same function; it is not a general compute-throughput claim. The next step is to extend direct TT compilation to tree-shaped circuits and then broader low-treewidth graphs, while preserving exact semantics.
+
+
+### Balanced-tree model-counting check
+
+The expanded model-count benchmark in workflow run [#53093243847](https://github.com/pirateal/MatrixFlow/actions/runs/53093243847) also tested balanced binary trees, not just chains. At 16 inputs and 15 gates, tensor contraction returned the exact count (41,728 satisfying assignments out of 65,536) with a peak intermediate estimate of 8 elements. It took 14.43 ms on ARM64 and 19.28 ms on x86-64, compared with 586.95 ms and 663.86 ms for the Python scalar enumerator. Small widths remained slower due to contraction setup overhead.
+
+This supports the early hypothesis that bounded-width tree structures can be counted without enumerating all input assignments. It is still a small circuit experiment, not evidence for arbitrary #SAT instances.
