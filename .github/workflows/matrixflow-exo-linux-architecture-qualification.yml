@@ -127,7 +127,11 @@ jobs:
         run: |
           set +e
           mkdir -p exo-report
-          tail -n 250 exo-report/exo.log 2>/dev/null || true
+          echo "===== INFERENCE REPORT ====="
+          if [ -f exo-report/inference.json ]; then cat exo-report/inference.json; else echo "inference.json was not created"; fi
+          echo "===== EXO LOG TAIL ====="
+          tail -n 350 exo-report/exo.log 2>/dev/null || true
+          echo "===== PROCESS / RESOURCE STATE ====="
           ps aux | grep -i '[e]xo' || true
           free -h
           df -h /
