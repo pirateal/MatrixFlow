@@ -52,8 +52,8 @@ def parse_rate(output, label):
     markers = ("prompt eval time", "prompt") if is_prompt else ("eval time", "generation")
     for marker in markers:
         match = re.search(
-            rf"{re.escape(marker)}[^\\n]*?(?:\\(\\s*)?"
-            rf"([0-9]+(?:\\.[0-9]+)?)\\s*(?:tokens per second|t/s)",
+            rf"{re.escape(marker)}[^\n]*?(?:\(\s*)?"
+            rf"([0-9]+(?:\.[0-9]+)?)\s*(?:tokens per second|t/s)",
             output, re.IGNORECASE,
         )
         if match:
