@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+import tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
+from vm_worker import VmWorkerExecutor
+
+class FakeManager:
+    def __init__(self,*args,**kwargs): self.started=[]; self.stopped=[]
+    def start(self,spec):
+        self.started.append(spec)
+        return {"vm_id":spec["vm_id"],"state":"running"}
+    def stop(self,vm_id):
+        self.stopped.append(vm_id)
+        return {"vm_id":vm_id,"state":"stopped"}
+
+class VmWorkerExecutorTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory(); self.root=Path(self.temp.name)
+        image=self.root/"images"/"test-image"; image.mkdir(parents=True)
+        (image/"kernel").write_bytes(b"kernel")
+        (image/"initramfs").write_bytes(b"initramfs")
+        (image/"disk.raw").write_bytes(b"x"*(1024*1024))
+        self.fake=FakeManager()
+        self.patch=patch("vm_worker.MicroVmManager",return_value=self.fake); self.patch.start()
+        self.executor=VmWorkerExecutor(self.root/"images",self.root/"state",
+            self.root/"db.sqlite",self.root/"logs")
+    def tearDown(self): self.patch.stop(); self.temp.cleanup()
+    def test_create_resolves_local_image_and_clones_disk(self):
+        result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"create",
+            "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,"memory_mb":256,
+                       "acceleration":"tcg","timeout_seconds":120}})
+        self.assertEqual(result["state"],"running")
+        self.assertEqual(len(self.fake.started),1)
+        spec=self.fake.started[0]
+        self.assertTrue(Path(spec["disk_path"]).is_file())
+        self.assertNotEqual(spec["disk_path"],str(self.root/"images"/"test-image"/"disk.raw"))
+        self.assertEqual(spec["network"],"none")
+    def test_create_does_not_accept_host_paths(self):
+        with self.assertRaises(ValueError):
+            self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"create",
+                "payload":{"image_id":"test-image","architecture":self._arch(),"kernel_path":"/etc/passwd"}})
+    def test_unknown_image_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"create",
+                "payload":{"image_id":"missing","architecture":self._arch(),"vcpus":1,"memory_mb":256,
+                           "acceleration":"tcg","timeout_seconds":120}})
+    def test_image_symlink_is_rejected(self):
+        image=self.root/"images"/"linked"; image.mkdir()
+        (image/"kernel").symlink_to(self.root/"images"/"test-image"/"kernel")
+        (image/"initramfs").write_bytes(b"i"); (image/"disk.raw").write_bytes(b"x"*(1024*1024))
+        with self.assertRaises(ValueError): self.executor._image_files("linked")
+    def test_stop_is_worker_local(self):
+        result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"stop",
+                                      "payload":{"vm_id":"vm-existing"}})
+        self.assertEqual(result["state"],"stopped")
+        self.assertEqual(self.fake.stopped,["vm-existing"])
+    @staticmethod
+    def _arch():
+        import vm_worker
+        return vm_worker.host_arch()
+
+if __name__=="__main__": unittest.main(verbosity=2)
