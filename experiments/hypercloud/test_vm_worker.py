@@ -50,18 +50,15 @@ class VmWorkerExecutorTests(unittest.TestCase):
         fake_qemu=root/"qemu-system-"+self._arch()
         fake_qemu.write_text("#!/usr/bin/env python3\\nimport time\\ntime.sleep(60)\\n")
         fake_qemu.chmod(0o755)
-        manager=MicroVmManager(root/"manager.sqlite3",root/"logs",
-            qemu_binary=str(fake_qemu),host_architecture=self._arch(),stop_grace_seconds=1)
         with patch("vm_worker.MicroVmManager",side_effect=lambda database,log_root,**kw:
                    MicroVmManager(database,log_root,qemu_binary=str(fake_qemu),
                                   host_architecture=self._arch(),stop_grace_seconds=1,**kw)):
             executor=VmWorkerExecutor(self.root/"images",root/"state",root/"worker.sqlite3",root/"worker-logs")
+        manager=executor.manager
         spec={"vm_id":"lease-watchdog-real","architecture":self._arch(),"vcpus":1,"memory_mb":128,
               "kernel_path":str(kernel),"initramfs_path":str(initrd),"disk_path":str(disk),
               "acceleration":"tcg","timeout_seconds":90,"network":"none"}
         manager.start(spec)
-        # Use the same durable manager DB through the executor instance.
-        executor.manager=manager
         self.assertTrue(manager.status(spec["vm_id"])["running"])
         stopped=executor.stop_all_for_lease_expiry()
         self.assertTrue(stopped["complete"],stopped)
