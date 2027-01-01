@@ -1,0 +1,79 @@
+# MatrixFlow GitHub State Store over the authenticated network
+
+## Goal
+
+Persist non-secret MatrixFlow configuration and small recovery objects in GitHub,
+then let newly launched MatrixFlow servers retrieve them through the existing
+authenticated MatrixFlow reverse-link and MuxTunnel fabric. GitHub credentials
+remain on the controller; workers never receive a repository write token.
+
+## Storage layout
+
+The controller uses two Git branches in the configured state repository:
+
+- `matrixflow-state-primary`
+- `matrixflow-state-mirror`
+
+Objects are stored under `objects/<key>.json`. Each envelope contains a schema
+version, logical key, base64 payload and SHA-256 digest. The controller writes
+the primary first and then the mirror. A write is reported protected only after
+both writes succeed. `verify` compares both copies; reads prefer primary and
+fall back to mirror.
+
+The two branches are two logical replicas in one GitHub repository. They are
+not independent infrastructure failure domains. A repository/account-level
+failure can affect both. This meets the selected two-copy GitHub design as a
+first implementation, not a full disaster-recovery guarantee.
+
+## Network access
+
+The existing `pool-control` stream gains bounded operations:
+
+- `state_put`: write a key and base64 payload to both replicas.
+- `state_get`: retrieve a key and its digest.
+- `state_list`: enumerate keys below a prefix.
+- `state_verify`: compare the two replicas.
+
+The controller authenticates workers using the existing MuxTunnel source
+identity and handles all GitHub API access. No new public listener, arbitrary
+shell, or second network stack is introduced.
+
+## Configuration
+
+Controller environment:
+
+- `GITHUB_TOKEN`: GitHub token supplied by Actions.
+- `GITHUB_REPOSITORY`: defaults the state repository to the current repository.
+- `MATRIXFLOW_STATE_REPOSITORY`: optional separate repository override.
+- `MATRIXFLOW_STATE_PRIMARY_BRANCH`: optional primary branch name.
+- `MATRIXFLOW_STATE_MIRROR_BRANCH`: optional mirror branch name.
+
+The Actions controller needs `contents: write`; workers need no GitHub contents
+permission. The controller bootstraps both branches if they do not exist.
+
+## Security and size limits
+
+The current implementation caps each object at 256 KiB and rejects unsafe
+relative paths. RPC frames remain bounded to 64 KiB, so larger files must be
+chunked in a later protocol revision. GitHub repository contents are visible
+according to repository visibility. The existing MatrixFlow repository is
+public: do not store passwords, API keys, private certificates, tokens, or
+other secrets here. Store only non-secret configuration until a private
+state repository or client-side authenticated encryption is configured.
+
+## Durability semantics
+
+A successful `state_put` means both branch writes returned successfully.
+If primary succeeds and mirror fails, the operation returns an error; the
+primary may contain the newer object and should be reconciled with
+`state_verify`/a later repair operation. GitHub API rate limits and transient
+conflicts are possible. This is a small-object configuration/state store, not
+a high-throughput filesystem, database, object store or shared POSIX mount.
+
+## Qualification boundary
+
+Unit tests validate key safety, size limits, SHA-256 verification, mirror
+agreement and mirror fallback. Hosted cross-architecture tests validate the
+Python client/protocol on Ubuntu x86-64 and ARM64. A full end-to-end hosted
+network test is required before treating remote configuration handoff as
+operationally qualified.
