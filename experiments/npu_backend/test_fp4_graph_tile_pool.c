@@ -2,11 +2,23 @@
 #include "../cache_circuits/fp4_logic_fabric.c"
 #include <pthread.h>
 
-enum { TN=7, TIN=-1, WORKERS=3 };
+#ifndef MF_WORKERS
+#define MF_WORKERS 3
+#endif
+#ifndef MF_TILE_CHUNK
+#define MF_TILE_CHUNK 256
+#endif
+#if MF_WORKERS < 1 || MF_WORKERS > 4
+#error "MF_WORKERS must be between 1 and 4"
+#endif
+#if MF_TILE_CHUNK < 1
+#error "MF_TILE_CHUNK must be positive"
+#endif
+enum { TN=7, TIN=-1, WORKERS=MF_WORKERS };
 typedef struct { int8_t a,b; } tnode;
 typedef struct { uint64_t b[4],op0,op1; } tconst;
 typedef struct {
-    unsigned node,begin,end,nt,dst;
+    unsigned node,begin,end,nt,dst,chunk,stride;
     int a_slot,b_slot,a_input,b_input;
     const uint64_t (*input)[4]; const tconst *constants; tile *slots;
 } tile_task;
@@ -65,14 +77,18 @@ static void run_compact_seq(const uint8_t *input,const tconst *pc,uint64_t (*ip)
 }
 static void tile_worker_body(const tile_task *x){
     unsigned d=x->node;
-    for(unsigned q=x->begin;q<x->end;q++){
-        tile *t=&x->slots[(size_t)x->dst*x->nt+q];const tconst *c=&x->constants[(size_t)d*x->nt+q];
-        if(x->a_input)memcpy(t->a,x->input[q],sizeof(t->a));
-        else memcpy(t->a,x->slots[(size_t)x->a_slot*x->nt+q].out,sizeof(t->a));
-        if(x->b_input)memcpy(t->b,c->b,sizeof(t->b));
-        else memcpy(t->b,x->slots[(size_t)x->b_slot*x->nt+q].out,sizeof(t->b));
-        t->op0=c->op0;t->op1=c->op1;
-        alu_bs(t->a,t->b,t->op0,t->op1,t->out);
+    for(unsigned base=x->begin;base<x->end;base+=x->stride){
+        unsigned limit=base+x->chunk;
+        if(limit>x->end)limit=x->end;
+        for(unsigned q=base;q<limit;q++){
+            tile *t=&x->slots[(size_t)x->dst*x->nt+q];const tconst *c=&x->constants[(size_t)d*x->nt+q];
+            if(x->a_input)memcpy(t->a,x->input[q],sizeof(t->a));
+            else memcpy(t->a,x->slots[(size_t)x->a_slot*x->nt+q].out,sizeof(t->a));
+            if(x->b_input)memcpy(t->b,c->b,sizeof(t->b));
+            else memcpy(t->b,x->slots[(size_t)x->b_slot*x->nt+q].out,sizeof(t->b));
+            t->op0=c->op0;t->op1=c->op1;
+            alu_bs(t->a,t->b,t->op0,t->op1,t->out);
+        }
     }
 }
 static void *tile_worker(void *arg){
@@ -136,9 +152,10 @@ static int run_compact_tiles(const uint8_t *input,const tconst *pc,uint64_t (*ip
             tile_task tasks[WORKERS];unsigned srca=graph[d].a==TIN?0:slots[(unsigned)graph[d].a];
             unsigned srcb=graph[d].b==TIN?0:slots[(unsigned)graph[d].b];
             for(unsigned w=0;w<WORKERS;w++){
-                unsigned begin=(unsigned)(nt*w/WORKERS),end=(unsigned)(nt*(w+1)/WORKERS);
-                tasks[w]=(tile_task){d,begin,end,(unsigned)nt,dst,srca,srcb,
-                    graph[d].a==TIN,graph[d].b==TIN,(const uint64_t (*)[4])ip,pc,buf};
+                unsigned chunk=MF_TILE_CHUNK;
+                tasks[w]=(tile_task){d,w*chunk,(unsigned)nt,(unsigned)nt,dst,
+                    chunk,chunk*WORKERS,srca,srcb,graph[d].a==TIN,graph[d].b==TIN,
+                    (const uint64_t (*)[4])ip,pc,buf};
             }
             if(!pool_dispatch(pool,tasks))return 0;
         }
