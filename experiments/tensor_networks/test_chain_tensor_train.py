@@ -10,6 +10,7 @@ from chain_tensor_train import (
     evaluate_chain_tt,
     count_chain_models_via_tt,
     count_tt_models,
+    count_chain_models_dp,
 )
 from contraction_planner import execute_plan, greedy_plan
 from mftn_compiler import compile_boolean_circuit, evaluate_boolean_circuit
@@ -90,6 +91,7 @@ class DirectChainTTTests(unittest.TestCase):
                 ).satisfying_assignments
                 self.assertEqual(direct, precompiled)
                 self.assertEqual(direct, generic)
+                self.assertEqual(direct, count_chain_models_dp(net, expected))
 
     def test_arbitrary_precision_counts_beyond_int64(self):
         width = 128
@@ -98,6 +100,8 @@ class DirectChainTTTests(unittest.TestCase):
         false_count = count_chain_models_via_tt(net, 0)
         self.assertEqual(true_count, independent_chain_dp(net, 1))
         self.assertEqual(false_count, independent_chain_dp(net, 0))
+        self.assertEqual(true_count, count_chain_models_dp(net, 1))
+        self.assertEqual(false_count, count_chain_models_dp(net, 0))
         self.assertEqual(true_count + false_count, 1 << width)
         self.assertGreater(true_count.bit_length(), 63)
 
