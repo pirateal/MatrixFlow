@@ -69,3 +69,68 @@ derived from real records and that missing services remain visibly unavailable.
 ## Continuous integration
 
 The `MatrixFlow Hypercloud Demo` workflow runs the telemetry contract tests on hosted Ubuntu x86-64 and ARM64 workers and checks that the launch page includes its live API and evidence disclosure.
+
+## Elastic worker pool
+
+Hypercloud can now promote registered warm standby workers when the durable task
+queue reaches a configurable backlog threshold, then return to the baseline
+active capacity after the queue and all leases remain empty for an idle window.
+
+The pool lifecycle is:
+
+- `active`: eligible to claim new task leases.
+- `draining`: cannot claim new tasks, but may complete already-issued leases.
+- `standby`: remains registered/connected but cannot claim tasks until promoted.
+
+The active target and pool limits are recorded in the same HardwarePool SQLite
+database. The elastic controller reuses the existing worker table, task leases,
+and event log; it creates no second worker registry.
+
+### Run the elastic demo
+
+From the repository root:
+
+```bash
+python3 experiments/hypercloud/elastic_demo.py
+```
+
+The demo creates eight explicitly simulated worker records in a temporary
+database, moves from 4 active + 4 standby to 8 active, runs a fixed allowlisted
+FP4 vector-add workload through the real pool claim/complete path, verifies
+every result, and returns to 4 active + 4 standby. This validates pool policy
+and lifecycle transitions, not remote CPU execution across eight machines.
+
+### Enable automatic scaling in the dashboard process
+
+```bash
+python3 experiments/hypercloud/server.py \
+  --host 127.0.0.1 --port 8787 \
+  --pool-db /path/to/pool.sqlite3 \
+  --enable-elastic-scaling \
+  --base-active-workers 4 \
+  --max-active-workers 8 \
+  --scale-up-queue-threshold 4 \
+  --scale-down-idle-seconds 30
+```
+
+The supervisor polls the existing pool database every two seconds by default.
+A backlog of four queued tasks triggers promotion toward the configured maximum.
+When both queued and leased task counts remain zero for the idle window, the
+target returns to the baseline. A ten-second scale cooldown prevents rapid
+reversals. The Hypercloud task submission facade also evaluates the scale-up
+policy immediately after enqueueing work.
+
+**Important boundary:** standby workers must already be registered and
+authenticated on the existing MatrixFlow fabric. Promotion changes their
+eligibility to claim tasks; standby does not suspend the operating system or
+terminate the worker process. Offline runner/VM acquisition and actual
+power-down/deprovisioning require a separately authenticated infrastructure
+provider adapter and are not implemented by this milestone. Keep the dashboard
+bound to localhost unless authentication and TLS are configured externally.
+
+### Elastic tests
+
+```bash
+python3 -m unittest discover -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
+python3 -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
+```
