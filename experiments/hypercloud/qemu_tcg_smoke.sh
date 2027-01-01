@@ -40,8 +40,50 @@ chmod 0755 "$ROOTFS/init"
 sudo chown -R root:root "$ROOTFS"
 (cd "$ROOTFS"; find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -1) > "$WORK_DIR/initramfs.cpio.gz"
 gzip -dc "$WORK_DIR/initramfs.cpio.gz" | cpio --quiet -it > "$WORK_DIR/initramfs.contents.txt"
-grep -qx './init' "$WORK_DIR/initramfs.contents.txt" || { echo "Initramfs is missing ./init." >&2; exit 10; }
-grep -qx './bin/sh' "$WORK_DIR/initramfs.contents.txt" || { echo "Initramfs is missing ./bin/sh." >&2; exit 11; }
+grep -Eq '(^|/)init
+# The hosted runner keeps /boot kernel images root-readable only. Copy the
+# selected same-architecture kernel into the disposable work directory.
+sudo cp "$KERNEL" "$WORK_DIR/guest-kernel"
+sudo chown "$(id -u):$(id -g)" "$WORK_DIR/guest-kernel"
+chmod 0644 "$WORK_DIR/guest-kernel"
+QEMU_ARGS=(-nodefaults -machine "$MACHINE,accel=tcg" -cpu max -m 256M -smp 1 -kernel "$WORK_DIR/guest-kernel" -initrd "$WORK_DIR/initramfs.cpio.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
+echo "Initramfs entries:"
+cat "$WORK_DIR/initramfs.contents.txt"
+ls -l "$ROOTFS/init" "$ROOTFS/bin/busybox" "$ROOTFS/bin/sh"
+echo "Starting isolated $ARCH Linux guest under QEMU TCG."
+echo "Host kernel image used as same-architecture guest kernel: $KERNEL"
+set +e
+timeout --signal=TERM --kill-after=5s 90s "$QEMU_BIN" "${QEMU_ARGS[@]}" 2>&1 | tee "$WORK_DIR/guest-serial.log"
+QEMU_STATUS=${PIPESTATUS[0]}
+set -e
+if [[ "$QEMU_STATUS" -eq 124 || "$QEMU_STATUS" -eq 137 ]]; then echo "Guest failed to shut down within 90 seconds." >&2; exit 6; fi
+if [[ "$QEMU_STATUS" -ne 0 ]]; then echo "QEMU exited with status $QEMU_STATUS." >&2; exit 7; fi
+grep -q "MATRIXFLOW_HYPERCLOUD_GUEST_BOOT_OK" "$WORK_DIR/guest-serial.log" || { echo "Guest boot marker missing." >&2; exit 8; }
+grep -q "GUEST_ARCH=" "$WORK_DIR/guest-serial.log" || { echo "Guest userspace architecture marker missing." >&2; exit 9; }
+echo "MATRIXFLOW_HYPERCLOUD_QEMU_TCG_SMOKE_PASS"
+ "$WORK_DIR/initramfs.contents.txt" || { echo "Initramfs is missing init." >&2; exit 10; }
+grep -Eq '(^|/)bin/sh
+# The hosted runner keeps /boot kernel images root-readable only. Copy the
+# selected same-architecture kernel into the disposable work directory.
+sudo cp "$KERNEL" "$WORK_DIR/guest-kernel"
+sudo chown "$(id -u):$(id -g)" "$WORK_DIR/guest-kernel"
+chmod 0644 "$WORK_DIR/guest-kernel"
+QEMU_ARGS=(-nodefaults -machine "$MACHINE,accel=tcg" -cpu max -m 256M -smp 1 -kernel "$WORK_DIR/guest-kernel" -initrd "$WORK_DIR/initramfs.cpio.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
+echo "Initramfs entries:"
+cat "$WORK_DIR/initramfs.contents.txt"
+ls -l "$ROOTFS/init" "$ROOTFS/bin/busybox" "$ROOTFS/bin/sh"
+echo "Starting isolated $ARCH Linux guest under QEMU TCG."
+echo "Host kernel image used as same-architecture guest kernel: $KERNEL"
+set +e
+timeout --signal=TERM --kill-after=5s 90s "$QEMU_BIN" "${QEMU_ARGS[@]}" 2>&1 | tee "$WORK_DIR/guest-serial.log"
+QEMU_STATUS=${PIPESTATUS[0]}
+set -e
+if [[ "$QEMU_STATUS" -eq 124 || "$QEMU_STATUS" -eq 137 ]]; then echo "Guest failed to shut down within 90 seconds." >&2; exit 6; fi
+if [[ "$QEMU_STATUS" -ne 0 ]]; then echo "QEMU exited with status $QEMU_STATUS." >&2; exit 7; fi
+grep -q "MATRIXFLOW_HYPERCLOUD_GUEST_BOOT_OK" "$WORK_DIR/guest-serial.log" || { echo "Guest boot marker missing." >&2; exit 8; }
+grep -q "GUEST_ARCH=" "$WORK_DIR/guest-serial.log" || { echo "Guest userspace architecture marker missing." >&2; exit 9; }
+echo "MATRIXFLOW_HYPERCLOUD_QEMU_TCG_SMOKE_PASS"
+ "$WORK_DIR/initramfs.contents.txt" || { echo "Initramfs is missing bin/sh." >&2; exit 11; }
 # The hosted runner keeps /boot kernel images root-readable only. Copy the
 # selected same-architecture kernel into the disposable work directory.
 sudo cp "$KERNEL" "$WORK_DIR/guest-kernel"
