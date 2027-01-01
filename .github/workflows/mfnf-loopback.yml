@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   protocol-tests:
-    name: Bounded framing and worker ticket tests
+    name: Bounded framing, worker tickets and TLS tests
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -25,11 +25,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compile protocol and tests
-        run: python3 -m py_compile experiments/network_fabric/mfnf_protocol.py experiments/network_fabric/test_mfnf_protocol.py
-      - name: Run protocol tests
+      - name: Generate ephemeral localhost TLS identity
+        run: |
+          openssl req -x509 -newkey rsa:2048 -sha256 -days 1 -nodes \
+            -keyout "$RUNNER_TEMP/mfnf-key.pem" \
+            -out "$RUNNER_TEMP/mfnf-cert.pem" \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost"
+          echo "MFNF_TEST_CERT=$RUNNER_TEMP/mfnf-cert.pem" >> "$GITHUB_ENV"
+          echo "MFNF_TEST_KEY=$RUNNER_TEMP/mfnf-key.pem" >> "$GITHUB_ENV"
+      - name: Compile protocol, TLS and tests
+        run: |
+          python3 -m py_compile \
+            experiments/network_fabric/mfnf_protocol.py \
+            experiments/network_fabric/mfnf_tls.py \
+            experiments/network_fabric/test_mfnf_protocol.py \
+            experiments/network_fabric/test_mfnf_tls.py
+      - name: Run protocol and TLS tests
         working-directory: experiments/network_fabric
-        run: python3 -m unittest -v test_mfnf_protocol.py
+        run: python3 -m unittest -v test_mfnf_protocol.py test_mfnf_tls.py
 
   relay-proof:
     name: Four workers through live TCP relay (loopback only)
