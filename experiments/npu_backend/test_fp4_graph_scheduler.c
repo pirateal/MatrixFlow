@@ -54,18 +54,17 @@ static int build_plan(graph_plan *p){
             }
         }
     }
-    /* Maximum simultaneous ready nodes (frontier width) for this DAG. */
-    unsigned remaining[GRAPH_NODES]={0};
+    /* Maximum simultaneously-ready frontier, using a fresh dependency count. */
+    unsigned indegree2[GRAPH_NODES]={0},done2[GRAPH_NODES]={0};
     for(unsigned n=0;n<GRAPH_NODES;n++)for(unsigned k=0;k<2;k++){
-        int src=k?graph[n].b:graph[n].a;if(src>=0)remaining[(unsigned)src]++;
+        int src=k?graph[n].b:graph[n].a;if(src>=0)indegree2[n]++;
     }
     for(unsigned pos=0;pos<GRAPH_NODES;pos++){
         unsigned ready=0;
-        for(unsigned n=0;n<GRAPH_NODES;n++)if(!done[n]&&indegree[n]==0)ready++;
+        for(unsigned n=0;n<GRAPH_NODES;n++)if(!done2[n]&&indegree2[n]==0)ready++;
         if(ready>p->frontier_max)p->frontier_max=ready;
-        unsigned n=p->order[pos];
-        for(unsigned c=0;c<GRAPH_NODES;c++)if(consumers[n][c])indegree[c]--;
-        done[n]=1;
+        unsigned n=p->order[pos];done2[n]=1;
+        for(unsigned c=0;c<GRAPH_NODES;c++)if(consumers[n][c])indegree2[c]--;
     }
     return p->slot_count>0&&p->slot_count<=GRAPH_NODES;
 }
@@ -105,7 +104,8 @@ static void scalar_graph(const uint8_t *input,const uint8_t *bs,const uint8_t *o
 }
 static void resident_graph(const uint8_t *input,const graph_const *pc,
                            uint64_t (*inplanes)[4],tile *slots,size_t nt,size_t n,
-                           uint8_t *output,const graph_plan *p){
+                           uint8_t *output,const graph_plan *p,
+                           uint8_t *expected[GRAPH_NODES],uint8_t *scratch){
     pack_graph_input(inplanes,input,n);
     for(unsigned pos=0;pos<GRAPH_NODES;pos++){
         unsigned d=p->order[pos],dst=p->slot[d];
@@ -119,6 +119,12 @@ static void resident_graph(const uint8_t *input,const graph_const *pc,
             t->op0=c->op0;t->op1=c->op1;
         }
         bitslice_run(&slots[(size_t)dst*nt],nt);
+        if(expected){
+            unpack_graph(&slots[(size_t)dst*nt],scratch,n);
+            if(memcmp(scratch,expected[d],n)){
+                fprintf(stderr,"scheduled node mismatch node=%u lanes=%zu\\n",d,n);exit(1);
+            }
+        }
     }
     unpack_graph(&slots[(size_t)p->slot[GRAPH_NODES-1]*nt],output,n);
 }
