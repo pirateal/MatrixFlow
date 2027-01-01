@@ -6,7 +6,7 @@ on:
     branches:
       - matrixflow-hypercloud-distributed-ai-v1
     paths:
-      - ".github/workflows/matrixflow-distributed-llama-cpp.yml"
+      - ".github/workflows/matrixflow-hypercloud-distributed-gemma3.yml"
       - "experiments/distributed_llm/**"
       - "experiments/network_node/tun_mux_overlay.py"
 
