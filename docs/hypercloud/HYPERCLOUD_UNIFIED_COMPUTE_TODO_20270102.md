@@ -132,9 +132,20 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 
 - [ ] Authenticated four-worker TUN overlay plus distributed lattice qualification: branch-scoped workflow added; the latest one-generation attempt is running at [run 53173922093](https://github.com/pirateal/MatrixFlow/actions/runs/53173922093). Earlier attempts exposed source-attribution and lifecycle/rejoin issues; do not mark the network milestone complete until the one-generation run reports all four peers and lattice completion.
 
+## Memory repeatability qualification — run 53174323263
+
+- [x] Three independent x86-64 and three independent ARM64 allocations completed, each with three internal timing repetitions and full-cycle pointer validation: [GitHub Actions run 53174323263](https://github.com/pirateal/MatrixFlow/actions/runs/53174323263).
+- [x] Cross-allocation checksums matched for all 13 working sets from 4 KiB to 16 MiB.
+- [x] Aggregate report artifact: `hypercloud-memory-repeatability-summary`.
+- x86-64 median dependent-load latency: 1.15 ns at 4–16 KiB, 1.91 ns at 64 KiB, 4.88 ns at 1 MiB, and 12.81 ns at 16 MiB. The 16 MiB allocation range was 12.66–28.97 ns, demonstrating meaningful host/noisy-neighbor variability.
+- x86-64 sequential scan bandwidth: about 39.6 GB/s at 4 KiB working set and 34.7 GB/s at 16 MiB; the 16 MiB allocation range was 20.69–35.27 GB/s.
+- ARM64 median dependent-load latency: about 1.47 ns at 4–64 KiB, 9.11 ns at 1 MiB, and 45.45 ns at 16 MiB; 16 MiB allocation range 44.29–126.08 ns.
+- ARM64 sequential scan bandwidth: about 14.56 GB/s at 4 KiB and 13.20 GB/s at 16 MiB; 16 MiB allocation range 12.10–13.21 GB/s.
+- Interpretation: the cache working-set transitions are visible and the allocation-to-allocation spread is material, especially for large pointer-chase sets. These are virtualized runner diagnostics, not calibrated physical memory specifications.
+
 ## Remaining high-value work
 - [x] Add exact three-tensor contraction-order tests and a dynamic-programming dense matrix-chain planner; cross-architecture tests pass.
-- [ ] Add memory bandwidth, latency and pointer-chase tests with repeatability.
+- [x] Add six-allocation memory bandwidth and dependent pointer-chase repeatability tests across x86-64 and ARM64.
 - [x] Capture GCC vectorization reports, generated assembly and native disassembly for both architectures.
 - [x] Prototype a bounded C ABI registry and measured precompiled-kernel selection; no arbitrary JIT or downloaded code execution.
 - [x] Qualify CPU-only Qwen2.5-0.5B Q4_K_M inference on x86-64 and ARM64 with accelerator backends disabled; record memory and generation throughput.
