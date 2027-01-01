@@ -27,7 +27,7 @@ def spider(color: str, indices: tuple[str, ...], phase: int = 0) -> Tensor:
     if color not in {"Z", "X"}:
         raise ValueError("spider color must be Z or X")
     if rank == 0:
-        scalar = 2 if color == "Z" else int(phase == 0)
+        scalar = (2 if color == "Z" else 1) if phase == 0 else 0
         return Tensor(np.asarray(scalar, dtype=np.int8), ())
     data = np.zeros((2,) * rank, dtype=np.int8)
     if color == "Z":
