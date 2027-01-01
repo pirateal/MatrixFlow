@@ -100,8 +100,8 @@ function render(d){
  $("completed").textContent=p.tasks?.completed??0;$("vms").textContent=d.summary?.vms_running??0;
  $("components").innerHTML=component("Hardware pool",p)+component("Routed virtual network",c.routed_network)+component("Distributed storage",s)+component("Virtual machine registry",c.virtual_machines)+component("AI / agent services",c.agent_services);
  $("workerTable").innerHTML=workers.length?workers.map(w=>'<tr><td>'+safe(w.worker_id)+'</td><td>'+safe(w.architecture)+'</td><td>'+safe(w.role)+'</td><td><span class="state '+(w.online?"ok":"bad")+'">'+(w.online?"online":"stale / offline")+'</span></td><td>'+safe(w.age_seconds)+'s ago</td></tr>').join(""):'<tr><td colspan="5" class="empty">No workers registered in the live pool database.</td></tr>';
- $("vmTable").innerHTML=vms.length?vms.map(vm=>'<tr><td>'+safe(vm.vm_id)+'</td><td>'+safe(vm.worker_id)+'</td><td>'+safe(vm.guest_architecture)+'</td><td>'+safe(vm.vcpus)+' vCPU / '+safe(vm.memory_mb)+' MiB</td><td>'+safe(vm.acceleration)+'</td><td><span class="state '+(vm.state==="running"?"ok":(["failed","lost","unreachable"].includes(vm.state)?"bad":""))+'">'+safe(vm.state)+' · '+safe(vm.health||"unknown")+'</span></td><td>'+safe(vm.worker_seen_at?new Date(vm.worker_seen_at*1000).toLocaleTimeString():"not reported")+'</td><td>'+(vm.state==="running"||vm.state==="unreachable"?'<button class="vm-button stop" data-stop-vm="'+safe(vm.vm_id)+'" data-stop-worker="'+safe(vm.worker_id)+'" type="button">Stop</button>':'—')+'</td></tr>').join(""):'<tr><td colspan="8" class="empty">No VM instances registered on this controller.</td></tr>';
- $("vmCommandTable").innerHTML=vmCommands.length?vmCommands.map(cmd=>'<tr><td>'+safe(cmd.operation)+'</td><td>'+safe(cmd.command_id)+'</td><td>'+safe(cmd.target_worker||"unassigned")+'</td><td><span class="state '+(cmd.state==="completed"?"ok":cmd.state==="failed"?"bad":"")+'">'+safe(cmd.state)+'</span></td><td>'+safe(cmd.attempts)+'</td><td>'+safe(cmd.error||cmd.result?.vm_id||cmd.payload?.image_id||"—")+'</td></tr>').join(""):'<tr><td colspan="6" class="empty">No VM commands yet.</td></tr>';
+ $("vmTable").innerHTML=vms.length?vms.map(vm=>'<tr><td>'+safe(vm.vm_id)+'</td><td>'+safe(vm.worker_id)+'</td><td>'+safe(vm.guest_architecture)+'</td><td>'+safe(vm.vcpus)+' vCPU / '+safe(vm.memory_mb)+' MiB</td><td>'+safe(vm.acceleration)+'</td><td><span class="state '+(vm.state==="running"?"ok":(["failed","lost","unreachable"].includes(vm.state)?"bad":""))+'">'+safe(vm.state)+' · '+safe(vm.health||"unknown")+'</span></td><td>'+safe(vm.worker_seen_at?new Date(vm.worker_seen_at*1000).toLocaleTimeString():"not reported")+'</td><td>'+(vm.state==="running"||vm.state==="unreachable"?'<button class="vm-button stop" data-stop-vm="'+safe(vm.vm_id)+'" data-stop-worker="'+safe(vm.worker_id)+'" type="button">Stop</button>':vm.state==="stopped"?'<button class="vm-button" data-checkpoint-vm="'+safe(vm.vm_id)+'" data-checkpoint-worker="'+safe(vm.worker_id)+'" type="button" title="Save verified checkpoint in this worker local BlobStore">Checkpoint</button>':"—")+'</td></tr>').join(""):'<tr><td colspan="8" class="empty">No VM instances registered on this controller.</td></tr>';
+ $("vmCommandTable").innerHTML=vmCommands.length?vmCommands.map(cmd=>'<tr><td>'+safe(cmd.operation)+'</td><td>'+safe(cmd.command_id)+'</td><td>'+safe(cmd.target_worker||"unassigned")+'</td><td><span class="state '+(cmd.state==="completed"?"ok":cmd.state==="failed"?"bad":"")+'">'+safe(cmd.state)+'</span></td><td>'+safe(cmd.attempts)+'</td><td>'+safe(cmd.error||cmd.result?.blob_id||cmd.result?.vm_id||cmd.payload?.image_id||"—")+'</td></tr>').join(""):'<tr><td colspan="6" class="empty">No VM commands yet.</td></tr>';
  $("workerNodes").innerHTML=workers.slice(0,4).map((w,i)=>node(i%2?535:75,105+Math.floor(i/2)*105,w.worker_id,w.architecture,w.online)).join("");
  $("edges").innerHTML=workers.slice(0,4).map((w,i)=>w.online?'<path class="edge active" d="M380 90 L'+(i%2?610:150)+' '+(105+Math.floor(i/2)*105)+'"/>':'').join("");
  $("storageNodes").innerHTML=stores.slice(0,4).map((n,i)=>node(i%2?535:75,285+Math.floor(i/2)*68,n.node_id,n.complete_blobs+" complete blobs",n.state==="online")).join("");
@@ -151,6 +151,16 @@ $("vmTable").addEventListener("click",async e=>{
   if(result)$("vmApiStatus").textContent="Stop command queued: "+result.command.command_id;
   await refresh();
  }catch(error){$("vmApiStatus").textContent="VM stop failed: "+error.message;button.disabled=false}
+});
+$("vmTable").addEventListener("click",async e=>{
+ const button=e.target.closest("[data-checkpoint-vm]");if(!button)return;
+ button.disabled=true;
+ try{
+  const result=await vmPost("/api/vms/checkpoint",{request_id:"dashboard-checkpoint-"+crypto.randomUUID(),
+   vm_id:button.dataset.checkpointVm,target_worker:button.dataset.checkpointWorker});
+  if(result) $("vmApiStatus").textContent="Checkpoint command queued: "+result.command.command_id+". The verified blob remains on the source worker until replicated.";
+  await refresh();
+ }catch(error){$("vmApiStatus").textContent="VM checkpoint failed: "+error.message;button.disabled=false}
 });
 refresh();setInterval(refresh,3000);
 </script></body></html>
