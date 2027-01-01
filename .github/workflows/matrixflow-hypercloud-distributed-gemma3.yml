@@ -254,7 +254,7 @@ jobs:
           test -s "$MODEL"
           stat "$MODEL" | tee runner-report/model-file.txt
 
-          python experiments/distributed_llm/run_inference.py \
+          python experiments/distributed_llm/run_comparison.py \
             --cli llama.cpp/build/bin/llama-cli \
             --model "$MODEL" --rpc "$RPC_SERVERS" \
             --threads "$(nproc)" --tokens 48 --context 512 \
