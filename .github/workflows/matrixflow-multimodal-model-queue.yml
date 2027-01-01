@@ -1,0 +1,196 @@
+name: MatrixFlow Strata and Multimodal Model Queue
+
+on:
+  push:
+    branches: [matrixflow-moe-opencode-benchmark-v1]
+    paths:
+      - '.github/workflows/matrixflow-multimodal-model-queue.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  strata-eco:
+    name: Strata Eco - Ollama and OpenCode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check runner capacity
+        run: |
+          mkdir -p results
+          free -h | tee results/runner-memory.txt
+          lscpu | tee results/cpu.txt
+          python3 -c "import re; t=int(re.search(r'MemTotal:\\s+(\\d+)',open('/proc/meminfo').read()).group(1)); print(f'{t/1048576:.2f} GiB RAM'); assert t < 18*1024*1024"
+      - name: Install Ollama and OpenCode
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          npm install --global opencode-ai
+          opencode --version | tee results/opencode-version.txt
+          ollama serve > results/ollama.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+      - name: Pull Strata Eco
+        run: |
+          ollama pull vaultbox/strata:eco
+          ollama show vaultbox/strata:eco --modelfile > results/model-modelfile.txt
+          ollama show vaultbox/strata:eco --parameters > results/model-parameters.txt
+          ollama show vaultbox/strata:eco --template > results/model-template.txt
+          ollama show vaultbox/strata:eco --license > results/model-license.txt || true
+          curl -fsS http://127.0.0.1:11434/api/show -d '{"name":"vaultbox/strata:eco"}' | tee results/model-metadata.json
+          free -h | tee results/loaded-memory.txt
+      - name: Measure CPU generation speed
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request
+          body={"model":"vaultbox/strata:eco","prompt":"You are a software engineering assistant. Explain in three concise steps how to safely validate a file path in Python.","stream":False,"options":{"num_predict":128,"temperature":0}}
+          req=urllib.request.Request("http://127.0.0.1:11434/api/generate",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=900) as r: x=json.load(r)
+          out={"model":x.get("model"),"response":x.get("response"),"prompt_eval_count":x.get("prompt_eval_count"),"prompt_eval_duration_ns":x.get("prompt_eval_duration"),"eval_count":x.get("eval_count"),"eval_duration_ns":x.get("eval_duration"),"tokens_per_second":(x.get("eval_count",0)/(x.get("eval_duration",1)/1e9)) if x.get("eval_duration") else None}
+          print(json.dumps(out,indent=2)); json.dump(out,open("results/speed.json","w"),indent=2)
+          assert out["eval_count"]>0
+          PY
+      - name: Verify OpenCode tool execution
+        id: opencode
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          set +e
+          ollama launch opencode --model vaultbox/strata:eco -- "Use your bash tool to create STRATA_TOOL_OK.txt containing exactly Strata Eco executed a tool. Then read the file with bash and report its contents."
+          rc=$?
+          echo "$rc" > results/opencode-exit-code.txt
+          if [ "$rc" -eq 0 ] && [ -f STRATA_TOOL_OK.txt ] && grep -q "Strata Eco executed a tool" STRATA_TOOL_OK.txt; then echo PASS > results/opencode-status.txt; else echo FAIL > results/opencode-status.txt; fi
+          exit 0
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Strata Eco compatibility"; cat results/speed.json results/opencode-status.txt results/loaded-memory.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strata-eco-opencode-results
+          path: results/
+          retention-days: 30
+
+  multimodal:
+    name: ${{ matrix.model_name }} - CPU multimodal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model_name: Gemma 4 E2B vision and audio
+            hf_repo: ggml-org/gemma-4-E2B-it-GGUF
+            model_id: gemma4-e2b
+          - model_name: Qwen2.5 Omni 3B vision and audio
+            hf_repo: ggml-org/Qwen2.5-Omni-3B-GGUF
+            model_id: qwen25-omni-3b
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check runner capacity
+        run: |
+          mkdir -p results
+          free -h | tee results/runner-memory.txt
+          lscpu | tee results/cpu.txt
+          python3 -c "import re; t=int(re.search(r'MemTotal:\\s+(\\d+)',open('/proc/meminfo').read()).group(1)); print(f'{t/1048576:.2f} GiB RAM'); assert t < 18*1024*1024"
+      - name: Install dependencies and build llama.cpp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build git curl jq python3-pip python3-pil python3-numpy
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          cmake -S llama.cpp -B llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON
+          cmake --build llama.cpp/build --config Release -j2
+      - name: Generate image and audio fixtures
+        run: |
+          python3 - <<'PY'
+          from PIL import Image,ImageDraw
+          import wave,math,struct
+          im=Image.new("RGB",(256,256),"white"); d=ImageDraw.Draw(im)
+          d.rectangle((40,40,216,216),outline="black",width=6); d.text((70,115),"MATRIXFLOW 42",fill="black")
+          im.save("results/test-image.png")
+          with wave.open("results/test-audio.wav","wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+            w.writeframes(b"".join(struct.pack("<h",int(5000*math.sin(2*math.pi*440*i/16000))) for i in range(16000)))
+          PY
+      - name: Download model and projector
+        env:
+          HF_REPO: ${{ matrix.hf_repo }}
+        run: |
+          python3 -m pip install --break-system-packages huggingface_hub
+          python3 - <<'PY'
+          import json,os,urllib.request
+          from huggingface_hub import hf_hub_download
+          repo=os.environ["HF_REPO"]
+          req=urllib.request.Request("https://huggingface.co/api/models/"+repo,headers={"User-Agent":"MatrixFlow-Multimodal-Benchmark/1.0"})
+          with urllib.request.urlopen(req,timeout=60) as r: meta=json.load(r)
+          files=[x["rfilename"] for x in meta.get("siblings",[])]
+          ggufs=[x for x in files if x.lower().endswith(".gguf")]
+          main=[x for x in ggufs if "mmproj" not in x.lower() and ("q4_k_m" in x.lower() or "q4_0" in x.lower())]
+          if not main: main=[x for x in ggufs if "mmproj" not in x.lower()]
+          if not main: raise SystemExit("No main GGUF found")
+          chosen=sorted(main,key=lambda x:(len(x),x))[0]
+          path=hf_hub_download(repo_id=repo,filename=chosen,local_dir="models")
+          projectors=[x for x in ggufs if "mmproj" in x.lower()]
+          proj=hf_hub_download(repo_id=repo,filename=sorted(projectors,key=len)[0],local_dir="models") if projectors else None
+          json.dump({"repo":repo,"model_file":chosen,"model_path":path,"projector_file":projectors[0] if projectors else None,"projector_path":proj},open("results/model.json","w"),indent=2)
+          PY
+          du -h models/* | tee results/model-sizes.txt
+      - name: Start multimodal server
+        run: |
+          MODEL="$(python3 -c 'import json;print(json.load(open("results/model.json"))["model_path"])')"
+          PROJ="$(python3 -c 'import json;print(json.load(open("results/model.json")).get("projector_path") or "")')"
+          ARGS=(--model "$MODEL" --host 127.0.0.1 --port 8080 --ctx-size 4096 --threads 4 --threads-batch 4 --n-gpu-layers 0 --no-mmproj-offload)
+          if [ -n "$PROJ" ]; then ARGS+=(--mmproj "$PROJ"); fi
+          nohup llama.cpp/build/bin/llama-server "${ARGS[@]}" > results/server.log 2>&1 &
+          echo $! > results/server.pid
+          for i in $(seq 1 180); do curl -fsS http://127.0.0.1:8080/health >/dev/null && break; kill -0 "$(cat results/server.pid)" 2>/dev/null || { cat results/server.log; exit 1; }; sleep 5; done
+          curl -fsS http://127.0.0.1:8080/health
+          free -h | tee results/loaded-memory.txt
+      - name: Verify image input
+        run: |
+          python3 - <<'PY'
+          import base64,json,urllib.request
+          image=base64.b64encode(open("results/test-image.png","rb").read()).decode()
+          body={"model":"local","messages":[{"role":"user","content":[{"type":"text","text":"Read the exact text inside the rectangle in this image. If unreadable, say so."},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+image}}]}],"max_tokens":100,"temperature":0}
+          req=urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=300) as r: out=json.load(r)
+          answer=out["choices"][0]["message"]["content"]
+          print(answer); open("results/image-answer.txt","w").write(answer)
+          if "42" not in answer: raise SystemExit("Image input did not recover fixture text")
+          PY
+      - name: Verify audio input
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import base64,json,urllib.request
+          audio=base64.b64encode(open("results/test-audio.wav","rb").read()).decode()
+          body={"model":"local","messages":[{"role":"user","content":[{"type":"text","text":"Describe the audio input."},{"type":"input_audio","input_audio":{"data":audio,"format":"wav"}}]}],"max_tokens":80,"temperature":0}
+          req=urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+          with urllib.request.urlopen(req,timeout=300) as r: out=json.load(r)
+          answer=out["choices"][0]["message"]["content"]
+          print(answer); open("results/audio-answer.txt","w").write(answer)
+          PY
+      - name: Measure text generation speed
+        run: |
+          python3 - <<'PY'
+          import json,time,urllib.request
+          body={"model":"local","messages":[{"role":"user","content":"Explain in one paragraph why CPU cache locality matters."}],"max_tokens":128,"temperature":0}
+          req=urllib.request.Request("http://127.0.0.1:8080/v1/chat/completions",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+          start=time.time()
+          with urllib.request.urlopen(req,timeout=900) as r: out=json.load(r)
+          result={"elapsed_seconds":time.time()-start,"usage":out.get("usage"),"answer":out["choices"][0]["message"]["content"]}
+          print(json.dumps(result,indent=2)); json.dump(result,open("results/text-speed.json","w"),indent=2)
+          PY
+      - name: Summary
+        if: always()
+        env:
+          MODEL_NAME: ${{ matrix.model_name }}
+        run: |
+          { echo "## $MODEL_NAME"; cat results/model.json results/text-speed.json results/loaded-memory.txt results/image-answer.txt results/audio-answer.txt 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multimodal-${{ matrix.model_id }}
+          path: results/
+          retention-days: 30
