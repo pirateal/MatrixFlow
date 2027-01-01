@@ -1,7 +1,7 @@
 name: MatrixFlow Mobile Swarm Deck — Live Eight-Runner Preview
 on:
   push:
-    branches: [matrixflow-mobile-swarm-console-v1]
+    branches: [matrixflow-mobile-swarm-console-v1, matrixflow-swarm-persistent-state-v1]
     paths:
       - "docs/swarm/**"
       - "experiments/hardware_pool/swarm_console.py"
@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-mobile-swarm-console-v1
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -60,7 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-mobile-swarm-console-v1
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -174,7 +174,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: matrixflow-mobile-swarm-console-v1
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
