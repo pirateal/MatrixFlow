@@ -1,0 +1,81 @@
+name: MatrixFlow Cloud Model Interrogation
+
+on:
+  push:
+    branches:
+      - matrixflow-cloud-model-interrogation-v1
+    paths:
+      - .github/workflows/matrixflow-cloud-model-interrogation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  glm-5-4:
+    name: GLM-5.4 via Mistral Cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check cloud credential
+        run: |
+          if [ -z "$API_KEY" ]; then
+            echo "RESULT=SKIPPED"
+            echo "Reason: MISTRAL_API_KEY is not configured in repository Actions secrets."
+            exit 0
+          fi
+      - name: Install minimal client
+        if: env.API_KEY != ''
+        run: python -m pip install --disable-pip-version-check openai
+      - name: Run two GLM-5.4 probes
+        if: env.API_KEY != ''
+        env:
+          API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+        run: python experiments/cloud_model_tests/interrogate.py glm
+      - name: Upload GLM report
+        if: always() && env.API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: glm-5-4-interrogation
+          path: model-test-output/cloud-models/glm-5-4.json
+          if-no-files-found: ignore
+
+  gpt-6-3-astra:
+    name: GPT-6.3 Astra via OpenAI API
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check cloud credential
+        run: |
+          if [ -z "$API_KEY" ]; then
+            echo "RESULT=SKIPPED"
+            echo "Reason: OPENAI_API_KEY is not configured in repository Actions secrets."
+            exit 0
+          fi
+      - name: Install minimal client
+        if: env.API_KEY != ''
+        run: python -m pip install --disable-pip-version-check openai
+      - name: Run two GPT-6.3 Astra probes
+        if: env.API_KEY != ''
+        env:
+          API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: python experiments/cloud_model_tests/interrogate.py astra
+      - name: Upload Astra report
+        if: always() && env.API_KEY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: gpt-6-3-astra-interrogation
+          path: model-test-output/cloud-models/gpt-6-3-astra.json
+          if-no-files-found: ignore
