@@ -170,6 +170,12 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
                 allow_plain_ws=True,
             )
 
+    def test_authenticated_worker_session_waits_for_explicit_shutdown(self):
+        controller = BridgeController.__new__(BridgeController)
+        controller.done = Mock()
+        controller.wait_for_session_end()
+        controller.done.wait.assert_called_once_with()
+
     def test_failed_pre_ready_worker_slot_can_be_reclaimed_safely(self):
         import threading
         controller = BridgeController.__new__(BridgeController)
