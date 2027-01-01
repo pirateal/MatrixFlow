@@ -106,7 +106,7 @@ jobs:
             experiments/simd/matrixflow_fp4_kernels.c \
             experiments/cache_compute/cache_compute_engine.c \
             "${SVE_OBJECT[@]}" -o hypercloud-kernel-results/cache-compute-engine
-          hypercloud-kernel-results/cache-compute-engine --max-bytes 16777216 --repeats 3 \
+          hypercloud-kernel-results/cache-compute-engine --max-bytes 67108864 --repeats 3 \
             > hypercloud-kernel-results/mcce-results.json
           python experiments/cache_compute/validate_report.py hypercloud-kernel-results/mcce-results.json
       - name: Run HyperCloud and distributed compute correctness suites
