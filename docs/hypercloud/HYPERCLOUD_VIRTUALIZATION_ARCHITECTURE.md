@@ -197,7 +197,7 @@ The controller records worker-confirmed VM instances in the shared HardwarePool 
 
 **Qualification:** [run 53139502552](https://github.com/pirateal/MatrixFlow/actions/runs/53139502552) passed dashboard telemetry, bearer-token API tests and launch-control static checks on x86-64 and ARM64. [run 53139010451](https://github.com/pirateal/MatrixFlow/actions/runs/53139010451) passed controller inventory create/stop state tests.
 
-### Phase 4 — Persistent image delivery, live state and guest networking — NEXT
+### Phase 4 — Persistent image delivery and guest networking — NEXT
 1. Build/import complete guest images and publish immutable image bundles through DistributedStorageVolume with SHA-256 verification.
 2. Deliver image artifacts to the worker image catalogue before a create command can be claimed; retain a private writable disk per VM.
 3. Add worker VM heartbeat/reconciliation so the controller detects stopped guests and worker loss rather than treating the last create result as permanently current.
@@ -205,6 +205,20 @@ The controller records worker-confirmed VM instances in the shared HardwarePool 
 5. Add per-host isolated guest networking and policy enforcement, then integrate with the existing routed overlay only after firewall, identity and teardown tests pass.
 6. Add guest console/SSH access with explicit authentication and audit.
 
+### Phase 4a — Worker VM heartbeat and loss reconciliation — IMPLEMENTED
+1. VM-enabled workers periodically enumerate local QEMU process state and send a bounded, path-free VM inventory over the existing authenticated Mux control stream.
+2. The controller derives worker identity from the authenticated stream and updates only VM records owned by that worker.
+3. A controller-known VM missing from a worker's complete local inventory is marked `lost`; stale running VMs with no heartbeat for more than 90 seconds are exposed as `unreachable` in dashboard telemetry.
+4. A subsequent heartbeat reconciles the VM back to its actual `running` or `stopped` state.
+
+**Qualification pending:** consolidated x86-64 and ARM64 workflow is running for this milestone.
+
+### Phase 4b — Persistent image delivery, durable disks and guest networking — NEXT
+1. Build/import complete guest images and publish immutable image bundles through DistributedStorageVolume with SHA-256 verification.
+2. Deliver image artifacts to the worker image catalogue before a create command can be claimed; retain a private writable disk per VM.
+3. Qualify disk export/checkpoint and restoration on a different persistent worker; do not assume generic blob storage is safe for live random writes.
+4. Add per-host isolated guest networking and policy enforcement, then integrate with the existing routed overlay only after firewall, identity and teardown tests pass.
+5. Add guest console/SSH access with explicit authentication and audit.
 ### Phase 5 — HyperCloud VM qualification
 1. Run multiple bounded VMs on eligible persistent workers.
 2. Verify resource isolation, restart recovery, host-loss handling and disk integrity.
