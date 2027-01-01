@@ -1,0 +1,282 @@
+name: MatrixFlow GitHub State Network Qualification
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-github-state-network-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - ".github/workflows/matrixflow-eight-worker-pool.yml"
+permissions:
+  contents: read
+jobs:
+  local-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-github-state-network-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile pool manager, protocol and existing network fabric
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py experiments/network_node/secure_tls_stream.py
+      - name: Run hardware pool and fabric protocol tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+  cross-architecture:
+    needs: local-preflight
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-github-state-network-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record actual hardware inventory
+        run: |
+          mkdir -p pool-qualification
+          python experiments/hardware_pool/worker.py --inventory-only > pool-qualification/inventory.json
+          cat pool-qualification/inventory.json
+      - name: Run full hardware-pool tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v 2>&1 | tee pool-qualification/tests.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-eight-pool-preflight-${{ matrix.arch }}
+          path: pool-qualification/
+          if-no-files-found: error
+          retention-days: 30
+
+  controller-generation-1:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    needs: local-preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-github-state-network-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start generation 1 controller and run the first FP4 workload
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller-g1.key" -out "$RUNNER_TEMP/controller-g1.crt" \
+            -subj "/CN=matrixflow-pool-controller-generation-1" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller-g1.key"
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared-g1.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared-g1.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-g1.log"; exit 1; fi
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --generation 1 --phase initial --checkpoint \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller-g1.crt" \
+            --tls-key "$RUNNER_TEMP/controller-g1.key" \
+            --database "$RUNNER_TEMP/matrixflow-pool.sqlite3" \
+            --heartbeat-timeout 12 --lease-seconds 30 \
+            --timeout 240 --failover-timeout 100 | tee "$RUNNER_TEMP/pool-controller-g1.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-controller-state-g1
+          path: ${{ runner.temp }}/matrixflow-pool.sqlite3
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-controller-g1-report
+          path: ${{ runner.temp }}/pool-controller-g1.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  controller-generation-2:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    needs: [local-preflight, controller-generation-1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-github-state-network-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-state-g1
+          path: ${{ runner.temp }}/pool-state-g1
+      - name: Install Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start generation 2 controller on a separate replacement runner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/pool-state-g1/matrixflow-pool.sqlite3"
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller-g2.key" -out "$RUNNER_TEMP/controller-g2.crt" \
+            -subj "/CN=matrixflow-pool-controller-generation-2" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller-g2.key"
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared-g2.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared-g2.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-g2.log"; exit 1; fi
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --generation 2 --phase takeover \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller-g2.crt" \
+            --tls-key "$RUNNER_TEMP/controller-g2.key" \
+            --database "$RUNNER_TEMP/pool-state-g1/matrixflow-pool.sqlite3" \
+            --heartbeat-timeout 12 --lease-seconds 30 \
+            --timeout 240 --failover-timeout 100 | tee "$RUNNER_TEMP/pool-controller-g2.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-controller-g2-report
+          path: ${{ runner.temp }}/pool-controller-g2.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  workers:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[eight-worker-pool]') }}
+    needs: local-preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: pool-worker-1
+            runner: ubuntu-24.04
+            role: remote
+          - node_id: pool-worker-2
+            runner: ubuntu-24.04
+            role: remote
+          - node_id: pool-worker-3
+            runner: ubuntu-24.04
+            role: remote
+          - node_id: pool-worker-4
+            runner: ubuntu-24.04
+            role: remote
+          - node_id: pool-worker-5
+            runner: ubuntu-24.04-arm
+            role: remote
+          - node_id: pool-worker-6
+            runner: ubuntu-24.04-arm
+            role: remote
+          - node_id: pool-worker-7
+            runner: ubuntu-24.04-arm
+            role: remote
+          - node_id: pool-worker-8
+            runner: ubuntu-24.04-arm
+            role: remote
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: matrixflow-github-state-network-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record worker inventory
+        run: |
+          mkdir -p "pool-worker-output"
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.node_id }}" --inventory-only > "pool-worker-output/${{ matrix.node_id }}-inventory.json"
+          cat "pool-worker-output/${{ matrix.node_id }}-inventory.json"
+      - name: Join pool, heartbeat, claim and execute FP4 tasks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          STATE_ARGS=()
+          if [ "${{ matrix.node_id }}" = "pool-worker-1" ]; then
+            mkdir -p "$RUNNER_TEMP/matrixflow-config-source"
+            printf '%s\n' '{"cluster":"matrixflow","pool_size":8,"architectures":["x86_64","aarch64"]}' > "$RUNNER_TEMP/matrixflow-config-source/pool.json"
+            STATE_ARGS+=(--state-smoke-test --publish-config-dir "$RUNNER_TEMP/matrixflow-config-source" --config-prefix "qualification/shared-config-${{ github.run_id }}/")
+          fi
+          if [ "${{ matrix.node_id }}" = "pool-worker-5" ]; then
+            mkdir -p "$RUNNER_TEMP/matrixflow-config-restored"
+            printf '%s\n' '{"cluster":"matrixflow","pool_size":8,"architectures":["x86_64","aarch64"]}' > "$RUNNER_TEMP/matrixflow-config-expected.json"
+            STATE_ARGS+=(--restore-config-prefix "qualification/shared-config-${{ github.run_id }}/" --restore-config-dir "$RUNNER_TEMP/matrixflow-config-restored" --restore-required --restore-wait-seconds 120)
+          fi
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.node_id }}" \
+            --enable-fault-injection \
+            "${STATE_ARGS[@]}" \
+            --timeout 240 --duration 600 --shutdown-wait 180 --max-generations 2
+          if [ "${{ matrix.node_id }}" = "pool-worker-5" ]; then cmp "$RUNNER_TEMP/matrixflow-config-expected.json" "$RUNNER_TEMP/matrixflow-config-restored/pool.json"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-eight-pool-worker-${{ matrix.node_id }}
+          path: pool-worker-output/
+          if-no-files-found: error
+          retention-days: 30

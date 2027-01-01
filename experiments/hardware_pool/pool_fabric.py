@@ -6,10 +6,11 @@ MuxTunnel session and a single bounded control stream. No new public listener,
 arbitrary shell, or worker-to-host port forwarding is introduced.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, socket, struct, threading, time
+import argparse, base64, hashlib, json, os, socket, struct, threading, time
 from pathlib import Path
 
 from pool_manager import HardwarePool
+from github_state_store import GitHubBranchStore
 from worker import WorkerRuntime
 from reverse_tcp_bridge import (
     BridgeController, connect_websocket_retry, find_rendezvous,
@@ -46,7 +47,7 @@ def recv_rpc(sock):
     return value
 
 
-def rpc_loop(sock, worker_id, manager, registered_event, lock):
+def rpc_loop(sock, worker_id, manager, registered_event, lock, state_store=None):
     """Bind worker identity to the authenticated Mux source, never to caller input."""
     try:
         sock.settimeout(35)
@@ -66,6 +67,20 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock):
                     data=manager.complete(worker_id,request.get("task_id"),request.get("lease_token"),request.get("result"))
                 elif op=="fail":
                     data=manager.fail(worker_id,request.get("task_id"),request.get("lease_token"),request.get("error","worker failure"))
+                elif op=="state_put":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    raw=base64.b64decode(request.get("payload_b64",""),validate=True)
+                    data=state_store.put(request.get("key"),raw)
+                elif op=="state_get":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    raw=state_store.get(request.get("key"))
+                    data={"key":request.get("key"),"payload_b64":base64.b64encode(raw).decode("ascii"),"sha256":hashlib.sha256(raw).hexdigest(),"bytes":len(raw)}
+                elif op=="state_list":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    data={"keys":state_store.list(request.get("prefix",""))}
+                elif op=="state_verify":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    data=state_store.verify(request.get("key"))
                 else:
                     raise PermissionError("unsupported pool operation")
                 send_rpc(sock,{"ok":True,"data":data})
@@ -79,8 +94,9 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock):
 
 
 class PoolBridgeController(BridgeController):
-    def __init__(self,*args,manager,registered_event,registration_lock,**kwargs):
+    def __init__(self,*args,manager,registered_event,registration_lock,state_store=None,**kwargs):
         self.pool_manager=manager
+        self.state_store=state_store
         self.registered_event=registered_event
         self.registration_lock=registration_lock
         super().__init__(*args,**kwargs)
@@ -91,7 +107,7 @@ class PoolBridgeController(BridgeController):
                 raise PermissionError("unauthorized pool control source")
             local,remote=socket.socketpair()
             threading.Thread(target=rpc_loop,
-                args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock),
+                args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock,self.state_store),
                 daemon=True).start()
             return local
         return super().route_open(source,metadata)
@@ -120,13 +136,17 @@ def run_controller(args):
         raise ValueError("the qualification requires exactly eight unique worker IDs")
     manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
                          heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds)
+    state_store=GitHubBranchStore(args.state_token or args.github_token,args.state_repository or args.repo,
+        primary=args.state_primary_branch,mirror=args.state_mirror_branch)
+    state_info=state_store.bootstrap()
+    print("MATRIXFLOW_GITHUB_STATE_STORE_READY",json.dumps(state_info),flush=True)
     registered=threading.Event()
     registration_lock=threading.Lock()
     routes={worker:next(other for other in workers if other!=worker) for worker in workers}
     controller=PoolBridgeController(list(workers),args.repo,args.run_id,args.branch,args.head_sha,
         certfile=args.tls_cert,keyfile=args.tls_key,source_workers=list(workers),
         routes=routes,expected_reports=1,auth_validator=None,bind="127.0.0.1",port=args.port,
-        manager=manager,registered_event=registered,registration_lock=registration_lock)
+        manager=manager,registered_event=registered,registration_lock=registration_lock,state_store=state_store)
     controller.start()
     publish_rendezvous(args.public_url,args.github_token,args.repo,args.run_id,args.issue_number,
         list(workers),args.timeout+90,args.branch,args.head_sha,
@@ -263,6 +283,69 @@ def run_worker_session(args, record):
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
+        if args.restore_config_prefix and record["generation"] == 1:
+            if not args.restore_config_dir:
+                raise ValueError("--restore-config-prefix requires --restore-config-dir")
+            root=Path(args.restore_config_dir).resolve()
+            root.mkdir(parents=True,exist_ok=True)
+            restore_deadline=time.monotonic()+args.restore_wait_seconds
+            while True:
+                keys=rpc(control,"state_list",prefix=args.restore_config_prefix)["keys"]
+                if keys and all(rpc(control,"state_verify",key=key).get("replicas_match") for key in keys):
+                    break
+                if time.monotonic()>=restore_deadline:
+                    break
+                time.sleep(2)
+            if args.restore_required and not keys:
+                raise TimeoutError("required configuration prefix did not appear before restore timeout")
+            if args.restore_required and not all(rpc(control,"state_verify",key=key).get("replicas_match") for key in keys):
+                raise TimeoutError("configuration was not fully replicated to both GitHub state branches")
+            restored=0
+            for key in keys:
+                relative=key[len(args.restore_config_prefix):]
+                if not relative or relative.startswith("/") or ".." in Path(relative).parts:
+                    raise ValueError("unsafe restored configuration path")
+                target=(root/relative).resolve()
+                if root not in target.parents:
+                    raise ValueError("restored configuration escaped target directory")
+                target.parent.mkdir(parents=True,exist_ok=True)
+                raw=rpc(control,"state_get",key=key)
+                target.write_bytes(base64.b64decode(raw["payload_b64"],validate=True))
+                restored+=1
+            print("MATRIXFLOW_CONFIG_RESTORE_PASS",json.dumps({"prefix":args.restore_config_prefix,"files":restored,"directory":str(root)}),flush=True)
+        if args.publish_config_dir and record["generation"] == 1:
+            source=Path(args.publish_config_dir).resolve()
+            if not source.is_dir():
+                raise ValueError("--publish-config-dir must name an existing directory")
+            published=0
+            skipped=[]
+            for item in sorted(source.rglob("*")):
+                if not item.is_file() or item.is_symlink():
+                    continue
+                relative=item.relative_to(source).as_posix()
+                lower=relative.lower()
+                if any(part in (".git",".ssh","__pycache__") for part in Path(relative).parts) or lower.endswith((".pem",".key",".p12",".pfx")) or any(x in Path(relative).name.lower() for x in ("secret","token","credential")) or Path(relative).name.startswith(".env"):
+                    skipped.append(relative)
+                    continue
+                raw=item.read_bytes()
+                if len(raw)>40*1024:
+                    raise ValueError("configuration file exceeds 40 KiB state-object limit: "+relative)
+                key=args.config_prefix.rstrip("/")+"/"+relative
+                result=rpc(control,"state_put",key=key,payload_b64=base64.b64encode(raw).decode("ascii"))
+                if not result.get("protected"):
+                    raise RuntimeError("configuration did not reach both state replicas: "+key)
+                published+=1
+            print("MATRIXFLOW_CONFIG_PUBLISH_PASS",json.dumps({"prefix":args.config_prefix,"files":published,"skipped_sensitive_names":skipped}),flush=True)
+        if args.state_smoke_test and record["generation"] == 1:
+            payload=json.dumps({"worker_id":args.worker_id,"generation":record["generation"],"purpose":"non-secret state-store qualification"},sort_keys=True).encode()
+            saved=rpc(control,"state_put",key="qualification/state-network-smoke.json",payload_b64=base64.b64encode(payload).decode("ascii"))
+            loaded=rpc(control,"state_get",key="qualification/state-network-smoke.json")
+            if base64.b64decode(loaded["payload_b64"],validate=True)!=payload or not saved.get("protected"):
+                raise AssertionError("remote GitHub state round-trip or two-replica acknowledgement failed")
+            verified=rpc(control,"state_verify",key="qualification/state-network-smoke.json")
+            if not verified.get("replicas_match"):
+                raise AssertionError("GitHub state replicas diverged")
+            print("MATRIXFLOW_STATE_NETWORK_PASS",json.dumps({"worker_id":args.worker_id,"generation":record["generation"],"sha256":loaded["sha256"],"replicas_match":True}),flush=True)
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         while time.monotonic()<deadline:
@@ -324,6 +407,10 @@ def main():
     c.add_argument("--heartbeat-timeout",type=float,default=12)
     c.add_argument("--lease-seconds",type=float,default=30)
     c.add_argument("--database",default=os.getenv("MATRIXFLOW_POOL_DB","matrixflow-pool.sqlite3"))
+    c.add_argument("--state-repository",default=os.getenv("MATRIXFLOW_STATE_REPOSITORY"))
+    c.add_argument("--state-token",default=os.getenv("MATRIXFLOW_STATE_TOKEN"),help="optional token for a separate private state repository")
+    c.add_argument("--state-primary-branch",default=os.getenv("MATRIXFLOW_STATE_PRIMARY_BRANCH","matrixflow-state-primary"))
+    c.add_argument("--state-mirror-branch",default=os.getenv("MATRIXFLOW_STATE_MIRROR_BRANCH","matrixflow-state-mirror"))
     c.add_argument("--workers",default=",".join(DEFAULT_WORKERS))
     c.add_argument("--generation",type=int,default=1)
     c.add_argument("--phase",choices=("initial","takeover"),default="initial")
@@ -342,6 +429,13 @@ def main():
     w.add_argument("--max-generations",type=int,default=1)
     w.add_argument("--reconnect-poll",type=float,default=4)
     w.add_argument("--enable-fault-injection",action="store_true")
+    w.add_argument("--state-smoke-test",action="store_true",help="round-trip a non-secret test object through the GitHub state service")
+    w.add_argument("--restore-config-prefix",default=None,help="restore keys below this prefix, e.g. shared-config/")
+    w.add_argument("--restore-config-dir",default=None,help="local destination directory for restored configuration")
+    w.add_argument("--restore-required",action="store_true",help="fail if no fully replicated configuration is available")
+    w.add_argument("--restore-wait-seconds",type=float,default=0.0,help="wait for a publisher to finish writing both replicas")
+    w.add_argument("--publish-config-dir",default=None,help="publish non-secret files from this directory")
+    w.add_argument("--config-prefix",default="shared-config/",help="GitHub state key prefix used when publishing")
     args=parser.parse_args()
     if not all((args.github_token,args.repo,args.run_id)):
         parser.error("GitHub token, repository and run ID are required")
