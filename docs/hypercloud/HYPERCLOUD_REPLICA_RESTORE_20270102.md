@@ -119,3 +119,16 @@ Controller resolution currently supports **create**:
 Stop, checkpoint and restore remain quarantined when uncertain. Restore additionally needs checkpoint manifest and disk digest verification; stop needs a stronger lifecycle proof; checkpoint needs storage-manifest verification. This integration is not a cryptographic attestation of worker state and does not establish physical fencing against a partitioned or compromised host. It is a trusted-worker recovery mechanism over the already authenticated session, not permission for lost-worker failover.
 
 Qualification run #53149241360 / #53149241432 passed the preceding worker-local evidence collector on both x86-64 and ARM64, including real QEMU guest create/stop. The controller RPC integration is under a new full x86-64 + ARM64 qualification run; do not treat that run as passed until both jobs complete successfully.
+
+
+## Replica degradation and controller-restart qualification
+
+**Qualification passed:** full x86-64 and ARM64 run [#53151369663](https://github.com/pirateal/MatrixFlow/actions/runs/53151369663), commit `368a2520ff903e231c17b25d3eabe3567c3c4779`.
+
+The new multi-replica fault-injection test creates and verifies two independent replicas, makes the source storage stream unavailable, corrupts a chunk in replica A, confirms replica A fails verification, and restores the VM disk from replica B. The restored disk is independently checked against the original SHA-256 and byte content; the guest-ready marker is required and guest networking remains disabled. This uses a simulated source outage and a test boot manager; it validates replica selection/recovery logic, not a physical worker failure or real QEMU restore boot.
+
+The durable command queue test expires a VM create lease, reopens the same SQLite database through fresh controller objects, and verifies the command remains `uncertain` and cannot be claimed again. Both architecture jobs also passed the full existing HardwarePool/authenticated-fabric regressions, dashboard checks, and real QEMU queued create/stop path.
+
+A further targeted test now exercises an **uncertain restore** lease across controller restart and confirms the current controller deliberately refuses to resolve it from unqualified evidence. That additional test is in the next full qualification run [#53151536145](https://github.com/pirateal/MatrixFlow/actions/runs/53151536145); it is pending and is not included in the pass claim above.
+
+These results establish recovery from one unavailable source plus one corrupt replica when another verified copy is reachable. They do not establish automatic failover, source-worker fencing, or durable availability after all ephemeral GitHub-hosted runners recycle.
