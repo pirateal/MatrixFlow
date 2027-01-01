@@ -6,13 +6,16 @@ from vm_worker import VmWorkerExecutor
 from blob_store import BlobStore
 from storage_service import StorageClient, StorageNode
 from vm_disk_checkpoint import CHECKPOINT_KIND
+from vm_replica_restore import GUEST_READY_MARKER
 import hashlib, socket, threading
 
 class FakeManager:
     def __init__(self,*args,**kwargs): self.started=[]; self.stopped=[]; self.status_records={}
     def start(self,spec):
         self.started.append(spec)
-        return {"vm_id":spec["vm_id"],"state":"running"}
+        self.log_path.parent.mkdir(parents=True,exist_ok=True)
+        self.log_path.write_text(GUEST_READY_MARKER)
+        return {"vm_id":spec["vm_id"],"state":"running","running":True,"log_path":str(self.log_path)}
     def stop(self,vm_id):
         self.stopped.append(vm_id)
         return {"vm_id":vm_id,"state":"stopped"}
@@ -30,6 +33,7 @@ class VmWorkerExecutorTests(unittest.TestCase):
         (image/"initramfs").write_bytes(b"initramfs")
         (image/"disk.raw").write_bytes(b"x"*(1024*1024))
         self.fake=FakeManager(); self.fake.disk_path=self.root/"state"/"vm-live.raw"
+        self.fake.log_path=self.root/"logs"/"vm.serial.log"
         (self.root/"state").mkdir(exist_ok=True)
         self.fake.disk_path.write_bytes(b"x"*4096)
         self.patch=patch("vm_worker.MicroVmManager",return_value=self.fake); self.patch.start()
