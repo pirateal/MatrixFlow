@@ -9,6 +9,7 @@ import numpy as np
 from contraction_planner import execute_plan, greedy_plan
 from mftn import Tensor
 from zh_primitives import spider
+from network_ir import TensorNetwork
 
 
 @dataclass(frozen=True)
@@ -73,11 +74,20 @@ def compile_cnf_to_tensors(
     return clause_tensors + variable_tensors
 
 
+
+def compile_cnf_network(
+    variable_count: int, clauses: list[list[int]]
+) -> TensorNetwork:
+    """Compile CNF into a closed validated MFTN network."""
+    return TensorNetwork(tuple(compile_cnf_to_tensors(variable_count, clauses)), ())
+
+
 def count_cnf_models(
     variable_count: int, clauses: list[list[int]]
 ) -> CNFModelCountResult:
     """Return the exact number of satisfying assignments for a CNF formula."""
-    tensors = compile_cnf_to_tensors(variable_count, clauses)
+    network = compile_cnf_network(variable_count, clauses)
+    tensors = list(network.tensors)
     total = 1 << variable_count
     if not tensors:
         return CNFModelCountResult(1, 1, 0, len(clauses), 1, 0)
