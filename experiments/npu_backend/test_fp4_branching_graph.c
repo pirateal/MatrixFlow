@@ -25,7 +25,9 @@ static void graph_pack_input(uint64_t (*planes)[4],const uint8_t *a,size_t n){
 }
 static void graph_unpack_node(const tile *t,uint8_t *out,size_t n){
     for(size_t i=0;i<n;i++){uint8_t v=0;size_t q=i/64u;unsigned l=(unsigned)(i%64u);
-        for(unsigned k=0;k<4;k++)v|=(uint8_t)(((t[q].out[k]>>l)&1u)<<k);out[i]=v;}
+        for(unsigned k=0;k<4;k++) { v|=(uint8_t)(((t[q].out[k]>>l)&1u)<<k); }
+        out[i]=v;
+    }
 }
 static void graph_scalar(const uint8_t *input,const uint8_t *bs,const uint8_t *ops,
                          uint8_t *out[NODES],size_t n){
