@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import tempfile, unittest
+import tempfile, time, unittest
 from pathlib import Path
 from vm_control import VmCommandError, VmCommandQueue
 
@@ -27,6 +27,20 @@ class VmCommandQueueTests(unittest.TestCase):
         self.queue.finish(stop["command_id"],"x86-worker",stop_lease["lease_token"],
                           {"vm_id":"vm-test","state":"stopped"})
         self.assertEqual(self.queue.list_instances()[0]["state"],"stopped")
+    def test_expired_vm_command_lease_is_quarantined_not_replayed(self):
+        queued=self.queue.enqueue_create("expired-create","ubuntu-minimal","x86_64",
+                                         target_worker="worker-a")
+        self.queue.claim("worker-a","x86_64")
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET lease_until=? WHERE command_id=?",
+                       (time.time()-1,queued["command_id"]))
+        self.assertIsNone(self.queue.claim("worker-a","x86_64"))
+        state=self.queue.get(queued["command_id"])
+        self.assertEqual(state["state"],"uncertain")
+        self.assertIn("reconciliation required",state["error"])
+        self.assertEqual(state["attempts"],1)
+        self.assertIsNone(self.queue.claim("worker-a","x86_64"))
+
     def test_lease_cannot_be_completed_by_another_worker(self):
         self.queue.enqueue_create("request-002","ubuntu-minimal","x86_64")
         lease=self.queue.claim("worker-a","x86_64")
