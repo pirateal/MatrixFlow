@@ -30,7 +30,7 @@ jobs:
       - name: Compile showcase server
         run: python -m py_compile experiments/showcase/server.py
       - name: Test status adapter
-        run: python -m unittest tests/test_showcase_server.py -v
+        run: python tests/test_showcase_server.py -v
       - name: Check showcase assets
         run: |
           test -s docs/showcase/index.html
