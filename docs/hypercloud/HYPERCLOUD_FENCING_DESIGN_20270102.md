@@ -125,3 +125,14 @@ Possible technologies to prototype include a strongly consistent KV/coordination
 - No automatic failover on GitHub-hosted runners.
 - No assumption that a provider instance can be stopped or deleted without provider-specific verification.
 - No guest networking exposure as part of this work.
+
+
+## Receipt contract prototype
+
+The repository now contains a provider-neutral receipt validator and durable fence-operation journal in `experiments/hypercloud/fencing.py`.
+
+The validator requires an explicitly configured trusted authority, exact receipt schema/version, exact worker/instance-generation/operation/epoch binding, a recent provider observation, terminal `fenced` state, explicit `restart_blocked=true`, and a proof accepted by an injected authority-specific verifier. The journal persists `fencing_requested`, `fencing_uncertain`, and `fenced` states and supports idempotent operation IDs and controller restart recovery.
+
+The adapter protocol exposes request and query operations so a provider timeout can be resolved by querying the same operation ID. The coordinator does not call an adapter, start a restore, or authorize failover. A real cloud/BMC adapter, provider credentials, trusted key configuration, and independent provider-side proof verification are still required. The test verifier is only a test fixture and is not suitable for deployment.
+
+The initial CI qualification for this new contract is pending; it must pass on x86-64 and ARM64 before this prototype is marked qualified.
