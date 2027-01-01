@@ -463,11 +463,14 @@ class ModelCacheGateway:
         }
         expected = {}
         total_known = 0
+        unknown_size_files = []
         for filename in selected:
             item = by_name.get(filename, {})
             size = item.get("size")
             if type(size) is int and size >= 0:
                 total_known += size
+            else:
+                unknown_size_files.append(filename)
             lfs = item.get("lfs")
             digest = lfs.get("sha256") if isinstance(lfs, dict) else None
             if isinstance(digest, str) and _SHA256_RE.fullmatch(digest):
@@ -475,6 +478,11 @@ class ModelCacheGateway:
         if max_total_bytes is not None:
             if type(max_total_bytes) is not int or max_total_bytes <= 0:
                 raise ValueError("max_total_bytes must be a positive integer")
+            if unknown_size_files:
+                raise StorageProtocolError(
+                    "cannot enforce max_total_bytes because Hub metadata omitted sizes for: "
+                    + ", ".join(unknown_size_files[:8])
+                )
             if total_known > max_total_bytes:
                 raise StorageProtocolError(
                     f"selected model files require {total_known} bytes, "
