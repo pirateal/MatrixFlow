@@ -384,3 +384,8 @@ class MuxTunnel:
         except OSError:
             pass
         self.transport.close()
+        # Do not leave the reader/heartbeat daemon threads racing interpreter
+        # shutdown (notably when storage tests create several short-lived muxes).
+        for thread in (self._reader, self._heartbeat):
+            if thread is not threading.current_thread() and thread.is_alive():
+                thread.join(timeout=max(0.25, float(shutdown_timeout)))
