@@ -134,7 +134,10 @@ class MatrixFlowRoutedDevice:
             source = self._sessions.get(source_worker)
             if source is None:
                 raise RouteError("source worker is not authenticated or its lease expired")
-            target_worker, service = self.registry.resolve(destination_ip, destination_port)
+            try:
+                target_worker, service = self.registry.resolve(destination_ip, destination_port)
+            except PermissionError as exc:
+                raise RouteError(str(exc)) from exc
             target = self._sessions.get(target_worker)
             if target is None:
                 raise ConnectionError("destination worker is offline or unregistered")
