@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - "experiments/hypercloud/**"
+      - "experiments/hardware_pool/**"
       - ".github/workflows/matrixflow-hypercloud-demo.yml"
   workflow_dispatch:
 
@@ -56,3 +57,4 @@ jobs:
           test -s experiments/hypercloud/web/index.html
           grep -q '/api/status' experiments/hypercloud/web/index.html
           grep -q 'No synthetic workers' experiments/hypercloud/web/index.html
+          grep -q 'Elastic worker capacity' experiments/hypercloud/web/index.html
