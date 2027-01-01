@@ -216,6 +216,7 @@ jobs:
             --poll-interval 0.20 \
             --shutdown-wait 600 \
             --max-generations 1 \
+            --enable-fault-injection \
             --storage-root "$RUNNER_TEMP/hypercloud-storage"
       - uses: actions/upload-artifact@v4
         if: always()
