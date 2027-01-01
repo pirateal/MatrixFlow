@@ -31,12 +31,12 @@ Registered `ai.inference.chat` in the existing Hypercloud service catalog. The s
 
 Latest contract workflow at the time of this record:
 
-- Run [53131925606](https://github.com/pirateal/MatrixFlow/actions/runs/53131925606) — **SUCCESS**.
-- AI model/replica/gateway tests: 21 tests passed.
-- Full Hypercloud test discovery: 33 tests passed, including the existing control-plane and telemetry tests.
-- Gateway tests use a local HTTP test server and verify routing, response handling, tool-schema forwarding, and rejection of public/credential-bearing endpoints and invalid requests.
+- Run [53132121159](https://github.com/pirateal/MatrixFlow/actions/runs/53132121159) — **SUCCESS**, latest code qualification.
+- AI model/replica/gateway tests: 22 tests passed.
+- Full Hypercloud test discovery: 34 tests passed, including the existing control-plane and telemetry tests.
+- Gateway tests use a local HTTP test server and verify routing, response handling, tool-schema forwarding, preservation of assistant tool-call conversation turns without executing them, and rejection of public/credential-bearing endpoints and invalid requests.
 
-Earlier workflow attempts exposed two test-authoring mistakes (an incorrect sorted-list index assertion and a literal escaped newline). Both were corrected; the final run above is the qualification result.
+Earlier workflow attempts exposed test-authoring mistakes (an incorrect sorted-list index assertion, a literal escaped newline, and an outdated error-message assertion). All were corrected; the final run above is the qualification result.
 
 ## Live model experiments — do not overstate results
 
