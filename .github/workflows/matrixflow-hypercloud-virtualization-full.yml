@@ -1,4 +1,4 @@
-name: MatrixFlow HyperCloud Virtualization Full Qualification # final integrated qualification
+name: MatrixFlow HyperCloud Virtualization Full Qualification # final integrated qualification, current branch head
 
 on:
   workflow_dispatch:
