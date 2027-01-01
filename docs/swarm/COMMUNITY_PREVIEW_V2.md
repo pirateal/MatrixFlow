@@ -52,3 +52,24 @@ This is a shorter feature-validation run, not the previously prepared six-hour e
 4. Add an authenticated model gateway or short-lived scoped proxy if browser-to-worker model access is required; do not expose worker model ports publicly.
 5. Add a genuine WebGL/Three.js scene only if the dependency and offline asset strategy are justified; current Canvas scene is deliberately dependency-free.
 6. After feature validation, run the separate six-hour endurance soak on the corrected session-lifetime code.
+
+## Community preview v3 additions
+
+The dashboard now adds two pages:
+
+- **Code Lab:** a fixed command interpreter (`help`, `status`, `nodes`, `events`, `about`, `fp4 add`, and `logic xor`) that reads only the sanitized controller snapshot. A JavaScript scratchpad runs in a disposable sandboxed iframe with a restrictive Content Security Policy, no same-origin privilege, and no network connections. The frame is terminated after a short execution budget. It is not a remote shell and cannot dispatch commands to workers.
+- **Project Guide:** plain-language explanations of worker admission, controller task leases, the authenticated transport, active/standby failover, FP4 logic, cache-local execution, model endpoint boundaries, and the current limits of community chat.
+
+The existing Hangout remains clearly labelled local-only. Public multi-user chat is not enabled: it needs authenticated identity, rate limiting, moderation/reporting, and retention controls before accepting messages.
+
+## Stable Cloudflare hostname configuration
+
+The workflow now supports a Cloudflare named tunnel when all three GitHub settings are configured:
+
+- Repository secret `CLOUDFLARE_TUNNEL_TOKEN`: token for a named tunnel.
+- Repository variable `SWARM_DASHBOARD_URL`: public HTTPS dashboard hostname, for example `https://swarm.example.com`.
+- Repository variable `SWARM_RELAY_URL`: public HTTPS relay hostname, for example `https://relay.example.com`.
+
+Configure the two public-hostname routes on that named tunnel to forward the dashboard hostname to `http://localhost:8080` and the relay hostname to `http://localhost:8765`. The controller converts the relay URL to WSS for worker transport. The workflow verifies the public dashboard homepage and health endpoint before publishing the URL.
+
+If these settings are absent, the workflow falls back to Cloudflare Quick Tunnels. Those generated `trycloudflare.com` addresses are temporary and expire when the runner or tunnel stops. The current live preview therefore remains temporary until the named tunnel settings are supplied.
