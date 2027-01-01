@@ -283,6 +283,59 @@ def run_worker_session(args, record):
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
+        if args.restore_config_prefix and record["generation"] == 1:
+            if not args.restore_config_dir:
+                raise ValueError("--restore-config-prefix requires --restore-config-dir")
+            root=Path(args.restore_config_dir).resolve()
+            root.mkdir(parents=True,exist_ok=True)
+            restore_deadline=time.monotonic()+args.restore_wait_seconds
+            while True:
+                keys=rpc(control,"state_list",prefix=args.restore_config_prefix)["keys"]
+                if keys and all(rpc(control,"state_verify",key=key).get("replicas_match") for key in keys):
+                    break
+                if time.monotonic()>=restore_deadline:
+                    break
+                time.sleep(2)
+            if args.restore_required and not keys:
+                raise TimeoutError("required configuration prefix did not appear before restore timeout")
+            if args.restore_required and not all(rpc(control,"state_verify",key=key).get("replicas_match") for key in keys):
+                raise TimeoutError("configuration was not fully replicated to both GitHub state branches")
+            restored=0
+            for key in keys:
+                relative=key[len(args.restore_config_prefix):]
+                if not relative or relative.startswith("/") or ".." in Path(relative).parts:
+                    raise ValueError("unsafe restored configuration path")
+                target=(root/relative).resolve()
+                if root not in target.parents:
+                    raise ValueError("restored configuration escaped target directory")
+                target.parent.mkdir(parents=True,exist_ok=True)
+                raw=rpc(control,"state_get",key=key)
+                target.write_bytes(base64.b64decode(raw["payload_b64"],validate=True))
+                restored+=1
+            print("MATRIXFLOW_CONFIG_RESTORE_PASS",json.dumps({"prefix":args.restore_config_prefix,"files":restored,"directory":str(root)}),flush=True)
+        if args.publish_config_dir and record["generation"] == 1:
+            source=Path(args.publish_config_dir).resolve()
+            if not source.is_dir():
+                raise ValueError("--publish-config-dir must name an existing directory")
+            published=0
+            skipped=[]
+            for item in sorted(source.rglob("*")):
+                if not item.is_file() or item.is_symlink():
+                    continue
+                relative=item.relative_to(source).as_posix()
+                lower=relative.lower()
+                if any(part in (".git",".ssh","__pycache__") for part in Path(relative).parts) or lower.endswith((".pem",".key",".p12",".pfx")) or any(x in Path(relative).name.lower() for x in ("secret","token","credential")) or Path(relative).name.startswith(".env"):
+                    skipped.append(relative)
+                    continue
+                raw=item.read_bytes()
+                if len(raw)>40*1024:
+                    raise ValueError("configuration file exceeds 40 KiB state-object limit: "+relative)
+                key=args.config_prefix.rstrip("/")+"/"+relative
+                result=rpc(control,"state_put",key=key,payload_b64=base64.b64encode(raw).decode("ascii"))
+                if not result.get("protected"):
+                    raise RuntimeError("configuration did not reach both state replicas: "+key)
+                published+=1
+            print("MATRIXFLOW_CONFIG_PUBLISH_PASS",json.dumps({"prefix":args.config_prefix,"files":published,"skipped_sensitive_names":skipped}),flush=True)
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         while time.monotonic()<deadline:
