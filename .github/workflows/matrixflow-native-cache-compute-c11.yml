@@ -41,7 +41,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p native-cache-output
-          python3 experiments/hardware_pool/test_native_cache_compute.py | tee native-cache-output/${{ matrix.arch }}-benchmark.log
+          python3 experiments/hardware_pool/test_native_cache_compute.py --full | tee native-cache-output/${{ matrix.arch }}-benchmark.log
       - name: Attempt hardware performance counters
         shell: bash
         run: |
