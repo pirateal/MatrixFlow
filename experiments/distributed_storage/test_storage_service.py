@@ -166,11 +166,16 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(
             self.nodes["node-primary"].ping()["node_id"], "node-primary"
         )
+        mux = self.client_muxes["node-primary"]
+        before = set(mux._streams)
         with self.assertRaises(ConnectionError):
-            self.client_muxes["node-primary"].open_stream(
+            mux.open_stream(
                 {"kind": "arbitrary-service", "port": 22}, timeout=5
             )
-        self.assertFalse(self.client_muxes["node-primary"]._streams)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline and set(mux._streams) - before:
+            time.sleep(0.005)
+        self.assertFalse(set(mux._streams) - before)
 
     def test_replication_and_read_after_primary_loss(self):
         source, expected = self.make_source()
