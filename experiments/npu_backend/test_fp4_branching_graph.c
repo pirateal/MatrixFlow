@@ -54,8 +54,8 @@ static void graph_resident(const uint8_t *input,const packed_const *pc,
     graph_unpack_node(&nodes[(NODES-1u)*nt],output,n);
 }
 static void graph_convert(const uint8_t *input,const uint8_t *bs,const uint8_t *ops,
-                          uint8_t *out[NODES],tile *tmp,size_t nt,size_t n){
-    uint8_t *aa=malloc(n),*bb=malloc(n);
+                          uint8_t *out[NODES],tile *tmp,uint8_t *aa,uint8_t *bb,
+                          size_t nt,size_t n){
     for(unsigned d=0;d<NODES;d++){
         for(size_t i=0;i<n;i++){
             aa[i]=SRC_A[d]<0?input[i]:out[(unsigned)SRC_A[d]][i];
@@ -64,17 +64,17 @@ static void graph_convert(const uint8_t *input,const uint8_t *bs,const uint8_t *
         pack(tmp,nt,aa,bb,ops+(size_t)d*n,n);bitslice_run(tmp,nt);
         graph_unpack_node(tmp,out[d],n);
     }
-    free(aa);free(bb);
 }
 static int graph_case(size_t n,unsigned repeats){
     size_t nt=(n+63u)/64u, graph_bytes=(size_t)NODES*n;
     uint8_t *input=malloc(n),*bs=malloc(graph_bytes),*ops=malloc(graph_bytes);
     uint8_t *scalar[NODES],*converted[NODES],*resident=malloc(n);
+    uint8_t *conv_a=malloc(n),*conv_b=malloc(n);
     for(unsigned d=0;d<NODES;d++){scalar[d]=malloc(n);converted[d]=malloc(n);}
     tile *nodes=calloc((size_t)NODES*nt,sizeof(tile)),*tmp=calloc(nt,sizeof(tile));
     uint64_t (*inplanes)[4]=calloc(nt,sizeof(*inplanes));
     packed_const *pc=calloc((size_t)NODES*nt,sizeof(*pc));
-    if(!input||!bs||!ops||!resident||!nodes||!tmp||!inplanes||!pc)return 0;
+    if(!input||!bs||!ops||!resident||!conv_a||!conv_b||!nodes||!tmp||!inplanes||!pc)return 0;
     for(unsigned d=0;d<NODES;d++)if(!scalar[d]||!converted[d])return 0;
     uint64_t seed=UINT64_C(0x243f6a8885a308d3);
     for(size_t i=0;i<n;i++)input[i]=(uint8_t)(graph_rng(&seed)&15u);
@@ -86,11 +86,12 @@ static int graph_case(size_t n,unsigned repeats){
     double st[15],ct[15],rt[15];uint64_t checksum=0;
     for(unsigned r=0;r<repeats;r++){
         double t0=now_ns();graph_scalar(input,bs,ops,scalar,n);st[r]=now_ns()-t0;
-        t0=now_ns();graph_convert(input,bs,ops,converted,tmp,nt,n);ct[r]=now_ns()-t0;
+        t0=now_ns();graph_convert(input,bs,ops,converted,tmp,conv_a,conv_b,nt,n);ct[r]=now_ns()-t0;
         t0=now_ns();graph_resident(input,pc,inplanes,nodes,nt,n,resident);rt[r]=now_ns()-t0;
         checksum=hash8(scalar[NODES-1],n);
-        if(memcmp(scalar[NODES-1],converted[NODES-1],n)||
-           memcmp(scalar[NODES-1],resident,n)||hash8(resident,n)!=checksum){
+        int mismatch=memcmp(scalar[NODES-1],resident,n)!=0;
+        for(unsigned d=0;d<NODES;d++)if(memcmp(scalar[d],converted[d],n))mismatch=1;
+        if(mismatch||hash8(resident,n)!=checksum){
             fprintf(stderr,"graph mismatch lanes=%zu repeat=%u\n",n,r);return 0;
         }
     }
@@ -110,7 +111,7 @@ static int graph_case(size_t n,unsigned repeats){
           "\"speedup\":%.6f}\n",n,count,total_scalar,total_resident,total_scalar/total_resident);
     }
     for(unsigned d=0;d<NODES;d++){free(scalar[d]);free(converted[d]);}
-    free(input);free(bs);free(ops);free(resident);free(nodes);free(tmp);free(inplanes);free(pc);
+    free(input);free(bs);free(ops);free(resident);free(conv_a);free(conv_b);free(nodes);free(tmp);free(inplanes);free(pc);
     return 1;
 }
 int main(int argc,char **argv){
