@@ -417,12 +417,21 @@ def run_worker_session(args, record):
     runtime=WorkerRuntime(args.worker_id)
     storage_root = Path(args.storage_root).expanduser() / args.worker_id
     vm_executor=None
+    lease_guard=None
+    lease_grant=None
     if args.enable_vm_execution:
         from vm_worker import VmWorkerExecutor
+        from execution_lease import ExecutionLeaseGuard
         vm_executor=VmWorkerExecutor(
             args.vm_image_root,args.vm_state_root,args.vm_database,args.vm_log_root,
             storage_root=storage_root, max_vcpus=args.vm_max_vcpus,
             max_memory_mb=args.vm_max_memory_mb)
+        def expire_vm_execution(reason):
+            result=vm_executor.stop_all_for_lease_expiry()
+            print("MATRIXFLOW_VM_LEASE_EXPIRED",json.dumps({
+                "worker_id":args.worker_id,"reason":reason,**result}),flush=True)
+        lease_guard=ExecutionLeaseGuard(str(args.vm_database)+".execution-lease.sqlite3",
+            args.worker_id,expire_vm_execution)
     storage_node = StorageNode(
         args.worker_id, BlobStore(storage_root, chunk_size=args.storage_chunk_size)
     )
@@ -456,9 +465,22 @@ def run_worker_session(args, record):
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
+        if lease_guard is not None:
+            acquire_deadline=time.monotonic()+12
+            while True:
+                try:
+                    lease_grant=rpc(control,"vm_lease_acquire",ttl_seconds=10)
+                    lease_guard.accept(lease_grant,authenticated_worker_id=args.worker_id)
+                    lease_guard.start_watchdog()
+                    break
+                except RuntimeError:
+                    if time.monotonic()>=acquire_deadline:
+                        raise
+                    time.sleep(0.5)
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         last_vm_heartbeat=0.0
+        last_vm_lease_renewal=time.monotonic()
         while time.monotonic()<deadline:
             try:
                 now=time.monotonic()
@@ -469,6 +491,11 @@ def run_worker_session(args, record):
                 if vm_executor is not None and now-last_vm_heartbeat>=args.heartbeat_interval:
                     rpc(control,"vm_heartbeat",instances=vm_executor.inventory())
                     last_vm_heartbeat=now
+                if lease_guard is not None and now-last_vm_lease_renewal>=2.0:
+                    lease_grant=rpc(control,"vm_lease_renew",epoch=lease_grant["epoch"],
+                        lease_id=lease_grant["lease_id"],ttl_seconds=10)
+                    lease_guard.accept(lease_grant,authenticated_worker_id=args.worker_id)
+                    last_vm_lease_renewal=now
                 if vm_executor is not None:
                     for uncertain_command in rpc(control,"vm_reconcile_poll") or []:
                         evidence=vm_executor.reconcile(uncertain_command)
@@ -478,7 +505,7 @@ def run_worker_session(args, record):
                             "worker_id":args.worker_id,"command_id":uncertain_command["command_id"],
                             "outcome":evidence.get("outcome")}),flush=True)
                 if role=="active":
-                    if vm_executor is not None:
+                    if vm_executor is not None and lease_guard is not None and lease_guard.status()["authorized"]:
                         vm_command=rpc(control,"vm_claim")
                         if vm_command:
                             try:
@@ -524,6 +551,15 @@ def run_worker_session(args, record):
         if not mux._closed.wait(args.shutdown_wait):
             raise TimeoutError("controller did not close the pool session")
     finally:
+        if lease_guard is not None and lease_grant is not None and control is not None:
+            try:
+                rpc(control,"vm_lease_revoke",epoch=lease_grant["epoch"],lease_id=lease_grant["lease_id"])
+                lease_guard.revoke(epoch=lease_grant["epoch"],lease_id=lease_grant["lease_id"],
+                                   authenticated_worker_id=args.worker_id)
+            except Exception:
+                # If the control path is gone, the local watchdog still expires
+                # against its monotonic deadline and attempts the guest stop.
+                pass
         if control is not None:
             try: control.close()
             except OSError: pass
