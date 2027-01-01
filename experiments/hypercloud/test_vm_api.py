@@ -1,7 +1,7 @@
 import json, tempfile, threading, unittest, urllib.error, urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from server import Handler
+from server import Handler, read_pool
 from hypercloud.vm_control import VmCommandQueue
 
 class VmApiTests(unittest.TestCase):
@@ -37,6 +37,9 @@ class VmApiTests(unittest.TestCase):
             self.assertEqual(response.status,202)
             result=json.loads(response.read())
         self.assertTrue(result["accepted"])
+        direct=read_pool(self.db)
+        self.assertEqual(direct["state"],"online",direct)
+        self.assertEqual(len(direct.get("vm_commands",[])),1,direct)
         with urllib.request.urlopen(self.base+"/api/vms") as response:
             inventory=json.loads(response.read())
         self.assertEqual(inventory["commands"][0]["request_id"],"http-create-1")
