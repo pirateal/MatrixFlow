@@ -7,6 +7,7 @@ _STORAGE_PATH=str(Path(__file__).resolve().parents[1]/"distributed_storage")
 if _STORAGE_PATH not in sys.path: sys.path.insert(0,_STORAGE_PATH)
 from microvm_manager import MicroVmManager, MicroVmManagerError
 from vm_disk_checkpoint import checkpoint_stopped_vm
+from vm_replica_restore import restore_and_start
 
 IMAGE_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 VM_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
@@ -16,14 +17,20 @@ def host_arch():
 
 class VmWorkerExecutor:
     """Resolve immutable local image IDs; never accept caller-supplied host paths."""
-    def __init__(self,image_root,state_root,database,log_root,*,storage_root=None,max_vcpus=4,max_memory_mb=4096):
+    def __init__(self,image_root,state_root,database,log_root,*,storage_root=None,max_vcpus=4,max_memory_mb=4096,storage_client=None):
         self.image_root=Path(image_root).expanduser().resolve()
         self.state_root=Path(state_root).expanduser().resolve()
         self.state_root.mkdir(parents=True,exist_ok=True)
         self.storage_root=Path(storage_root).expanduser().resolve() if storage_root is not None else self.state_root.parent / "storage"
         self.storage_root.mkdir(parents=True,exist_ok=True)
+        self.storage_client=storage_client
         self.manager=MicroVmManager(database,log_root,max_total_vcpus=max_vcpus,
                                     max_total_memory_mb=max_memory_mb)
+    def set_storage_client(self,storage_client):
+        """Attach the StorageClient bound to this worker's current authenticated Mux session."""
+        if storage_client is None or not callable(getattr(storage_client,"manifest",None)):
+            raise ValueError("an authenticated storage client is required")
+        self.storage_client=storage_client
     def _image_files(self,image_id):
         if not isinstance(image_id,str) or not IMAGE_RE.fullmatch(image_id):
             raise ValueError("invalid image_id")
@@ -85,6 +92,23 @@ class VmWorkerExecutor:
                     "guest_architecture":arch,"vcpus":payload["vcpus"],
                     "memory_mb":payload["memory_mb"],"acceleration":payload["acceleration"],
                     "disk_bytes":disk.stat().st_size}
+        if operation=="restore":
+            allowed={"source_vm_id","blob_id","image_id","architecture","vcpus","memory_mb","acceleration","timeout_seconds"}
+            if set(payload)!=allowed: raise ValueError("restore payload contains missing or unsupported fields")
+            if self.storage_client is None:
+                raise ValueError("restore requires a StorageClient from the authenticated Mux session")
+            arch=payload.get("architecture")
+            if arch!=host_arch(): raise ValueError("VM guest architecture must match worker architecture")
+            command_id=command.get("command_id")
+            if not isinstance(command_id,str) or not command_id.startswith("vmcmd-"):
+                raise ValueError("restore command identity is invalid")
+            new_vm_id="vm-"+command_id.removeprefix("vmcmd-")
+            return restore_and_start(
+                self.storage_client,self.manager,self.image_root,self.state_root,
+                blob_id=payload["blob_id"],source_vm_id=payload["source_vm_id"],
+                new_vm_id=new_vm_id,image_id=payload["image_id"],host_architecture=arch,
+                vcpus=payload["vcpus"],memory_mb=payload["memory_mb"],
+                acceleration=payload["acceleration"],timeout_seconds=payload["timeout_seconds"])
         if operation=="stop":
             if set(payload)!={"vm_id"}: raise ValueError("stop payload contains missing or unsupported fields")
             vm_id=payload.get("vm_id")
