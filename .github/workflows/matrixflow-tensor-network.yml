@@ -65,3 +65,6 @@ jobs:
       - name: Benchmark arbitrary-precision TT chain scaling
         working-directory: experiments/tensor_networks
         run: python bench_chain_tt_scaling.py --widths 16 32 64 128 256 --repeats 3
+      - name: Benchmark direct tree tensor-network counting
+        working-directory: experiments/tensor_networks
+        run: python bench_tree_tensor_network.py --widths 4 8 12 16 32 64 --repeats 3
