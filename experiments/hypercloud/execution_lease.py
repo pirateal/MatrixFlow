@@ -176,7 +176,7 @@ class ExecutionLeaseGuard:
                              (self.worker_id,)).fetchone()
             active = (self._deadline is not None and self._clock() < self._deadline
                       and row is not None and row[0] == self._epoch
-                      and row[2] is False)
+                      and not bool(row[2]))
             return {"worker_id": self.worker_id, "authorized": active,
                     "epoch": row[0] if row else 0,
                     "sequence": row[1] if row else 0,
