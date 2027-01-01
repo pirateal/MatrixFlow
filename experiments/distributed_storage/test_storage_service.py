@@ -4,6 +4,8 @@ import json
 import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -33,6 +35,7 @@ class MemoryResponse(io.BytesIO):
 
 class SwarmStorageServiceTests(unittest.TestCase):
     def setUp(self):
+        self._thread_ids_before = {thread.ident for thread in threading.enumerate()}
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.nodes = {}
@@ -56,10 +59,28 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.volume = DistributedStorageVolume(self.nodes, replica_count=3)
 
     def tearDown(self):
+        muxes = list(self.client_muxes.values()) + list(self.server_muxes.values())
         for mux in self.client_muxes.values():
-            mux.close()
+            mux.close(graceful=True, shutdown_timeout=0.5)
         for mux in self.server_muxes.values():
-            mux.close()
+            mux.close(graceful=True, shutdown_timeout=0.5)
+        for mux in muxes:
+            mux._reader.join(timeout=2.0)
+            mux._heartbeat.join(timeout=2.0)
+        # The multiplexer also owns per-stream pumps and storage service
+        # threads. Join every thread created by this fixture so CI never exits
+        # while a daemon thread is still writing diagnostics to stdout.
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            active = [
+                thread for thread in threading.enumerate()
+                if thread.ident not in self._thread_ids_before
+                and thread.is_alive()
+            ]
+            if not active:
+                break
+            for thread in active:
+                thread.join(timeout=0.2)
         self.tmp.cleanup()
 
     def make_source(self):
@@ -76,6 +97,7 @@ class SwarmStorageServiceTests(unittest.TestCase):
             self.client_muxes["node-primary"].open_stream(
                 {"kind": "arbitrary-service", "port": 22}, timeout=5
             )
+        self.assertFalse(self.client_muxes["node-primary"]._streams)
 
     def test_replication_and_read_after_primary_loss(self):
         source, expected = self.make_source()
