@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from server import read_pool, read_storage, snapshot
+from server import read_pool, read_storage, snapshot, Handler
+from hypercloud.vm_control import VmCommandQueue
+from http.server import ThreadingHTTPServer
+import json, threading, urllib.request, urllib.error
 from hardware_pool.pool_manager import HardwarePool
 
 
@@ -34,8 +37,12 @@ class HypercloudTelemetryTests(unittest.TestCase):
               CREATE TABLE tasks(status TEXT);
               CREATE TABLE events(event_id INTEGER,at REAL,event TEXT,worker_id TEXT,
                 task_id TEXT,detail_json TEXT);
-              CREATE TABLE virtual_machines(vm_id TEXT,spec_json TEXT,state TEXT,pid INTEGER,
-                log_path TEXT,created_at REAL,updated_at REAL,last_exit_code INTEGER);
+              CREATE TABLE vm_instances(vm_id TEXT,worker_id TEXT,image_id TEXT,guest_architecture TEXT,
+                vcpus INTEGER,memory_mb INTEGER,acceleration TEXT,state TEXT,disk_bytes INTEGER,
+                created_at REAL,updated_at REAL,last_command_id TEXT);
+              CREATE TABLE vm_commands(command_id TEXT,request_id TEXT,operation TEXT,target_worker TEXT,
+                guest_architecture TEXT,payload_json TEXT,state TEXT,attempts INTEGER,error TEXT,
+                created_at REAL,updated_at REAL,result_json TEXT);
             """)
             import time, json
             now = time.time()
@@ -45,8 +52,9 @@ class HypercloudTelemetryTests(unittest.TestCase):
             db.execute("INSERT INTO events VALUES(1,?,'worker_registered','arm-node-1',NULL,?)",
                        (now, json.dumps({"role":"active"})))
             vm_spec = json.dumps({"architecture":"aarch64","vcpus":1,"memory_mb":256,"acceleration":"tcg"})
-            db.execute("INSERT INTO virtual_machines VALUES(?,?,?,?,?,?,?,NULL)",
-                       ("vm-arm-1", vm_spec, "running", 1234, "/private/log/path", now, now))
+            db.execute("INSERT INTO vm_instances VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                       ("vm-arm-1","arm-node-1","ubuntu-minimal","aarch64",1,256,"tcg","running",
+                        16777216,now,now,"vmcmd-123"))
             db.commit()
             db.close()
             pool = read_pool(db_path)
