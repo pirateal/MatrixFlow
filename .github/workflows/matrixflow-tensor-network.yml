@@ -40,4 +40,4 @@ jobs:
         run: python -m unittest discover -v
       - name: Benchmark smoke test (exactness checked internally)
         working-directory: experiments/tensor_networks
-        run: python bench_mftn.py --widths 3 4 --repeats 1
+        run: python bench_mftn.py --widths 3 4 6 8 10 12 --repeats 5
