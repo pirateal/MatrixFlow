@@ -7,6 +7,7 @@ MatrixFlow controller/status exporter. This server never starts workers or AI jo
 from __future__ import annotations
 
 import json
+import math
 import os
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +32,7 @@ def read_status() -> dict:
             "id": str(item.get("id", "unknown"))[:80],
             "architecture": str(item.get("architecture", "unknown"))[:40],
             "state": str(item.get("state", "unknown"))[:40],
-            "cpu_percent": item.get("cpu_percent") if isinstance(item.get("cpu_percent"), (int, float)) else None,
+            "cpu_percent": item.get("cpu_percent") if isinstance(item.get("cpu_percent"), (int, float)) and math.isfinite(item.get("cpu_percent")) else None,
         })
     ai = raw.get("ai_runtime", {}) if isinstance(raw, dict) else {}
     summary = ai.get("summary") if isinstance(ai, dict) else None
