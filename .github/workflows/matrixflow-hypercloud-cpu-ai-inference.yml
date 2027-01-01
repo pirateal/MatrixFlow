@@ -19,8 +19,8 @@ concurrency:
 
 jobs:
   cpu-inference:
-    name: CPU-only Qwen 0.5B inference (\${{ matrix.arch }})
-    runs-on: \${{ matrix.runner }}
+    name: CPU-only Qwen 0.5B inference (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -46,7 +46,7 @@ jobs:
             echo "cpu_model=$(grep -m1 -E 'model name|Hardware|Processor' /proc/cpuinfo || true)"
             echo "compiler=$(c++ --version | head -n 1)"
             echo "cmake=$(cmake --version | head -n 1)"
-            echo "gpu_devices_visible=\${CUDA_VISIBLE_DEVICES:-unset}"
+            echo "gpu_devices_visible=${CUDA_VISIBLE_DEVICES:-unset}"
           } | tee hypercloud-ai-results/inventory.txt
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build build-essential curl time
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: hypercloud-cpu-ai-\${{ matrix.arch }}
+          name: hypercloud-cpu-ai-${{ matrix.arch }}
           path: hypercloud-ai-results/
           if-no-files-found: warn
           retention-days: 30
