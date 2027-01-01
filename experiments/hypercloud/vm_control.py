@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Durable typed VM command queue sharing the HardwarePool SQLite database."""
+from __future__ import annotations
+import json, re, secrets, sqlite3, time
+from pathlib import Path
+
+VM_ID_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
+IMAGE_ID_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+ARCHES={"x86_64","aarch64"}
+ACCELS={"tcg","kvm"}
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS vm_commands(
+ command_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
+ operation TEXT NOT NULL, target_worker TEXT, guest_architecture TEXT,
+ payload_json TEXT NOT NULL, state TEXT NOT NULL,
+ lease_token TEXT, lease_until REAL, attempts INTEGER NOT NULL DEFAULT 0,
+ result_json TEXT, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vm_commands_ready ON vm_commands(state,created_at);
+CREATE INDEX IF NOT EXISTS vm_commands_worker ON vm_commands(target_worker,state);
+CREATE TABLE IF NOT EXISTS vm_command_events(
+ event_id INTEGER PRIMARY KEY AUTOINCREMENT, command_id TEXT NOT NULL,
+ at REAL NOT NULL, worker_id TEXT NOT NULL, event TEXT NOT NULL, detail_json TEXT NOT NULL
+);
+"""
+class VmCommandError(RuntimeError): pass
+class VmCommandQueue:
+    def __init__(self,database,lease_seconds=45,max_attempts=3):
+        if lease_seconds<=0 or max_attempts<1: raise ValueError("invalid lease policy")
+        self.database=str(database); self.lease_seconds=lease_seconds; self.max_attempts=max_attempts
+        Path(self.database).parent.mkdir(parents=True,exist_ok=True)
+        with self._connect() as db: db.executescript(SCHEMA)
+    def _connect(self):
+        db=sqlite3.connect(self.database,timeout=15,isolation_level=None)
+        db.row_factory=sqlite3.Row; db.execute("PRAGMA busy_timeout=15000"); return db
+    @staticmethod
+    def _json(v): return json.dumps(v,sort_keys=True,separators=(",",":"))
+    def _event(self,db,cid,wid,event,detail,now):
+        db.execute("INSERT INTO vm_command_events(command_id,at,worker_id,event,detail_json) VALUES(?,?,?,?,?)",
+                   (cid,now,wid,event,self._json(detail)))
+    def enqueue_create(self,request_id,image_id,architecture,vcpus=1,memory_mb=256,acceleration="tcg",timeout_seconds=300,target_worker=None):
+        if not isinstance(request_id,str) or not 1<=len(request_id)<=96: raise VmCommandError("invalid request_id")
+        if not isinstance(image_id,str) or not IMAGE_ID_RE.fullmatch(image_id): raise VmCommandError("invalid image_id")
+        if architecture not in ARCHES: raise VmCommandError("unsupported guest architecture")
+        if type(vcpus) is not int or not 1<=vcpus<=2: raise VmCommandError("vcpus must be 1..2")
+        if type(memory_mb) is not int or not 128<=memory_mb<=1024: raise VmCommandError("memory_mb must be 128..1024")
+        if acceleration not in ACCELS: raise VmCommandError("invalid acceleration")
+        if type(timeout_seconds) is not int or not 1<=timeout_seconds<=86400: raise VmCommandError("timeout_seconds must be 1..86400")
+        if target_worker is not None and (not isinstance(target_worker,str) or not 1<=len(target_worker)<=128): raise VmCommandError("invalid target_worker")
+        payload={"image_id":image_id,"architecture":architecture,"vcpus":vcpus,"memory_mb":memory_mb,
+                 "acceleration":acceleration,"timeout_seconds":timeout_seconds}
+        return self._enqueue(request_id,"create",target_worker,architecture,payload)
+    def enqueue_stop(self,request_id,vm_id,target_worker):
+        if not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id): raise VmCommandError("invalid vm_id")
+        if not isinstance(target_worker,str) or not target_worker: raise VmCommandError("target_worker required")
+        return self._enqueue(request_id,"stop",target_worker,None,{"vm_id":vm_id})
+    def _enqueue(self,request_id,operation,target,arch,payload):
+        now=time.time(); cid="vmcmd-"+secrets.token_hex(12)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old=db.execute("SELECT * FROM vm_commands WHERE request_id=?",(request_id,)).fetchone()
+            if old: db.commit(); return self._decode(old)
+            db.execute("""INSERT INTO vm_commands(command_id,request_id,operation,target_worker,guest_architecture,
+              payload_json,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'queued',?,?)""",
+              (cid,request_id,operation,target,arch,self._json(payload),now,now))
+            self._event(db,cid,"controller","queued",{"operation":operation,"target_worker":target},now)
+            row=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
+            db.commit(); return self._decode(row)
+    def claim(self,worker_id,architecture):
+        if not isinstance(worker_id,str) or architecture not in ARCHES: raise VmCommandError("invalid worker identity/capability")
+        now=time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""UPDATE vm_commands SET state=CASE WHEN attempts<? THEN 'queued' ELSE 'failed' END,
+              lease_token=NULL,lease_until=NULL,error='lease expired',updated_at=?
+              WHERE state='leased' AND lease_until<?""",(self.max_attempts,now,now))
+            row=db.execute("""SELECT * FROM vm_commands WHERE state='queued'
+              AND (target_worker IS NULL OR target_worker=?)
+              AND (guest_architecture IS NULL OR guest_architecture=?)
+              ORDER BY created_at,command_id LIMIT 1""",(worker_id,architecture)).fetchone()
+            if not row: db.commit(); return None
+            token=secrets.token_urlsafe(24)
+            db.execute("""UPDATE vm_commands SET state='leased',target_worker=COALESCE(target_worker,?),
+              lease_token=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE command_id=?""",
+              (worker_id,token,now+self.lease_seconds,now,row["command_id"]))
+            self._event(db,row["command_id"],worker_id,"leased",{"attempt":row["attempts"]+1},now)
+            claimed=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(row["command_id"],)).fetchone()
+            db.commit(); return self._decode(claimed)
+    def finish(self,command_id,worker_id,lease_token,result):
+        return self._finish(command_id,worker_id,lease_token,"completed",result,None)
+    def fail(self,command_id,worker_id,lease_token,error):
+        return self._finish(command_id,worker_id,lease_token,"failed",None,str(error)[:512])
+    def _finish(self,cid,wid,token,state,result,error):
+        now=time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
+            if not row or row["state"]!="leased" or row["target_worker"]!=wid or not secrets.compare_digest(row["lease_token"] or "",str(token)):
+                db.rollback(); raise VmCommandError("invalid or expired VM command lease")
+            db.execute("""UPDATE vm_commands SET state=?,result_json=?,error=?,lease_token=NULL,
+              lease_until=NULL,updated_at=? WHERE command_id=?""",
+              (state,self._json(result) if result is not None else None,error,now,cid))
+            self._event(db,cid,wid,state,{"error":error} if error else {},now)
+            final=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
+            db.commit(); return self._decode(final)
+    def get(self,command_id):
+        with self._connect() as db: row=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(command_id,)).fetchone()
+        if not row: raise KeyError(command_id)
+        return self._decode(row)
+    @staticmethod
+    def _decode(row):
+        d=dict(row); d["payload"]=json.loads(d.pop("payload_json"))
+        if d.get("result_json"): d["result"]=json.loads(d.pop("result_json"))
+        else: d.pop("result_json",None)
+        return d
