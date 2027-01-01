@@ -158,9 +158,9 @@ class ExecutionLeaseGuard:
         with self._connect() as db:
             row = db.execute("SELECT epoch,lease_id,revoked FROM worker_execution_lease WHERE worker_id=?",
                              (self.worker_id,)).fetchone()
-        if not row or row[0] != epoch or row[1] != lease_id or row[2]:
+        if not row or row[0] != epoch or row[1] != lease_id:
             return True
-        self._expire_once("execution lease expired")
+        self._expire_once("execution lease revoked" if row[2] else "execution lease expired")
         return True
 
     def _expire_once(self, reason):
@@ -174,7 +174,9 @@ class ExecutionLeaseGuard:
         with self._lock, self._connect() as db:
             row = db.execute("SELECT epoch,sequence,revoked FROM worker_execution_lease WHERE worker_id=?",
                              (self.worker_id,)).fetchone()
-            active = self._deadline is not None and self._clock() < self._deadline
+            active = (self._deadline is not None and self._clock() < self._deadline
+                      and row is not None and row[0] == self._epoch
+                      and row[2] is False)
             return {"worker_id": self.worker_id, "authorized": active,
                     "epoch": row[0] if row else 0,
                     "sequence": row[1] if row else 0,
