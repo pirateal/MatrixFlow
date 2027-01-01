@@ -224,21 +224,21 @@ The first general-graph inference backend is implemented in `graph_inference.py`
 
 This is an exact reference implementation, not yet a production high-performance kernel. Local factor products use NumPy einsum with explicit index labels; scalar factors are folded before einsum to stay within NumPy's operand limits. Up to 63 primary inputs, partial counts use exact uint64 arithmetic; wider networks use Python arbitrary-precision integers. The min-fill primal adjacency is now built once and updated incrementally after each elimination rather than reconstructed from every factor at every step. Peak intermediate table size and elimination order are returned for future planner and cache-local kernel work.
 
-Workflow run [#53097988194](https://github.com/pirateal/MatrixFlow/actions/runs/53097988194) passed the complete suite and all benchmark stages on both x86-64 and ARM64. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, and exercise the 63/64-input arithmetic boundary. Earlier cohorts exposed and corrected a malformed test import, a test fixture with an unused COPY output, scalar reduction normalization, and scalar-factor accumulation beyond einsum's operand limit.
+Workflow run [#53098442165](https://github.com/pirateal/MatrixFlow/actions/runs/53098442165) passed the complete suite and all benchmark stages on both x86-64 and ARM64. A separate differential test in [#53098332262](https://github.com/pirateal/MatrixFlow/actions/runs/53098332262) confirms that incremental min-fill adjacency updates match rebuilding the primal graph after every elimination. Tests compare reconvergent graph counts against independent scalar enumeration, verify output marginalization and unconstrained-input multiplicity, compare the einsum product with an explicit indexed oracle, and exercise the 63/64-input arithmetic boundary. Earlier cohorts exposed and corrected a malformed test import, a test fixture with an unused COPY output, scalar reduction normalization, and scalar-factor accumulation beyond einsum's operand limit.
 
 ### Reconvergent ladder benchmark
 
 The benchmark uses a repeated two-branch split-and-recombine pattern (COPY, AND/XOR branches, OR reconvergence). Its induced peak intermediate table remains 16 elements across the tested sizes, while the number of local factors and eliminations grows linearly. All counts matched brute force through 16 inputs.
 
-| Inputs | Gates | Peak elements | x86-64 inference | ARM64 inference |
-|---:|---:|---:|---:|---:|
-| 4 | 15 | 16 | 0.942 ms | 0.846 ms |
-| 8 | 35 | 16 | 3.565 ms | 3.218 ms |
-| 12 | 55 | 16 | 7.847 ms | 7.066 ms |
-| 16 | 75 | 16 | 10.230 ms | 12.520 ms |
-| 24 | 115 | 16 | 22.932 ms | 27.875 ms |
-| 32 | 155 | 16 | 40.533 ms | 49.374 ms |
-| 64 | 315 | 16 | 166.774 ms | 201.630 ms |
+| Inputs | Gates | Induced width | Peak elements | x86-64 inference | ARM64 inference |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 15 | 3 | 16 | 1.133 ms | 0.865 ms |
+| 8 | 35 | 3 | 16 | 4.229 ms | 3.241 ms |
+| 12 | 55 | 3 | 16 | 9.245 ms | 7.073 ms |
+| 16 | 75 | 3 | 16 | 11.720 ms | 12.486 ms |
+| 24 | 115 | 3 | 16 | 26.613 ms | 28.013 ms |
+| 32 | 155 | 3 | 16 | 46.247 ms | 49.346 ms |
+| 64 | 315 | 3 | 16 | 187.181 ms | 200.852 ms |
 
 At 64 inputs, the exact output-one count is 18,446,744,073,709,551,615 (2^64−1), handled through the arbitrary-precision path. At 16 inputs, the inference path took 10.23 ms on x86-64 and 12.52 ms on ARM64, versus 1,487.66 ms and 2,081.19 ms for the independent Python scalar enumerator. At 4 inputs the tensor-network setup overhead is still higher than direct enumeration; the crossover is workload-dependent. These are comparisons against a Python reference, not native optimized C.
 
