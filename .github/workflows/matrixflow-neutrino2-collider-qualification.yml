@@ -117,6 +117,62 @@ jobs:
           if not ok: raise SystemExit("Model did not emit the required tool call")
           PY
 
+      - name: Measure CPU generation throughput
+        run: |
+          python3 - <<'PY'
+          import json, time, urllib.request
+          payload={"model":"neutrino-2","messages":[{"role":"user","content":"Write a concise 250-word explanation of how a CPU executes an integer addition, with no lists."}],"max_tokens":512,"temperature":0,"reasoning_effort":"none"}
+          req=urllib.request.Request("http://127.0.0.1:8000/v1/chat/completions",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer fermion-local"})
+          start=time.perf_counter()
+          with urllib.request.urlopen(req,timeout=1800) as r: data=json.load(r)
+          elapsed=time.perf_counter()-start
+          usage=data.get("usage",{})
+          completion=usage.get("completion_tokens")
+          if completion is None:
+              completion=len(data["choices"][0]["message"].get("content","").split())
+          result={"elapsed_seconds":round(elapsed,3),"completion_tokens_reported":usage.get("completion_tokens"),"completion_words_fallback":completion,"tokens_per_second":round(completion/elapsed,3) if elapsed else None,"prompt_tokens":usage.get("prompt_tokens"),"model":data.get("model")}
+          open("results/cpu-throughput.json","w").write(json.dumps(result,indent=2))
+          print(json.dumps(result,indent=2))
+          PY
+
+      - name: Install and configure OpenCode against Neutrino-2
+        run: |
+          npm config set prefix "$HOME/.npm-global"
+          export PATH="$HOME/.npm-global/bin:$PATH"
+          npm install --global opencode-ai
+          opencode --version | tee results/opencode-version.txt
+          cat > workspace/opencode.json <<'JSON'
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "neutrino/neutrino-2",
+            "providers": {
+              "neutrino": {
+                "name": "Neutrino-2 local CPU",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": { "baseURL": "http://127.0.0.1:8000/v1" },
+                "models": {
+                  "neutrino-2": {
+                    "name": "Neutrino-2",
+                    "capabilities": { "tools": true, "input": ["text"], "output": ["text"] },
+                    "limit": { "context": 8192, "output": 2048 }
+                  }
+                }
+              }
+            }
+          }
+          JSON
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: Run OpenCode real-tool task
+        run: |
+          cd workspace
+          set +e
+          timeout 45m opencode run --format json -- "Use your actual file and terminal tools. Create opencode-proof.py that calculates the sum of squares from 1 through 1000 and writes opencode-result.json containing the exact numeric value 333833500. Run python3 opencode-proof.py in your terminal. Read both files back and report the result. Do not merely describe the steps." 2>&1 | tee ../results/opencode-agent.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/opencode-exit-code.txt
+          test -f opencode-result.json && python3 -c "import json; assert json.load(open('opencode-result.json'))['sum_squares']==333833500"
+          exit "$rc"
+
       - name: Run Fermion Collider real-work task
         run: |
           cd workspace
