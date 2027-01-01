@@ -43,6 +43,7 @@ class InferenceResult:
     steps: tuple[EliminationStep, ...]
     peak_intermediate_elements: int
     total_table_elements: int
+    propagated_wires: int = 0
 
     @property
     def induced_width(self) -> int:
@@ -156,6 +157,122 @@ def _eliminate_from_adjacency(
         adjacency[left].discard(variable)
     adjacency[variable].clear()
 
+def _propagate_boolean_constraints(
+    netlist: dict, fixed_outputs: dict[str, int]
+) -> dict[str, int] | None:
+    """Propagate deterministic gate constraints backwards and forwards.
+
+    Returns all wires forced by the requested outputs, or None if the
+    requested output assignment is inconsistent with the circuit.
+    """
+    known = dict(fixed_outputs)
+    changed = True
+    while changed:
+        changed = False
+
+        def assign(name: str, value: int) -> bool:
+            nonlocal changed
+            if name in known:
+                return known[name] == value
+            known[name] = value
+            changed = True
+            return True
+
+        for gate in reversed(netlist.get("gates", [])):
+            op = str(gate["op"]).upper()
+            inputs = list(gate["inputs"])
+            values = [known.get(name) for name in inputs]
+
+            if op == "COPY":
+                output_names = list(gate["outputs"])
+                for name in output_names:
+                    if name in known and not assign(inputs[0], known[name]):
+                        return None
+                if inputs[0] in known:
+                    for name in output_names:
+                        if not assign(name, known[inputs[0]]):
+                            return None
+                continue
+
+            output = str(gate["output"])
+            out_value = known.get(output)
+            left = values[0]
+            right = values[1] if len(values) > 1 else None
+
+            if op == "NOT":
+                if out_value is not None and not assign(inputs[0], 1 - out_value):
+                    return None
+                if left is not None and not assign(output, 1 - left):
+                    return None
+                continue
+
+            if op == "AND":
+                if out_value == 1:
+                    if not assign(inputs[0], 1) or not assign(inputs[1], 1):
+                        return None
+                elif out_value == 0:
+                    if left == 1 and not assign(inputs[1], 0):
+                        return None
+                    if right == 1 and not assign(inputs[0], 0):
+                        return None
+                if left is not None and right is not None:
+                    if not assign(output, left & right):
+                        return None
+                elif left == 0 or right == 0:
+                    if not assign(output, 0):
+                        return None
+                continue
+
+            if op == "OR":
+                if out_value == 0:
+                    if not assign(inputs[0], 0) or not assign(inputs[1], 0):
+                        return None
+                elif out_value == 1:
+                    if left == 0 and not assign(inputs[1], 1):
+                        return None
+                    if right == 0 and not assign(inputs[0], 1):
+                        return None
+                if left is not None and right is not None:
+                    if not assign(output, left | right):
+                        return None
+                elif left == 1 or right == 1:
+                    if not assign(output, 1):
+                        return None
+                continue
+
+            if op == "NAND":
+                if out_value == 0:
+                    if not assign(inputs[0], 1) or not assign(inputs[1], 1):
+                        return None
+                elif out_value == 1:
+                    if left == 1 and not assign(inputs[1], 0):
+                        return None
+                    if right == 1 and not assign(inputs[0], 0):
+                        return None
+                if left is not None and right is not None:
+                    if not assign(output, 1 ^ (left & right)):
+                        return None
+                elif left == 0 or right == 0:
+                    if not assign(output, 1):
+                        return None
+                continue
+
+            if op == "XOR":
+                if out_value is not None:
+                    if left is not None and not assign(inputs[1], out_value ^ left):
+                        return None
+                    if right is not None and not assign(inputs[0], out_value ^ right):
+                        return None
+                if left is not None and right is not None:
+                    if not assign(output, left ^ right):
+                        return None
+                continue
+
+            raise ValueError(f"unsupported Boolean gate: {op}")
+
+    return known
+
+
 def count_boolean_network_models(
     netlist: dict,
     output_values: dict[str, int] | None = None,
@@ -178,6 +295,16 @@ def count_boolean_network_models(
         raise ValueError("max_intermediate_elements must be positive or None")
 
     tensors = compile_boolean_circuit(netlist)
+    known = _propagate_boolean_constraints(netlist, fixed)
+    if known is None:
+        return InferenceResult(
+            count=0,
+            elimination_order=(),
+            steps=(),
+            peak_intermediate_elements=0,
+            total_table_elements=0,
+            propagated_wires=0,
+        )
     # For at most 63 primary inputs, every partial count is <= 2^63,
     # so uint64 arithmetic is exact. Larger networks retain Python integers.
     input_count = len(netlist.get("inputs", []))
@@ -189,7 +316,7 @@ def count_boolean_network_models(
 
     # Restrict observed outputs by slicing their factor axes, removing the
     # fixed variables from the remaining network.
-    for name, value in fixed.items():
+    for name, value in known.items():
         updated = []
         for factor in factors:
             if name not in factor.variables:
@@ -203,7 +330,7 @@ def count_boolean_network_models(
     all_variables = set(netlist.get("inputs", []))
     for tensor in tensors:
         all_variables.update(tensor.indices)
-    remaining = set(all_variables) - set(fixed)
+    remaining = set(all_variables) - set(known)
     adjacency = _build_primal_adjacency(factors, remaining)
     steps = []
     order = []
@@ -267,4 +394,5 @@ def count_boolean_network_models(
         steps=tuple(steps),
         peak_intermediate_elements=peak,
         total_table_elements=total_elements,
+        propagated_wires=len(known) - len(fixed),
     )
