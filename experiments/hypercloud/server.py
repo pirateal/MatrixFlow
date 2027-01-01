@@ -327,21 +327,24 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     with sqlite3.connect(self.pool_db) as db:
                         candidates = db.execute(
-                            "SELECT replica_workers_json,sha256,size_bytes,guest_architecture "
-                            "FROM vm_checkpoint_replications WHERE blob_id=? AND state='complete' "
-                            "ORDER BY updated_at DESC", (body["blob_id"],)
+                            "SELECT r.replica_workers_json,r.sha256,r.size_bytes,r.guest_architecture,c.payload_json "
+                            "FROM vm_checkpoint_replications r JOIN vm_commands c ON c.command_id=r.command_id "
+                            "WHERE r.blob_id=? AND r.state='complete' AND c.operation='checkpoint' "
+                            "ORDER BY r.updated_at DESC", (body["blob_id"],)
                         ).fetchall()
                 except sqlite3.Error as exc:
                     raise ValueError("verified checkpoint replica inventory is unavailable") from exc
                 eligible = False
-                for replicas_json, digest, size_bytes, guest_arch in candidates:
+                for replicas_json, digest, size_bytes, guest_arch, checkpoint_payload_json in candidates:
                     try:
                         replicas = json.loads(replicas_json)
+                        checkpoint_payload = json.loads(checkpoint_payload_json)
                     except (TypeError, json.JSONDecodeError):
                         continue
-                    if (body["target_worker"] in replicas and guest_arch == instance["guest_architecture"]
+                    if (checkpoint_payload.get("vm_id") == body["source_vm_id"]
+                            and body["target_worker"] in replicas and guest_arch == instance["guest_architecture"]
                             and isinstance(digest, str) and len(digest) == 64
-                            and type(size_bytes) is int and size_bytes >= 1024 * 1024):
+                            and type(size_bytes) is int and 1024 * 1024 <= size_bytes <= 2 * 1024 * 1024 * 1024):
                         eligible = True
                         break
                 if not eligible:
