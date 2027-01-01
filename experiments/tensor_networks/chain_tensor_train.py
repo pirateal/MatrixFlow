@@ -12,16 +12,7 @@ from mftn_compiler import compile_boolean_circuit
 from tensor_train import TensorTrain, reconstruct
 
 
-def compile_boolean_chain_to_tt(netlist: dict) -> TensorTrain:
-    """Compile a strict two-input gate chain into exact grouped-mode TT cores.
-
-    The first two Boolean inputs are grouped into one physical mode of size 4;
-    remaining inputs and the final output are binary physical modes. This
-    avoids a global dense truth tensor while retaining exact local gate data.
-    Supported topology:
-      g0(inputs[0], inputs[1]) -> w0
-      gi(w{i-1}, inputs[i+1]) -> wi
-    """
+def _validate_chain_netlist(netlist: dict):
     inputs = list(netlist.get("inputs", []))
     outputs = list(netlist.get("outputs", []))
     gates = list(netlist.get("gates", []))
@@ -38,11 +29,9 @@ def compile_boolean_chain_to_tt(netlist: dict) -> TensorTrain:
         raise ValueError("first gate must consume the first two declared inputs")
     first_op = str(first["op"]).upper()
     if first_op not in {"AND", "OR", "XOR", "NAND"}:
-        raise ValueError("chain TT supports binary AND/OR/XOR/NAND gates only")
+        raise ValueError("chain supports binary AND/OR/XOR/NAND gates only")
     previous_wire = str(first["output"])
-
-    first_data = boolean_gate(first_op).data
-    cores = [first_data.reshape(1, 4, 2).copy()]
+    operations = [first_op]
 
     for input_position, gate_spec in enumerate(gates[1:], start=2):
         wire_inputs = [str(w) for w in gate_spec["inputs"]]
@@ -50,23 +39,62 @@ def compile_boolean_chain_to_tt(netlist: dict) -> TensorTrain:
             raise ValueError("gate sequence is not a single-input-advance chain")
         op = str(gate_spec["op"]).upper()
         if op not in {"AND", "OR", "XOR", "NAND"}:
-            raise ValueError("chain TT supports binary AND/OR/XOR/NAND gates only")
-        cores.append(boolean_gate(op).data.copy())
+            raise ValueError("chain supports binary AND/OR/XOR/NAND gates only")
+        operations.append(op)
         previous_wire = str(gate_spec["output"])
 
     if outputs != [previous_wire]:
         raise ValueError("the declared output must be the final chain wire")
+    return inputs, gates, operations
 
-    # Expose the final gate value as the last physical output mode.
+
+def compile_boolean_chain_to_tt(netlist: dict) -> TensorTrain:
+    """Compile a strict two-input gate chain into exact grouped-mode TT cores.
+
+    The first two Boolean inputs are grouped into one physical mode of size 4;
+    remaining inputs and the final output are binary physical modes. This
+    avoids a global dense truth tensor while retaining exact local gate data.
+    """
+    inputs, gates, operations = _validate_chain_netlist(netlist)
+    cores = [boolean_gate(operations[0]).data.reshape(1, 4, 2).copy()]
+    for op in operations[1:]:
+        cores.append(boolean_gate(op).data.copy())
+
     identity = np.zeros((2, 2, 1), dtype=np.int8)
     identity[0, 0, 0] = 1
     identity[1, 1, 0] = 1
     cores.append(identity)
 
     grouped_shape = (4,) + (2,) * (len(inputs) - 2) + (2,)
-    train = TensorTrain(grouped_shape, tuple(cores), 0.0)
-    return train
+    return TensorTrain(grouped_shape, tuple(cores), 0.0)
 
+
+def count_chain_models_dp(netlist: dict, expected_output: int = 1) -> int:
+    """Fast exact two-state DP for the supported linear Boolean chain."""
+    if expected_output not in (0, 1):
+        raise ValueError("expected_output must be Boolean")
+    _, _, operations = _validate_chain_netlist(netlist)
+
+    def apply(op, left, right):
+        if op == "AND":
+            return left & right
+        if op == "OR":
+            return left | right
+        if op == "XOR":
+            return left ^ right
+        return 1 ^ (left & right)  # NAND
+
+    counts = [0, 0]
+    for left in (0, 1):
+        for right in (0, 1):
+            counts[apply(operations[0], left, right)] += 1
+    for op in operations[1:]:
+        next_counts = [0, 0]
+        for previous in (0, 1):
+            for bit in (0, 1):
+                next_counts[apply(op, previous, bit)] += counts[previous]
+        counts = next_counts
+    return counts[expected_output]
 
 def reconstruct_chain_truth_tensor(train: TensorTrain, input_width: int) -> np.ndarray:
     """Expand grouped first-input mode into the conventional binary truth tensor."""
