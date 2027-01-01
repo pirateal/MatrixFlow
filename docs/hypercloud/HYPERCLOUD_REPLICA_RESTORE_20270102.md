@@ -84,3 +84,22 @@ This is a worker-local restore-and-start primitive, not yet automatic failover. 
 ## Operational reality
 
 GitHub-hosted runners are ephemeral. Two replica acknowledgements prove separate worker-local copies at qualification time; they do not prove that data survives all hosted runners recycling. Durable VM service availability still needs storage on independently persistent machines or an external durable storage backend.
+
+
+## Worker-side command reconciliation — evidence-first inspection
+
+The worker executor now exposes a read-only `reconcile(command)` inspection path for uncertain VM commands. It does not execute, stop, restart, overwrite, or otherwise mutate a VM.
+
+For a deterministic **create** command identity, the worker derives the expected VM ID and checks the durable QEMU manager record, exact VM specification fields, deterministic disk path and file, serial log, guest-ready marker, and current running process state. It reports one of three outcomes:
+
+- `completed`: all required local evidence agrees and the guest is currently running;
+- `not_executed`: both the VM metadata record and deterministic disk are absent;
+- `ambiguous`: evidence is incomplete or contradictory, including a partial disk without a manager record, missing serial proof, or a guest that is no longer running.
+
+A stopped guest after a previously observed boot is deliberately ambiguous: the worker cannot infer whether the command completed and the guest subsequently exited, or whether another lifecycle action intervened. The controller must not replay it automatically.
+
+**Restore remains quarantined.** Its reconciliation requires reopening the authenticated replica manifest, verifying the expected checkpoint digest against the restored disk, and checking the guest boot evidence. Until that full proof path is implemented, the worker returns `ambiguous` for restore commands. Checkpoint commands likewise remain ambiguous pending storage-manifest verification.
+
+The current change adds the worker-local inspection primitive and focused unit tests. It does not yet resolve the durable controller queue's `uncertain` rows or expose a new network RPC. That integration is the next step; no caller-supplied boolean or unauthenticated assertion is accepted as proof.
+
+The evidence is local process/disk/serial evidence, not a physical host fence. It does not authorize lost-worker failover or prove a partitioned host cannot resume.
