@@ -81,6 +81,18 @@ class ReplicaGatewayTests(unittest.TestCase):
         self.gateway.chat(request, [REPLICA], {"worker-a": self.endpoint})
         self.assertEqual(Handler.received["tools"], tools)
 
+    def test_preserves_assistant_tool_call_turns_without_executing_them(self):
+        call = {"id": "call-1", "type": "function", "function": {
+            "name": "safe_demo", "arguments": "{}"
+        }}
+        request = {"messages": [
+            {"role": "assistant", "content": None, "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "call-1", "content": "tool result"},
+        ]}
+        self.gateway.chat(request, [REPLICA], {"worker-a": self.endpoint})
+        self.assertEqual(Handler.received["messages"][0]["tool_calls"], [call])
+        self.assertEqual(Handler.received["messages"][1]["tool_call_id"], "call-1")
+
     def test_rejects_public_endpoint(self):
         with self.assertRaisesRegex(GatewayError, "public"):
             self.gateway.chat(self.request, [REPLICA], {"worker-a": "http://8.8.8.8:8080"})
