@@ -99,6 +99,16 @@ Each image directory has this layout:
 
 The image must match the worker architecture. The builder uses that worker's installed Linux kernel and a static BusyBox initramfs. The base disk is copied before launch, so each VM receives a private writable disk. This minimal demonstration guest boots and emits a serial marker, but has no SSH service, guest networking or interactive console yet. A full Linux distribution image builder/importer and cloud-init/SSH provisioning path are still future work.
 
+## Live VM health reconciliation
+
+The VM-enabled worker periodically sends a path-free inventory over the existing authenticated Mux pool-control stream. The worker identity is taken from the authenticated stream; any worker ID included in an RPC payload is ignored.
+
+The controller validates each VM ID, state and disk-size field, then updates only VM records owned by that worker. A VM known to the controller but missing from the worker's complete local manager inventory is marked `lost`. Unknown VM IDs are ignored and cannot create or take ownership of controller records.
+
+The controller stores `worker_seen_at` for each VM. Dashboard telemetry reports `reachable`, `unreachable` (no VM heartbeat for more than 90 seconds), or `unknown` (no heartbeat has yet been recorded). A stale running VM is displayed as `unreachable`, rather than continuing to appear healthy. A subsequent worker heartbeat can reconcile it back to `running` or `stopped`.
+
+Heartbeats are sent by VM-enabled workers whether their pool role is active or standby, so an existing guest remains observable if the worker's scheduling role changes.
+
 ## Dashboard VM controls
 
 The existing dashboard now provides:
