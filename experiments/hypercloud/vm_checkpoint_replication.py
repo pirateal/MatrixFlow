@@ -51,14 +51,16 @@ class VmCheckpointReplicator:
         if guest_architecture not in {"x86_64","aarch64"}: raise ValueError("invalid guest architecture")
         if not isinstance(replica_workers,list) or len(replica_workers)!=self.required_replicas:
             raise ValueError("replica worker count does not match the replication policy")
+        if any(not isinstance(x,str) or not x for x in replica_workers):
+            raise ValueError("replica worker IDs must be non-empty strings")
         if source_worker in replica_workers or len(set(replica_workers))!=len(replica_workers) or any(x not in self.nodes for x in replica_workers):
             raise ValueError("replica workers must be distinct known nodes, excluding the source")
         previous=self.get(command_id)
         expected=(blob_id,source_worker,replica_workers,sha256,size_bytes,guest_architecture)
-        if previous and previous["state"]=="complete":
+        if previous:
             actual=(previous["blob_id"],previous["source_worker"],previous["replica_workers"],previous["sha256"],previous["size_bytes"],previous["guest_architecture"])
-            if actual!=expected: raise VmCheckpointReplicationError("command already has a different completed replication receipt")
-            return previous
+            if actual!=expected: raise VmCheckpointReplicationError("command already has different checkpoint replication metadata")
+            if previous["state"]=="complete": return previous
         now=time.time()
         with self._connect() as db:
             db.execute("""INSERT INTO vm_checkpoint_replications VALUES(?,?,?,?,?,?,?,'replicating',NULL,?)
