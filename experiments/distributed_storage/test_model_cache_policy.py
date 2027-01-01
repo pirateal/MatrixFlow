@@ -38,7 +38,7 @@ class ModelCacheIndexTests(unittest.TestCase):
         self.index.set_node_policy("worker-a", quota_bytes=200, measured_used_bytes=300, now=50)
         plan = self.index.eviction_plan("worker-a")
         self.assertEqual([entry["blob_id"] for entry in plan["evictions"]], ["hf-model-1"])
-        self.assertFalse(plan["fits"])
+        self.assertTrue(plan["fits"])
         self.assertEqual(plan["planned_reclaim_bytes"], 100)
 
     def test_lru_plan_reclaims_oldest_unpinned_entries_first(self):
