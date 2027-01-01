@@ -7,6 +7,8 @@ on:
       - matrixflow-hypercloud-distributed-ai-v1
     paths:
       - "experiments/hypercloud/ai_inference/**"
+      - "experiments/hypercloud/control_plane.py"
+      - "experiments/hypercloud/test_control_plane.py"
       - "experiments/hypercloud/test_ai_*.py"
       - "docs/hypercloud/DISTRIBUTED_AI_INFERENCE_PLAN.md"
       - ".github/workflows/matrixflow-hypercloud-ai-inference.yml"
