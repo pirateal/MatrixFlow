@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "cluster": "matrixflow-service-swarm",
+  "pool": {
+    "active_capacity": 4,
+    "standby_capacity": 4,
+    "worker_slots": 8,
+    "architectures": [
+      "x86_64",
+      "aarch64"
+    ]
+  },
+  "startup": {
+    "restore_before_task_claim": true,
+    "require_two_replica_verification": true
+  },
+  "scheduler": {
+    "policy": "capability-aware",
+    "prefer_local_cache": true,
+    "allow_cross_architecture_tasks": true
+  },
+  "state": {
+    "prefix": "swarm/config/",
+    "max_object_bytes": 40960,
+    "replicas": 2
+  },
+  "security": {
+    "store_only_non_secret_configuration": true,
+    "worker_github_write_credentials": false
+  }
+}
