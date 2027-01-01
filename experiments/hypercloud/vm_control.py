@@ -245,10 +245,12 @@ class VmCommandQueue:
                             {"reason":str(evidence.get("reason",""))[:256]},now)
                 db.execute("UPDATE vm_commands SET updated_at=? WHERE command_id=?",(now,command_id))
                 db.commit(); return self.get(command_id)
-            if operation!="create":
-                db.rollback(); raise VmCommandError("only create commands currently support controller resolution")
+            if operation not in {"create","restore"}:
+                db.rollback(); raise VmCommandError("this VM operation does not yet support controller resolution")
             expected_vm_id="vm-"+command_id.removeprefix("vmcmd-")
             if evidence["outcome"]=="not_executed":
+                if operation!="create":
+                    db.rollback(); raise VmCommandError("restore absence is not sufficient proof for safe replay")
                 if set(evidence)!={"outcome","reason"} or not isinstance(evidence.get("reason"),str):
                     db.rollback(); raise VmCommandError("not-executed evidence schema is invalid")
                 db.execute("UPDATE vm_commands SET state='queued',error=NULL,lease_token=NULL,lease_until=NULL,updated_at=? WHERE command_id=?",
@@ -259,6 +261,46 @@ class VmCommandQueue:
             result=evidence.get("result")
             if not isinstance(result,dict) or result.get("vm_id")!=expected_vm_id or result.get("state")!="running":
                 db.rollback(); raise VmCommandError("completed evidence does not match deterministic VM identity")
+            if operation=="restore":
+                required={"vm_id","source_vm_id","blob_id","worker_architecture","guest_architecture",
+                          "disk_bytes","sha256","verified","guest_boot_verified","state","network"}
+                if set(evidence)!={"outcome","result"} or set(result)!=required:
+                    db.rollback(); raise VmCommandError("restore reconciliation evidence schema is invalid")
+                if (result.get("source_vm_id")!=payload["source_vm_id"]
+                    or result.get("blob_id")!=payload["blob_id"]
+                    or result.get("worker_architecture")!=payload["architecture"]
+                    or result.get("guest_architecture")!=payload["architecture"]
+                    or result.get("verified") is not True or result.get("guest_boot_verified") is not True
+                    or result.get("network")!="none"
+                    or not isinstance(result.get("sha256"),str)
+                    or not re.fullmatch(r"[0-9a-f]{64}",result["sha256"])
+                    or type(result.get("disk_bytes")) is not int
+                    or not 1024*1024<=result["disk_bytes"]<=2*1024*1024*1024):
+                    db.rollback(); raise VmCommandError("restore reconciliation metadata is invalid")
+                checkpoints=db.execute(
+                    "SELECT payload_json,result_json FROM vm_commands WHERE operation='checkpoint' AND state='completed'"
+                ).fetchall()
+                matching=[]
+                for checkpoint in checkpoints:
+                    try:
+                        cp_payload=json.loads(checkpoint["payload_json"])
+                        cp_result=json.loads(checkpoint["result_json"] or "{}")
+                    except (TypeError,json.JSONDecodeError):
+                        continue
+                    if (cp_payload.get("vm_id")==payload["source_vm_id"]
+                        and cp_result.get("blob_id")==payload["blob_id"]
+                        and cp_result.get("verified") is True
+                        and cp_result.get("guest_architecture")==payload["architecture"]):
+                        matching.append(cp_result)
+                if not matching or any(
+                    cp.get("sha256")!=result["sha256"] or cp.get("size_bytes")!=result["disk_bytes"]
+                    for cp in matching
+                ):
+                    db.rollback(); raise VmCommandError("restore digest or size does not match a controller-recorded checkpoint")
+                source=db.execute("SELECT state,guest_architecture FROM vm_instances WHERE vm_id=?",
+                                  (payload["source_vm_id"],)).fetchone()
+                if not source or source["state"]!="stopped" or source["guest_architecture"]!=payload["architecture"]:
+                    db.rollback(); raise VmCommandError("restore source is no longer recorded stopped")
             token=secrets.token_urlsafe(24)
             db.execute("UPDATE vm_commands SET state='leased',lease_token=?,lease_until=?,updated_at=? WHERE command_id=?",
                        (token,now+self.lease_seconds,now,command_id))
