@@ -108,12 +108,12 @@ class S3CompatibleObjectStore:
         return self._head(self._manifest_key(blob_id)) is not None
 
     def put_chunk(self, digest: str, data: bytes) -> dict:
+        key = self._chunk_key(digest)
         if not isinstance(data, bytes) or not 0 < len(data) <= MAX_CHUNK_BYTES:
             raise ValueError("archive chunks must be 1..16 MiB")
         actual = hashlib.sha256(data).hexdigest()
         if actual != digest:
             raise IntegrityError("archive chunk digest does not match its content key")
-        key = self._chunk_key(digest)
         head = self._head(key)
         if head is not None:
             metadata = head.get("Metadata") or {}
@@ -291,6 +291,7 @@ class S3CompatibleObjectStore:
         archive_manifest = {
             "schema": MANIFEST_SCHEMA,
             "blob_id": blob_id,
+            "complete": True,
             "filename": manifest["filename"],
             "total_size": manifest["total_size"],
             "chunk_size": manifest["chunk_size"],
