@@ -29,6 +29,7 @@ from storage_service import (
 )
 from blob_store import BlobStore
 from vm_control import VmCommandQueue
+from vm_checkpoint_replication import VmCheckpointReplicator
 
 CONTROL_KIND = "pool-control"
 MAX_FRAME = 65536
@@ -197,6 +198,66 @@ def qualify_swarm_storage(controller, manager, args):
         }
         print("MATRIXFLOW_SWARM_STORAGE_PASS", json.dumps(record, sort_keys=True), flush=True)
         return record
+
+
+def replicate_ready_vm_checkpoints(controller, manager, vm_queue, *, required_replicas=2):
+    """Replicate completed worker-local VM checkpoints to distinct online storage nodes."""
+    snapshot=manager.snapshot()
+    workers=snapshot.get("workers",[])
+    clients={}
+    for worker in workers:
+        worker_id=worker.get("worker_id")
+        mux=controller.muxes.get(worker_id) if worker_id else None
+        if worker.get("status")!="online" or mux is None or mux._closed.is_set():
+            continue
+        clients[worker_id]=StorageClient(worker_id,
+            lambda mux=mux: mux.open_stream(STORAGE_OPEN,timeout=25),timeout=180)
+    if len(clients)<required_replicas+1:
+        return []
+    replicator=VmCheckpointReplicator(vm_queue.database,clients,required_replicas=required_replicas)
+    role_order={"standby":0,"active":1}
+    ordered=sorted((w for w in workers if w.get("status")=="online" and w.get("worker_id") in clients),
+                   key=lambda w:(role_order.get(w.get("role"),2),w.get("worker_id","")))
+    receipts=[]
+    for command in vm_queue.list_commands(limit=500):
+        if command.get("operation")!="checkpoint" or command.get("state")!="completed":
+            continue
+        result=command.get("result") or {}
+        source=command.get("target_worker")
+        command_id=command.get("command_id")
+        if source not in clients or not command_id:
+            continue
+        previous=replicator.get(command_id)
+        if previous and previous.get("state")=="complete":
+            continue
+        if previous and previous.get("state")=="replicating" and time.time()-previous["updated_at"]<120:
+            continue
+        if previous and previous.get("state")=="failed" and time.time()-previous["updated_at"]<60:
+            continue
+        targets=[w["worker_id"] for w in ordered if w["worker_id"]!=source][:required_replicas]
+        if len(targets)!=required_replicas:
+            continue
+        try:
+            receipt=replicator.replicate(command_id,source,result.get("blob_id"),result.get("sha256"),
+                result.get("size_bytes"),result.get("guest_architecture"),targets)
+            receipts.append(receipt)
+            print("MATRIXFLOW_VM_CHECKPOINT_REPLICATED",json.dumps({
+                "command_id":command_id,"source_worker":source,"replica_workers":targets,
+                "blob_id":receipt["blob_id"],"sha256":receipt["sha256"],
+                "size_bytes":receipt["size_bytes"],"verified":True},sort_keys=True),flush=True)
+        except Exception as exc:
+            print("MATRIXFLOW_VM_CHECKPOINT_REPLICATION_RETRY",json.dumps({
+                "command_id":command_id,"error":str(exc)[:256]},sort_keys=True),flush=True)
+    return receipts
+
+
+def vm_checkpoint_replication_loop(controller, manager, vm_queue, stop_event, *, poll_interval=5):
+    """Background reconciler: retry deferred/failed checkpoint replica placement."""
+    while not stop_event.wait(poll_interval):
+        try:
+            replicate_ready_vm_checkpoints(controller,manager,vm_queue,required_replicas=2)
+        except Exception as exc:
+            print("MATRIXFLOW_VM_CHECKPOINT_REPLICATION_LOOP_ERROR",str(exc)[:256],flush=True)
 
 
 def run_controller(args):
