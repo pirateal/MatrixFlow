@@ -11,7 +11,7 @@ class VirtualPortRegistry:
     """
 
     def __init__(self, workers, network="10.254.0.0/24",
-                 port_services=None):
+                 port_services=None, addresses=None):
         self.workers = tuple(workers)
         if not self.workers or len(set(self.workers)) != len(self.workers):
             raise ValueError("worker list must be non-empty and unique")
@@ -26,8 +26,27 @@ class VirtualPortRegistry:
                 raise ValueError("service ports must be TCP ports in 1..65535")
             if not isinstance(service, str) or not service or len(service) > 64:
                 raise ValueError("service names must be short non-empty strings")
-        hosts = iter(self.network.hosts())
-        self._addresses = {worker: str(next(hosts)) for worker in self.workers}
+        if addresses is None:
+            hosts = iter(self.network.hosts())
+            self._addresses = {worker: str(next(hosts)) for worker in self.workers}
+        else:
+            if not isinstance(addresses, dict) or set(addresses) != set(self.workers):
+                raise ValueError("explicit address map must cover every worker exactly once")
+            normalized = {}
+            for worker in self.workers:
+                try:
+                    address = ipaddress.ip_address(addresses[worker])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("invalid virtual worker address") from exc
+                if address.version != 4 or address not in self.network or address in (
+                    self.network.network_address, self.network.broadcast_address
+                ):
+                    raise ValueError("virtual worker address must be a usable host in the subnet")
+                normalized[worker] = str(address)
+            if len(set(normalized.values())) != len(normalized):
+                raise ValueError("virtual worker addresses must be unique")
+            self._addresses = normalized
+        self.addresses = dict(self._addresses)
         self._workers_by_address = {address: worker
                                     for worker, address in self._addresses.items()}
 
@@ -36,6 +55,16 @@ class VirtualPortRegistry:
             return self._addresses[worker_id]
         except KeyError as exc:
             raise PermissionError("unknown virtual worker identity") from exc
+
+    def worker_for_address(self, address):
+        try:
+            canonical = str(ipaddress.ip_address(address))
+        except (ValueError, TypeError) as exc:
+            raise PermissionError("invalid virtual worker address") from exc
+        try:
+            return self._workers_by_address[canonical]
+        except KeyError as exc:
+            raise PermissionError("virtual worker address is not registered") from exc
 
     def resolve(self, address, port):
         try:
