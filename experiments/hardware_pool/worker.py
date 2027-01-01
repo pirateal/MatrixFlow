@@ -5,6 +5,11 @@ import argparse, hashlib, json, os, platform, shutil, socket, subprocess, time
 from pathlib import Path
 from typing import Any
 
+try:
+    from .compute_benchmarks import COMPUTE_CAPABILITIES, execute_compute_task
+except ImportError:
+    from compute_benchmarks import COMPUTE_CAPABILITIES, execute_compute_task
+
 def read(path: Path) -> str:
     try: return path.read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError): return ""
@@ -88,7 +93,7 @@ def validate_task(task: Any) -> dict[str, Any]:
     task_id=task.get("task_id")
     if not isinstance(task_id,str) or not task_id or len(task_id)>128: raise ValueError("invalid task_id")
     capability=task.get("capability")
-    if capability not in {"system.inspect","fp4.vector_add"}:
+    if capability not in {"system.inspect","fp4.vector_add",*COMPUTE_CAPABILITIES}:
         raise PermissionError("capability is not enabled on this worker")
     payload=task.get("payload",{})
     if not isinstance(payload,dict): raise ValueError("payload must be an object")
@@ -103,7 +108,7 @@ class WorkerRuntime:
         if not self.worker_id or len(self.worker_id)>128: raise ValueError("worker_id must contain 1..128 characters")
         self.inventory=hardware_inventory()
         self.inventory["worker_id"]=self.worker_id
-        self.capabilities=["system.inspect","fp4.vector_add"]
+        self.capabilities=["system.inspect","fp4.vector_add",*COMPUTE_CAPABILITIES]
         self.status="ready"; self.registered_at=time.time()
     def heartbeat(self) -> dict[str,Any]:
         return {"worker_id":self.worker_id,"status":self.status,
@@ -114,6 +119,18 @@ class WorkerRuntime:
             task=validate_task(raw_task)
             if task["capability"]=="system.inspect":
                 output={"inventory":self.inventory}
+            elif task["capability"] in COMPUTE_CAPABILITIES:
+                compute_result=execute_compute_task(task)
+                if compute_result["status"]!="success":
+                    raise RuntimeError("compute workload did not return success")
+                return {
+                    "task_id":task["task_id"],"worker_id":self.worker_id,
+                    "status":"success","output":compute_result["output"],
+                    "compute_seconds":compute_result["compute_seconds"],
+                    "work_units":compute_result["work_units"],
+                    "started_at":compute_result["started_at"],
+                    "finished_at":compute_result["finished_at"],
+                }
             else:
                 left=task["payload"].get("a"); right=task["payload"].get("b")
                 if not isinstance(left,list) or not isinstance(right,list):
