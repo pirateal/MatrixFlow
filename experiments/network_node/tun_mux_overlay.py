@@ -1497,7 +1497,7 @@ def _worker_main_once(args, tun_fd=None):
                         f"packet for {destination_ip} arrived at {virtual_ip}"
                     )
                 os.write(tun_fd, packet)
-        test_thread.join(args.test_timeout + 5)
+        test_thread.join(args.test_timeout * (len(NODE_IPS) - 1) + 5)
         if test_thread.is_alive():
             raise TimeoutError("TCP probe thread did not finish")
         if failures:
