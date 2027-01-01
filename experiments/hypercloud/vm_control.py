@@ -210,6 +210,52 @@ class VmCommandQueue:
             self._event(db,cid,wid,state,{"error":error} if error else {},now)
             final=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
             db.commit(); return self._decode(final)
+    def resolve_uncertain(self,command_id,worker_id,evidence):
+        """Resolve a quarantined command using evidence returned by its pinned worker.
+
+        This method is intended only behind the authenticated worker control RPC.
+        Ambiguous evidence never changes command state. A completed create must use
+        the deterministic VM ID and passes the ordinary finish() result validation.
+        A not_executed create may be requeued only when the worker proves both its
+        manager record and deterministic disk are absent.
+        """
+        if not isinstance(worker_id,str) or not worker_id or len(worker_id)>128:
+            raise VmCommandError("invalid reconciliation worker identity")
+        if not isinstance(evidence,dict) or evidence.get("outcome") not in {"completed","not_executed","ambiguous"}:
+            raise VmCommandError("invalid reconciliation evidence")
+        now=time.time()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(command_id,)).fetchone()
+            if not row or row["state"]!="uncertain" or row["target_worker"]!=worker_id:
+                db.rollback(); raise VmCommandError("uncertain command is not owned by this worker")
+            operation=row["operation"]; payload=json.loads(row["payload_json"])
+            if evidence["outcome"]=="ambiguous":
+                self._event(db,command_id,worker_id,"reconciliation_ambiguous",
+                            {"reason":str(evidence.get("reason",""))[:256]},now)
+                db.commit(); return self.get(command_id)
+            if operation!="create":
+                db.rollback(); raise VmCommandError("only create commands currently support controller resolution")
+            expected_vm_id="vm-"+command_id.removeprefix("vmcmd-")
+            if evidence["outcome"]=="not_executed":
+                if set(evidence)!={"outcome","reason"} or not isinstance(evidence.get("reason"),str):
+                    db.rollback(); raise VmCommandError("not-executed evidence schema is invalid")
+                db.execute("UPDATE vm_commands SET state='queued',error=NULL,lease_token=NULL,lease_until=NULL,updated_at=? WHERE command_id=?",
+                           (now,command_id))
+                self._event(db,command_id,worker_id,"reconciliation_not_executed",
+                            {"reason":evidence["reason"][:256]},now)
+                db.commit(); return self.get(command_id)
+            result=evidence.get("result")
+            if not isinstance(result,dict) or result.get("vm_id")!=expected_vm_id or result.get("state")!="running":
+                db.rollback(); raise VmCommandError("completed evidence does not match deterministic VM identity")
+            token=secrets.token_urlsafe(24)
+            db.execute("UPDATE vm_commands SET state='leased',lease_token=?,lease_until=?,updated_at=? WHERE command_id=?",
+                       (token,now+self.lease_seconds,now,command_id))
+            self._event(db,command_id,worker_id,"reconciliation_completed",
+                        {"vm_id":expected_vm_id},now)
+            db.commit()
+        return self.finish(command_id,worker_id,token,result)
+
     def report_worker_state(self,worker_id,instances):
         """Reconcile controller-owned VM records with a worker's local QEMU inventory."""
         if not isinstance(worker_id,str) or not worker_id or len(worker_id)>128:
