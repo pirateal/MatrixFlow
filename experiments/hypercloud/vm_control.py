@@ -177,18 +177,41 @@ class VmCommandQueue:
                 if set(result)!=required or result.get("source_vm_id")!=payload["source_vm_id"] or result.get("blob_id")!=payload["blob_id"]:
                     db.rollback(); raise VmCommandError("restore result failed schema validation")
                 vm_id=result.get("vm_id")
-                if (not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id) or result.get("state")!="running"
+                expected_vm_id="vm-"+cid.removeprefix("vmcmd-")
+                if (not isinstance(vm_id,str) or not VM_ID_RE.fullmatch(vm_id) or vm_id!=expected_vm_id
+                    or result.get("state")!="running"
                     or result.get("verified") is not True or result.get("guest_boot_verified") is not True
                     or result.get("network")!="none"
                     or result.get("worker_architecture")!=payload["architecture"]
                     or result.get("guest_architecture")!=payload["architecture"]
                     or not isinstance(result.get("sha256"),str) or not re.fullmatch(r"[0-9a-f]{64}",result["sha256"])
                     or type(result.get("disk_bytes")) is not int or not 1024*1024<=result["disk_bytes"]<=2*1024*1024*1024):
-                    db.rollback(); raise VmCommandError("restore result metadata is invalid")
-                source=db.execute("SELECT state,guest_architecture,image_id FROM vm_instances WHERE vm_id=?",
+                    db.rollback(); raise VmCommandError("restore result metadata or deterministic identity is invalid")
+                checkpoints=db.execute(
+                    "SELECT payload_json,result_json FROM vm_commands WHERE operation='checkpoint' AND state='completed'"
+                ).fetchall()
+                matching=[]
+                for checkpoint in checkpoints:
+                    try:
+                        cp_payload=json.loads(checkpoint["payload_json"])
+                        cp_result=json.loads(checkpoint["result_json"] or "{}")
+                    except (TypeError,json.JSONDecodeError):
+                        continue
+                    if (cp_payload.get("vm_id")==payload["source_vm_id"]
+                        and cp_result.get("blob_id")==payload["blob_id"]
+                        and cp_result.get("verified") is True
+                        and cp_result.get("guest_architecture")==payload["architecture"]):
+                        matching.append(cp_result)
+                if not matching or any(
+                    cp.get("sha256")!=result["sha256"] or cp.get("size_bytes")!=result["disk_bytes"]
+                    for cp in matching
+                ):
+                    db.rollback(); raise VmCommandError("restore digest or size does not match a controller-recorded checkpoint")
+                source=db.execute("SELECT state,guest_architecture,worker_id FROM vm_instances WHERE vm_id=?",
                                   (payload["source_vm_id"],)).fetchone()
-                if not source or source["state"]!="stopped" or source["guest_architecture"]!=payload["architecture"]:
-                    db.rollback(); raise VmCommandError("restore source is no longer recorded stopped")
+                if (not source or source["state"]!="stopped" or source["guest_architecture"]!=payload["architecture"]
+                    or source["worker_id"]==wid):
+                    db.rollback(); raise VmCommandError("restore source is not stopped on a different worker")
                 db.execute("""INSERT INTO vm_instances(vm_id,worker_id,image_id,guest_architecture,vcpus,
                   memory_mb,acceleration,state,disk_bytes,created_at,updated_at,last_command_id,worker_seen_at)
                   VALUES(?,?,?,?,?,?,?,'running',?,?,?,?,?)""",
