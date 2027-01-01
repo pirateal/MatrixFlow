@@ -23,7 +23,8 @@ class FakeManager:
         if self.fail:
             raise RuntimeError("synthetic QEMU launch failure")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.log_path.write_text(GUEST_READY_MARKER + "\\n")
+        if self.ready:
+            self.log_path.write_text(GUEST_READY_MARKER)
         return {"state": "running", "running": True, "log_path": str(self.log_path)}
     def status(self, vm_id):
         return {"vm_id": vm_id, "running": True, "state": "running"}
