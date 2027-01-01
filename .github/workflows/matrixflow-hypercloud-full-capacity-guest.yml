@@ -2,6 +2,15 @@ name: MatrixFlow HyperCloud Full Capacity Linux Guest
 
 on:
   workflow_dispatch:
+    inputs:
+      architecture:
+        description: "Run exactly one architecture per diagnostic iteration"
+        required: true
+        type: choice
+        default: aarch64
+        options:
+          - aarch64
+          - x86_64
   push:
     branches:
       - matrixflow-hypercloud-host-capacity-kvm-v1
@@ -14,37 +23,37 @@ permissions:
 
 jobs:
   full-capacity-guest:
-    name: "Full-capacity Linux guest on ${{ matrix.architecture }}"
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - architecture: x86_64
-            runner: ubuntu-24.04
-            qemu_package: qemu-system-x86
-          - architecture: aarch64
-            runner: ubuntu-24.04-arm
-            qemu_package: qemu-system-arm
-    runs-on: ${{ matrix.runner }}
+    name: "Single-runner Linux guest on ${{ inputs.architecture || 'aarch64' }}"
+    runs-on: ${{ (inputs.architecture || 'aarch64') == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Select runner package
+        id: target
+        run: |
+          if [[ "${{ inputs.architecture || 'aarch64' }}" == "aarch64" ]]; then
+            echo "architecture=aarch64" >> "$GITHUB_OUTPUT"
+            echo "qemu_package=qemu-system-arm" >> "$GITHUB_OUTPUT"
+          else
+            echo "architecture=x86_64" >> "$GITHUB_OUTPUT"
+            echo "qemu_package=qemu-system-x86" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install QEMU and guest image tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
-      - name: Boot full-capacity Linux guest and attempt KVM
+          sudo apt-get install -y --no-install-recommends ${{ steps.target.outputs.qemu_package }} busybox-static cpio gzip
+      - name: Boot guest and attempt KVM
         env:
           KEEP_WORK_DIR: "1"
         run: |
-          WORK="$RUNNER_TEMP/hypercloud-full-guest-${{ matrix.architecture }}"
+          WORK="$RUNNER_TEMP/hypercloud-guest-${{ steps.target.outputs.architecture }}"
           mkdir -p "$WORK"
-          bash experiments/hypercloud/qemu_capacity_guest_smoke.sh ${{ matrix.architecture }} "$WORK"
+          bash experiments/hypercloud/qemu_capacity_guest_smoke.sh ${{ steps.target.outputs.architecture }} "$WORK"
       - name: Upload guest boot evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hypercloud-full-capacity-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/hypercloud-full-guest-${{ matrix.architecture }}/*.log
+          name: hypercloud-guest-${{ steps.target.outputs.architecture }}
+          path: ${{ runner.temp }}/hypercloud-guest-${{ steps.target.outputs.architecture }}/*.log
           if-no-files-found: ignore
           retention-days: 7
