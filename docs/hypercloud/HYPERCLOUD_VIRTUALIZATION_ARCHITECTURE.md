@@ -211,7 +211,7 @@ The controller records worker-confirmed VM instances in the shared HardwarePool 
 3. A controller-known VM missing from a worker's complete local inventory is marked `lost`; stale running VMs with no heartbeat for more than 90 seconds are exposed as `unreachable` in dashboard telemetry.
 4. A subsequent heartbeat reconciles the VM back to its actual `running` or `stopped` state.
 
-**Qualification pending:** consolidated x86-64 and ARM64 workflow is running for this milestone.
+**Qualification passed:** [full run 53141203988](https://github.com/pirateal/MatrixFlow/actions/runs/53141203988) passed on Ubuntu x86-64 and ARM64. Each architecture passed 80 unit/integration tests, the authenticated heartbeat reconciliation tests, real QEMU guest boot/recovery/stop, and dashboard launch-control checks. The dashboard-specific workflow [53141203889](https://github.com/pirateal/MatrixFlow/actions/runs/53141203889) also passed.
 
 ### Phase 4b — Persistent image delivery, durable disks and guest networking — NEXT
 1. Build/import complete guest images and publish immutable image bundles through DistributedStorageVolume with SHA-256 verification.
