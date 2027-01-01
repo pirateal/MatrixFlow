@@ -52,7 +52,7 @@ The upstream GGML CPU implementation already has architecture-specific Q4_0 × Q
 - `ggml/src/ggml-cpu/quants.h`
 - `ggml/src/ggml-cpu/ggml-cpu.c` (type-trait dispatch maps Q4_0 to `ggml_vec_dot_q4_0_q8_0` and Q8_0 activation blocks).
 
-The upstream x86 function uses the same nibble unpacking, -8 offset, signed-byte multiply-add and per-block FP16 combined scale, then accumulates scaled partial dots in vector lanes. The ARM implementation includes NEON, SVE and (when available) I8MM paths. Our current AVX2/NEON kernels are independent implementations of the same mathematical operation, not direct calls to the upstream functions. A fair speed comparison still requires building a pinned llama.cpp revision and invoking its exact `ggml_vec_dot_q4_0_q8_0` implementation on identical buffers. No claim of outperforming llama.cpp is made.
+The upstream x86 function uses the same nibble unpacking, -8 offset, signed-byte multiply-add and per-block FP16 combined scale, then accumulates scaled partial dots in vector lanes. The ARM implementation includes NEON, SVE and (when available) I8MM paths. Our current AVX2/NEON kernels are independent implementations of the same mathematical operation, not direct calls to the upstream functions. A fair speed comparison requires building a pinned llama.cpp revision and invoking its exact `ggml_vec_dot_q4_0_q8_0` implementation on identical buffers. The first adapter build exposed two integration mistakes in sequence: a stale typed adapter declaration, then duplicate local block typedefs colliding with GGML's canonical definitions. The harness now includes upstream `quants.h` before using those types in the comparison build, while retaining local ABI-compatible types only for the standalone build. The corrected comparison is queued as run 53083959107; no claim of outperforming llama.cpp is made until both architectures pass correctness and timing.
 
 Q4_K is a different 256-value super-block format with two FP16 super-scales (`d`, `dmin`), packed 6-bit sub-block scales/minima, and 4-bit values. Q4_K_M is a model quantization preset containing a mix of tensor types, not one uniform Q4_K tensor encoding. We will implement Q4_K only against the actual GGML layout and reference behavior.
 
@@ -73,3 +73,15 @@ Branch: `matrixflow-ai-fabric-adaptive-array-v1`
 ## Engineering decision
 
 Continue only if exact same-data comparisons and full-model tests justify the complexity. The likely integration point is the ggml CPU quantized dot/operator path with runtime-safe architecture dispatch and a scalar fallback. Do not use `-march=native` for a distributable runtime binary; it is used here only for runner-local benchmarking. The long-term goal of moving compute away from general-purpose CPU execution still requires a real accelerator backend.
+
+
+## Upstream comparison build debugging (2027-01-01)
+
+The pinned GGML CPU backend built successfully on both Ubuntu x86-64 and ARM64 in run 53083827389. MatrixFlow's independent kernels also compiled and passed the scaled scalar-reference checks in that run. The comparison adapter then failed at compile time because its local Q4_0/Q8_0 typedefs collided with the canonical typedefs pulled in by GGML's `quants.h`.
+
+The harness was corrected so that:
+- In the upstream-comparison build, GGML's `quants.h` supplies the canonical block types and function declaration.
+- In the standalone build, the local ABI-checked block definitions remain available.
+- The adapter accepts opaque pointers and passes the exact GGML block strides (18 and 34 bytes).
+
+The follow-up run is **53083959107**. The previous failed run is not performance evidence against GGML; it did not execute the upstream comparison. Continue to require numerical agreement before accepting timing results.
