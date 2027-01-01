@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: hypercloud-ai-inference-${{ github.ref }}
+  group: hypercloud-ai-agent-dialogue-v2-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
