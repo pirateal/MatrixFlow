@@ -450,7 +450,10 @@ def run_worker_session(args, record):
     expected=set(x.strip() for x in args.workers.split(",") if x.strip())
     if set(record.get("workers",[]))!=expected or args.worker_id not in expected:
         raise PermissionError("pool rendezvous roster mismatch")
-    raw=mux=control=None
+    raw=mux=control=lease_control=None
+    lease_renew_stop=threading.Event()
+    lease_renew_thread=None
+    lease_grant_box=[None]
     try:
         raw=connect_websocket_retry(record["url"],timeout=min(args.timeout,120))
         stream=TLSByteStream(raw,expected_fingerprint=record["tls_fingerprint"])
@@ -468,6 +471,8 @@ def run_worker_session(args, record):
         stream.settimeout(None)
         mux=MuxTunnel(stream,on_open=storage_node.route_open,stream_id_start=2)
         control=mux.open_stream({"kind":CONTROL_KIND},timeout=25)
+        if vm_executor is not None:
+            lease_control=mux.open_stream({"kind":CONTROL_KIND},timeout=25)
         role=rpc(control,"register",inventory=runtime.inventory,capabilities=runtime.capabilities)["role"]
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
@@ -476,18 +481,35 @@ def run_worker_session(args, record):
             acquire_deadline=time.monotonic()+12
             while True:
                 try:
-                    lease_grant=rpc(control,"vm_lease_acquire",ttl_seconds=10)
+                    lease_grant=rpc(lease_control,"vm_lease_acquire",ttl_seconds=10)
                     lease_guard.accept(lease_grant,authenticated_worker_id=args.worker_id)
+                    lease_grant_box[0]=lease_grant
                     lease_guard.start_watchdog()
                     break
                 except RuntimeError:
                     if time.monotonic()>=acquire_deadline:
                         raise
                     time.sleep(0.5)
+        if lease_guard is not None:
+            def renew_execution_lease():
+                while not lease_renew_stop.wait(2.0):
+                    current=lease_grant_box[0]
+                    try:
+                        renewed=rpc(lease_control,"vm_lease_renew",epoch=current["epoch"],
+                            lease_id=current["lease_id"],ttl_seconds=10)
+                        lease_guard.accept(renewed,authenticated_worker_id=args.worker_id)
+                        lease_grant_box[0]=renewed
+                    except Exception as exc:
+                        print("MATRIXFLOW_VM_LEASE_RENEWAL_ERROR",json.dumps({
+                            "worker_id":args.worker_id,"error":type(exc).__name__}),flush=True)
+                        if mux._closed.wait(0.1):
+                            return
+            lease_renew_thread=threading.Thread(target=renew_execution_lease,
+                name="hypercloud-lease-renewal",daemon=True)
+            lease_renew_thread.start()
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         last_vm_heartbeat=0.0
-        last_vm_lease_renewal=time.monotonic()
         while time.monotonic()<deadline:
             try:
                 now=time.monotonic()
@@ -498,11 +520,6 @@ def run_worker_session(args, record):
                 if vm_executor is not None and now-last_vm_heartbeat>=args.heartbeat_interval:
                     rpc(control,"vm_heartbeat",instances=vm_executor.inventory())
                     last_vm_heartbeat=now
-                if lease_guard is not None and now-last_vm_lease_renewal>=2.0:
-                    lease_grant=rpc(control,"vm_lease_renew",epoch=lease_grant["epoch"],
-                        lease_id=lease_grant["lease_id"],ttl_seconds=10)
-                    lease_guard.accept(lease_grant,authenticated_worker_id=args.worker_id)
-                    last_vm_lease_renewal=now
                 if vm_executor is not None:
                     for uncertain_command in rpc(control,"vm_reconcile_poll") or []:
                         evidence=vm_executor.reconcile(uncertain_command)
@@ -562,15 +579,22 @@ def run_worker_session(args, record):
         if not mux._closed.wait(args.shutdown_wait):
             raise TimeoutError("controller did not close the pool session")
     finally:
-        if lease_guard is not None and lease_grant is not None and control is not None:
+        lease_renew_stop.set()
+        if lease_renew_thread is not None:
+            lease_renew_thread.join(timeout=3)
+        current_lease=lease_grant_box[0]
+        if lease_guard is not None and current_lease is not None and lease_control is not None:
             try:
-                rpc(control,"vm_lease_revoke",epoch=lease_grant["epoch"],lease_id=lease_grant["lease_id"])
-                lease_guard.revoke(epoch=lease_grant["epoch"],lease_id=lease_grant["lease_id"],
+                rpc(lease_control,"vm_lease_revoke",epoch=current_lease["epoch"],lease_id=current_lease["lease_id"])
+                lease_guard.revoke(epoch=current_lease["epoch"],lease_id=current_lease["lease_id"],
                                    authenticated_worker_id=args.worker_id)
             except Exception:
                 # If the control path is gone, the local watchdog still expires
                 # against its monotonic deadline and attempts the guest stop.
                 pass
+        if lease_control is not None:
+            try: lease_control.close()
+            except OSError: pass
         if control is not None:
             try: control.close()
             except OSError: pass
