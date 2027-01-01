@@ -218,6 +218,17 @@ At width 16, precompiled TT contraction was about 275x faster than generic tenso
 This is a specialized linear-chain result, not a general Boolean-network claim. The direct TT compiler checks the supported chain topology. The chain DP should remain the fastest path for strict chains; TT is the reusable representation to extend toward tree and low-treewidth shapes.
 
 
+## General reconvergent graph inference (2027-01-01)
+
+The first general-graph inference backend is implemented in `graph_inference.py`. It reuses the Boolean circuit compiler and explicit COPY tensors, then performs exact sum-product variable elimination with a deterministic min-fill / estimated-table-size heuristic. Selected local factors are multiplied and each eliminated Boolean wire is summed immediately; output conditions are imposed by slicing the corresponding output leg. Unspecified outputs are marginalized, and unconstrained primary inputs contribute a factor of two. Counts use Python arbitrary-precision integers.
+
+This is an initial exact reference implementation, not yet a high-performance kernel. The current factor product uses explicit indexed lookup to make axis ordering unambiguous; this favours correctness over speed. Peak intermediate table size and elimination order are returned for future planner and cache-local kernel work.
+
+The first x86-64 and ARM64 test cohort, workflow run [#53097439997](https://github.com/pirateal/MatrixFlow/actions/runs/53097439997), passed the complete tensor-network suite on both architectures, including the new reconvergent graph tests. The tests compare all output assignments and single-output conditions against independent scalar enumeration, verify marginalization of unobserved outputs, and check unconstrained input multiplicity. Earlier cohorts exposed and corrected two implementation errors: a test fixture contained an unused COPY output, and scalar reductions needed normalization to zero-dimensional NumPy arrays. The explicit factor-index multiplication replaced the initial broadcasting implementation before the successful run.
+
+The next step is to benchmark structured low-treewidth reconvergent graphs, validate induced-width and peak-table estimates against observed intermediates, and then optimise factor multiplication without weakening exhaustive equivalence tests. General arbitrary high-treewidth circuits remain expected to incur exponential intermediate growth.
+
+
 ## Direct tree tensor-network execution (2027-01-01)
 
 A new exact tree backend compiles fan-out-free binary Boolean expression trees into a recursive network of local 2×2×2 gate tensors. Unlike the dense MFTN truth-table path, it does not construct a tensor with one physical axis per input assignment. Each leaf sends the exact count vector [1, 1]; each gate contracts its local truth tensor against the two child messages and returns a two-entry output-state count. Python integers preserve arbitrary-precision model counts.
