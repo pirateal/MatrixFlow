@@ -1,0 +1,142 @@
+name: MatrixFlow EXO Linux x86 and ARM Qualification
+
+on:
+  push:
+    branches:
+      - matrixflow-exo-apple-silicon-matrixflow-router-v1
+    paths:
+      - ".github/workflows/matrixflow-exo-linux-architecture-qualification.yml"
+      - ".github/scripts/exo_linux_smoke.py"
+      - "docs/distributed_llm/EXO_LINUX_ARCHITECTURE_QUALIFICATION.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-exo-linux-architecture-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    name: "EXO ${{ matrix.arch }} Linux worker"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            expected_arch: x86_64
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    env:
+      EXO_ZENOH_NAMESPACE: matrixflow-exo-linux-${{ github.run_id }}-${{ matrix.arch }}
+      EXO_MODEL_ID: mlx-community/Qwen3-0.6B-4bit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Record runner hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p exo-report
+          {
+            date -u
+            uname -a
+            uname -m
+            lscpu
+            free -b
+            df -B1 -h /
+            cat /proc/meminfo
+          } | tee exo-report/hardware.txt
+          test "$(uname -m)" = "${{ matrix.expected_arch }}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install uv and Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build EXO dashboard and install Linux CPU backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          git clone --depth 1 https://github.com/exo-explore/exo.git exo
+          git -C exo rev-parse HEAD | tee exo-report/exo-commit.txt
+          cd exo/dashboard
+          npm ci
+          npm run build
+          cd ..
+          uv sync --extra mlx-cpu
+          uv run exo --help > ../exo-report/exo-help.txt
+
+      - name: Start EXO and wait for local API
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          cd exo
+          uv run exo --namespace "$EXO_ZENOH_NAMESPACE" > ../exo-report/exo.log 2>&1 &
+          echo $! > ../exo-report/exo.pid
+          ready=0
+          for attempt in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:52415/state > ../exo-report/state.json; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$(cat ../exo-report/exo.pid)" 2>/dev/null; then
+              cat ../exo-report/exo.log
+              exit 1
+            fi
+            sleep 5
+          done
+          test "$ready" = "1" || {
+            cat ../exo-report/exo.log
+            echo "EXO API did not become ready"
+            exit 1
+          }
+          curl -fsS http://127.0.0.1:52415/v1/models > ../exo-report/models.json || true
+          echo "EXO_API_READY arch=${{ matrix.arch }}"
+
+      - name: Run real inference and three-repeat token-speed benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd exo
+          uv run --with requests --with huggingface-hub --with tokenizers python ../.github/scripts/exo_linux_smoke.py \
+            "$EXO_MODEL_ID" "http://127.0.0.1:52415" > ../exo-report/inference.json
+          cat ../exo-report/inference.json
+
+      - name: Capture diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p exo-report
+          tail -n 250 exo-report/exo.log 2>/dev/null || true
+          ps aux | grep -i '[e]xo' || true
+          free -h
+          df -h /
+
+      - name: Upload architecture qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exo-linux-${{ matrix.arch }}-${{ github.run_id }}
+          path: exo-report/
+          if-no-files-found: warn
+          retention-days: 30
