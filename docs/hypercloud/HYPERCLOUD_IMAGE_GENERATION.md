@@ -13,7 +13,7 @@ The eight-worker workflow uses the existing authenticated MatrixFlow
 HardwarePool, SQLite task leases, pinned-TLS reverse-link MuxTunnel, and the
 existing four-active/four-standby worker pool.
 
-- Default output: 2048 × 2048 RGB PNG.
+- Default output: 4096 × 2304 RGB PNG.
 - Workload: 256 independent 128 × 128 Mandelbrot tiles.
 - Default iteration limit: 180.
 - Each worker returns bounded base64-encoded 8-bit iteration-count pixels.
@@ -59,7 +59,7 @@ The workflow is:
 
 It provisions one controller, four Ubuntu x86-64 workers and four Ubuntu
 ARM64 workers, then runs the image campaign over the existing authenticated
-pool. Default workflow inputs produce a 2048 × 2048 image with 180 iterations.
+pool. Default workflow inputs produce a 4096 × 2304 (4K UHD) image with 180 iterations.
 The output artifact contains:
 
 - `matrixflow-fractal.png` — assembled RGB image;
