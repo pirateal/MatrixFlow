@@ -20,7 +20,8 @@ HOST_ARCH="$(uname -m)"
 [[ "$ARCH" == "$HOST_ARCH" ]] || { echo "Refusing cross-architecture guest: requested=$ARCH host=$HOST_ARCH" >&2; exit 5; }
 install -m 0755 "$(command -v busybox)" "$ROOTFS/bin/busybox"
 busybox --install -s "$ROOTFS/bin"
-ln -sf busybox "$ROOTFS/bin/sh"
+cp "$ROOTFS/bin/busybox" "$ROOTFS/bin/sh"
+chmod 0755 "$ROOTFS/bin/sh"
 sudo mknod -m 600 "$ROOTFS/dev/console" c 5 1
 sudo mknod -m 666 "$ROOTFS/dev/null" c 1 3
 cat > "$ROOTFS/init" <<'INIT'
@@ -47,6 +48,9 @@ sudo cp "$KERNEL" "$WORK_DIR/guest-kernel"
 sudo chown "$(id -u):$(id -g)" "$WORK_DIR/guest-kernel"
 chmod 0644 "$WORK_DIR/guest-kernel"
 QEMU_ARGS=(-nodefaults -machine "$MACHINE,accel=tcg" -cpu max -m 256M -smp 1 -kernel "$WORK_DIR/guest-kernel" -initrd "$WORK_DIR/initramfs.cpio.gz" -append "console=$CONSOLE rdinit=/init panic=-1" -display none -serial stdio -monitor none -no-reboot)
+echo "Initramfs entries:"
+cat "$WORK_DIR/initramfs.contents.txt"
+ls -l "$ROOTFS/init" "$ROOTFS/bin/busybox" "$ROOTFS/bin/sh"
 echo "Starting isolated $ARCH Linux guest under QEMU TCG."
 echo "Host kernel image used as same-architecture guest kernel: $KERNEL"
 set +e
