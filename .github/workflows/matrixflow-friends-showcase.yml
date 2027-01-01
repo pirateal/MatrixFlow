@@ -1,0 +1,39 @@
+name: MatrixFlow Friends Showcase CPU Smoke Test
+
+on:
+  push:
+    branches: [matrixflow-friends-showcase-v1]
+    paths:
+      - "docs/showcase/**"
+      - "experiments/showcase/**"
+      - "tests/test_showcase_server.py"
+      - ".github/workflows/matrixflow-friends-showcase.yml"
+  pull_request:
+    paths:
+      - "docs/showcase/**"
+      - "experiments/showcase/**"
+      - "tests/test_showcase_server.py"
+      - ".github/workflows/matrixflow-friends-showcase.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile showcase server
+        run: python -m py_compile experiments/showcase/server.py
+      - name: Test status adapter
+        run: python -m unittest tests/test_showcase_server.py -v
+      - name: Check showcase assets
+        run: |
+          test -s docs/showcase/index.html
+          test -s docs/showcase/README.md
+          grep -q "new Worker" docs/showcase/index.html
+          grep -q "FP4 two-input function explorer" docs/showcase/index.html
