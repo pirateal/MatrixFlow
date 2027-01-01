@@ -74,6 +74,10 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
     for wire in outputs:
         if wire not in available:
             raise ValueError(f"output wire {wire!r} is not driven")
+        if consumers.get(wire, 0):
+            raise ValueError(
+                f"output wire {wire!r} is also consumed; insert COPY to branch it"
+            )
     for wire, count in consumers.items():
         if count > 1:
             raise ValueError(
