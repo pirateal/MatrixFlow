@@ -7,6 +7,8 @@ on:
       - matrixflow-hypercloud-virtualization-v1
     paths:
       - "experiments/hypercloud/**"
+      - "experiments/distributed_storage/blob_store.py"
+      - "experiments/distributed_storage/test_blob_store.py"
       - "experiments/hardware_pool/pool_fabric.py"
       - "experiments/hardware_pool/test_pool_fabric.py"
       - "docs/hypercloud/**"
@@ -51,6 +53,7 @@ jobs:
             experiments/hypercloud/microvm_manager.py \
             experiments/hypercloud/vm_control.py \
             experiments/hypercloud/vm_worker.py \
+            experiments/hypercloud/vm_disk_checkpoint.py \
             experiments/hypercloud/server.py \
             experiments/hardware_pool/pool_fabric.py
       - name: Run typed VM profile and local lifecycle tests
@@ -61,6 +64,8 @@ jobs:
         run: |
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_control.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_disk_checkpoint.py' -v
+          python3 -m unittest discover -s experiments/distributed_storage -p 'test_blob_store.py' -v
       - name: Run dashboard telemetry and bearer API tests
         run: |
           python3 -m unittest discover -s experiments/hypercloud -p 'test_server.py' -v
