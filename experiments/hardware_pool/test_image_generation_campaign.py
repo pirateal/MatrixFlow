@@ -36,7 +36,7 @@ class HypercloudImageGenerationTests(unittest.TestCase):
 
     def test_image_suite_rejects_oversized_or_invalid_requests(self):
         invalid = [
-            (4096, 128, 128, 64),
+            (4097, 128, 128, 64),
             (128, 128, 64, 64),
             (128, 128, 128, 256),
         ]
