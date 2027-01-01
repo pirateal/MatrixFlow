@@ -14,7 +14,7 @@ static void add_unrolled4(const uint32_t *a,const uint32_t *b,uint32_t *out,size
 }
 static const mf_kernel_descriptor registry[] = {
     {"add-u32-scalar-v1","add_u32","portable",0,0,add_scalar},
-    {"add-u32-unrolled4-v1","add_u32","portable",0,256,add_unrolled4}
+    {"add-u32-unrolled4-x86-v1","add_u32","x86_64",0,4096,add_unrolled4}
 };
 size_t mf_kernel_registry_count(void) { return sizeof(registry)/sizeof(registry[0]); }
 const mf_kernel_descriptor *mf_kernel_registry_at(size_t i) {
@@ -28,9 +28,11 @@ const mf_kernel_descriptor *mf_kernel_select(const char *op,const char *arch,
     const mf_kernel_descriptor *best=&registry[0];
     for(size_t i=0;i<mf_kernel_registry_count();++i) {
         const mf_kernel_descriptor *candidate=&registry[i];
-        if((candidate->required_features & ~features)==0 &&
-           n>=candidate->minimum_elements &&
-           candidate->minimum_elements>=best->minimum_elements)
+        if((strcmp(candidate->architecture,"portable")!=0 &&
+            strcmp(candidate->architecture,arch)!=0) ||
+           (candidate->required_features & ~features)!=0 ||
+           n<candidate->minimum_elements) continue;
+        if(candidate->minimum_elements>=best->minimum_elements)
             best=candidate;
     }
     return best;
