@@ -76,6 +76,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
           MATRIXFLOW_STATE_REPOSITORY: ${{ vars.MATRIXFLOW_STATE_REPOSITORY }}
+          MATRIXFLOW_TARGET_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          MATRIXFLOW_TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -129,8 +131,8 @@ jobs:
             --github-token "$GITHUB_TOKEN" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" \
-            --branch "$GITHUB_REF_NAME" \
-            --head-sha "$GITHUB_SHA" \
+            --branch "$MATRIXFLOW_TARGET_BRANCH" \
+            --head-sha "$MATRIXFLOW_TARGET_SHA" \
             --issue-number 526 \
             --database "$RUNNER_TEMP/matrixflow-swarm.sqlite3" \
             --timeout 300 --duration 1800 \
