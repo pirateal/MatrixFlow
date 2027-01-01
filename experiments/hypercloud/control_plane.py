@@ -18,6 +18,7 @@ if _EXPERIMENTS_DIR not in sys.path:
     sys.path.insert(0, _EXPERIMENTS_DIR)
 
 from hardware_pool.pool_manager import HardwarePool
+from hardware_pool.elastic_scaler import ElasticScaler
 
 SCHEMA_VERSION = 1
 SERVICE_CATALOG = {
@@ -42,10 +43,11 @@ class HypercloudError(RuntimeError):
 class HypercloudControlPlane:
     """Expose stable node, service and task operations over HardwarePool."""
 
-    def __init__(self, pool: HardwarePool):
+    def __init__(self, pool: HardwarePool, elastic_scaler: ElasticScaler | None = None):
         if not isinstance(pool, HardwarePool):
             raise TypeError("pool must be an existing HardwarePool instance")
         self.pool = pool
+        self.elastic_scaler = elastic_scaler or ElasticScaler(pool)
 
     def nodes_list(self) -> dict[str, Any]:
         snapshot = self.pool.snapshot()
@@ -97,7 +99,9 @@ class HypercloudControlPlane:
         spec = SERVICE_CATALOG[service]
         task = self.pool.submit(task_id, spec["capability"], payload,
                                 requirements=requirements, max_attempts=max_attempts)
-        return {"schema_version": SCHEMA_VERSION, "service": service, "task": task}
+        elastic = self.elastic_scaler.evaluate()
+        return {"schema_version": SCHEMA_VERSION, "service": service,
+                "task": task, "elastic": elastic}
 
     def task_status(self, task_id: str) -> dict[str, Any]:
         if not isinstance(task_id, str) or not _TASK_ID.fullmatch(task_id):
@@ -109,6 +113,14 @@ class HypercloudControlPlane:
             raise HypercloudError("task capability is not mapped to a public service")
         return {"schema_version": SCHEMA_VERSION, "service": service, "task": task}
 
+    def elastic_status(self) -> dict[str, Any]:
+        """Return current elastic worker-pool state without applying policy."""
+        return self.elastic_scaler.status()
+
+    def elastic_reconcile(self) -> dict[str, Any]:
+        """Run one demand/idle policy step; safe to call from a supervisor loop."""
+        return self.elastic_scaler.evaluate()
+
     def status_snapshot(self) -> dict[str, Any]:
         pool = self.pool.snapshot()
         return {
@@ -117,5 +129,6 @@ class HypercloudControlPlane:
             "nodes": self.nodes_list(),
             "services": self.services_list(),
             "tasks": pool["tasks"],
+            "elastic": self.elastic_scaler.status(),
             "recent_events": pool["recent_events"],
         }
