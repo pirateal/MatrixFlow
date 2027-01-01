@@ -119,7 +119,14 @@ class PlannerTests(unittest.TestCase):
                 oracle,
             )
             result = execute_plan(tensors, exact)
-            self.assertEqual(len(result.indices), 2)
+            # The ring family is fully closed (a scalar); the chain and
+            # branched family retain their two degree-one boundary legs.
+            occurrences = {}
+            for tensor in tensors:
+                for name in tensor.indices:
+                    occurrences[name] = occurrences.get(name, 0) + 1
+            expected_open = {name for name, count in occurrences.items() if count == 1}
+            self.assertEqual(set(result.indices), expected_open)
 
     def test_exact_plan_bounds_search_size(self):
         tensors = [Tensor(np.ones((2, 2)), (f"x{i}", f"x{i+1}")) for i in range(8)]
