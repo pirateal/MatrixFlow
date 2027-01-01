@@ -24,7 +24,7 @@ def median_ms(fn, repeats):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--widths", nargs="+", type=int, default=[3, 4, 5, 6, 7, 8, 10, 12])
+    parser.add_argument("--widths", nargs="+", type=int, default=[3, 4, 5, 6, 7, 8, 10, 12, 13, 14])
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
     rows = []
@@ -63,6 +63,7 @@ def main():
             "inputs": width,
             "gates": len(net["gates"]),
             "induced_width": result.induced_width,
+            "propagated_wires": result.propagated_wires,
             "peak_intermediate_elements": result.peak_intermediate_elements,
             "models_output_1": result.count,
             "inference_median_ms": round(elapsed, 6),
