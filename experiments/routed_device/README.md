@@ -53,3 +53,25 @@ data path. The next stage binds the MuxTunnel adapter to the existing
 reverse_tcp_bridge worker sessions and runs a four-runner cross-farm stream
 test. Direct UDP remains an opportunistic path; the reverse link is the
 reliable fallback. Cloudflare ingress remains outside this stage.
+
+## Existing reverse-link integration
+
+`ReverseLinkMuxAdapter` now converts the routed-device service open into the
+existing `kind=vport` MuxTunnel frame. The existing
+`BridgeController.route_open` resolves that virtual address and service port
+through `VirtualPortRegistry`, then opens the named service over the target
+worker's already-authenticated reverse link. This reuses the established
+reverse-TLS/MuxTunnel implementation rather than introducing a second relay.
+
+The four-worker integration test starts four independent authenticated worker
+sessions (two logical farms, x86/ARM roles), allocates virtual addresses in
+`10.64.0.0/24`, and routes two concurrent streams in both directions for each
+paired worker. Eight streams total are verified byte-for-byte and by SHA-256.
+The same integration is executed independently on Ubuntu x86-64 and ARM64
+hosted runners by `.github/workflows/matrixflow-routed-device.yml`.
+
+This is a real four-session MuxTunnel/controller data-plane integration inside
+each runner VM, but the four test worker sessions are local processes. It is
+not yet a claim that four separate GitHub runner VMs have formed one live
+network. The next remote stage needs an internal reachable controller relay;
+Cloudflare public ingress remains deferred.
