@@ -237,3 +237,12 @@ CPU-only x86_64 and aarch64 qualification passed, including exact comparison of 
 At 1,048,576 lanes, tile-parallel execution measured 9.57 ms on ARM64 versus 10.60 ms sequential (1.108x), and 15.38 ms on x86_64 versus 16.02 ms sequential (1.042x). Crucially, it preserves the same three-slot 5.51 MB working set; it does not expand to the seven-slot layout required for node-level parallel execution. At 262,144 lanes the gain is small; at 65,536 lanes the threshold avoids worker dispatch.
 
 This is currently the strongest graph-parallel result: moderate speedup at large inputs without increasing intermediate storage. The threshold remains provisional and CPU-runner-specific. Next: sweep tile chunk sizes and worker counts, measure stage costs, and adapt to cache capacity and available cores. Full report: [tile-parallel graph results](../../experiments/npu_backend/tile_parallel_graph_results.md).
+
+
+## Persistent tile-pool worker and chunk sweeps (2027-01-02)
+
+Parameterized the CPU tile-pool experiment for one through four workers and cyclic static chunks of 64–2,048 64-lane tiles. The sweep executes on both native GitHub runner architectures with exact per-node and final-output checks. The full workflow passed: [run 53169736906](https://github.com/pirateal/MatrixFlow/actions/runs/53169736906).
+
+At 1,048,576 lanes, the best worker-count candidate was three workers on ARM64 (1.088x) and one worker in the pool sweep on x86_64 (1.089x); four workers did not improve over three. With three workers, a 256-tile chunk was best on ARM64 (1.103x) and marginally best on x86_64 (1.073x). Gains at 262,144 lanes were small and inconsistent. Results and caveats are recorded in [tile-parallel graph results](../../experiments/npu_backend/tile_parallel_graph_results.md).
+
+These measurements are preliminary and do not yet justify hard-coded worker selection. The next step is to repeat candidate configurations and build a runtime selector that measures available CPU capacity and graph size, retains sequential fallback for small inputs, and validates that dispatch overhead is amortized. This remains CPU-side scheduler research; Qualcomm HTP execution has not been performed.
