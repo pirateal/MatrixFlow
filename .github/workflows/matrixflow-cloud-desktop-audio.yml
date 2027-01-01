@@ -271,13 +271,37 @@ jobs:
           sudo -u "$ALEX_USER" env HOME="/home/$ALEX_USER" XDG_RUNTIME_DIR="$ALEX_RUNTIME" \
             PULSE_SERVER="unix:$ALEX_RUNTIME/pulse/native" MATRIXFLOW_AUDIO_TOKEN="$AUDIO_TOKEN" \
             /tmp/matrixflow-audio-venv/bin/python /tmp/matrixflow-audio-server.py >/tmp/matrixflow-audio.log 2>&1 &
+          if [[ "$SSH_ENABLED" == true ]]; then
+            MATRIXFLOW_SSH_BRIDGE_TOKEN="$SSH_TOKEN" nohup /tmp/matrixflow-audio-venv/bin/python \
+              "$GITHUB_WORKSPACE/experiments/cloud_desktop/ssh_websocket_bridge.py" \
+              >/tmp/matrixflow-ssh-bridge.log 2>&1 </dev/null &
+            for i in $(seq 1 20); do
+              ss -lnt | grep -q '127.0.0.1:8092' && break
+              sleep 1
+            done
+            if ! ss -lnt | grep -q '127.0.0.1:8092'; then
+              cat /tmp/matrixflow-ssh-bridge.log || true
+              echo "SSH WebSocket bridge did not start"
+              exit 1
+            fi
+          fi
           sudo tee /etc/nginx/sites-available/default >/dev/null <<'NGINX'
           server {
             listen 127.0.0.1:8080;
             server_name _;
             location = / {
               default_type text/html;
-              return 200 '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Linux Desktop</title><style>body{margin:0;background:#17191d;color:#eee;font:14px system-ui}header{height:auto;padding:10px 14px;background:#252a32;display:flex;gap:14px;align-items:center;flex-wrap:wrap}button{padding:9px 14px;border:0;border-radius:6px;background:#3978c6;color:white;font-weight:700}#status{opacity:.8}iframe{width:100%;height:calc(100vh - 58px);border:0}</style></head><body><header><b>MatrixFlow Ubuntu 24.04</b><button id="audio">Enable desktop audio</button><span id="status">Audio starts after you click Enable (browser autoplay protection).</span><span id="gpu">Checking client graphics…</span></header><iframe src="/vnc.html?autoconnect=true&resize=scale" title="Linux desktop"></iframe><script>const token="__AUDIO_TOKEN__";let ctx,ws,next=0;document.getElementById("audio").onclick=async()=>{try{ctx=new AudioContext({sampleRate:48000});await ctx.resume();ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/audio/"+token);ws.binaryType="arraybuffer";ws.onmessage=e=>{const v=new Int16Array(e.data),b=ctx.createBuffer(2,v.length/2,48000),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<l.length;i++){l[i]=v[i*2]/32768;r[i]=v[i*2+1]/32768}const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);const t=Math.max(ctx.currentTime+.03,next);s.start(t);next=t+b.duration};ws.onopen=()=>document.getElementById("status").textContent="Audio connected. Linux desktop sound is being streamed to this browser.";ws.onerror=()=>document.getElementById("status").textContent="Audio bridge error; check workflow logs.";ws.onclose=()=>document.getElementById("status").textContent="Audio stream closed.";document.getElementById("audio").textContent="Audio enabled"}catch(e){document.getElementById("status").textContent="Audio error: "+e}};let gl=document.createElement("canvas").getContext("webgl");let renderer="WebGL unavailable";if(gl){let ext=gl.getExtension("WEBGL_debug_renderer_info");renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)}document.getElementById("gpu").textContent="Browser/client GPU: "+renderer;</script></body></html>';
+              return 200 '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MatrixFlow Linux Desktop</title><style>body{margin:0;background:#17191d;color:#eee;font:14px system-ui}header{height:auto;padding:10px 14px;background:#252a32;display:flex;gap:14px;align-items:center;flex-wrap:wrap}#clip{opacity:.88;max-width:560px}button{padding:9px 14px;border:0;border-radius:6px;background:#3978c6;color:white;font-weight:700}#status{opacity:.8}iframe{width:100%;height:calc(100vh - 58px);border:0}</style></head><body><header><b>MatrixFlow Ubuntu 24.04</b><button id="audio">Enable desktop audio</button><span id="status">Audio starts after you click Enable (browser autoplay protection).</span><span id="clip">Clipboard: open the left noVNC sidebar → Clipboard to send or retrieve text.</span><span id="gpu">Checking client graphics…</span></header><iframe src="/vnc.html?autoconnect=true&resize=scale" title="Linux desktop"></iframe><script>const token="__AUDIO_TOKEN__";let ctx,ws,next=0;document.getElementById("audio").onclick=async()=>{try{ctx=new AudioContext({sampleRate:48000});await ctx.resume();ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/audio/"+token);ws.binaryType="arraybuffer";ws.onmessage=e=>{const v=new Int16Array(e.data),b=ctx.createBuffer(2,v.length/2,48000),l=b.getChannelData(0),r=b.getChannelData(1);for(let i=0;i<l.length;i++){l[i]=v[i*2]/32768;r[i]=v[i*2+1]/32768}const s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);const t=Math.max(ctx.currentTime+.03,next);s.start(t);next=t+b.duration};ws.onopen=()=>document.getElementById("status").textContent="Audio connected. Linux desktop sound is being streamed to this browser.";ws.onerror=()=>document.getElementById("status").textContent="Audio bridge error; check workflow logs.";ws.onclose=()=>document.getElementById("status").textContent="Audio stream closed.";document.getElementById("audio").textContent="Audio enabled"}catch(e){document.getElementById("status").textContent="Audio error: "+e}};let gl=document.createElement("canvas").getContext("webgl");let renderer="WebGL unavailable";if(gl){let ext=gl.getExtension("WEBGL_debug_renderer_info");renderer=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)}document.getElementById("gpu").textContent="Browser/client GPU: "+renderer;</script></body></html>';
+            }
+            location /ssh/ {
+              proxy_pass http://127.0.0.1:8092/;
+              proxy_http_version 1.1;
+              proxy_set_header Host $host;
+              proxy_set_header Authorization $http_authorization;
+              proxy_set_header Upgrade $http_upgrade;
+              proxy_set_header Connection "upgrade";
+              proxy_buffering off;
+              proxy_read_timeout 3600s;
             }
             location /audio/ {
               proxy_pass http://127.0.0.1:8091/;
@@ -315,6 +339,15 @@ jobs:
           fi
           curl -fsS http://127.0.0.1:8080/vnc.html >/dev/null
           curl -fsS http://127.0.0.1:8080/ | grep -q 'Enable desktop audio'
+          if [[ "$SSH_ENABLED" == true ]]; then
+            ssh-keyscan -T 5 -t ed25519 127.0.0.1 >/tmp/matrixflow-ssh-host-key.txt 2>/dev/null
+            test -s /tmp/matrixflow-ssh-host-key.txt
+          fi
+          # Start the XFCE clipboard manager in alex's already-running session.
+          if ! pgrep -u "$ALEX_USER" -x xfce4-clipman >/dev/null 2>&1; then
+            sudo -u "$ALEX_USER" env DISPLAY=:99 XDG_RUNTIME_DIR="$ALEX_RUNTIME" DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
+              xfce4-clipman >/tmp/matrixflow-clipman.log 2>&1 &
+          fi
           echo "AUDIO_TOKEN=$AUDIO_TOKEN" >> "$GITHUB_ENV"
 
           {
@@ -364,6 +397,8 @@ jobs:
             echo
             echo "The URL and credentials are temporary. Keep them private; anyone with them can administer this runner."
             echo
+            echo "**Clipboard:** open the small noVNC sidebar tab at the left edge of the display, then select Clipboard. Paste host text there and send it to Linux; use Ctrl+Shift+C in a terminal and the sidebar to retrieve selected text."
+            echo
             echo "**Graphics:** the runner's GPU/renderer diagnostics are above. The browser uses your local PC's GPU for page compositing; this does not imply a server-side NVIDIA GPU."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Tunnel ready: $URL"
@@ -382,6 +417,7 @@ jobs:
           pulseaudio -k || true
           pkill -f 'cloudflared tunnel' || true
           pkill -f matrixflow-audio-server.py || true
+          pkill -f ssh_websocket_bridge.py || true
           pkill -f websockify || true
           pkill -f x11vnc || true
           pkill -f 'Xvfb :99' || true
