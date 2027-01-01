@@ -65,9 +65,16 @@ static uint64_t hash(const int64_t *x,size_t count) {
     for(size_t i=0;i<count;++i){h^=(uint64_t)x[i];h*=UINT64_C(1099511628211);}
     return h;
 }
-static double median3(double a,double b,double c) {
-    if(a>b){double t=a;a=b;b=t;} if(b>c){double t=b;b=c;c=t;}
-    if(a>b)b=a; return b;
+static double median_values(double *v,size_t count) {
+    double sorted[9];
+    for(size_t i=0;i<count;++i) sorted[i]=v[i];
+    for(size_t i=1;i<count;++i) {
+        double value=sorted[i]; size_t j=i;
+        while(j>0 && sorted[j-1]>value){sorted[j]=sorted[j-1];--j;}
+        sorted[j]=value;
+    }
+    return count%2u ? sorted[count/2u] :
+           (sorted[count/2u-1u]+sorted[count/2u])*0.5;
 }
 int main(int argc,char **argv) {
     size_t m=64,k=16,n=64,p=16,repeats=3;
@@ -97,9 +104,7 @@ int main(int argc,char **argv) {
         t0=seconds(); right_order(a,b,c,r,m,k,n,p); rt[q]=seconds()-t0;
         if(memcmp(l,r,m*p*sizeof(*l))) {fprintf(stderr,"order mismatch\n");return 5;}
     }
-    double lm=lt[0],rm=rt[0];
-    if(repeats==3){lm=median3(lt[0],lt[1],lt[2]);rm=median3(rt[0],rt[1],rt[2]);}
-    else {for(size_t q=1;q<repeats;++q){if(lt[q]<lm)lm=lt[q];if(rt[q]<rm)rm=rt[q];}}
+    double lm=median_values(lt,repeats),rm=median_values(rt,repeats);
     uint64_t left_ops=2u*m*k*n+2u*m*n*p;
     uint64_t right_ops=2u*k*n*p+2u*m*k*p;
     printf("{\"schema\":\"matrixflow-tensor-contraction-v1\",\"dims\":[%zu,%zu,%zu,%zu],"
