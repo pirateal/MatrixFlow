@@ -56,3 +56,15 @@ The next qualification run must complete the baseline and RPC-distributed genera
 ## Interpretation
 
 The runner pool offers a surprisingly useful cache mix for MatrixFlow experiments, especially the two 480 MiB L3 Xeon guests and the 260 MiB Xeon guest. However, this experiment uses short-lived hosted VMs and should be treated as a benchmark cohort, not persistent cloud capacity. The first useful AI service should still begin with replicated full-model inference for throughput and fault tolerance; llama.cpp RPC sharding remains a separate model-fit experiment.
+
+
+## Petals / Transformers pipeline comparison
+
+A separate four-peer Petals experiment uses `bigscience/bloom-560m`, assigning six transformer blocks to each of four CPU peers (24 blocks total). This is a comparative pipeline-parallel experiment; it uses Petals DHT/bootstrap and relay infrastructure rather than the MatrixFlow private overlay, so it is not yet the Hypercloud-native transport implementation.
+
+- Run `53130600442` first exposed a malformed NumPy constraints-file newline (`numpy==1.26.4\\\\n`); corrected in the workflow.
+- Run `53130713704` then exposed doubled shell line-continuation backslashes in the peer launch command. As a result, server arguments were interpreted as separate shell commands, and the client could not discover peers through the DHT.
+- The shell continuation was corrected in commit `9e3903d23be32484316bcda4eaa622d79d13f634`.
+- Follow-up run `53130901246` was queued at the time this note was written.
+
+These are workflow-launch defects, not evidence that the BLOOM model or Petals transformer pipeline itself failed inference. The next run must demonstrate all four peers loaded their assigned blocks, report complete remote block coverage, and generate tokens before this path can be considered qualified.
