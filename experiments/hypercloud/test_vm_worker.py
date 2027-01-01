@@ -80,6 +80,46 @@ class VmWorkerExecutorTests(unittest.TestCase):
         self.fake.status_records["vm-existing"]["running"]=True
         self.assertEqual(self.executor.reconcile(command)["outcome"],"ambiguous")
 
+    def test_reconcile_restore_verifies_checkpoint_disk_and_guest(self):
+        data=b"r"*(1024*1024)
+        digest=hashlib.sha256(data).hexdigest()
+        vm_id="vm-0123456789abcdef"
+        disk=self.root/"state"/(vm_id+".raw")
+        disk.write_bytes(data)
+        log=self.root/"logs"/"restored.serial.log"
+        log.parent.mkdir(exist_ok=True)
+        log.write_text(GUEST_READY_MARKER)
+        arch=self._arch()
+        payload={"source_vm_id":"vm-source","blob_id":"checkpoint-a","image_id":"test-image",
+                 "architecture":arch,"vcpus":1,"memory_mb":256,"acceleration":"tcg","timeout_seconds":120}
+        self.fake.status_records[vm_id]={"vm_id":vm_id,"state":"running","running":True,
+            "log_path":str(log),"spec":{"architecture":arch,"vcpus":1,"memory_mb":256,
+            "acceleration":"tcg","timeout_seconds":120,"network":"none","disk_path":str(disk)}}
+        class VerifiedStorage:
+            def manifest(inner,self_blob):
+                return {"complete":True,"total_size":len(data),"metadata":{
+                    "kind":CHECKPOINT_KIND,"source_vm_id":"vm-source","guest_architecture":arch,
+                    "size_bytes":len(data),"disk_sha256":digest}}
+            def verify(inner,self_blob):
+                return {"verified":True,"sha256":digest,"size_bytes":len(data)}
+        self.executor.set_storage_client(VerifiedStorage())
+        result=self.executor.reconcile({"command_id":"vmcmd-0123456789abcdef",
+                                        "operation":"restore","payload":payload})
+        self.assertEqual(result["outcome"],"completed")
+        self.assertEqual(result["result"]["sha256"],digest)
+        self.assertTrue(result["result"]["guest_boot_verified"])
+        disk.write_bytes(b"x"*len(data))
+        self.assertEqual(self.executor.reconcile({"command_id":"vmcmd-0123456789abcdef",
+            "operation":"restore","payload":payload})["outcome"],"ambiguous")
+
+    def test_reconcile_restore_stays_ambiguous_without_verified_storage(self):
+        vm_id="vm-0123456789abcdef"
+        payload={"source_vm_id":"vm-source","blob_id":"checkpoint-a","image_id":"test-image",
+                 "architecture":self._arch(),"vcpus":1,"memory_mb":256,"acceleration":"tcg","timeout_seconds":120}
+        self.fake.status_records[vm_id]={"vm_id":vm_id,"state":"running","running":True,"spec":{}}
+        self.assertEqual(self.executor.reconcile({"command_id":"vmcmd-0123456789abcdef",
+            "operation":"restore","payload":payload})["outcome"],"ambiguous")
+
     def test_create_resolves_local_image_and_clones_disk(self):
         result=self.executor.execute({"command_id":"vmcmd-0123456789abcdef","operation":"create",
             "payload":{"image_id":"test-image","architecture":self._arch(),"vcpus":1,"memory_mb":256,
