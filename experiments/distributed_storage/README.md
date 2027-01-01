@@ -185,3 +185,12 @@ Capacity telemetry is real filesystem usage, not just model-cache accounting. It
 
 
 Replica recovery is deterministic and controller-driven: first identify a healthy source from the policy index, then call `recover_replica` with authenticated source/target StorageClients. If the source fails digest verification it is marked unhealthy and recovery aborts; the method never promotes an unverified target. It does not yet run as a background repair daemon or autonomously choose replacement workers.
+
+
+## Replica health audits and bounded repair scheduling (2027-01-02)
+
+`ModelCacheIndex.audit_replicas(clients, blob_ids=None)` performs a controller-initiated health pass over indexed copies. It checks that each supplied StorageClient identifies the expected worker, pings the worker, and verifies the blob's complete digest and size against the catalog. An unreachable worker is marked unavailable in node policy; a digest/size failure marks that individual replica unhealthy. A successful later ping restores node availability, but the replica still has to pass its own verification.
+
+`recovery_plan(clients, max_repairs=16)` creates a bounded, inspectable plan using known healthy source copies and target workers with measured capacity. It excludes every node already recorded for that blob, including unhealthy copies, so the scheduler will not overwrite a potentially damaged local object. `run_recovery_cycle(clients, max_repairs=16)` executes the plan through the verified replication path and records each success or failure. A replacement enters the healthy catalog only after the target independently verifies the complete content.
+
+This is an explicit controller-invoked repair cycle, not a background daemon. Operators should run audits periodically and invoke a bounded repair cycle after checking the plan. It does not yet provide continuous timers, exponential backoff, alerting, or durable repair-job leases. A lost node's stale local files are not remotely deleted by the scheduler.
