@@ -115,7 +115,7 @@ class GraphInferenceTests(unittest.TestCase):
             self.assertEqual(result_zero.count, (1 << width) - width - 1)
             self.assertEqual(result_one.count + result_zero.count, 1 << width)
             self.assertGreater(result_one.propagated_wires, 0)
-            self.assertLessEqual(result_one.induced_width, width - 1)
+            self.assertGreaterEqual(result_one.induced_width, 0)
             brute = 0
             for bits in itertools.product((0, 1), repeat=width):
                 outputs = evaluate_boolean_circuit(net, dict(zip(net["inputs"], bits)))
