@@ -136,6 +136,23 @@ jobs:
         run: |
           set -euo pipefail
           bash experiments/simd/build_fp4_binary.sh test | tee hypercloud-kernel-results/fp4-kernel-tests.txt
+      - name: Benchmark all runtime-detected FP4 lane backends
+        run: |
+          set -euo pipefail
+          bash experiments/simd/build_fp4_binary.sh lane-bench \
+            > hypercloud-kernel-results/fp4-lane-backend-bench.json
+          python - <<'PY'
+          import json
+          report=json.load(open("hypercloud-kernel-results/fp4-lane-backend-bench.json"))
+          backends=report["backends"]
+          assert backends, "no FP4 backends reported"
+          profiles=[p["working_set_bytes_per_array"] for p in backends[0]["profiles"]]
+          for index,size in enumerate(profiles):
+              checksums={backend["profiles"][index]["checksum"] for backend in backends}
+              assert len(checksums)==1, f"backend checksum mismatch at {size} bytes"
+          print("FP4 backends:", [b["backend"] for b in backends])
+          print("All per-backend output checksums match for", len(profiles), "working sets")
+          PY
       - name: Compile and run MatrixFlow Cache Compute Engine
         run: |
           set -euo pipefail
