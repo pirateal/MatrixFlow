@@ -46,3 +46,11 @@ jobs:
       - name: Run backend contract tests
         working-directory: experiments/npu_backend
         run: python3 -m unittest -v
+
+      - name: Compile and exhaustively test fused FP4 C operation
+        working-directory: experiments/npu_backend
+        run: |
+          cc -O3 -std=c11 -Wall -Wextra -Werror \
+            matrixflow_fp4_fused_alu.c test_fused_alu.c \
+            -o test_fused_alu
+          ./test_fused_alu
