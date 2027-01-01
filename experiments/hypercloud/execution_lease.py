@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Durable, versioned HyperCloud worker execution leases.
+
+This is cooperative worker-side authorization and a watchdog primitive. It is
+not infrastructure fencing and must not authorize lost-worker failover.
+"""
+from __future__ import annotations
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+LEASE_VERSION = 1
+MIN_TTL_SECONDS = 3
+MAX_TTL_SECONDS = 90
+
+
+class ExecutionLeaseError(RuntimeError):
+    pass
+
+
+class ExecutionLeaseGuard:
+    """Persist anti-replay state and enforce a local monotonic lease deadline.
+
+    The caller must invoke accept() only after the containing Mux RPC has
+    authenticated the worker/controller session. The watchdog callback should
+    stop/isolate all guests owned by this worker. No lease survives process
+    restart: a fresh controller renewal with a higher sequence is required.
+    """
+
+    def __init__(self, database, worker_id, on_expire, *, clock=None):
+        if not isinstance(worker_id, str) or not worker_id or len(worker_id) > 128:
+            raise ValueError("invalid worker_id")
+        if not callable(on_expire):
+            raise ValueError("on_expire callback is required")
+        self.database = str(database)
+        Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        self.worker_id = worker_id
+        self.on_expire = on_expire
+        self._clock = clock or time.monotonic
+        self._lock = threading.RLock()
+        self._deadline = None
+        self._expired_notified = False
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS worker_execution_lease (
+                worker_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL,
+                lease_id TEXT NOT NULL, sequence INTEGER NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL
+            )""")
+
+    def _connect(self):
+        db = sqlite3.connect(self.database, timeout=15, isolation_level=None)
+        db.execute("PRAGMA busy_timeout=15000")
+        return db
+
+    def accept(self, grant, *, authenticated_worker_id):
+        if authenticated_worker_id != self.worker_id:
+            raise ExecutionLeaseError("authenticated worker identity mismatch")
+        required = {"version", "worker_id", "epoch", "lease_id", "sequence", "ttl_seconds"}
+        if not isinstance(grant, dict) or set(grant) != required:
+            raise ExecutionLeaseError("execution lease schema mismatch")
+        if grant["version"] != LEASE_VERSION or grant["worker_id"] != self.worker_id:
+            raise ExecutionLeaseError("execution lease version or worker mismatch")
+        epoch, sequence, ttl = grant["epoch"], grant["sequence"], grant["ttl_seconds"]
+        lease_id = grant["lease_id"]
+        if type(epoch) is not int or epoch < 1 or type(sequence) is not int or sequence < 1:
+            raise ExecutionLeaseError("invalid execution epoch or sequence")
+        if not isinstance(lease_id, str) or len(lease_id) < 16 or len(lease_id) > 128:
+            raise ExecutionLeaseError("invalid lease identity")
+        if type(ttl) not in (int, float) or not MIN_TTL_SECONDS <= ttl <= MAX_TTL_SECONDS:
+            raise ExecutionLeaseError("execution lease TTL outside policy")
+        now = time.time()
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT epoch,lease_id,sequence,revoked FROM worker_execution_lease WHERE worker_id=?",
+                             (self.worker_id,)).fetchone()
+            if row:
+                old_epoch, old_id, old_seq, old_revoked = row
+                if epoch < old_epoch:
+                    db.rollback()
+                    raise ExecutionLeaseError("stale execution epoch")
+                if epoch == old_epoch:
+                    if lease_id != old_id or sequence <= old_seq or old_revoked:
+                        db.rollback()
+                        raise ExecutionLeaseError("replayed, reordered, or revoked execution lease")
+                elif epoch <= old_epoch:
+                    db.rollback()
+                    raise ExecutionLeaseError("execution epoch did not advance")
+            db.execute("""INSERT INTO worker_execution_lease(worker_id,epoch,lease_id,sequence,revoked,updated_at)
+                VALUES(?,?,?,?,0,?) ON CONFLICT(worker_id) DO UPDATE SET
+                epoch=excluded.epoch,lease_id=excluded.lease_id,sequence=excluded.sequence,
+                revoked=0,updated_at=excluded.updated_at""",
+                (self.worker_id, epoch, lease_id, sequence, now))
+            db.commit()
+            self._deadline = self._clock() + float(ttl)
+            self._expired_notified = False
+        return {"accepted": True, "worker_id": self.worker_id, "epoch": epoch, "sequence": sequence}
+
+    def revoke(self, *, epoch, lease_id, authenticated_worker_id):
+        if authenticated_worker_id != self.worker_id:
+            raise ExecutionLeaseError("authenticated worker identity mismatch")
+        with self._lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT epoch,lease_id FROM worker_execution_lease WHERE worker_id=?",
+                             (self.worker_id,)).fetchone()
+            if not row or row != (epoch, lease_id):
+                db.rollback()
+                raise ExecutionLeaseError("revoke does not match current execution lease")
+            db.execute("UPDATE worker_execution_lease SET revoked=1,updated_at=? WHERE worker_id=?",
+                       (time.time(), self.worker_id))
+            db.commit()
+            self._deadline = None
+        self._expire_once("controller revoked execution lease")
+        return {"revoked": True, "epoch": epoch}
+
+    def tick(self):
+        """Run from a worker-owned periodic loop; callback runs once on expiry."""
+        with self._lock:
+            if self._deadline is None or self._clock() < self._deadline:
+                return False
+            self._deadline = None
+        self._expire_once("execution lease expired")
+        return True
+
+    def _expire_once(self, reason):
+        with self._lock:
+            if self._expired_notified:
+                return
+            self._expired_notified = True
+        self.on_expire(reason)
+
+    def status(self):
+        with self._lock:
+            active = self._deadline is not None and self._clock() < self._deadline
+            return {"worker_id": self.worker_id, "authorized": active,
+                    "deadline_remaining": max(0.0, self._deadline - self._clock()) if active else 0.0}
