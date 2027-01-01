@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Worker-side executor for authenticated, typed HyperCloud VM commands."""
 from __future__ import annotations
-import platform, re, shutil, sys
+import hashlib, platform, re, shutil, sys
 from pathlib import Path
 _STORAGE_PATH=str(Path(__file__).resolve().parents[1]/"distributed_storage")
 if _STORAGE_PATH not in sys.path: sys.path.insert(0,_STORAGE_PATH)
@@ -73,7 +73,62 @@ class VmWorkerExecutor:
             raise ValueError("reconciliation requires a typed VM command")
         operation=command.get("operation"); payload=command["payload"]
         if operation=="restore":
-            return {"outcome":"ambiguous","reason":"restore reconciliation requires checkpoint manifest and digest re-verification"}
+            command_id=command.get("command_id")
+            if not isinstance(command_id,str) or not command_id.startswith("vmcmd-"):
+                raise ValueError("invalid restore command identity")
+            expected_vm_id="vm-"+command_id.removeprefix("vmcmd-")
+            expected={"source_vm_id","blob_id","image_id","architecture","vcpus",
+                      "memory_mb","acceleration","timeout_seconds"}
+            if set(payload)!=expected:
+                raise ValueError("restore reconciliation payload schema is invalid")
+            if self.storage_client is None:
+                return {"outcome":"ambiguous","reason":"authenticated storage client is unavailable"}
+            disk=self.state_root/(expected_vm_id+".raw")
+            try:
+                vm=self.manager.status(expected_vm_id)
+            except KeyError:
+                return {"outcome":"ambiguous","reason":"restore manager record is absent; disk side effects may remain"}
+            spec=vm.get("spec") or {}
+            expected_spec={"architecture":payload.get("architecture"),"vcpus":payload.get("vcpus"),
+                           "memory_mb":payload.get("memory_mb"),"acceleration":payload.get("acceleration"),
+                           "timeout_seconds":payload.get("timeout_seconds"),"network":"none"}
+            if any(spec.get(key)!=value for key,value in expected_spec.items()):
+                return {"outcome":"ambiguous","reason":"restored VM specification differs from command"}
+            disk_path=spec.get("disk_path")
+            if not isinstance(disk_path,str) or Path(disk_path).resolve()!=disk.resolve() or not disk.is_file():
+                return {"outcome":"ambiguous","reason":"restored disk identity or file is not verifiable"}
+            try:
+                manifest=self.storage_client.manifest(payload["blob_id"])
+                metadata=manifest.get("metadata") or {}
+                size=manifest.get("total_size")
+                digest=metadata.get("disk_sha256")
+                if (not manifest.get("complete") or metadata.get("source_vm_id")!=payload["source_vm_id"]
+                    or metadata.get("guest_architecture")!=payload["architecture"]
+                    or metadata.get("size_bytes")!=size or type(size) is not int
+                    or type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}",digest)):
+                    return {"outcome":"ambiguous","reason":"checkpoint manifest identity or digest is invalid"}
+                verified=self.storage_client.verify(payload["blob_id"])
+                if (not verified.get("verified") or verified.get("sha256")!=digest
+                    or verified.get("size_bytes")!=size or disk.stat().st_size!=size):
+                    return {"outcome":"ambiguous","reason":"checkpoint replica or restored disk size failed verification"}
+                hasher=hashlib.sha256()
+                with disk.open("rb") as stream:
+                    for block in iter(lambda:stream.read(1024*1024),b""):
+                        hasher.update(block)
+                if hasher.hexdigest()!=digest:
+                    return {"outcome":"ambiguous","reason":"restored disk digest differs from checkpoint"}
+                log_path=Path(vm.get("log_path",""))
+                if not log_path.is_file() or GUEST_READY_MARKER not in log_path.read_text(errors="replace"):
+                    return {"outcome":"ambiguous","reason":"restored guest-ready serial evidence is absent"}
+                if vm.get("state")!="running" or not vm.get("running"):
+                    return {"outcome":"ambiguous","reason":"restored guest is not currently running"}
+            except Exception:
+                return {"outcome":"ambiguous","reason":"checkpoint or local restore evidence could not be reverified"}
+            return {"outcome":"completed","result":{"vm_id":expected_vm_id,
+                "source_vm_id":payload["source_vm_id"],"blob_id":payload["blob_id"],
+                "worker_architecture":payload["architecture"],"guest_architecture":payload["architecture"],
+                "disk_bytes":size,"sha256":digest,"verified":True,"guest_boot_verified":True,
+                "state":"running","network":"none"}}
         if operation=="create":
             command_id=command.get("command_id")
             if not isinstance(command_id,str) or not command_id.startswith("vmcmd-"):
