@@ -28,7 +28,7 @@ def run_campaign(
     timeout_seconds: float = 900.0,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Scale to eight authenticated workers, execute 50 tasks and verify all outputs."""
+    """Scale to eight authenticated workers, execute 53 tasks and verify all outputs."""
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be positive")
 
@@ -84,11 +84,23 @@ def run_campaign(
     }
 
     submit_started = time.time()
-    for entry in entries:
+    ordered_workers = sorted(target_workers)
+    pinned_initial_wave = {}
+    for index, entry in enumerate(entries):
+        # Make the first wave a real eight-node qualification: one task is
+        # initially assigned to each authenticated worker. The remaining
+        # workload uses ordinary shared queue scheduling. If a pinned worker
+        # disappears, the existing retry/lease recovery policy can reassign it.
+        requirements = None
+        if index < len(ordered_workers):
+            worker_id = ordered_workers[index]
+            requirements = {"initial_worker_id": worker_id}
+            pinned_initial_wave[entry["task_id"]] = worker_id
         manager.submit(
             entry["task_id"],
             entry["capability"],
             entry["payload"],
+            requirements=requirements,
             max_attempts=entry.get("max_attempts", 3),
             now=submit_started,
         )
@@ -239,6 +251,7 @@ def run_campaign(
         "wall_seconds": round(wall_seconds, 6),
         "workers_expected": 8,
         "workers_used": len(workers),
+        "pinned_initial_wave": pinned_initial_wave,
         "worker_architectures": {
             worker_id: data["architecture"] for worker_id, data in sorted(workers.items())
         },
