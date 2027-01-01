@@ -200,3 +200,19 @@ Workflow run [#53093436742](https://github.com/pirateal/MatrixFlow/actions/runs/
 The tensor-network path is slower for small cases, reaches parity around 12 variables, and is about 4.5–4.6x faster than this Python brute-force reference at 16 variables. Its peak intermediate estimate stays at 64 elements across the larger cases in this low-width family.
 
 The compiler uses a Z-spider per variable to enforce equality among all clause occurrences. This is exact CNF model counting, but the benchmark is deliberately structured and low-treewidth. Random or dense high-treewidth CNF can create much larger intermediates; this is not a claim of superiority to optimized SAT/#SAT solvers. The next work is to test varied clause graphs and improve contraction ordering before scaling the formula sizes.
+
+
+## Direct TT model counting on gate chains (2027-01-01)
+
+Workflow run [#53093611093](https://github.com/pirateal/MatrixFlow/actions/runs/53093611093) compared three exact paths for the same chain circuit: direct TT physical-mode contraction, generic MFTN network planning/contraction, and scalar assignment enumeration.
+
+| Input width | Direct TT x86 | Generic TN x86 | Scalar x86 | Direct TT ARM | Generic TN ARM | Scalar ARM |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 0.058 ms | 0.503 ms | 0.058 ms | 0.041 ms | 0.387 ms | 0.043 ms |
+| 8 | 0.114 ms | 2.775 ms | 1.584 ms | 0.082 ms | 2.105 ms | 1.233 ms |
+| 12 | 0.123 ms | 6.046 ms | 25.623 ms | 0.130 ms | 6.313 ms | 27.750 ms |
+| 16 | 0.174 ms | 13.777 ms | 510.264 ms | 0.168 ms | 14.432 ms | 568.197 ms |
+
+At width 16, direct TT model counting was about 79x faster than generic tensor-network contraction and about 2,900–3,400x faster than the Python scalar enumerator in these jobs. Counts matched exactly across all three paths. This is a specialized linear-chain contraction that sums the TT physical input modes directly; it does not construct a dense truth table or invoke the general pairwise planner.
+
+This is the strongest current chain result, but it must not be generalized to arbitrary Boolean networks. The direct TT compiler explicitly checks for the supported chain topology. The next step is to extend direct contraction to tree and low-treewidth circuit shapes while retaining a generic fallback.
