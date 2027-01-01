@@ -19,7 +19,7 @@ concurrency:
 
 env:
   MODEL_NAME: bigscience/bloom-560m
-  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
+  MF_INITIAL_PEERS: "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 /ip4/159.89.214.152/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /ip4/159.203.156.48/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5"
   MF_DHT_PREFIX: matrixflow-hypercloud-petals-${{ github.run_id }}
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
@@ -83,7 +83,7 @@ jobs:
           MF_CLIENT_JOB_NAME: "Generate through four HyperCloud Petals CPU peers"
         run: |
           set +e
-          timeout --foreground --signal=TERM --kill-after=10s 390s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 360 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" --initial_peers "$BOOTSTRAP_PEER" --dht_prefix "$MF_DHT_PREFIX" --public_name "${{ matrix.peer.name }}" --daemon_startup_timeout 180 --throughput 1.0 --device cpu --torch_dtype float32 --block_indices "${{ matrix.peer.blocks }}" --num_handlers 1 --sender_threads 1 --max_batch_size 1 --inference_max_length 48 --max_disk_space 3GB --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.name }}.log
+          timeout --foreground --signal=TERM --kill-after=10s 390s python -u experiments/petals-eight-worker/run_worker_supervised.py --max-runtime 360 --client-job-name "$MF_CLIENT_JOB_NAME" -- python -u experiments/petals-eight-worker/run_server_ipfs.py "$MODEL_NAME" --initial_peers $MF_INITIAL_PEERS --dht_prefix "$MF_DHT_PREFIX" --public_name "${{ matrix.peer.name }}" --daemon_startup_timeout 180 --throughput 1.0 --device cpu --torch_dtype float32 --block_indices "${{ matrix.peer.blocks }}" --num_handlers 1 --sender_threads 1 --max_batch_size 1 --inference_max_length 48 --max_disk_space 3GB --update_period 15 --expiration 180 --balance_quality 0 2>&1 | tee petals-${{ matrix.peer.name }}.log
           server_status=${PIPESTATUS[0]}
           set -e
           echo "PEER_SUPERVISOR_EXIT=$server_status"
