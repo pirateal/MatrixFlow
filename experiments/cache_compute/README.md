@@ -86,3 +86,13 @@ The benchmark accepts `--order-seed N`. It uses a deterministic xorshift shuffle
 Workflow `.github/workflows/matrixflow-cache-compute-repeatability.yml` launches three independent fresh allocations for each architecture (six jobs total), with at most two jobs running concurrently. Different order seeds are used per replicate. The aggregation job requires all six reports, verifies identical checksums across all allocations and reports per-architecture speedup distributions for B, C and D relative to A.
 
 Treat three allocations as an initial repeatability sample. A strategy is not promoted to a universal default from one or two good allocations; correlate timings with each allocation's CPU model, cache topology and selected SIMD backend.
+
+
+## HyperCloud repeatability campaign
+
+The isolated HyperCloud virtualization branch also runs a six-allocation repeatability campaign using the same MCCE implementation:
+
+- Workflow: `.github/workflows/matrixflow-hypercloud-mcce-repeatability.yml`
+- Three independent x86-64 and three independent ARM64 allocations.
+- Randomized strategy order, three timed repetitions per profile, and cross-allocation checksum validation.
+- The aggregate report summarizes per-architecture speedup distributions; it does not pool x86-64 and ARM64 timings.
