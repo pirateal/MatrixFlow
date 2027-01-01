@@ -1,0 +1,44 @@
+name: MatrixFlow Hypercloud Demo
+
+on:
+  push:
+    branches:
+      - matrixflow-hypercloud-foundation-v1
+    paths:
+      - "experiments/hypercloud/**"
+      - ".github/workflows/matrixflow-hypercloud-demo.yml"
+  pull_request:
+    paths:
+      - "experiments/hypercloud/**"
+      - ".github/workflows/matrixflow-hypercloud-demo.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Hypercloud telemetry tests (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile
+        run: python -m py_compile experiments/hypercloud/server.py experiments/hypercloud/test_server.py
+      - name: Test live telemetry contracts
+        run: python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
+      - name: Verify dashboard assets
+        run: |
+          test -s experiments/hypercloud/web/index.html
+          grep -q '/api/status' experiments/hypercloud/web/index.html
+          grep -q 'No synthetic telemetry' experiments/hypercloud/web/index.html
