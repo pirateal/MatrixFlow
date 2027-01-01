@@ -260,12 +260,12 @@ jobs:
           if [ "${{ matrix.node_id }}" = "pool-worker-1" ]; then
             mkdir -p "$RUNNER_TEMP/matrixflow-config-source"
             printf '%s\n' '{"cluster":"matrixflow","pool_size":8,"architectures":["x86_64","aarch64"]}' > "$RUNNER_TEMP/matrixflow-config-source/pool.json"
-            STATE_ARGS+=(--state-smoke-test --publish-config-dir "$RUNNER_TEMP/matrixflow-config-source" --config-prefix "qualification/shared-config/")
+            STATE_ARGS+=(--state-smoke-test --publish-config-dir "$RUNNER_TEMP/matrixflow-config-source" --config-prefix "qualification/shared-config-${{ github.run_id }}/")
           fi
           if [ "${{ matrix.node_id }}" = "pool-worker-5" ]; then
             mkdir -p "$RUNNER_TEMP/matrixflow-config-restored"
             printf '%s\n' '{"cluster":"matrixflow","pool_size":8,"architectures":["x86_64","aarch64"]}' > "$RUNNER_TEMP/matrixflow-config-expected.json"
-            STATE_ARGS+=(--restore-config-prefix "qualification/shared-config/" --restore-config-dir "$RUNNER_TEMP/matrixflow-config-restored" --restore-required --restore-wait-seconds 120)
+            STATE_ARGS+=(--restore-config-prefix "qualification/shared-config-${{ github.run_id }}/" --restore-config-dir "$RUNNER_TEMP/matrixflow-config-restored" --restore-required --restore-wait-seconds 120)
           fi
           python experiments/hardware_pool/pool_fabric.py worker \
             --worker-id "${{ matrix.node_id }}" \
