@@ -216,3 +216,20 @@ Workflow run [#53093611093](https://github.com/pirateal/MatrixFlow/actions/runs/
 At width 16, direct TT model counting was about 79x faster than generic tensor-network contraction and about 2,900–3,400x faster than the Python scalar enumerator in these jobs. Counts matched exactly across all three paths. This is a specialized linear-chain contraction that sums the TT physical input modes directly; it does not construct a dense truth table or invoke the general pairwise planner.
 
 This is the strongest current chain result, but it must not be generalized to arbitrary Boolean networks. The direct TT compiler explicitly checks for the supported chain topology. The next step is to extend direct contraction to tree and low-treewidth circuit shapes while retaining a generic fallback.
+
+
+## Arbitrary-precision chain scaling (2027-01-01)
+
+Workflow run [#53093908680](https://github.com/pirateal/MatrixFlow/actions/runs/53093908680) verified exact TT-chain counts through 256 Boolean inputs, beyond the 64-bit integer range.
+
+| Inputs | Gates | TT storage elements | Exact count bit length | TT compile + count x86 | TT compile + count ARM |
+|---:|---:|---:|---:|---:|---:|
+| 16 | 15 | 124 | 16 | 0.234 ms | 0.206 ms |
+| 32 | 31 | 252 | 32 | 0.489 ms | 0.424 ms |
+| 64 | 63 | 508 | 64 | 0.975 ms | 0.856 ms |
+| 128 | 127 | 1,020 | 128 | 1.954 ms | 1.715 ms |
+| 256 | 255 | 2,044 | 256 | 3.955 ms | 3.478 ms |
+
+The dense truth tensor would require 2^(input width + 1) elements; at 256 inputs that is 2^257 elements. The direct TT chain representation stores 8n-4 elements with bond dimension 2, and the model count uses Python arbitrary-precision integers so no count overflow occurs.
+
+The benchmark also includes an independent two-state dynamic-programming reference. That simpler chain-specific DP is about 20x faster than the current TT compile-and-count path, so the TT route is not the best algorithm for this strict chain. Its value is the reusable compact MPS representation and a path toward extending exact contraction to less trivial low-width networks. We should retain the DP as the chain fast path and use TT/general TN for broader graph shapes.
