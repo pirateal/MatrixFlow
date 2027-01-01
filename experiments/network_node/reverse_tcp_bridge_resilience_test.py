@@ -176,6 +176,28 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
         controller.wait_for_session_end()
         controller.done.wait.assert_called_once_with()
 
+    def test_authenticated_worker_is_welcomed_before_full_roster_arrives(self):
+        import threading
+        controller = BridgeController.__new__(BridgeController)
+        controller.lock = threading.RLock()
+        controller.workers = ("worker-01", "worker-02")
+        controller.pending = {}
+        controller.muxes = {}
+        controller.ready = threading.Event()
+        controller.route_open = Mock()
+        first_mux = Mock()
+        second_mux = Mock()
+        with patch.object(bridge, "send_frame") as send, \
+             patch.object(bridge, "MuxTunnel", side_effect=[first_mux, second_mux]) as mux_factory:
+            returned = controller.register_authenticated_worker("worker-01", "stream-01")
+            self.assertIs(returned, first_mux)
+            send.assert_called_once_with("stream-01", {"type": "welcome", "worker": "worker-01"})
+            mux_factory.assert_called_once()
+            self.assertIn("worker-01", controller.muxes)
+            self.assertFalse(controller.ready.is_set())
+            controller.register_authenticated_worker("worker-02", "stream-02")
+            self.assertTrue(controller.ready.is_set())
+            self.assertEqual(set(controller.muxes), {"worker-01", "worker-02"})
     def test_failed_pre_ready_worker_slot_can_be_reclaimed_safely(self):
         import threading
         controller = BridgeController.__new__(BridgeController)
@@ -183,10 +205,14 @@ class ReverseBridgeResilienceTests(unittest.TestCase):
         controller.ready = threading.Event()
         old_stream = object()
         replacement_stream = object()
+        old_mux = Mock()
         controller.pending = {"worker-01": old_stream}
+        controller.muxes = {"worker-01": old_mux}
 
         self.assertTrue(controller.release_pending_worker("worker-01", old_stream))
         self.assertNotIn("worker-01", controller.pending)
+        self.assertNotIn("worker-01", controller.muxes)
+        old_mux.close.assert_called_once()
 
         controller.pending["worker-01"] = replacement_stream
         self.assertFalse(controller.release_pending_worker("worker-01", old_stream))
