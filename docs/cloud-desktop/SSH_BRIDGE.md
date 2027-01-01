@@ -43,25 +43,13 @@ what needs configuring.
    workflow**.
 2. Open the run's **Summary**. It contains the temporary desktop URL and, when
    SSH is enabled, the one-run bridge ticket. Keep the ticket private.
-3. Download `ssh_bridge_client.py` from this branch onto the Windows computer
-   where PuTTY will run:
-   `experiments/cloud_desktop/ssh_bridge_client.py`.
-4. In Command Prompt or PowerShell, install the small WebSocket client library:
-
-   ```powershell
-   py -3 -m pip install --user websocket-client
-   ```
-
-5. Start the bridge (replace the URL with the exact URL from the Actions
-   summary):
-
-   ```powershell
-   py -3 .\ssh_bridge_client.py --url https://YOUR-RANDOM-NAME.trycloudflare.com
-   ```
-
-   Paste the bridge ticket when prompted. The ticket is hidden while typing.
-   Keep this terminal window open.
-
+3. Download both `ssh_bridge_client.py` and `run_matrixflow_ssh_bridge.cmd`
+   from `experiments/cloud_desktop/` in this branch into the same folder.
+4. Double-click `run_matrixflow_ssh_bridge.cmd`. It installs the small
+   WebSocket client library and asks for the desktop URL. Paste the exact URL
+   from the Actions summary.
+5. Paste the one-run bridge ticket when prompted; input is hidden. Keep the
+   launcher window open while PuTTY is connected.
 6. In PuTTY, connect to:
    - Host Name: `127.0.0.1`
    - Port: `2222`
