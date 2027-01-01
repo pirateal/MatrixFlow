@@ -13,9 +13,10 @@ import re
 import tempfile
 import urllib.request
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Iterable
-from urllib.parse import quote
+from typing import Iterable, Mapping
+from urllib.parse import quote, urlencode
 
 from storage_service import (
     DistributedStorageVolume,
@@ -237,6 +238,174 @@ class ModelCacheGateway:
                 spec, response, primary_node, replica_nodes, chunk_size,
             )
 
+    def _hub_model_info(
+        self, repository: str, revision: str,
+        token_env: str = "HF_TOKEN", timeout: float = 120.0,
+    ) -> dict:
+        """Resolve a Hub revision and enumerate its repository files."""
+        parts = repository.split("/")
+        if len(parts) != 2 or not all(_REPO_PART_RE.fullmatch(p) for p in parts):
+            raise ValueError("repository must be a namespace/model identifier")
+        if not isinstance(revision, str) or not revision or len(revision) > 160:
+            raise ValueError("revision must be a safe non-empty identifier")
+        headers = {"User-Agent": "MatrixFlow-Model-Cache/1.0"}
+        token = os.environ.get(token_env) if token_env else None
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        path = "/".join(quote(part, safe="") for part in parts)
+        query = urlencode({"revision": revision, "blobs": "true"})
+        url = f"https://huggingface.co/api/models/{path}?{query}"
+        request = urllib.request.Request(url, headers=headers, method="GET")
+        # Bound metadata responses: model weights are never returned by this API.
+        with self._opener(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            if status != 200:
+                raise StorageProtocolError(f"unexpected Hugging Face metadata HTTP status {status}")
+            raw = response.read(4 * 1024 * 1024 + 1)
+        if len(raw) > 4 * 1024 * 1024:
+            raise StorageProtocolError("Hugging Face model metadata exceeds the 4 MiB limit")
+        try:
+            info = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise StorageProtocolError("Hugging Face returned invalid model metadata") from exc
+        commit = info.get("sha")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+            raise StorageProtocolError("Hugging Face metadata did not return an immutable commit SHA")
+        if not isinstance(info.get("siblings"), list):
+            raise StorageProtocolError("Hugging Face metadata did not contain a repository file list")
+        return info
+
+    @staticmethod
+    def select_model_files(
+        siblings: Iterable[dict], weight_patterns: Iterable[str] | None = None,
+    ) -> list[str]:
+        """Choose one complete weight format plus model/tokenizer/index metadata.
+
+        Safetensors is preferred over PyTorch .bin when no explicit patterns are
+        supplied. A GGUF repository with multiple quantizations requires an
+        explicit pattern to avoid downloading every quantized variant.
+        """
+        records = []
+        for item in siblings:
+            if isinstance(item, str):
+                filename = item
+                record = {"rfilename": item}
+            elif isinstance(item, dict):
+                filename = item.get("rfilename") or item.get("path")
+                record = item
+            else:
+                continue
+            if isinstance(filename, str) and filename and not filename.startswith("/"):
+                records.append((filename, record))
+        if not records:
+            raise StorageProtocolError("Hugging Face model repository contains no files")
+        names = sorted({filename for filename, _ in records})
+        weight_names = []
+        for filename in names:
+            base = filename.rsplit("/", 1)[-1].lower()
+            if (filename.lower().endswith((".safetensors", ".gguf"))
+                    or base.startswith(("pytorch_model", "model", "adapter_model"))
+                    and base.endswith((".bin", ".pt", ".pth"))):
+                weight_names.append(filename)
+        patterns = list(weight_patterns or [])
+        if patterns:
+            if not all(isinstance(pattern, str) and pattern for pattern in patterns):
+                raise ValueError("weight_patterns must contain non-empty glob strings")
+            selected_weights = [
+                name for name in weight_names
+                if any(fnmatchcase(name, pattern) for pattern in patterns)
+            ]
+            if not selected_weights:
+                raise StorageProtocolError("weight_patterns matched no model weight files")
+        else:
+            safe = [name for name in weight_names if name.lower().endswith(".safetensors")]
+            pytorch = [
+                name for name in weight_names
+                if name.lower().endswith((".bin", ".pt", ".pth"))
+            ]
+            gguf = [name for name in weight_names if name.lower().endswith(".gguf")]
+            if safe:
+                selected_weights = safe
+            elif pytorch:
+                selected_weights = pytorch
+            elif len(gguf) == 1:
+                selected_weights = gguf
+            elif len(gguf) > 1:
+                raise StorageProtocolError(
+                    "repository contains multiple GGUF quantizations; provide weight_patterns"
+                )
+            else:
+                raise StorageProtocolError("no supported model weight files were found")
+        metadata_names = {
+            "config.json", "generation_config.json", "tokenizer.json",
+            "tokenizer_config.json", "special_tokens_map.json", "vocab.json",
+            "merges.txt", "added_tokens.json", "tokenizer.model", "spiece.model",
+            "sentencepiece.bpe.model", "preprocessor_config.json",
+            "processor_config.json", "video_preprocessor_config.json",
+            "chat_template.json",
+        }
+        metadata = [
+            name for name in names
+            if name.rsplit("/", 1)[-1] in metadata_names
+            or name.lower().endswith(".index.json")
+        ]
+        return sorted(set(selected_weights + metadata))
+
+    def cache_huggingface_model(
+        self, repository: str, revision: str, primary_node: str,
+        replica_nodes: list[str] | None = None,
+        weight_patterns: Iterable[str] | None = None,
+        chunk_size: int = 8 * 1024 * 1024,
+        token_env: str = "HF_TOKEN", timeout: float = 120.0,
+        max_total_bytes: int | None = None,
+    ) -> dict:
+        """Discover, pin, download and replicate a model snapshot from the Hub."""
+        info = self._hub_model_info(repository, revision, token_env, timeout)
+        commit = info["sha"]
+        siblings = info["siblings"]
+        selected = self.select_model_files(siblings, weight_patterns)
+        by_name = {
+            item.get("rfilename") or item.get("path"): item
+            for item in siblings if isinstance(item, dict)
+        }
+        expected = {}
+        total_known = 0
+        for filename in selected:
+            item = by_name.get(filename, {})
+            size = item.get("size")
+            if type(size) is int and size >= 0:
+                total_known += size
+            lfs = item.get("lfs")
+            digest = lfs.get("sha256") if isinstance(lfs, dict) else None
+            if isinstance(digest, str) and _SHA256_RE.fullmatch(digest):
+                expected[filename] = digest
+        if max_total_bytes is not None:
+            if type(max_total_bytes) is not int or max_total_bytes <= 0:
+                raise ValueError("max_total_bytes must be a positive integer")
+            if total_known > max_total_bytes:
+                raise StorageProtocolError(
+                    f"selected model files require {total_known} bytes, "
+                    f"exceeding the {max_total_bytes}-byte cache limit"
+                )
+        receipt = self.cache_model_files(
+            repository, commit, selected, primary_node, replica_nodes,
+            chunk_size, token_env, timeout, expected,
+        )
+        receipt["requested_revision"] = revision
+        receipt["resolved_revision"] = commit
+        receipt["selected_weight_files"] = [
+            name for name in selected if name not in {
+                "config.json", "generation_config.json", "tokenizer.json",
+                "tokenizer_config.json", "special_tokens_map.json", "vocab.json",
+                "merges.txt", "added_tokens.json", "tokenizer.model", "spiece.model",
+                "sentencepiece.bpe.model", "preprocessor_config.json",
+                "processor_config.json", "video_preprocessor_config.json",
+                "chat_template.json",
+            } and not name.lower().endswith(".index.json")
+        ]
+        receipt["known_total_size_bytes"] = total_known
+        return receipt
+
     def materialize_file(
         self, spec: HuggingFaceModelFile, node_id: str,
     ) -> dict:
@@ -288,12 +457,17 @@ class ModelCacheGateway:
         primary_node: str, replica_nodes: list[str] | None = None,
         chunk_size: int = 8 * 1024 * 1024, token_env: str = "HF_TOKEN",
         timeout: float = 120.0,
+        expected_sha256_by_filename: Mapping[str, str] | None = None,
     ) -> dict:
         """Cache selected shards/config files and publish a replicated model index."""
         placements = self._placements(primary_node, replica_nodes)
         entries = []
+        expected_sha256_by_filename = expected_sha256_by_filename or {}
         for filename in filenames:
-            spec = HuggingFaceModelFile(repository, revision, filename)
+            spec = HuggingFaceModelFile(
+                repository, revision, filename,
+                expected_sha256=expected_sha256_by_filename.get(filename),
+            )
             result = self.cache_file(
                 spec, primary_node, placements[1:], chunk_size, token_env, timeout,
             )
