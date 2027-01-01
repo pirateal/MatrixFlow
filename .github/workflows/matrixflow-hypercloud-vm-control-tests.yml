@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile remote VM control path
         env:
-          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/distributed_storage
+          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/network_node:experiments/distributed_storage:experiments/network_node
         run: |
           python3 -m py_compile \
             experiments/hypercloud/vm_control.py \
@@ -44,7 +44,7 @@ jobs:
             experiments/hypercloud/qemu_microvm.py
       - name: Test durable controller VM command queue
         env:
-          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool
+          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/network_node
         run: python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_control.py' -v
       - name: Test worker image catalogue and VM adapter
         env:
@@ -52,7 +52,7 @@ jobs:
         run: python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_worker.py' -v
       - name: Test authenticated pool transport and existing VM lifecycle
         env:
-          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/distributed_storage
+          PYTHONPATH: experiments/hypercloud:experiments/hardware_pool:experiments/network_node:experiments/distributed_storage:experiments/network_node
         run: |
           python3 -m unittest discover -s experiments/hardware_pool -p 'test_pool_fabric.py' -v
           python3 -m unittest discover -s experiments/hypercloud -p 'test_microvm_manager.py' -v
