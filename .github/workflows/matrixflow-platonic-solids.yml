@@ -1,0 +1,153 @@
+name: MatrixFlow 3D — AI Platonic Solids (TripoSR)
+
+on:
+  push:
+    branches:
+      - matrixflow-distributed-storage-model-cache-v1
+    paths:
+      - ".github/workflows/matrixflow-platonic-solids.yml"
+      - "experiments/3d_asset_generation/make_platonic_inputs.py"
+      - "experiments/3d_asset_generation/blender_render_platonic.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-platonic-solids
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: AI reconstruct five Platonic solids and render previews
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            experiments/3d_asset_generation
+
+      - name: Record runner capability
+        run: |
+          set -euo pipefail
+          mkdir -p reports assets
+          uname -a | tee reports/runner.txt
+          nproc | tee -a reports/runner.txt
+          awk '/MemTotal/ {print}' /proc/meminfo | tee -a reports/runner.txt
+          df -h . | tee -a reports/runner.txt
+          if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi | tee -a reports/runner.txt; else echo "GPU=none; using CPU" | tee -a reports/runner.txt; fi
+
+      - name: Install CPU PyTorch, TripoSR dependencies and Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y blender libgl1 libglib2.0-0
+          python3 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git "$RUNNER_TEMP/TripoSR"
+          cd "$RUNNER_TEMP/TripoSR"
+          python -m pip install -r requirements.txt
+          python -m pip install git+https://github.com/tatsy/torchmcubes.git
+          python - <<'PY'
+          import torch
+          print("TORCH",torch.__version__,"CUDA",torch.cuda.is_available())
+          assert not torch.cuda.is_available()
+          PY
+          blender --version | head -n 2
+
+      - name: Generate five canonical polyhedron reference images
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python -m pip install numpy pillow scipy
+          python experiments/3d_asset_generation/make_platonic_inputs.py
+          test "$(find platonic-inputs -name '*.png' | wc -l)" -eq 5
+
+      - name: Download pretrained TripoSR weights and reconstruct all five solids
+        shell: bash
+        env:
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          cd "$RUNNER_TEMP/TripoSR"
+          python run.py \
+            "$GITHUB_WORKSPACE/platonic-inputs/0_tetrahedron.png" \
+            "$GITHUB_WORKSPACE/platonic-inputs/1_cube.png" \
+            "$GITHUB_WORKSPACE/platonic-inputs/2_octahedron.png" \
+            "$GITHUB_WORKSPACE/platonic-inputs/3_dodecahedron.png" \
+            "$GITHUB_WORKSPACE/platonic-inputs/4_icosahedron.png" \
+            --device cpu --chunk-size 256 --mc-resolution 96 \
+            --no-remove-bg --model-save-format glb --render \
+            --output-dir "$GITHUB_WORKSPACE/assets/triposr"
+          for i in 0 1 2 3 4; do
+            test -s "$GITHUB_WORKSPACE/assets/triposr/$i/mesh.glb"
+            test -s "$GITHUB_WORKSPACE/assets/triposr/$i/render_000.png"
+          done
+          du -sh "$HOME/.cache/huggingface" | tee "$GITHUB_WORKSPACE/reports/model-cache.txt"
+
+      - name: Render model outputs in Blender and validate mesh topology
+        shell: bash
+        run: |
+          set -euo pipefail
+          for item in "0 tetrahedron" "1 cube" "2 octahedron" "3 dodecahedron" "4 icosahedron"; do
+            set -- $item
+            blender -b --python experiments/3d_asset_generation/blender_render_platonic.py -- \
+              --input "$GITHUB_WORKSPACE/assets/triposr/$1/mesh.glb" \
+              --name "$2" --output "$GITHUB_WORKSPACE/assets/$2-blender.png" \
+              | tee "$GITHUB_WORKSPACE/reports/$2-blender.txt"
+            test -s "$GITHUB_WORKSPACE/assets/$2-blender.png"
+          done
+
+      - name: Build contact sheet of images rendered by the AI model
+        shell: bash
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python - <<'PY'
+          from PIL import Image, ImageOps, ImageDraw
+          from pathlib import Path
+          names=["tetrahedron","cube","octahedron","dodecahedron","icosahedron"]
+          canvas=Image.new("RGB",(1500,900),(238,241,246))
+          draw=ImageDraw.Draw(canvas)
+          for i,name in enumerate(names):
+              folder=Path("assets/triposr")/str(i)
+              picks=[folder/"render_000.png",folder/"render_010.png",folder/"render_020.png"]
+              thumbs=[]
+              for p in picks:
+                  if p.exists():
+                      im=Image.open(p).convert("RGB")
+                      im.thumbnail((220,220))
+                      thumbs.append(im)
+              if not thumbs:
+                  raise SystemExit(f"No model render frames for {name}")
+              x=20+i*295
+              draw.text((x,12),name.upper(),fill=(20,30,45))
+              for j,im in enumerate(thumbs):
+                  canvas.paste(im,(x+j*73,40))
+              # Blender preview occupies the lower row.
+              bp=Path("assets")/(name+"-blender.png")
+              if bp.exists():
+                  im=Image.open(bp).convert("RGB"); im.thumbnail((260,260))
+                  canvas.paste(im,(x,310))
+          canvas.save("assets/platonic-ai-render-contact-sheet.png")
+          print("AI_RENDER_CONTACT_SHEET_CREATED")
+          PY
+
+      - name: Upload AI meshes, model renders and Blender previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-ai-platonic-solids
+          path: |
+            assets/
+            platonic-inputs/
+            reports/
+          if-no-files-found: error
+          retention-days: 30
