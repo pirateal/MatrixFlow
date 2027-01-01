@@ -1,0 +1,168 @@
+name: MatrixFlow Eight-Worker Distributed Storage Swarm
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-distributed-storage-model-cache-v1
+    paths:
+      - "experiments/distributed_storage/**"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/pool_manager.py"
+      - "experiments/hardware_pool/worker.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/secure_tls_stream.py"
+      - "experiments/network_node/tcp_mux.py"
+      - ".github/workflows/matrixflow-swarm-storage.yml"
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-swarm-storage-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile worker storage and network adapters
+        env:
+          PYTHONPATH: experiments/distributed_storage:experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/distributed_storage/*.py
+          python -m py_compile experiments/hardware_pool/pool_fabric.py experiments/hardware_pool/pool_manager.py experiments/hardware_pool/worker.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py
+      - name: Run local storage and multiplexing tests
+        env:
+          PYTHONPATH: experiments/distributed_storage:experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
+          python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary Cloudflare ingress client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Create run-scoped TLS certificate
+        run: |
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/storage-controller.key" \
+            -out "$RUNNER_TEMP/storage-controller.crt" \
+            -subj "/CN=matrixflow-storage-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/storage-controller.key"
+      - name: Publish temporary tunnel and coordinate the eight-worker storage volume
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/distributed_storage:experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared-storage.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true; rm -f "$RUNNER_TEMP/storage-controller.key"' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared-storage.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-storage.log"; exit 1; fi
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/storage-controller.crt" \
+            --tls-key "$RUNNER_TEMP/storage-controller.key" \
+            --database "$RUNNER_TEMP/matrixflow-storage-pool.sqlite3" \
+            --heartbeat-timeout 12 --lease-seconds 30 \
+            --timeout 300 --failover-timeout 120 \
+            --storage-test-size 5242880 --storage-chunk-size 1048576 \
+            | tee "$RUNNER_TEMP/matrixflow-swarm-storage-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-swarm-storage-controller-report
+          path: ${{ runner.temp }}/matrixflow-swarm-storage-controller.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  workers:
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: pool-worker-1
+            runner: ubuntu-24.04
+          - node_id: pool-worker-2
+            runner: ubuntu-24.04
+          - node_id: pool-worker-3
+            runner: ubuntu-24.04
+          - node_id: pool-worker-4
+            runner: ubuntu-24.04
+          - node_id: pool-worker-5
+            runner: ubuntu-24.04-arm
+          - node_id: pool-worker-6
+            runner: ubuntu-24.04-arm
+          - node_id: pool-worker-7
+            runner: ubuntu-24.04-arm
+          - node_id: pool-worker-8
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Record worker CPU and storage inventory
+        run: |
+          mkdir -p swarm-worker-output
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.node_id }}" --inventory-only > swarm-worker-output/inventory.json
+          cat swarm-worker-output/inventory.json
+      - name: Join authenticated swarm and serve the storage node
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/distributed_storage:experiments/hardware_pool:experiments/network_node
+          MATRIXFLOW_STORAGE_ROOT: ${{ runner.temp }}/matrixflow-storage
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.node_id }}" \
+            --timeout 300 --duration 600 --shutdown-wait 180 --max-generations 1 \
+            --storage-root "$MATRIXFLOW_STORAGE_ROOT" --storage-chunk-size 1048576 \
+            2>&1 | tee "swarm-worker-output/storage-worker.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-swarm-storage-worker-${{ matrix.node_id }}
+          path: swarm-worker-output/
+          if-no-files-found: error
+          retention-days: 30
