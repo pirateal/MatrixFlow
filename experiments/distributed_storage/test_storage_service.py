@@ -22,6 +22,7 @@ from storage_service import (
 )
 from model_cache import HuggingFaceModelFile, ModelCacheGateway, _SafeHubRedirectHandler
 from object_store import S3CompatibleObjectStore, ObjectArchiveError
+from model_cache_policy import ModelCacheIndex
 from tcp_mux import MuxTunnel
 
 
@@ -315,7 +316,10 @@ class SwarmStorageServiceTests(unittest.TestCase):
             response.status = 206
             return response
 
-        gateway = ModelCacheGateway(self.volume, opener=range_opener)
+        cache_index = ModelCacheIndex(self.root / "model-cache-policy.sqlite3")
+        gateway = ModelCacheGateway(
+            self.volume, opener=range_opener, cache_index=cache_index,
+        )
         receipt = gateway.cache_file(
             spec, "node-primary",
             ["node-standby-a", "node-standby-b"], chunk_size=chunk_size,
@@ -323,6 +327,15 @@ class SwarmStorageServiceTests(unittest.TestCase):
         )
         self.assertTrue(receipt["resumed_ranges"])
         self.assertEqual(receipt["sha256"], digest)
+        indexed = cache_index.get(spec.blob_id)
+        self.assertEqual({entry["node"] for entry in indexed}, {
+            "node-primary", "node-standby-a", "node-standby-b",
+        })
+        cache_index.pin(spec.blob_id, "node-primary")
+        self.assertTrue(next(
+            entry for entry in cache_index.get(spec.blob_id)
+            if entry["node"] == "node-primary"
+        )["pinned"])
         self.assertEqual(receipt["uploaded_chunks"], 11)
         self.assertEqual(len(requested), 1)
         self.assertEqual(requested[0], (chunk_size, len(data) - 1))
