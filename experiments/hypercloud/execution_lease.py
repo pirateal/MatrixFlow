@@ -41,6 +41,8 @@ class ExecutionLeaseGuard:
         self._clock = clock or time.monotonic
         self._lock = threading.RLock()
         self._deadline = None
+        self._epoch = 0
+        self._lease_id = None
         self._expired_notified = False
         self._watchdog_thread = None
         self._watchdog_stop = threading.Event()
@@ -95,6 +97,8 @@ class ExecutionLeaseGuard:
                 revoked=0,updated_at=excluded.updated_at""",
                 (self.worker_id, epoch, lease_id, sequence, now))
             db.commit()
+            self._epoch = epoch
+            self._lease_id = lease_id
             self._deadline = self._clock() + float(ttl)
             self._expired_notified = False
         return {"accepted": True, "worker_id": self.worker_id, "epoch": epoch, "sequence": sequence}
@@ -128,14 +132,11 @@ class ExecutionLeaseGuard:
                 while not self._watchdog_stop.wait(interval_seconds):
                     try:
                         self.tick()
-                    except Exception as exc:
+                    except Exception:
+                        # Authorization remains expired even if a stop callback fails.
                         with self._lock:
                             self._deadline = None
                             self._expired_notified = True
-                        try:
-                            self.on_expire("watchdog callback failed: " + type(exc).__name__)
-                        except Exception:
-                            pass
             self._watchdog_thread = threading.Thread(target=run, name="hypercloud-lease-watchdog", daemon=True)
             self._watchdog_thread.start()
             return True
@@ -151,7 +152,14 @@ class ExecutionLeaseGuard:
         with self._lock:
             if self._deadline is None or self._clock() < self._deadline:
                 return False
+            epoch, lease_id = self._epoch, self._lease_id
             self._deadline = None
+        # A newer session may have superseded this guard in the same durable DB.
+        with self._connect() as db:
+            row = db.execute("SELECT epoch,lease_id,revoked FROM worker_execution_lease WHERE worker_id=?",
+                             (self.worker_id,)).fetchone()
+        if not row or row[0] != epoch or row[1] != lease_id or row[2]:
+            return True
         self._expire_once("execution lease expired")
         return True
 
