@@ -97,6 +97,15 @@ jobs:
           grep -E "nMaxParticles|nActParticles|nActiveBlocks|CPU \(|Mean Curvature|Rendering final|Output images" \
             "${GITHUB_WORKSPACE}/artifacts/run.log" > "${GITHUB_WORKSPACE}/artifacts/summary.txt" || true
           test -s "${GITHUB_WORKSPACE}/artifacts/summary.txt"
+      - name: Benchmark particle-to-block indexing layouts
+        run: |
+          set -euo pipefail
+          g++ -O3 -march=native -std=c++17 -fopenmp \\
+            experiments/scientific/msbg/particle_index_bench.cpp \\
+            -o artifacts/particle_index_bench
+          OMP_NUM_THREADS=4 timeout 20m /usr/bin/time -v \\
+            artifacts/particle_index_bench 66765241 4096 477 4 \\
+            2>&1 | tee artifacts/particle-index-benchmark.log
       - name: Upload MSBG build, logs and visualization
         if: always()
         uses: actions/upload-artifact@v4
