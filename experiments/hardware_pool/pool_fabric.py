@@ -283,12 +283,23 @@ def run_worker_session(args, record):
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
-        if args.restore_config_prefix:
+        if args.restore_config_prefix and record["generation"] == 1:
             if not args.restore_config_dir:
                 raise ValueError("--restore-config-prefix requires --restore-config-dir")
             root=Path(args.restore_config_dir).resolve()
             root.mkdir(parents=True,exist_ok=True)
-            keys=rpc(control,"state_list",prefix=args.restore_config_prefix)["keys"]
+            restore_deadline=time.monotonic()+args.restore_wait_seconds
+            while True:
+                keys=rpc(control,"state_list",prefix=args.restore_config_prefix)["keys"]
+                if keys and all(rpc(control,"state_verify",key=key).get("replicas_match") for key in keys):
+                    break
+                if time.monotonic()>=restore_deadline:
+                    break
+                time.sleep(2)
+            if args.restore_required and not keys:
+                raise TimeoutError("required configuration prefix did not appear before restore timeout")
+            if args.restore_required and not all(rpc(control,"state_verify",key=key).get("replicas_match") for key in keys):
+                raise TimeoutError("configuration was not fully replicated to both GitHub state branches")
             restored=0
             for key in keys:
                 relative=key[len(args.restore_config_prefix):]
@@ -302,7 +313,7 @@ def run_worker_session(args, record):
                 target.write_bytes(base64.b64decode(raw["payload_b64"],validate=True))
                 restored+=1
             print("MATRIXFLOW_CONFIG_RESTORE_PASS",json.dumps({"prefix":args.restore_config_prefix,"files":restored,"directory":str(root)}),flush=True)
-        if args.publish_config_dir:
+        if args.publish_config_dir and record["generation"] == 1:
             source=Path(args.publish_config_dir).resolve()
             if not source.is_dir():
                 raise ValueError("--publish-config-dir must name an existing directory")
@@ -421,6 +432,8 @@ def main():
     w.add_argument("--state-smoke-test",action="store_true",help="round-trip a non-secret test object through the GitHub state service")
     w.add_argument("--restore-config-prefix",default=None,help="restore keys below this prefix, e.g. shared-config/")
     w.add_argument("--restore-config-dir",default=None,help="local destination directory for restored configuration")
+    w.add_argument("--restore-required",action="store_true",help="fail if no fully replicated configuration is available")
+    w.add_argument("--restore-wait-seconds",type=float,default=0.0,help="wait for a publisher to finish writing both replicas")
     w.add_argument("--publish-config-dir",default=None,help="publish non-secret files from this directory")
     w.add_argument("--config-prefix",default="shared-config/",help="GitHub state key prefix used when publishing")
     args=parser.parse_args()
