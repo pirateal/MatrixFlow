@@ -54,7 +54,7 @@ class DirectChainTTTests(unittest.TestCase):
             self.assertEqual(evaluate_chain_tt(tt, bits, expected), 1)
             self.assertEqual(evaluate_chain_tt(tt, bits, 1 ^ expected), 0)
 
-    def test_direct_tt_model_counts_match_scalar_enumeration(self):
+    def test_direct_tt_model_counts_match_generic_contraction(self):
         from model_counting import count_models
         for width in range(2, 17):
             net = make_chain(width)
