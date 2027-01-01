@@ -1,0 +1,184 @@
+name: MatrixFlow Agent Harness Capability Suite
+
+on:
+  push:
+    branches: [matrixflow-agent-harness-capability-suite-v1]
+    paths:
+      - '.github/workflows/matrixflow-agent-harness-capability-suite.yml'
+      - 'experiments/agent_harness_qualification/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        harness: [aider, goose, deepseek-harness, cline, opencode]
+    name: "${{ matrix.harness }} / qwen3.5 4B / real-tools"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare runner and Ollama
+        run: |
+          mkdir -p results workspace
+          lscpu > results/cpu.txt
+          free -h > results/memory-before.txt
+          sudo apt-get update
+          sudo apt-get install -y curl jq python3 python3-venv git
+          curl -fsSL https://ollama.com/install.sh | sh
+          (ollama serve > results/ollama-server.log 2>&1 &)
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null && break; sleep 2; done
+          ollama pull qwen3.5:4b 2>&1 | tee results/model-pull.log
+          ollama --version > results/ollama-version.txt
+
+      - name: Install Aider
+        if: matrix.harness == 'aider'
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --upgrade pip aider-chat
+          .venv/bin/aider --version | tee results/harness-version.txt
+
+      - name: Install Goose
+        if: matrix.harness == 'goose'
+        run: |
+          curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/goose" --version | tee results/harness-version.txt
+
+      - name: Install DeepSeek Harness
+        if: matrix.harness == 'deepseek-harness'
+        run: |
+          npm install --global @deepseek-ai/dsh@latest
+          dsh --version | tee results/harness-version.txt || dsh --help | head -40 | tee results/harness-version.txt
+          ollama launch dsh --model qwen3.5:4b
+
+      - name: Install Cline
+        if: matrix.harness == 'cline'
+        run: |
+          npm install --global cline
+          cline --version | tee results/harness-version.txt
+          ollama launch cline --model qwen3.5:4b --config
+
+      - name: Install OpenCode
+        if: matrix.harness == 'opencode'
+        run: |
+          npm install --global opencode-ai
+          opencode --version | tee results/harness-version.txt
+          ollama launch opencode --model qwen3.5:4b --config
+
+      - name: Run Aider real-tool task
+        if: matrix.harness == 'aider'
+        env:
+          OLLAMA_API_BASE: http://127.0.0.1:11434
+        run: |
+          cd workspace
+          set +e
+          timeout 25m ../.venv/bin/aider --model ollama_chat/qwen3.5:4b --message "You must perform the task, not explain it. Use your file editing and terminal command capabilities. Create agent_task.py that computes the sum of squares from 1 through 1000, writes task-result.json containing the numeric result 333833500, and prints it. Then use your terminal to run python3 agent_task.py. Next use your terminal to perform a live web search by calling the MediaWiki search API with curl: https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=Python_programming_language&format=json . Save the response as web-search-proof.json. Read the response and create summary.md containing the top result title and the computed sum. Do not fabricate search results. Finish by reading all three files." --yes --no-auto-commits 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          exit "$rc"
+
+      - name: Run Goose real-tool task
+        if: matrix.harness == 'goose'
+        env:
+          OLLAMA_HOST: http://127.0.0.1:11434
+          GOOSE_PROVIDER: ollama
+          GOOSE_MODEL: qwen3.5:4b
+        run: |
+          cd workspace
+          set +e
+          timeout 25m "$HOME/.local/bin/goose" run --no-session --text "You must perform the task, not explain it. Use your file editing and terminal tools. Create agent_task.py that computes the sum of squares from 1 through 1000, writes task-result.json containing numeric result 333833500, and prints it. Run it with your terminal using python3 agent_task.py. Then use your terminal and curl to search the live MediaWiki API at https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=Python_programming_language&format=json and save the response as web-search-proof.json. Read that JSON and create summary.md with the top result title and computed sum. Do not fabricate search results. Read all three files back." --output-format json 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          exit "$rc"
+
+      - name: Run DeepSeek Harness real-tool task
+        if: matrix.harness == 'deepseek-harness'
+        run: |
+          cd workspace
+          set +e
+          timeout 25m dsh --profile headless "You must perform the task, not explain it. Use file and shell tools. Create agent_task.py that computes the sum of squares from 1 through 1000, writes task-result.json containing numeric result 333833500, and prints it. Run python3 agent_task.py in the terminal. Use curl in the terminal to query the live MediaWiki search API https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=Python_programming_language&format=json and save the response as web-search-proof.json. Read it and create summary.md with the top result title and computed sum. Do not invent results. Read all three files back." --json 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          exit "$rc"
+
+      - name: Run Cline real-tool task
+        if: matrix.harness == 'cline'
+        run: |
+          cd workspace
+          set +e
+          timeout 25m cline --json --auto-approve true "You must perform the task, not explain it. Use file editing and terminal tools. Create agent_task.py that computes the sum of squares from 1 through 1000, writes task-result.json containing numeric result 333833500, and prints it. Run python3 agent_task.py in the terminal. Use curl in the terminal to query the live MediaWiki search API https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=Python_programming_language&format=json and save the response as web-search-proof.json. Read the response and create summary.md with the top result title and computed sum. Do not invent search results. Read all three files back." 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          exit "$rc"
+
+      - name: Run OpenCode real-tool task
+        if: matrix.harness == 'opencode'
+        run: |
+          cd workspace
+          set +e
+          timeout 25m opencode run --format json -- "You must perform the task, not explain it. Use your file editing and bash tools. Create agent_task.py that computes the sum of squares from 1 through 1000, writes task-result.json containing numeric result 333833500, and prints it. Run python3 agent_task.py in bash. Use curl in bash to query the live MediaWiki search API https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=Python_programming_language&format=json and save the response as web-search-proof.json. Read the JSON and create summary.md with the top result title and computed sum. Do not invent results. Read all three files back." 2>&1 | tee ../results/harness.log
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > ../results/harness-exit-code.txt
+          exit "$rc"
+
+      - name: Independently verify actual work
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, sys
+          root=pathlib.Path("workspace")
+          checks={}
+          result=root/"task-result.json"
+          script=root/"agent_task.py"
+          search=root/"web-search-proof.json"
+          summary=root/"summary.md"
+          checks["python_script_created"]=script.is_file()
+          checks["result_file_created"]=result.is_file()
+          if result.is_file():
+              try:
+                  data=json.loads(result.read_text())
+                  checks["computed_sum_correct"]=data.get("sum_squares")==333833500
+              except Exception: checks["computed_sum_correct"]=False
+          else: checks["computed_sum_correct"]=False
+          checks["web_search_response_saved"]=search.is_file()
+          if search.is_file():
+              try:
+                  data=json.loads(search.read_text())
+                  items=data.get("query",{}).get("search",[])
+                  checks["live_search_has_results"]=bool(items and items[0].get("title"))
+                  checks["search_top_title"]=items[0].get("title","") if items else ""
+              except Exception: checks["live_search_has_results"]=False; checks["search_top_title"]=""
+          else: checks["live_search_has_results"]=False; checks["search_top_title"]=""
+          checks["summary_created"]=summary.is_file()
+          if summary.is_file():
+              txt=summary.read_text()
+              checks["summary_mentions_sum"]="333833500" in txt
+              checks["summary_mentions_search_title"]=bool(checks["search_top_title"] and checks["search_top_title"] in txt)
+          else:
+              checks["summary_mentions_sum"]=False
+              checks["summary_mentions_search_title"]=False
+          pathlib.Path("results/verification.json").write_text(json.dumps(checks,indent=2))
+          for k,v in checks.items(): print(f"{k}={v}")
+          ok=all(v for k,v in checks.items() if k!="search_top_title")
+          pathlib.Path("results/verification-status.txt").write_text("PASS" if ok else "FAIL")
+          if not ok: sys.exit(1)
+          PY
+          printf '\nHarness exit code: ' >> "$GITHUB_STEP_SUMMARY"
+          cat results/harness-exit-code.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "missing" >> "$GITHUB_STEP_SUMMARY"
+          cat results/verification.json >> "$GITHUB_STEP_SUMMARY"
+          free -h > results/memory-after-test.txt
+          ps aux --sort=-rss | head -15 > results/top-processes.txt
+
+      - name: Upload capability evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-capabilities-${{ matrix.harness }}-qwen35-4b
+          path: results/
+          retention-days: 30
