@@ -283,6 +283,16 @@ def run_worker_session(args, record):
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
+        if args.state_smoke_test:
+            payload=json.dumps({"worker_id":args.worker_id,"generation":record["generation"],"purpose":"non-secret state-store qualification"},sort_keys=True).encode()
+            saved=rpc(control,"state_put",key="qualification/state-network-smoke.json",payload_b64=base64.b64encode(payload).decode("ascii"))
+            loaded=rpc(control,"state_get",key="qualification/state-network-smoke.json")
+            if base64.b64decode(loaded["payload_b64"],validate=True)!=payload or not saved.get("protected"):
+                raise AssertionError("remote GitHub state round-trip or two-replica acknowledgement failed")
+            verified=rpc(control,"state_verify",key="qualification/state-network-smoke.json")
+            if not verified.get("replicas_match"):
+                raise AssertionError("GitHub state replicas diverged")
+            print("MATRIXFLOW_STATE_NETWORK_PASS",json.dumps({"worker_id":args.worker_id,"generation":record["generation"],"sha256":loaded["sha256"],"replicas_match":True}),flush=True)
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
         while time.monotonic()<deadline:
@@ -365,6 +375,7 @@ def main():
     w.add_argument("--max-generations",type=int,default=1)
     w.add_argument("--reconnect-poll",type=float,default=4)
     w.add_argument("--enable-fault-injection",action="store_true")
+    w.add_argument("--state-smoke-test",action="store_true",help="round-trip a non-secret test object through the GitHub state service")
     args=parser.parse_args()
     if not all((args.github_token,args.repo,args.run_id)):
         parser.error("GitHub token, repository and run ID are required")
