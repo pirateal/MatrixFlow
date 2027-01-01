@@ -16,7 +16,7 @@ All four GitHub-hosted workers reported Ubuntu 24.04 / x86-64 and four logical C
 | worker-03 | Intel Xeon 6975P-C | 4 | 16.46 GB | 15.40 GB | 2 × 4 MiB | 480 MiB |
 | worker-04 | AMD EPYC 7763 | 4 | 16.76 GB | 15.68 GB | 2 × 1 MiB | 32 MiB |
 
-The four guests expose 16 logical CPUs and approximately 65.5 GB of guest-visible RAM in aggregate. Summed reported L3 cache is 1,252 MiB (about 1.22 GiB). This sum is a topology inventory only: it is not a shared cache, does not imply exclusive physical cache ownership, and does not mean one process can address another worker's cache.
+The four guests expose 16 logical CPUs and approximately 66.45 GB (61.88 GiB) of guest-visible RAM in aggregate, with 62.16 GB available at the time of inventory. Summed reported L3 cache is 1,252 MiB (about 1.22 GiB). This sum is a topology inventory only: it is not a shared cache, does not imply exclusive physical cache ownership, and does not mean one process can address another worker's cache.
 
 All workers also reported 3 GiB swap. Worker hardware is heterogeneous even though the guest-visible vCPU and RAM allocations are similar. This is useful evidence for capability-aware placement: the two 6975P-C guests report 480 MiB L3 each, the 8573C guest reports 260 MiB, and the EPYC 7763 guest reports 32 MiB.
 
