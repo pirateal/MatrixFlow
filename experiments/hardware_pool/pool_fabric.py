@@ -321,7 +321,8 @@ def run_controller(args):
                 started=time.monotonic()
                 for task_id,worker_id,expected,payload in task_specs:
                     manager.submit(task_id,"mandelbrot.tile",payload,
-                        requirements={"initial_worker_id":worker_id},max_attempts=2)
+                        requirements={"initial_worker_id":worker_id,
+                                      "fallback_worker_ids":list(selected)},max_attempts=2)
                 deadline=time.monotonic()+args.failover_timeout
                 while time.monotonic()<deadline:
                     states=[manager.task(item[0]) for item in task_specs]
@@ -336,20 +337,28 @@ def run_controller(args):
                 states=[manager.task(item[0]) for item in task_specs]
                 distribution={}
                 total_pixels=0
+                affinity_fallbacks=[]
                 for task,(task_id,assigned,expected,payload) in zip(states,task_specs):
                     result=task["result"] or {}
                     output=result.get("output",{})
-                    if task["worker_id"] not in selected or task["worker_id"]!=assigned:
-                        raise AssertionError(f"{task_id} executed outside its assigned worker")
+                    actual_worker=task["worker_id"]
+                    if actual_worker not in selected:
+                        raise AssertionError(f"{task_id} executed outside the selected worker set")
+                    if actual_worker!=assigned:
+                        assigned_state=manager.worker(assigned)
+                        if assigned_state["status"]=="online" and time.time()-assigned_state["last_seen"]<=manager.heartbeat_timeout:
+                            raise AssertionError(f"{task_id} bypassed a healthy affinity target")
+                        affinity_fallbacks.append({"task_id":task_id,"from":assigned,"to":actual_worker})
                     if output.get("sha256")!=expected["sha256"] or output.get("pixels")!=expected["pixels"]:
                         raise AssertionError(f"{task_id} failed deterministic tile verification")
-                    distribution[task["worker_id"]]=distribution.get(task["worker_id"],0)+1
+                    distribution[actual_worker]=distribution.get(actual_worker,0)+1
                     total_pixels+=output["pixels"]
-                if set(distribution)!=set(selected):
+                if not affinity_fallbacks and set(distribution)!=set(selected):
                     raise AssertionError(f"not all selected workers received work: {distribution}")
-                record={"workers":worker_count,"tasks":len(states),"pixels":total_pixels,
+                record={"workers_requested":worker_count,"workers_used":len(distribution),
+                        "tasks":len(states),"pixels":total_pixels,
                         "wall_seconds":elapsed,"pixels_per_second":total_pixels/elapsed,
-                        "tasks_per_worker":distribution}
+                        "tasks_per_worker":distribution,"affinity_fallbacks":affinity_fallbacks}
                 stages.append(record)
                 print("MATRIXFLOW_HYPERCLOUD_SCALING_STAGE",json.dumps(record,sort_keys=True),flush=True)
             # Also measure the natural scheduler without worker affinity.
