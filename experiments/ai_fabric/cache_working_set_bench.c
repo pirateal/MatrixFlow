@@ -47,9 +47,17 @@ int main(int argc, char **argv) {
            This measures latency sensitivity, not bulk memory bandwidth. */
         size_t stride=64/sizeof(uint64_t), slots=n/stride;
         size_t *next=malloc(slots*sizeof(*next));
-        if(!next || slots<2) { free(next); free(a); return 3; }
-        for(size_t i=0;i<slots;++i) next[i]=(i+1)%slots;
-        size_t p=0; const size_t chase_steps=slots<2000000?slots*8:16000000;
+        if(!next || slots<2) { free(perm); free(next); free(a); return 3; }
+        size_t *perm=malloc(slots*sizeof(*perm));
+        if(!perm) { free(next); free(a); return 4; }
+        for(size_t i=0;i<slots;++i) perm[i]=i;
+        uint64_t rng=0x6a09e667f3bcc909ULL ^ (uint64_t)bytes;
+        for(size_t i=slots-1;i>0;--i) {
+            rng^=rng<<13; rng^=rng>>7; rng^=rng<<17;
+            size_t j=(size_t)(rng%(i+1)); size_t tmp=perm[i]; perm[i]=perm[j]; perm[j]=tmp;
+        }
+        for(size_t i=0;i<slots;++i) next[perm[i]]=perm[(i+1)%slots];
+        size_t p=perm[0]; const size_t chase_steps=slots<2000000?slots*8:16000000;
         for(size_t i=0;i<chase_steps/slots+1;++i) p=next[p];
         double lat[7];
         for(int s=0;s<7;++s) {
