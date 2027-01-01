@@ -51,7 +51,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Test MatrixFlow EXO router adapter\n        shell: bash\n        run: |\n          set -euo pipefail\n          python3 -m unittest discover -s experiments/distributed_llm -p "test_exo_matrixflow_router.py" -v\n\n      - name: Record Apple Silicon runner hardware
+      - name: Test MatrixFlow EXO router adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s experiments/distributed_llm -p "test_exo_matrixflow_router.py" -v
+
+      - name: Record Apple Silicon runner hardware
         shell: bash
         run: |
           set -euo pipefail
