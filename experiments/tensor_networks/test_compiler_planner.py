@@ -1,0 +1,71 @@
+import unittest
+
+import numpy as np
+
+from mftn import Tensor, contract_all
+from mftn_compiler import compile_boolean_circuit
+from contraction_planner import execute_plan, greedy_plan
+
+
+class PlannerTests(unittest.TestCase):
+    def test_planned_execution_matches_sequential(self):
+        # Three matrices form a chain. Greedy plan must preserve exact product.
+        a = Tensor(np.array([[1, 2], [3, 4]]), ("i", "j"))
+        b = Tensor(np.array([[2, 0], [1, 2]]), ("j", "k"))
+        c = Tensor(np.array([[1, 3], [2, 1]]), ("k", "l"))
+        tensors = [a, b, c]
+        plan = greedy_plan(tensors)
+        got = execute_plan(tensors, plan)
+        expected = contract_all(tensors)
+        self.assertEqual(got.indices, expected.indices)
+        np.testing.assert_array_equal(got.data, expected.data)
+        self.assertGreaterEqual(plan.peak_intermediate_elements, 4)
+        self.assertGreater(plan.estimated_multiply_adds, 0)
+
+    def test_greedy_plan_rejects_empty(self):
+        with self.assertRaises(ValueError):
+            greedy_plan([])
+
+
+class CompilerTests(unittest.TestCase):
+    def test_xor_then_not_network(self):
+        net = {
+            "inputs": ["a", "b"],
+            "outputs": ["z"],
+            "gates": [
+                {"op": "XOR", "inputs": ["a", "b"], "output": "x"},
+                {"op": "NOT", "inputs": ["x"], "output": "z"},
+            ],
+        }
+        tensors = compile_boolean_circuit(net)
+        result = contract_all(tensors)
+        self.assertEqual(set(result.indices), {"a", "b", "z"})
+        for a in (0, 1):
+            for b in (0, 1):
+                self.assertEqual(int(result.data[a, b, 1 ^ (a ^ b)]), 1)
+                self.assertEqual(int(result.data[a, b, a ^ b]), 0)
+
+    def test_undefined_wire_rejected(self):
+        net = {
+            "inputs": ["a"],
+            "outputs": ["z"],
+            "gates": [{"op": "NOT", "inputs": ["missing"], "output": "z"}],
+        }
+        with self.assertRaises(ValueError):
+            compile_boolean_circuit(net)
+
+    def test_multiple_driver_rejected(self):
+        net = {
+            "inputs": ["a"],
+            "outputs": ["z"],
+            "gates": [
+                {"op": "NOT", "inputs": ["a"], "output": "z"},
+                {"op": "NOT", "inputs": ["a"], "output": "z"},
+            ],
+        }
+        with self.assertRaises(ValueError):
+            compile_boolean_circuit(net)
+
+
+if __name__ == "__main__":
+    unittest.main()
