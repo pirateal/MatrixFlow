@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 from pool import HardwarePool
-from worker import WorkerRuntime, hardware_inventory, validate_task
+from worker import WorkerRuntime, hardware_inventory, mandelbrot_tile, validate_task
 
 class HardwareInventoryTests(unittest.TestCase):
     def test_inventory_schema(self):
@@ -15,7 +15,7 @@ class HardwareInventoryTests(unittest.TestCase):
     def test_worker_ready_and_bounded_capabilities(self):
         worker=WorkerRuntime("test-worker")
         self.assertEqual(worker.status,"ready")
-        self.assertEqual(worker.capabilities,["system.inspect","fp4.vector_add"])
+        self.assertEqual(worker.capabilities,["system.inspect","fp4.vector_add","mandelbrot.tile"])
         self.assertEqual(worker.heartbeat()["worker_id"],"test-worker")
     def test_system_inspect(self):
         result=WorkerRuntime("inspect-worker").execute({"task_id":"inspect-1","capability":"system.inspect"})
@@ -30,6 +30,21 @@ class HardwareInventoryTests(unittest.TestCase):
         self.assertEqual(result["output"]["carry_count"],3)
         packed=bytes.fromhex(result["output"]["packed_hex"])
         self.assertEqual(result["output"]["sha256"],hashlib.sha256(packed).hexdigest())
+    def test_mandelbrot_tile_is_deterministic_and_bounded(self):
+        payload={"full_width":64,"full_height":64,"x0":0,"y0":0,
+                 "width":32,"height":32,"max_iter":80}
+        first=mandelbrot_tile(payload)
+        second=mandelbrot_tile(payload)
+        self.assertEqual(first,second)
+        self.assertEqual(first["pixels"],1024)
+        result=WorkerRuntime("mandel-worker").execute({
+            "task_id":"mandel-1","capability":"mandelbrot.tile","payload":payload})
+        self.assertEqual(result["status"],"success")
+        self.assertEqual(result["output"]["sha256"],first["sha256"])
+    def test_mandelbrot_tile_rejects_out_of_bounds(self):
+        with self.assertRaises(ValueError):
+            mandelbrot_tile({"full_width":64,"full_height":64,"x0":60,"y0":0,
+                "width":8,"height":8,"max_iter":80})
     def test_unknown_capability_rejected(self):
         with self.assertRaises(PermissionError):
             validate_task({"task_id":"bad-1","capability":"shell.run","payload":{"cmd":"id"}})
