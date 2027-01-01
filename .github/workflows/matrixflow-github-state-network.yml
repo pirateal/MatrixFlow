@@ -91,6 +91,7 @@ jobs:
       - name: Start generation 1 controller and run the first FP4 workload
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -162,6 +163,7 @@ jobs:
       - name: Start generation 2 controller on a separate replacement runner
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          MATRIXFLOW_STATE_TOKEN: ${{ secrets.MATRIXFLOW_STATE_TOKEN }}
           PYTHONPATH: experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
