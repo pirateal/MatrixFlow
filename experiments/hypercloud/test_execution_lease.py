@@ -87,7 +87,7 @@ class ExecutionLeaseGuardTests(unittest.TestCase):
         old = self.guard
         old.accept(self.grant(epoch=1), authenticated_worker_id="worker-a")
         newer = ExecutionLeaseGuard(self.db, "worker-a", self.expired.append, clock=self.clock)
-        newer.accept(self.grant(epoch=2, lease_id="lease-identity-0002"), authenticated_worker_id="worker-a")
+        newer.accept(self.grant(epoch=2, lease_id="lease-identity-0002", ttl=30), authenticated_worker_id="worker-a")
         self.clock.advance(11)
         self.assertTrue(old.tick())
         self.assertEqual(self.expired, [])
