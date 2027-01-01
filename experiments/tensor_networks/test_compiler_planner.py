@@ -102,7 +102,7 @@ class PlannerTests(unittest.TestCase):
         ]
         shapes = [
             [(2, 16), (16, 2), (2, 8), (8, 2)],
-            [(2, 32), (2, 2), (2, 16), (2, 2)],
+            [(2, 32), (2, 32), (2, 16), (2, 16)],
             [(2, 8), (8, 4), (4, 16), (16, 2)],
         ]
         for indices, dimensions in zip(families, shapes):
