@@ -325,7 +325,7 @@ def run_worker_session(args, record):
                     raise RuntimeError("configuration did not reach both state replicas: "+key)
                 published+=1
             print("MATRIXFLOW_CONFIG_PUBLISH_PASS",json.dumps({"prefix":args.config_prefix,"files":published,"skipped_sensitive_names":skipped}),flush=True)
-        if args.state_smoke_test:
+        if args.state_smoke_test and record["generation"] == 1:
             payload=json.dumps({"worker_id":args.worker_id,"generation":record["generation"],"purpose":"non-secret state-store qualification"},sort_keys=True).encode()
             saved=rpc(control,"state_put",key="qualification/state-network-smoke.json",payload_b64=base64.b64encode(payload).decode("ascii"))
             loaded=rpc(control,"state_get",key="qualification/state-network-smoke.json")
