@@ -100,32 +100,24 @@ def evaluate_chain_tt(
     return int(round(float(value)))
 
 
-def count_chain_models_via_tt(netlist: dict, expected_output: int = 1) -> int:
-    """Count chain input assignments directly by contracting TT physical modes.
-
-    This sums every input mode with an all-ones vector and selects the final
-    output mode. It never expands the dense truth tensor.
-    """
+def count_tt_models(train: TensorTrain, expected_output: int = 1) -> int:
+    """Contract precompiled chain-TT physical modes with exact Python integers."""
     if expected_output not in (0, 1):
         raise ValueError("expected_output must be Boolean")
-    train = compile_boolean_chain_to_tt(netlist)
-    # Python integers keep model counts exact beyond the int64 range.
+    if len(train.shape) < 2 or train.shape[0] != 4 or train.shape[-1] != 2:
+        raise ValueError("tensor train is not in the Boolean-chain grouped-mode format")
+
     state = [
-        sum(int(value) for value in train.cores[0][0, :, bond])
-        for bond in range(train.cores[0].shape[2])
+        int(value)
+        for value in np.sum(train.cores[0][0, :, :], axis=0)
     ]
     for core in train.cores[1:-1]:
-        transition = [
-            [
-                sum(int(core[left, physical, right])
-                    for physical in range(core.shape[1]))
-                for right in range(core.shape[2])
-            ]
-            for left in range(core.shape[0])
-        ]
+        transition = np.sum(core, axis=1)
         state = [
-            sum(state[left] * transition[left][right]
-                for left in range(len(state)))
+            sum(
+                state[left] * int(transition[left, right])
+                for left in range(len(state))
+            )
             for right in range(core.shape[2])
         ]
     output_core = train.cores[-1]
@@ -133,7 +125,13 @@ def count_chain_models_via_tt(netlist: dict, expected_output: int = 1) -> int:
         state[left] * int(output_core[left, expected_output, 0])
         for left in range(len(state))
     )
-    total = 1 << len(netlist.get("inputs", []))
+    total = 1 << len(train.shape)
     if not 0 <= count <= total:
         raise AssertionError("TT model count outside input assignment range")
     return int(count)
+
+
+def count_chain_models_via_tt(netlist: dict, expected_output: int = 1) -> int:
+    """Compile a Boolean chain to TT, then count without dense expansion."""
+    train = compile_boolean_chain_to_tt(netlist)
+    return count_tt_models(train, expected_output)
