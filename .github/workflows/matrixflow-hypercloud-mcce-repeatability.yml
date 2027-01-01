@@ -7,7 +7,7 @@ on:
       - matrixflow-hypercloud-virtualization-v1
     paths:
       - "experiments/cache_compute/**"
-      - ".github/workflows/matrixflow-cache-compute-repeatability.yml"
+      - ".github/workflows/matrixflow-hypercloud-mcce-repeatability.yml"
 
 permissions:
   contents: read
