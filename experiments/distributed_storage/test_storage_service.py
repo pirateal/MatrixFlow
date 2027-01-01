@@ -208,6 +208,47 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(downloaded["sha256"], digest)
         self.assertEqual(destination.read_bytes(), data)
 
+    def test_model_snapshot_manifest_and_multi_file_materialization(self):
+        repository = "matrixflow-test/multi-shard-model"
+        revision = "abcdef0123456789abcdef0123456789abcdef01"
+        contents = {
+            "config.json": b'{"model_type":"test"}',
+            "tokenizer.json": b'{"version":"1.0","model":{"type":"BPE"}}',
+            "model-00001-of-00002.safetensors": bytes((i * 11 + 3) & 255 for i in range(37_001)),
+            "model-00002-of-00002.safetensors": bytes((i * 17 + 5) & 255 for i in range(41_003)),
+        }
+
+        def fake_opener(request, timeout=120.0):
+            filename = request.full_url.split("?")[0].rsplit("/", 1)[-1]
+            payload = contents[filename]
+            digest = hashlib.sha256(payload).hexdigest()
+            return MemoryResponse(payload, {
+                "Content-Length": str(len(payload)),
+                "X-Linked-ETag": f'"{digest}"',
+            })
+
+        gateway = ModelCacheGateway(self.volume, opener=fake_opener)
+        receipt = gateway.cache_model_files(
+            repository, revision, list(contents), "node-primary",
+            ["node-standby-a", "node-standby-b"], chunk_size=8192,
+        )
+        self.assertEqual(receipt["file_count"], 4)
+        self.assertEqual(len(receipt["files"]), 4)
+        materialized = gateway.materialize_model_files(receipt, "node-standby-a")
+        self.assertTrue(materialized["verified"])
+        self.assertEqual(materialized["file_count"], 4)
+        for filename, expected in contents.items():
+            destination = (
+                self.stores["node-standby-a"].root / "materialized" / filename
+            )
+            self.assertEqual(destination.read_bytes(), expected)
+
+        # The small model index itself is a replicated blob and can be used
+        # by a replacement controller to rediscover every shard identifier.
+        index = self.nodes["node-standby-b"].verify(receipt["model_blob_id"])
+        self.assertTrue(index["verified"])
+        self.assertEqual(index["sha256"], receipt["manifest_sha256"])
+
     def test_corrupt_replica_is_not_accepted(self):
         source, _ = self.make_source()
         self.volume.upload_file(
