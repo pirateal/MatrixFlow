@@ -291,7 +291,9 @@ class VmCommandQueueTests(unittest.TestCase):
         restore,token,result,digest=self._leased_restore_from_checkpoint("normal-valid")
         done=self.queue.finish(restore["command_id"],"worker-b",token,result)
         self.assertEqual(done["state"],"completed")
-        self.assertEqual(self.queue.list_instances()[-1]["vm_id"],result["vm_id"])
+        instances={item["vm_id"]:item for item in self.queue.list_instances()}
+        self.assertEqual(instances[result["vm_id"]]["state"],"running")
+        self.assertEqual(instances[result["vm_id"]]["worker_id"],"worker-b")
 
         restore,token,result,digest=self._leased_restore_from_checkpoint("normal-bad-digest")
         result["sha256"]="f"*64
