@@ -1,0 +1,141 @@
+name: MatrixFlow Hypercloud Scheduler Scaling Qualification
+on:
+  push:
+    branches:
+      - matrixflow-distributed-storage-model-cache-v1
+    paths:
+      - "experiments/hardware_pool/**"
+      - ".github/workflows/matrixflow-hypercloud-pool-scaling.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-hypercloud-pool-scaling
+  cancel-in-progress: false
+jobs:
+  preflight:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile hardware-pool runtime and network fabric
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python -m py_compile experiments/hardware_pool/*.py
+          python -m py_compile experiments/network_node/reverse_tcp_bridge.py experiments/network_node/tcp_mux.py experiments/network_node/secure_tls_stream.py
+      - name: Run pool, runtime and fabric tests
+        env:
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_*.py' -v
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install temporary Cloudflare Quick Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Start authenticated controller and benchmark 1, 2, 4 and 8 workers
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/controller.key" -out "$RUNNER_TEMP/controller.crt" \
+            -subj "/CN=matrixflow-hypercloud-scaling-controller" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/controller.key"
+          cloudflared tunnel --url http://127.0.0.1:8765 --no-autoupdate > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          trap 'kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          python experiments/hardware_pool/pool_fabric.py controller \
+            --phase benchmark --active-capacity 8 --standby-capacity 0 \
+            --public-url "${URL/https:/wss:}/mfrpc" \
+            --tls-cert "$RUNNER_TEMP/controller.crt" \
+            --tls-key "$RUNNER_TEMP/controller.key" \
+            --database "$RUNNER_TEMP/hypercloud-scaling.sqlite3" \
+            --heartbeat-timeout 20 --lease-seconds 60 \
+            --timeout 360 --failover-timeout 240 \
+            | tee "$RUNNER_TEMP/hypercloud-scaling.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-scheduler-scaling-controller-report
+          path: ${{ runner.temp }}/hypercloud-scaling.log
+          if-no-files-found: ignore
+          retention-days: 30
+
+  workers:
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {node_id: pool-worker-1, runner: ubuntu-24.04}
+          - {node_id: pool-worker-2, runner: ubuntu-24.04}
+          - {node_id: pool-worker-3, runner: ubuntu-24.04}
+          - {node_id: pool-worker-4, runner: ubuntu-24.04}
+          - {node_id: pool-worker-5, runner: ubuntu-24.04-arm}
+          - {node_id: pool-worker-6, runner: ubuntu-24.04-arm}
+          - {node_id: pool-worker-7, runner: ubuntu-24.04-arm}
+          - {node_id: pool-worker-8, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Join authenticated Hypercloud worker pool and execute assigned tiles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.node_id }}" \
+            --timeout 360 --duration 600 --shutdown-wait 180 \
+            --heartbeat-interval 2 --poll-interval 0.05 --max-generations 1
