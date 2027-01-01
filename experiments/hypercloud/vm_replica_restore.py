@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
 from vm_disk_checkpoint import CHECKPOINT_KIND, MAX_DISK_BYTES, MIN_DISK_BYTES
@@ -18,6 +19,7 @@ from vm_disk_checkpoint import CHECKPOINT_KIND, MAX_DISK_BYTES, MIN_DISK_BYTES
 VM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 ARCHES = {"x86_64", "aarch64"}
+GUEST_READY_MARKER = "MATRIXFLOW_HYPERCLOUD_MANAGER_GUEST_RUNNING"
 
 
 class VmReplicaRestoreError(RuntimeError):
@@ -47,6 +49,7 @@ def restore_and_start(
     memory_mb: int = 256,
     acceleration: str = "tcg",
     timeout_seconds: int = 300,
+    boot_timeout_seconds: float = 30.0,
 ) -> dict:
     """Fetch one immutable checkpoint, verify it, then start a new VM identity.
 
@@ -72,6 +75,8 @@ def restore_and_start(
         raise VmReplicaRestoreError("unsupported acceleration policy")
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 300:
         raise VmReplicaRestoreError("timeout_seconds must be 1..300")
+    if isinstance(boot_timeout_seconds, bool) or not isinstance(boot_timeout_seconds, (int, float)) or not 0 < boot_timeout_seconds <= 120:
+        raise VmReplicaRestoreError("boot_timeout_seconds must be >0 and <=120")
 
     images = Path(image_root).expanduser().resolve()
     image = images / image_id
@@ -143,7 +148,27 @@ def restore_and_start(
             started = manager.start(spec)
             if started.get("state") != "running" or started.get("running") is False:
                 raise VmReplicaRestoreError("restored VM did not reach running state")
+            log_path = started.get("log_path")
+            if not isinstance(log_path, str) or not log_path:
+                raise VmReplicaRestoreError("VM manager did not expose a guest serial log for boot verification")
+            deadline = time.monotonic() + float(boot_timeout_seconds)
+            while time.monotonic() < deadline:
+                try:
+                    if GUEST_READY_MARKER in Path(log_path).read_text(errors="replace"):
+                        break
+                except OSError:
+                    pass
+                status = manager.status(new_vm_id)
+                if not status.get("running"):
+                    raise VmReplicaRestoreError("restored guest exited before its boot marker")
+                time.sleep(0.1)
+            else:
+                raise VmReplicaRestoreError("restored guest did not emit its boot marker")
         except Exception:
+            try:
+                manager.stop(new_vm_id)
+            except Exception:
+                pass
             try:
                 destination.unlink()
             except FileNotFoundError:
