@@ -96,7 +96,7 @@ REVIEW = """You are the independent reviewer for MatrixFlow's FP4 LUT task. Read
 def call_model(messages):
     payload = {"model": MODEL, "messages": messages, "tools": TOOLS,
                "stream": False, "think": False,
-               "options": {"temperature": 0.15, "num_ctx": 8192, "num_predict": 2200}}
+               "options": {"temperature": 0.15, "num_ctx": 8192, "num_predict": 2200, "num_gpu": 0}}
     req = urllib.request.Request(BASE, data=json.dumps(payload).encode(),
                                  headers={"Content-Type":"application/json"})
     with urllib.request.urlopen(req, timeout=900) as response:
