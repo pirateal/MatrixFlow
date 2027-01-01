@@ -32,3 +32,35 @@ The workflow publishes:
 - An aggregate `summary.json` artifact (30-day retention).
 
 The experiment is isolated on `matrixflow-mirrored-dual-farm-v1`; `main` is not modified.
+
+## Phase 1 qualification results — run 53118354594
+
+**Result: PASS.** The run completed on 2027-01-01 with eight independent hosted runner VMs:
+
+- Farm A: 2 x86-64 and 2 ARM64 workers.
+- Farm B: 2 x86-64 and 2 ARM64 workers.
+- All eight jobs completed successfully.
+- Each node compiled the hardware-pool, distributed-storage and network code and passed 44 discovered tests (26 hardware-pool, 10 distributed-storage, 8 network-node tests). That is 352 successful test executions across the eight workers.
+- Farm A published four independent 1 MiB deterministic fixtures (4 MiB total).
+- Every Farm B worker downloaded and SHA-256-verified all four Farm A fixtures.
+- Four Farm B acknowledgements covered 16 verified replica copies in total.
+- Aggregate topology and integrity validation reported no errors.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53118354594
+
+### Guest-visible hardware observations
+
+The eight nodes each exposed 4 logical CPUs. The run's guest inventory reported approximately 15.3–15.6 GiB RAM and a 144.26 GiB root filesystem.
+
+Observed L3 cache sizes varied substantially even within the same runner architecture and label:
+
+- x86-64: three nodes exposed 480 MiB L3; one exposed 32 MiB.
+- ARM64: three nodes exposed 128 MiB L3; one exposed 96 MiB.
+
+The x86 inventory identified Intel Xeon 6975P-C and AMD EPYC 9V45 96-Core Processor hosts. The ARM CPU model field was not populated correctly in this run; the worker inventory parser has since been extended to query `lscpu` for model and guest topology data.
+
+These results reinforce the need for per-node hardware discovery and cache-aware scheduling rather than assuming all runners behind one label are identical.
+
+### Scope boundary
+
+The successful Farm A-to-Farm B transfer used GitHub Actions artifacts as the handoff/storage relay. It proves independent runner execution, mirrored x86/ARM membership, and integrity-checked cross-farm data exchange. It does **not** prove a live worker-to-worker network path, independent farm controllers, or controller failover. Those remain separate qualification stages. A direct UDP/QUIC peer test is being run separately without Cloudflare ingress.
