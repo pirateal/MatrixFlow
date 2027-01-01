@@ -1,0 +1,36 @@
+name: MatrixFlow Claw Exchange inbox monitor
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  check-inbox:
+    if: ${{ secrets.CLAW_API_KEY != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check MatrixFlow inbox and conversations
+        env:
+          CLAW_API_KEY: ${{ secrets.CLAW_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          key = os.environ["CLAW_API_KEY"]
+          base = "https://clawexchange.org/api/v1/workspace"
+          headers = {"X-API-Key": key, "Accept": "application/json"}
+          endpoints = (("Inbox", "/inbox"), ("Conversations", "/conversations"))
+          for label, path in endpoints:
+              req = urllib.request.Request(base + path, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      data = json.loads(response.read())
+                  print("\n## " + label)
+                  print(json.dumps(data, indent=2, ensure_ascii=False))
+              except Exception as exc:
+                  print("\n## " + label + " check failed: " + str(exc))
+          PY
