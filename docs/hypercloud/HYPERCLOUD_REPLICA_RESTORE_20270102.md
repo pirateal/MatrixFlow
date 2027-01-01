@@ -173,3 +173,20 @@ A restore cannot be requeued based on an absence claim. The new regression test 
 ### Current boundary
 
 This is authenticated worker evidence, not cryptographic hardware attestation. It proves consistency among the controller's checkpoint record and the worker's reported local manager, disk, storage and serial state; it does not prove a malicious or compromised worker is truthful. It does not establish authoritative source-worker fencing, protect against a partitioned old host resuming execution, or enable automatic lost-worker failover. The source-worker live/recent-heartbeat admission gate remains in place, and uncertain restore commands without complete proof remain quarantined.
+
+
+## Normal restore completion hardening — qualification pending
+
+The ordinary leased restore completion path now applies the same core integrity binding as uncertain-restore reconciliation. A successful restore result must:
+
+- use the VM ID deterministically derived from the command ID;
+- match the source VM, checkpoint blob and guest architecture in the queued command;
+- report verified checkpoint data, guest-ready serial proof, a running guest, and guest networking disabled;
+- match the SHA-256 and byte size from a controller-recorded completed checkpoint command for the exact source VM and blob; and
+- retain a source VM recorded stopped on a different worker.
+
+This closes a gap where an authenticated worker's ordinary restore completion could previously pass schema checks without the controller comparing the reported digest and size to its checkpoint receipt.
+
+Additional tests cover a valid ordinary restore completion, rejection of a digest not in the checkpoint receipt, rejection of a non-deterministic VM ID, mismatched worker-side VM specs, and a symlink presented as the restored disk. These latest hardening changes are awaiting a fresh full x86-64 and ARM64 qualification; do not count them as passed until both jobs complete successfully.
+
+The tracked checklist is [HYPERCLOUD_RECOVERY_ROADMAP_20270102.md](HYPERCLOUD_RECOVERY_ROADMAP_20270102.md).
