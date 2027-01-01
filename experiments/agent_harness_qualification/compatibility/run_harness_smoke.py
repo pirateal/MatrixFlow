@@ -53,17 +53,30 @@ def run_smolagents() -> dict[str, Any]:
 
     @tool
     def calc_tool(n: int) -> int:
-        """Calculate the exact sum of squares from 1 through n. n must be 1..10000."""
+        """Calculate the exact sum of squares from 1 through n.
+
+        Args:
+            n: Integer from 1 through 10000.
+        """
         return calculate_sum_squares(n)
 
     @tool
     def write_tool(filename: str, content: str) -> str:
-        """Write content to a simple filename in the isolated workspace."""
+        """Write content to a simple filename in the isolated workspace.
+
+        Args:
+            filename: Simple filename, without directory components.
+            content: Text content to write.
+        """
         return write_file(filename, content)
 
     @tool
     def read_tool(filename: str) -> str:
-        """Read a file from the isolated workspace."""
+        """Read a file from the isolated workspace.
+
+        Args:
+            filename: Simple filename, without directory components.
+        """
         return read_file(filename)
 
     model = OpenAIModel(
