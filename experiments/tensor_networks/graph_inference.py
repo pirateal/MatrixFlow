@@ -1,0 +1,162 @@
+"""Exact variable elimination for general pairwise Boolean tensor networks.
+
+The backend keeps factors local and sums variables as soon as their last
+neighbouring factors have been combined. A min-fill / estimated-table-size
+heuristic selects the elimination order. This supports reconvergent DAGs and
+explicit COPY fan-out without constructing a dense global truth tensor.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import prod
+
+import numpy as np
+
+from mftn_compiler import compile_boolean_circuit
+
+
+@dataclass(frozen=True)
+class EliminationStep:
+    variable: str
+    input_scope: tuple[str, ...]
+    output_scope: tuple[str, ...]
+    output_elements: int
+
+
+@dataclass(frozen=True)
+class InferenceResult:
+    count: int
+    elimination_order: tuple[str, ...]
+    steps: tuple[EliminationStep, ...]
+    peak_intermediate_elements: int
+    total_table_elements: int
+
+
+@dataclass
+class _Factor:
+    variables: tuple[str, ...]
+    values: np.ndarray
+
+
+def _factor_product(factors: list[_Factor]) -> _Factor:
+    if not factors:
+        return _Factor((), np.asarray(1, dtype=object))
+    variables = []
+    for factor in factors:
+        for name in factor.variables:
+            if name not in variables:
+                variables.append(name)
+    result = np.ones((2,) * len(variables), dtype=object)
+    for factor in factors:
+        shape = [1] * len(variables)
+        for axis, name in enumerate(factor.variables):
+            shape[variables.index(name)] = factor.values.shape[axis]
+        result = result * factor.values.reshape(shape)
+    return _Factor(tuple(variables), result)
+
+
+def _min_fill_variable(factors: list[_Factor], candidates: set[str]) -> str:
+    adjacency = {name: set() for name in candidates}
+    for factor in factors:
+        scope = [name for name in factor.variables if name in candidates]
+        for name in scope:
+            adjacency[name].update(other for other in scope if other != name)
+
+    def score(name):
+        neighbours = adjacency[name]
+        missing_edges = 0
+        ordered = sorted(neighbours)
+        for i, left in enumerate(ordered):
+            for right in ordered[i + 1:]:
+                if right not in adjacency[left]:
+                    missing_edges += 1
+        # Binary variables: induced table size is 2^(degree+1).
+        table_elements = 1 << (len(neighbours) + 1)
+        return (missing_edges, table_elements, name)
+
+    return min(candidates, key=score)
+
+
+def count_boolean_network_models(
+    netlist: dict,
+    output_values: dict[str, int] | None = None,
+) -> InferenceResult:
+    """Count all primary-input assignments yielding selected output values.
+
+    Unspecified outputs are marginalized (summed), not fixed. Output values
+    must refer to declared outputs. Counts use Python arbitrary-precision ints.
+    """
+    output_names = tuple(netlist.get("outputs", []))
+    fixed = {} if output_values is None else dict(output_values)
+    if not set(fixed).issubset(output_names):
+        raise ValueError("output_values contains a wire not declared as an output")
+    if any(value not in (0, 1) for value in fixed.values()):
+        raise ValueError("output values must be Boolean")
+
+    tensors = compile_boolean_circuit(netlist)
+    factors = [
+        _Factor(tuple(tensor.indices), np.asarray(tensor.data, dtype=object))
+        for tensor in tensors
+    ]
+
+    # Restrict observed outputs by slicing their factor axes, removing the
+    # fixed variables from the remaining network.
+    for name, value in fixed.items():
+        updated = []
+        for factor in factors:
+            if name not in factor.variables:
+                updated.append(factor)
+                continue
+            axis = factor.variables.index(name)
+            variables = factor.variables[:axis] + factor.variables[axis + 1:]
+            updated.append(_Factor(variables, np.take(factor.values, value, axis=axis)))
+        factors = updated
+
+    all_variables = set(netlist.get("inputs", []))
+    for tensor in tensors:
+        all_variables.update(tensor.indices)
+    remaining = set(all_variables) - set(fixed)
+    steps = []
+    order = []
+    peak = max((factor.values.size for factor in factors), default=1)
+    total_elements = sum(factor.values.size for factor in factors)
+
+    while remaining:
+        variable = _min_fill_variable(factors, remaining)
+        selected = [factor for factor in factors if variable in factor.variables]
+        if not selected:
+            # A declared but unconstrained Boolean input contributes a factor
+            # of two when summed.
+            remaining.remove(variable)
+            order.append(variable)
+            factors.append(_Factor((), np.asarray(2, dtype=object)))
+            continue
+
+        combined = _factor_product(selected)
+        axis = combined.variables.index(variable)
+        output_variables = (
+            combined.variables[:axis] + combined.variables[axis + 1:]
+        )
+        reduced = np.sum(combined.values, axis=axis, dtype=object)
+        factors = [factor for factor in factors if variable not in factor.variables]
+        factors.append(_Factor(output_variables, reduced))
+        remaining.remove(variable)
+        order.append(variable)
+        peak = max(peak, combined.values.size, reduced.size)
+        total_elements += combined.values.size + reduced.size
+        steps.append(EliminationStep(
+            variable=variable,
+            input_scope=combined.variables,
+            output_scope=output_variables,
+            output_elements=reduced.size,
+        ))
+
+    final = _factor_product(factors)
+    count = int(np.asarray(final.values, dtype=object).reshape(-1)[0])
+    return InferenceResult(
+        count=count,
+        elimination_order=tuple(order),
+        steps=tuple(steps),
+        peak_intermediate_elements=peak,
+        total_table_elements=total_elements,
+    )
