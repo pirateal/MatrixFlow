@@ -1,5 +1,6 @@
 name: MatrixFlow Model Cache Range Resume
 on:
+  workflow_dispatch:
   push:
     branches:
       - matrixflow-model-cache-range-resume-v1
