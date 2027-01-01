@@ -29,6 +29,7 @@ from pathlib import Path
 from tcp_mux import MuxTunnel
 from secure_tls_stream import TLSByteStream, certificate_sha256
 from virtual_port_map import VirtualPortRegistry
+from routed_device import MatrixFlowRoutedDevice
 
 MAX_HTTP_HEADER = 8192
 MAX_WS_MESSAGE = 128 * 1024
@@ -643,6 +644,15 @@ class BridgeController:
             raise ValueError("expected_reports must be in 1..64")
         self.expected_reports = expected_reports
         self.virtual_ports = virtual_ports or VirtualPortRegistry(self.workers)
+        self.routed_device = MatrixFlowRoutedDevice(
+            self.workers,
+            self.virtual_ports.port_services,
+            network=str(self.virtual_ports.network),
+            run_id=self.run_id,
+            lease_seconds=3600,
+            registry=self.virtual_ports,
+        )
+        self.route_sessions = {}
         self.pending = {}
         self.muxes = {}
         self.lock = threading.RLock()
@@ -709,6 +719,11 @@ class BridgeController:
             with self.lock:
                 if node_id in self.pending:
                     raise PermissionError("duplicate worker identity")
+                session_id = secrets.token_hex(16)
+                self.routed_device.register_authenticated_worker(
+                    node_id, node_id, self.run_id, session_id
+                )
+                self.route_sessions[node_id] = session_id
                 self.pending[node_id] = ws
                 print(json.dumps({"event": "worker_authenticated", "worker": node_id}), flush=True)
                 if len(self.pending) == len(self.workers) and not self.ready.is_set():
@@ -755,9 +770,14 @@ class BridgeController:
         if kind == "vport":
             if source not in self.source_workers:
                 raise PermissionError("this worker is not authorized to originate routes")
-            target, service = self.virtual_ports.resolve(
-                metadata.get("address"), metadata.get("port")
+            session_id = self.route_sessions.get(source)
+            if session_id is None:
+                raise PermissionError("source worker has no routed-device session")
+            self.routed_device.renew_lease(source, session_id)
+            route = self.routed_device.resolve(
+                source, metadata.get("address"), metadata.get("port")
             )
+            target, service = route["destination_worker"], route["service"]
             if self.routes.get(source) != target:
                 raise PermissionError("virtual address target is not permitted for this source")
             with self.lock:
