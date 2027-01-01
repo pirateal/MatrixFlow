@@ -109,15 +109,7 @@ jobs:
             exit 1
           fi
 
-          gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
-            "## MatrixFlow Swarm Deck is starting
-
-          **Phone dashboard:** $DASH_URL
-
-          This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is expected to remain available for about 60 minutes.
-
-          Open the link in Chrome on Android and use the tabs for Servers, AI Lab, Tools and Arcade. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
-
+          # Start the actual application before advertising its public URL.
           python experiments/hardware_pool/swarm_console.py \
             --relay-url "${RELAY_URL/https:/wss:}/mfrpc" \
             --tls-cert "$RUNNER_TEMP/controller.crt" \
@@ -130,7 +122,59 @@ jobs:
             --issue-number 526 \
             --database "$RUNNER_TEMP/matrixflow-swarm.sqlite3" \
             --timeout 300 --duration 3600 \
-            | tee "$RUNNER_TEMP/swarm-controller.log"
+            > "$RUNNER_TEMP/swarm-controller.log" 2>&1 &
+          CONTROLLER_PID=$!
+
+          cleanup() {
+            kill "$CONTROLLER_PID" "$DASH_TUNNEL_PID" "$RELAY_TUNNEL_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          # Require the local app and both public routes to answer correctly.
+          LOCAL_READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/api/v1/health | grep -q '"ok": true\|"ok":true'; then
+              LOCAL_READY=1
+              break
+            fi
+            if ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
+              cat "$RUNNER_TEMP/swarm-controller.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          if [ "$LOCAL_READY" -ne 1 ]; then
+            cat "$RUNNER_TEMP/swarm-controller.log"
+            echo "Dashboard application did not become healthy on localhost:8080"
+            exit 1
+          fi
+
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl -fsS "$DASH_URL/" | grep -q 'MATRIXFLOW / SWARM DECK' &&
+               curl -fsS "$DASH_URL/api/v1/health" | grep -q '"ok": true\|"ok":true'; then
+              PUBLIC_READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$PUBLIC_READY" -ne 1 ]; then
+            echo "Public dashboard failed HTTP content/health verification"
+            cat "$RUNNER_TEMP/dashboard-tunnel.log"
+            cat "$RUNNER_TEMP/swarm-controller.log"
+            exit 1
+          fi
+
+          gh issue comment 526 --repo "$GITHUB_REPOSITORY" --body \
+            "## MatrixFlow Swarm Deck is live
+
+          **Phone dashboard:** $DASH_URL
+
+          Verified before publishing: homepage serves the MatrixFlow Swarm Deck HTML and the public health endpoint reports healthy. This is an ephemeral, read-only dashboard for the live eight-runner preview. It shows sanitized CPU/cache/RAM/storage inventory, worker roles, task counts and events. The worker control relay is separate and requires the existing GitHub run/job authentication plus pinned inner TLS. No shell, SSH, Ollama port or worker RPC is exposed through the dashboard. The preview is expected to remain available for about 60 minutes.
+
+          Open the link in Chrome and use the tabs for Servers, AI Lab, Tools, Arcade and Network. AI Lab accepts an OpenAI-compatible endpoint you control; your API key stays in this browser tab and is sent directly to that endpoint."
+
+          wait "$CONTROLLER_PID"
 
       - name: Preserve controller report
         if: always()
