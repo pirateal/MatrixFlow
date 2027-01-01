@@ -59,7 +59,7 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 - The netlist frontend supports AND/OR/XOR/NAND/NOT and explicit COPY fan-out (one input wire to two named output wires). Every wire is constrained to one consumer unless copied.
 - An independent scalar evaluator provides a second implementation for exhaustive truth-table equivalence checks, including seeded generated gate chains.
 - The compiler rejects output wires that are also consumed unless an explicit COPY node branches the signal.
-- Greedy contraction planning now completes connected contractions before forming outer products between disconnected components.
+- Greedy contraction planning now completes connected contractions before forming outer products between disconnected components. The planner rejects indices appearing in more than two tensors; multiway connections must be represented explicitly with COPY or spider nodes.
 - An exact contraction-order oracle uses subset dynamic programming (O(3^n)), searches up to eight tensors, and minimizes peak intermediate elements first and estimated multiply-add work second. Planning uses shape-only metadata and does not contract or copy tensor data. It is a small-network reference, not a production planner.
 - The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
 - GitHub Actions runs exact tests and benchmark sweeps on Ubuntu x86-64 and ARM64.
