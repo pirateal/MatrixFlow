@@ -28,7 +28,7 @@ def run_campaign(
     timeout_seconds: float = 900.0,
     report_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Scale to eight authenticated workers, execute 54 tasks and verify all outputs."""
+    """Scale to eight authenticated workers, execute 65 tasks and verify all outputs."""
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be positive")
 
