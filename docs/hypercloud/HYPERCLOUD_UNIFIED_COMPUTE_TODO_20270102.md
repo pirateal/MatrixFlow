@@ -73,6 +73,26 @@ Both directors share the hardware profile, kernel interface, benchmark schema an
 - Unit tests: 171 HyperCloud tests and 39 HardwarePool tests passed on each architecture.
 - Artifacts: `hypercloud-kernel-lab-x86-64` and `hypercloud-kernel-lab-ARM64`, retained for 30 days.
 
+## Repeatability evidence — run 53170425317
+
+- [x] Six independent allocations completed successfully: three x86-64 and three ARM64.
+- [x] All five working-set profiles, all four MCCE strategies and all intermediate/final checksums matched across all six allocations.
+- [x] Aggregate report: [GitHub Actions run 53170425317](https://github.com/pirateal/MatrixFlow/actions/runs/53170425317); artifact: `matrixflow-mcce-repeatability-summary`.
+- x86 allocations included AMD EPYC 9V74, 9V45 and 7763 with AVX-512/AVX2 dispatch. ARM allocations included Neoverse-N2 and Neoverse-V3 with SVE dispatch.
+- Median 4D-lattice D/A speedups across the three allocations:
+  - x86-64: 1 MiB 1.018x; 4 MiB 1.091x (range 1.017–1.119x); 16 MiB 1.165x (1.045–1.189x); 64 MiB 1.062x (1.056–1.228x).
+  - ARM64: 1 MiB 1.050x (range 0.978–1.125x); 4 MiB 1.006x; 16 MiB 1.008x; 64 MiB 1.010x (1.006–1.041x).
+- Interpretation: the 4D lattice has a repeatable positive signal for larger x86-64 working sets; ARM64 shows small gains, with the 64 MiB profile positive across all three allocations. Cache-blocking alone and fusion alone do not show a consistent win. Keep the layouts selectable; do not make the lattice a universal default yet.
+- The six allocations are an initial repeatability sample. CPU models, cache capacities and ISA backends differ between allocations, so the results are per-architecture engineering evidence, not a controlled x86-versus-ARM comparison.
+
+## Remaining high-value work
+- [ ] Add an independent tensor-contraction workload and compare contraction order/layouts.
+- [ ] Add memory bandwidth, latency and pointer-chase tests with repeatability.
+- [ ] Inspect compiler vectorization reports and generated assembly for the GEMM kernels.
+- [ ] Prototype kernel registry and safe precompiled-kernel selection before attempting arbitrary JIT execution.
+- [ ] Qualify a small CPU-only AI inference model with explicit CPU backend and measured memory/tokens per second.
+- [ ] Compare host-native and QEMU guest compute when QEMU is installed; current hosted runner inventory shows KVM unavailable and QEMU absent in the kernel-lab jobs.
+
 ## Deliverables
 - Hardware inventory per architecture.
 - Native kernel benchmark JSON and validation output.
