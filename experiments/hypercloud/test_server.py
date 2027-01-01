@@ -104,6 +104,44 @@ class HypercloudTelemetryTests(unittest.TestCase):
             self.assertEqual(observed["elastic"]["active_online"], 3)
             self.assertEqual(observed["elastic"]["standby_online"], 1)
 
+    def test_reports_verified_vm_checkpoint_replica_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path=Path(tmp)/"pool.sqlite3"
+            pool=HardwarePool(db_path,active_capacity=1,standby_capacity=2,heartbeat_timeout=3600)
+            for worker_id in ("worker-a","worker-b","worker-c"):
+                pool.register(worker_id,{"cpu":{"architecture":"x86_64"}},["fp4.vector_add"])
+            queue=VmCommandQueue(db_path)
+            create=queue.enqueue_create("checkpoint-inventory-create","busybox-minimal","x86_64",
+                                         target_worker="worker-a")
+            lease=queue.claim("worker-a","x86_64")
+            queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                         {"vm_id":"vm-inventory","state":"running","disk_bytes":1048576})
+            stop=queue.enqueue_stop("checkpoint-inventory-stop","vm-inventory","worker-a")
+            lease=queue.claim("worker-a","x86_64")
+            queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
+                         {"vm_id":"vm-inventory","state":"stopped"})
+            checkpoint=queue.enqueue_checkpoint("checkpoint-inventory","vm-inventory","worker-a")
+            lease=queue.claim("worker-a","x86_64")
+            digest="c"*64
+            result={"vm_id":"vm-inventory","blob_id":"vm-checkpoint-inventory","sha256":digest,
+                    "size_bytes":1048576,"guest_architecture":"x86_64","verified":True}
+            queue.finish(checkpoint["command_id"],"worker-a",lease["lease_token"],result)
+            with sqlite3.connect(db_path) as db:
+                db.execute("CREATE TABLE vm_checkpoint_replications(command_id TEXT PRIMARY KEY,blob_id TEXT NOT NULL,source_worker TEXT NOT NULL,replica_workers_json TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,guest_architecture TEXT NOT NULL,state TEXT NOT NULL,error TEXT,updated_at REAL NOT NULL)")
+                db.execute("INSERT INTO vm_checkpoint_replications VALUES(?,?,?,?,?,?,?,'complete',NULL,?)",
+                    (checkpoint["command_id"],result["blob_id"],"worker-a",'["worker-b","worker-c"]',
+                     digest,1048576,"x86_64",time.time()))
+            observed=read_pool(db_path)
+            self.assertEqual(len(observed["vm_checkpoints"]),1)
+            item=observed["vm_checkpoints"][0]
+            self.assertEqual(item["source_vm_id"],"vm-inventory")
+            self.assertEqual(item["image_id"],"busybox-minimal")
+            self.assertEqual(item["replica_workers"],["worker-b","worker-c"])
+            self.assertEqual([x["role"] for x in item["replica_status"]],["standby","standby"])
+            view=snapshot(db_path,Path(tmp)/"storage")
+            self.assertEqual(view["components"]["virtual_machines"]["checkpoints"][0]["blob_id"],
+                             "vm-checkpoint-inventory")
+
     def test_discovers_storage_node_from_blob_index(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
