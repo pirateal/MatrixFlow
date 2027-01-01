@@ -46,7 +46,7 @@ jobs:
           pip install --upgrade pip huggingface_hub
       - name: Download Q4_K_M GGUF
         env:
-          HF_REPO: ${{{ matrix.hf_repo }
+          HF_REPO: ${{ matrix.hf_repo }}
         run: |
           . .venv/bin/activate
           python - <<'PY'
@@ -143,9 +143,9 @@ jobs:
       - name: Publish summary
         if: always()
         env:
-          MODEL_NAME: ${{{ matrix.model_name }
-          HF_REPO: ${{{ matrix.hf_repo }
-          OPENCODE_OUTCOME: ${{{ steps.opencode_test.outcome }
+          MODEL_NAME: ${{ matrix.model_name }}
+          HF_REPO: ${{ matrix.hf_repo }}
+          OPENCODE_OUTCOME: ${{ steps.opencode_test.outcome }}
         run: |
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import os,pathlib
@@ -162,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: moe-opencode-${{{ matrix.model_id }
+          name: moe-opencode-${{ matrix.model_id }}
           path: results/
           if-no-files-found: warn
           retention-days: 30
