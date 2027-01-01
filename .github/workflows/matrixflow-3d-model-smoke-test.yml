@@ -224,13 +224,13 @@ jobs:
           colors = np.stack([np.asarray(pc.channels[k]) for k in ("R","G","B")], axis=1)
           out = "model-test-output/point-e/cube.ply"
           with open(out, "w") as f:
-              f.write("ply\\nformat ascii 1.0\\n")
-              f.write(f"element vertex {len(coords)}\\n")
-              f.write("property float x\\nproperty float y\\nproperty float z\\n")
-              f.write("property uchar red\\nproperty uchar green\\nproperty uchar blue\\nend_header\\n")
+              f.write("ply\nformat ascii 1.0\n")
+              f.write(f"element vertex {len(coords)}\n")
+              f.write("property float x\nproperty float y\nproperty float z\n")
+              f.write("property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n")
               for xyz, rgb in zip(coords, colors):
                   r,g,b = (np.clip(rgb,0,1)*255).astype(int)
-                  f.write(f"{xyz[0]} {xyz[1]} {xyz[2]} {r} {g} {b}\\n")
+                  f.write(f"{xyz[0]} {xyz[1]} {xyz[2]} {r} {g} {b}\n")
           assert len(coords) >= 512
           print("POINTE_CUBE_POINTCLOUD=PASS", len(coords))
           PY
