@@ -2,9 +2,17 @@ name: MatrixFlow Distributed Storage Foundation
 on:
   push:
     branches: [matrixflow-distributed-storage-model-cache-v1]
-    paths: [experiments/distributed_storage/**, .github/workflows/matrixflow-distributed-storage.yml]
+    paths:
+      - "experiments/distributed_storage/**"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/network_node/tcp_mux.py"
+      - ".github/workflows/matrixflow-distributed-storage.yml"
   pull_request:
-    paths: [experiments/distributed_storage/**, .github/workflows/matrixflow-distributed-storage.yml]
+    paths:
+      - "experiments/distributed_storage/**"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/network_node/tcp_mux.py"
+      - ".github/workflows/matrixflow-distributed-storage.yml"
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +30,19 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Identify runner
-        run: python3 -c "import platform; print(platform.machine(), platform.platform())"
-      - name: Run storage tests
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Identify runner and compile storage fabric
+        env:
+          PYTHONPATH: experiments/distributed_storage:experiments/network_node:experiments/hardware_pool
+        run: |
+          python3 -c "import platform; print(platform.machine(), platform.platform())"
+          python3 -m py_compile experiments/distributed_storage/*.py
+          python3 -m py_compile experiments/hardware_pool/pool_fabric.py
+      - name: Run storage engine and MuxTunnel service tests
+        env:
+          PYTHONPATH: experiments/distributed_storage:experiments/network_node:experiments/hardware_pool
         run: python3 -m unittest discover -s experiments/distributed_storage -p 'test_*.py' -v
