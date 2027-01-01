@@ -13,11 +13,11 @@ permissions:
 
 concurrency:
   group: matrixflow-neural-cache-six-runner
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   cpu-experiments:
-    name: \${{ matrix.lane }}
+    name: ${{ matrix.lane }}
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -48,13 +48,13 @@ jobs:
             engine: bitnet
             threads: 4
 
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       CUDA_VISIBLE_DEVICES: ""
       GGML_CUDA: "OFF"
-      OMP_NUM_THREADS: \${{ matrix.threads }}
-      OPENBLAS_NUM_THREADS: \${{ matrix.threads }}
+      OMP_NUM_THREADS: ${{ matrix.threads }}
+      OPENBLAS_NUM_THREADS: ${{ matrix.threads }}
 
     steps:
       - name: Checkout MatrixFlow experiment
@@ -68,10 +68,10 @@ jobs:
         run: |
           mkdir -p results
           {
-            echo "lane=\${{ matrix.lane }}"
-            echo "runner=\${{ matrix.runner }}"
-            echo "engine=\${{ matrix.engine }}"
-            echo "threads=\${{ matrix.threads }}"
+            echo "lane=${{ matrix.lane }}"
+            echo "runner=${{ matrix.runner }}"
+            echo "engine=${{ matrix.engine }}"
+            echo "threads=${{ matrix.threads }}"
             uname -a
             lscpu
             echo "--- cache topology ---"
@@ -122,7 +122,7 @@ jobs:
         run: |
           ./llama.cpp/build/bin/llama-bench \
             -m models/qwen2.5-0.5b-q4_k_m.gguf \
-            -p 512 -n 128 -r 3 -t "\${{ matrix.threads }}" \
+            -p 512 -n 128 -r 3 -t "${{ matrix.threads }}" \
             | tee results/qwen-llama-bench.txt
 
       - name: Verify actual Qwen text generation
@@ -132,11 +132,17 @@ jobs:
           ./llama.cpp/build/bin/llama-cli \
             -m models/qwen2.5-0.5b-q4_k_m.gguf \
             -p "Explain how CPU cache locality can accelerate matrix multiplication." \
-            -n 96 -t "\${{ matrix.threads }}" --temp 0 \
+            -n 96 -t "${{ matrix.threads }}" --temp 0 \
             --no-display-prompt --simple-io \
             > results/qwen-generation.txt
           test -s results/qwen-generation.txt
           cat results/qwen-generation.txt
+
+      - name: Select Python for BitNet
+        if: matrix.engine == 'bitnet'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10.14'
 
       - name: Install BitNet CPU build dependencies
         if: matrix.engine == 'bitnet'
@@ -172,12 +178,12 @@ jobs:
           MODEL="$(cat results/bitnet-model-path.txt)"
           cd BitNet
           python3 utils/e2e_benchmark.py \
-            -m "$MODEL" -p 256 -n 128 -t "\${{ matrix.threads }}" \
+            -m "$MODEL" -p 256 -n 128 -t "${{ matrix.threads }}" \
             2>&1 | tee ../results/bitnet-e2e-benchmark.txt
           python3 run_inference.py \
             -m "$MODEL" \
             -p "Explain how CPU cache locality can accelerate matrix multiplication." \
-            -n 96 -t "\${{ matrix.threads }}" \
+            -n 96 -t "${{ matrix.threads }}" \
             2>&1 | tee ../results/bitnet-generation.txt
 
       - name: Save environment and results
@@ -201,7 +207,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: neural-cache-\${{ matrix.lane }}
+          name: neural-cache-${{ matrix.lane }}
           path: results/
           if-no-files-found: warn
           retention-days: 30
