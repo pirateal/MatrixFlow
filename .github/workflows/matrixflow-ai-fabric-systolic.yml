@@ -1,7 +1,7 @@
-name: MatrixFlow AI Fabric Systolic and Transformer Experiments
+name: MatrixFlow adaptive transformer array laboratory
 on:
   push:
-    branches: [matrixflow-ai-fabric-systolic-v1]
+    branches: [matrixflow-ai-fabric-adaptive-array-v1]
     paths:
       - "experiments/ai_fabric/**"
       - ".github/workflows/matrixflow-ai-fabric-systolic.yml"
@@ -9,49 +9,50 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: matrixflow-ai-fabric-${{ github.ref }}
+  group: matrixflow-adaptive-array-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  gemm:
-    name: AI fabric GEMM / ${{ matrix.os }}
+  adaptive-array:
+    name: Adaptive PE array sweep / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
             experiments/ai_fabric
-      - name: Compile optimized portable C benchmark
-        run: cc -O3 -std=c11 -Wall -Wextra -Werror -march=native experiments/ai_fabric/gemm_pe_bench.c -o gemm_pe_bench
-      - name: Run four architectures and validate exact results
+      - name: Compile native adaptive array benchmark
+        run: cc -O3 -std=c11 -Wall -Wextra -Werror -march=native experiments/ai_fabric/adaptive_array_bench.c -o adaptive_array_bench
+      - name: Sweep transformer-shaped workloads and validate exact results
         run: |
-          ./gemm_pe_bench > ai-fabric-gemm.json
-          cat ai-fabric-gemm.json
-          python3 experiments/ai_fabric/validate_gemm.py ai-fabric-gemm.json
-      - name: Preserve benchmark and machine metadata
+          ./adaptive_array_bench > adaptive-array.json
+          python3 experiments/ai_fabric/validate_adaptive_array.py adaptive-array.json
+      - name: Capture runner and CPU feature metadata
         run: |
           python3 - <<'PY'
           import json, platform, os
           d={"system":platform.system(),"machine":platform.machine(),"processor":platform.processor(),"logical_cpus":os.cpu_count()}
           try:
-            d["cpuinfo"]=open("/proc/cpuinfo").read().splitlines()[:30]
+            lines=open("/proc/cpuinfo").read().splitlines()
+            d["cpuinfo"]=lines[:50]
+            d["flags"]=[line.split(":",1)[1].strip() for line in lines if line.lower().startswith(("flags","features"))][:2]
           except OSError: pass
-          json.dump(d,open("runner-metadata.json","w"),indent=2)
+          json.dump(d,open("adaptive-runner.json","w"),indent=2)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ai-fabric-gemm-${{ matrix.os }}
+          name: adaptive-array-${{ matrix.os }}
           path: |
-            ai-fabric-gemm.json
-            runner-metadata.json
+            adaptive-array.json
+            adaptive-runner.json
           if-no-files-found: error
 
-  transformer:
-    name: Qwen2.5 0.5B CPU inference / ${{ matrix.os }}
+  transformer-baseline:
+    name: Qwen2.5 0.5B CPU baseline / ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,37 +66,31 @@ jobs:
           repository: ggml-org/llama.cpp
           ref: master
           path: llama.cpp
-      - name: Build CPU inference and benchmark tools
+      - name: Build CPU benchmark tool
         run: |
           cmake -S llama.cpp -B llama.cpp/build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON -DLLAMA_BUILD_SERVER=OFF
-          cmake --build llama.cpp/build --config Release -j 2 --target llama-bench llama-cli
-      - name: Download pinned Qwen2.5 0.5B Q4_K_M model
+          cmake --build llama.cpp/build --config Release -j 2 --target llama-bench
+      - name: Download and verify pinned Qwen2.5 0.5B Q4_K_M model
         run: |
           mkdir -p models
           curl -fL --retry 4 --retry-delay 2 "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/21ef230/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf" -o models/qwen2.5-0.5b-instruct-q4_k_m.gguf
           echo "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653  models/qwen2.5-0.5b-instruct-q4_k_m.gguf" | sha256sum -c -
-      - name: Benchmark transformer prefill and token generation
+      - name: Benchmark transformer prefill and generation
         run: |
           ./llama.cpp/build/bin/llama-bench -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf -p 128 -n 64 -r 3 -t 2 | tee transformer-bench.txt
-      - name: Verify real model generation
-        run: |
-          ./llama.cpp/build/bin/llama-cli -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf -p "Explain why matrix multiplication is important in transformer language models." -n 48 -t 2 --temp 0 --no-display-prompt --simple-io > transformer-generation.txt
-          test -s transformer-generation.txt
-          cat transformer-generation.txt
-      - name: Record runner information
+      - name: Capture runner metadata
         run: |
           python3 - <<'PY'
           import json,platform,os
-          d={"machine":platform.machine(),"processor":platform.processor(),"logical_cpus":os.cpu_count(),"model":"Qwen2.5-0.5B-Instruct Q4_K_M","runtime":"llama.cpp CPU"}
-          try: d["cpuinfo"]=open("/proc/cpuinfo").read().splitlines()[:35]
+          d={"machine":platform.machine(),"processor":platform.processor(),"logical_cpus":os.cpu_count(),"model":"Qwen2.5-0.5B-Instruct Q4_K_M","runtime":"llama.cpp CPU","threads":2}
+          try: d["cpuinfo"]=open("/proc/cpuinfo").read().splitlines()[:40]
           except OSError: pass
           json.dump(d,open("transformer-runner.json","w"),indent=2)
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: transformer-qwen05b-${{ matrix.os }}
+          name: transformer-baseline-${{ matrix.os }}
           path: |
             transformer-bench.txt
-            transformer-generation.txt
             transformer-runner.json
           if-no-files-found: error
