@@ -11,10 +11,12 @@ STARTED=time.time(); MAX_SECONDS=min(int(os.environ.get("SESSION_MINUTES","60"))
 HISTORY=[]; LOCK=threading.Lock()
 BLOCKED=("sudo ","shutdown","reboot","mkfs","dd if=",":(){",">/dev/","rm -rf /","chmod -R 777 /")
 def remaining(): return max(0,int(MAX_SECONDS-(time.time()-STARTED)))
-def ollama_chat(messages):
-    body=json.dumps({"model":MODEL,"messages":messages,"stream":False}).encode()
+def ollama_chat(messages, tools=None):
+    payload={"model":MODEL,"messages":messages,"stream":False}
+    if tools: payload["tools"]=tools
+    body=json.dumps(payload).encode()
     req=Request("http://127.0.0.1:11434/api/chat",data=body,headers={"Content-Type":"application/json"})
-    with urlopen(req,timeout=180) as r: return json.loads(r.read()).get("message",{}).get("content","")
+    with urlopen(req,timeout=180) as r: return json.loads(r.read()).get("message",{})
 def ollama_ready():
     try:
         with urlopen("http://127.0.0.1:11434/api/tags",timeout=2) as r: return r.status==200
@@ -49,14 +51,26 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/api/chat":
             prompt=str(data.get("message","")).strip()
             if not prompt or len(prompt)>8000: self.send_json(400,{"error":"Message must contain 1–8000 characters"}); return
-            system=("You are the MatrixFlow Linux workstation assistant. Be practical and concise. You may explain commands and propose exact terminal commands, but cannot execute them from chat. The user runs commands in the Terminal panel and explicitly approves each execution. Ask clarifying questions when goals are unclear. Never claim a command ran unless its terminal result is supplied.")
+            system=("You are the MatrixFlow Linux workstation agent. Be practical and concise. You have one tool, shell.propose, for proposing a Linux shell command. Use it when the user's task requires inspecting or changing the runner. IMPORTANT: proposing a command does not execute it. The user must review and approve every command in the terminal panel. Prefer small, reversible steps; inspect before modifying; explain risks; never propose destructive or privileged operations without explaining why. Ask clarifying questions when goals are unclear. Never claim a command ran unless its terminal result is supplied.")
+            tools=[{"type":"function","function":{"name":"shell_propose","description":"Propose one shell command for the user to review and explicitly approve in the terminal. This does not execute the command.","parameters":{"type":"object","properties":{"command":{"type":"string","description":"One Linux shell command, preferably a single safe step."},"reason":{"type":"string","description":"Brief explanation of what the command will do."}},"required":["command","reason"]}}}]
             with LOCK:
                 HISTORY.append({"role":"user","content":prompt})
                 messages=[{"role":"system","content":system}]+[{"role":m["role"],"content":m["content"]} for m in HISTORY[-24:] if m["role"] in ("user","assistant")]
             try:
-                answer=ollama_chat(messages)
+                response=ollama_chat(messages,tools)
+                answer=response.get("content","") or ""
+                calls=response.get("tool_calls",[]) or []
+                proposal=None
+                if calls:
+                    fn=calls[0].get("function",{})
+                    args=fn.get("arguments",{})
+                    if isinstance(args,str):
+                        try: args=json.loads(args)
+                        except Exception: args={}
+                    proposal={"command":str(args.get("command",""))[:2000],"reason":str(args.get("reason",""))[:1000]}
+                    answer=(answer+"\n\n" if answer else "")+"I have prepared a command for you to review. It will not run until you approve it in the terminal."
                 with LOCK: HISTORY.append({"role":"assistant","content":answer})
-                self.send_json(200,{"reply":answer})
+                self.send_json(200,{"reply":answer,"proposal":proposal})
             except Exception as e: self.send_json(502,{"error":"Local model unavailable: "+str(e)})
             return
         if self.path=="/api/command":
