@@ -1,8 +1,9 @@
 """Contraction planning for small exact MatrixFlow tensor networks.
 
-The planner is intentionally transparent: greedy pair selection minimizes the
-estimated number of elements in the resulting intermediate tensor. It reports
-an estimate, not measured hardware performance.
+The greedy planner is a practical heuristic. The exact planner keeps a
+Pareto frontier of (peak intermediate elements, estimated work) for every
+subset: retaining only the lexicographically best subplan is not generally
+valid because a parent contraction can mask a child's peak-memory difference.
 """
 from __future__ import annotations
 
@@ -49,21 +50,16 @@ class TensorSpec:
         return prod(self.shape)
 
 
-def _result_shape(left: Tensor, right: Tensor):
+def _result_shape(left: Tensor | TensorSpec, right: Tensor | TensorSpec):
     shared = tuple(i for i in left.indices if i in right.indices)
     for idx in shared:
         if left.dimensions[idx] != right.dimensions[idx]:
             raise ValueError(f"dimension mismatch on index {idx!r}")
     dims = [left.dimensions[i] for i in left.indices if i not in shared]
     dims += [right.dimensions[i] for i in right.indices if i not in shared]
-    result_elements = 1
-    for dim in dims:
-        result_elements *= dim
-    reduction = 1
-    for idx in shared:
-        reduction *= left.dimensions[idx]
+    result_elements = prod(dims)
+    reduction = prod(left.dimensions[idx] for idx in shared)
     return shared, result_elements, result_elements * reduction
-
 
 
 def _merge_spec(left: TensorSpec, right: TensorSpec) -> TensorSpec:
@@ -77,13 +73,8 @@ def _merge_spec(left: TensorSpec, right: TensorSpec) -> TensorSpec:
     return TensorSpec(indices, shape)
 
 
-
 def _validate_pairwise_indices(tensors: list[Tensor]) -> None:
-    """Require each named bond to occur in at most two input tensors.
-
-    A leg appearing in three or more tensors is a hyperedge and needs an
-    explicit copy/spider tensor before ordinary pairwise contraction planning.
-    """
+    """Require each named bond to occur in at most two input tensors."""
     occurrences = {}
     for tensor in tensors:
         for index in tensor.indices:
@@ -95,8 +86,9 @@ def _validate_pairwise_indices(tensors: list[Tensor]) -> None:
             f"nodes: {sorted(repeated)}"
         )
 
+
 def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
-    """Choose the pair with the smallest result tensor, then lowest work."""
+    """Choose the pair with smallest result, preferring connected contractions."""
     if not tensors:
         raise ValueError("at least one tensor is required")
     _validate_pairwise_indices(tensors)
@@ -109,9 +101,6 @@ def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
         for i in range(len(active)):
             for j in range(i + 1, len(active)):
                 shared, size, work = _result_shape(active[i], active[j])
-                # Finish connected contractions before forming outer products
-                # between disconnected components. This avoids growing a
-                # Cartesian product while useful local reductions remain.
                 disconnected_penalty = 0 if shared else 1
                 candidates.append((disconnected_penalty, size, work, i, j, shared))
         _, size, work, i, j, shared = min(candidates)
@@ -124,12 +113,13 @@ def greedy_plan(tensors: list[Tensor]) -> ContractionPlan:
     return ContractionPlan(tuple(steps), peak, total_work)
 
 
-
 def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionPlan:
-    """Find the lexicographically minimum (peak elements, total work) plan.
+    """Find the global lexicographic minimum (peak elements, total work).
 
-    Uses subset dynamic programming rather than enumerating every pairwise
-    contraction sequence. This remains exponential (O(3**n)) and is intended
+    Subset DP stores every non-dominated (peak, work) state. This Pareto
+    frontier is necessary: a later, larger intermediate can mask differences
+    in a subplan's peak, making a locally lexicographically-best subplan
+    globally suboptimal on total work. The search is exponential and intended
     as a small-network oracle, not a production planner.
     """
     if not tensors:
@@ -140,62 +130,85 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
 
     count = len(tensors)
     specs = [TensorSpec(t.indices, tuple(t.data.shape)) for t in tensors]
-    # Each subset stores its canonical contracted tensor metadata, objective, and
-    # the two smaller subsets selected for its final contraction.
-    states = {}
-    for i, tensor in enumerate(tensors):
-        mask = 1 << i
-        states[mask] = {
-            "tensor": specs[i],
-            "peak": specs[i].size,
+    # A state is a contraction tree for one subset. Child-state references
+    # preserve the exact Pareto choice during reconstruction.
+    states: dict[int, list[dict]] = {}
+    for i, tensor in enumerate(specs):
+        states[1 << i] = [{
+            "tensor": tensor,
+            "peak": tensor.size,
             "work": 0,
             "split": None,
-        }
+            "left_state": None,
+            "right_state": None,
+        }]
 
     for subset_size in range(2, count + 1):
         for mask in range(1, 1 << count):
             if mask.bit_count() != subset_size:
                 continue
-            best = None
+            candidates: list[dict] = []
             left_mask = (mask - 1) & mask
             while left_mask:
                 right_mask = mask ^ left_mask
                 if right_mask and left_mask < right_mask:
-                    left_state = states[left_mask]
-                    right_state = states[right_mask]
-                    shared, size, work = _result_shape(
-                        left_state["tensor"], right_state["tensor"]
-                    )
-                    merged = _merge_spec(left_state["tensor"], right_state["tensor"])
-                    peak = max(left_state["peak"], right_state["peak"], size)
-                    total_work = left_state["work"] + right_state["work"] + work
-                    score = (peak, total_work, left_mask, right_mask)
-                    if best is None or score < best["score"]:
-                        best = {
-                            "tensor": merged,
-                            "peak": peak,
-                            "work": total_work,
-                            "split": (left_mask, right_mask),
-                            "score": score,
-                        }
+                    for left_state in states[left_mask]:
+                        for right_state in states[right_mask]:
+                            shared, size, work = _result_shape(
+                                left_state["tensor"], right_state["tensor"]
+                            )
+                            merged = _merge_spec(
+                                left_state["tensor"], right_state["tensor"]
+                            )
+                            candidates.append({
+                                "tensor": merged,
+                                "peak": max(left_state["peak"], right_state["peak"], size),
+                                "work": left_state["work"] + right_state["work"] + work,
+                                "split": (left_mask, right_mask),
+                                "left_state": left_state,
+                                "right_state": right_state,
+                                "shared": shared,
+                                "result_elements": size,
+                                "step_work": work,
+                            })
                 left_mask = (left_mask - 1) & mask
-            states[mask] = best
+
+            # Keep only non-dominated objective pairs. For equal pairs, retain
+            # the first deterministic split encountered.
+            frontier: list[dict] = []
+            for candidate in sorted(
+                candidates,
+                key=lambda s: (s["peak"], s["work"], s["split"]),
+            ):
+                if any(
+                    existing["peak"] <= candidate["peak"]
+                    and existing["work"] <= candidate["work"]
+                    for existing in frontier
+                ):
+                    continue
+                frontier = [
+                    existing for existing in frontier
+                    if not (
+                        candidate["peak"] <= existing["peak"]
+                        and candidate["work"] <= existing["work"]
+                    )
+                ]
+                frontier.append(candidate)
+            states[mask] = frontier
 
     full_mask = (1 << count) - 1
-    final_state = states[full_mask]
+    final_state = min(states[full_mask], key=lambda s: (s["peak"], s["work"]))
 
-    # Reconstruct a valid sequence using the same active-list convention as
-    # execute_plan. The chosen tree is independent of the temporary list order.
     active = [(1 << i, spec) for i, spec in enumerate(specs)]
     steps: list[ContractionStep] = []
 
-    def emit(mask: int) -> None:
-        split = states[mask]["split"]
+    def emit(state: dict, mask: int) -> None:
+        split = state["split"]
         if split is None:
             return
         left_mask, right_mask = split
-        emit(left_mask)
-        emit(right_mask)
+        emit(state["left_state"], left_mask)
+        emit(state["right_state"], right_mask)
         left_pos = next(i for i, (item_mask, _) in enumerate(active)
                         if item_mask == left_mask)
         right_pos = next(i for i, (item_mask, _) in enumerate(active)
@@ -205,13 +218,12 @@ def optimal_plan(tensors: list[Tensor], *, max_tensors: int = 8) -> ContractionP
         shared, size, work = _result_shape(left_tensor, right_tensor)
         merged = _merge_spec(left_tensor, right_tensor)
         steps.append(ContractionStep(i, j, shared, size, work))
-        active[:] = [
-            item for k, item in enumerate(active) if k not in (i, j)
-        ]
+        active[:] = [item for k, item in enumerate(active) if k not in (i, j)]
         active.append((mask, merged))
 
-    emit(full_mask)
+    emit(final_state, full_mask)
     return ContractionPlan(tuple(steps), final_state["peak"], final_state["work"])
+
 
 def execute_plan(tensors: list[Tensor], plan: ContractionPlan) -> Tensor:
     """Execute the selected deterministic pair sequence on fresh tensors."""
