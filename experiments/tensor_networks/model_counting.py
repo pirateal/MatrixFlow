@@ -7,7 +7,8 @@ import numpy as np
 
 from contraction_planner import execute_plan, greedy_plan
 from mftn import Tensor
-from mftn_compiler import compile_boolean_circuit
+from mftn_compiler import compile_boolean_network
+from network_ir import TensorNetwork
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,8 @@ def count_models(
     if not inputs:
         raise ValueError("at least one primary input is required")
 
-    tensors = compile_boolean_circuit(netlist)
+    network = compile_boolean_network(netlist)
+    tensors = list(network.tensors)
     sum_vector = np.ones(2, dtype=np.int64)
     for wire in inputs:
         tensors.append(Tensor(sum_vector, (wire,)))
@@ -63,6 +65,10 @@ def count_models(
         ) if wire == output else sum_vector
         tensors.append(Tensor(selector, (wire,)))
 
+    # Every declared open leg has now received a selector; validate the
+    # resulting closed network before selecting a contraction order.
+    closed_network = TensorNetwork(tuple(tensors), ())
+    tensors = list(closed_network.tensors)
     plan = greedy_plan(tensors)
     scalar = execute_plan(tensors, plan)
     if scalar.indices or scalar.data.ndim != 0:
