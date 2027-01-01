@@ -22,10 +22,14 @@ class TensorTrainTests(unittest.TestCase):
             np.array([1.5, -2.0]),
         ]
         dense = np.einsum("i,j,k,l->ijkl", *factors)
-        train = decompose(dense)
+        train = decompose(dense, max_bond_dim=1)
         rebuilt = reconstruct(train)
         np.testing.assert_allclose(rebuilt, dense, rtol=1e-12, atol=1e-12)
         self.assertEqual(train.max_bond_dimension, 1)
+        self.assertLessEqual(
+            np.linalg.norm(dense - rebuilt),
+            train.discarded_frobenius_bound + 1e-10,
+        )
         self.assertLess(train.storage_elements, train.dense_elements)
 
     def test_truncation_reports_conservative_error_bound(self):
