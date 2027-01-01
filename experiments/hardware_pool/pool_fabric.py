@@ -352,8 +352,45 @@ def run_controller(args):
                         "tasks_per_worker":distribution}
                 stages.append(record)
                 print("MATRIXFLOW_HYPERCLOUD_SCALING_STAGE",json.dumps(record,sort_keys=True),flush=True)
+            # Also measure the natural scheduler without worker affinity.
+            free_specs=[]
+            for tile_index,(y0,x0) in enumerate(
+                ((y,x) for y in range(0,full_height,tile_size)
+                       for x in range(0,full_width,tile_size))):
+                payload={"full_width":full_width,"full_height":full_height,
+                         "x0":x0,"y0":y0,"width":tile_size,"height":tile_size,
+                         "max_iter":max_iter}
+                expected=mandelbrot_tile(payload)
+                free_specs.append((f"hypercloud-mandelbrot-unpinned-{tile_index:03d}",expected,payload))
+            free_started=time.monotonic()
+            for task_id,expected,payload in free_specs:
+                manager.submit(task_id,"mandelbrot.tile",payload,max_attempts=2)
+            free_deadline=time.monotonic()+args.failover_timeout
+            while time.monotonic()<free_deadline:
+                free_states=[manager.task(item[0]) for item in free_specs]
+                if all(t["status"]=="completed" for t in free_states):
+                    break
+                if any(t["status"]=="failed" for t in free_states):
+                    raise RuntimeError("unconstrained scheduler stage contains failed tasks")
+                time.sleep(.1)
+            else:
+                raise TimeoutError("unconstrained 8-worker scheduler stage timed out")
+            free_elapsed=time.monotonic()-free_started
+            free_states=[manager.task(item[0]) for item in free_specs]
+            free_distribution={}
+            for task,(task_id,expected,payload) in zip(free_states,free_specs):
+                output=(task["result"] or {}).get("output",{})
+                if task["worker_id"] not in active:
+                    raise AssertionError(f"{task_id} executed on an unknown worker")
+                if output.get("sha256")!=expected["sha256"] or output.get("pixels")!=expected["pixels"]:
+                    raise AssertionError(f"{task_id} failed unconstrained tile verification")
+                free_distribution[task["worker_id"]]=free_distribution.get(task["worker_id"],0)+1
+            free_record={"workers_available":8,"tasks":len(free_states),"pixels":full_width*full_height,
+                         "wall_seconds":free_elapsed,"pixels_per_second":(full_width*full_height)/free_elapsed,
+                         "tasks_per_worker":free_distribution}
+            print("MATRIXFLOW_HYPERCLOUD_UNPINNED_STAGE",json.dumps(free_record,sort_keys=True),flush=True)
             print("MATRIXFLOW_HYPERCLOUD_POOL_SCALED_MANDELBROT_PASS",
-                  json.dumps({"workers":active,"stages":stages},sort_keys=True),flush=True)
+                  json.dumps({"workers":active,"stages":stages,"unconstrained_stage":free_record},sort_keys=True),flush=True)
             return 0
 
         snap=manager.snapshot()
