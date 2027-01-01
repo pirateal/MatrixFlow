@@ -24,10 +24,10 @@ HOST_ARCH="$(uname -m)"
 [[ "$ARCH" == "$HOST_ARCH" ]] || { echo "Refusing cross-architecture guest: requested=$ARCH host=$HOST_ARCH" >&2; exit 5; }
 
 install -m 0755 "$(command -v busybox)" "$ROOTFS/bin/busybox"
-busybox --install -s "$ROOTFS/bin"
-# Use a real executable at /bin/sh instead of relying on a symlink in initramfs.
-sudo cp "$ROOTFS/bin/busybox" "$ROOTFS/bin/sh"
-sudo chmod 0755 "$ROOTFS/bin/sh"
+# Use relative applet links so they resolve inside the guest, not to host /usr/bin.
+for applet in sh mount uname sync poweroff; do
+  ln -sf busybox "$ROOTFS/bin/$applet"
+done
 sudo mknod -m 600 "$ROOTFS/dev/console" c 5 1
 sudo mknod -m 666 "$ROOTFS/dev/null" c 1 3
 
