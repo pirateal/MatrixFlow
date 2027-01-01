@@ -101,11 +101,19 @@ class BlobStore:
         if blob is None: raise KeyError(bid)
         return blob,rows
     def read_chunk(self,bid,index):
-        """Read one stored chunk only after validating its size and content digest."""
-        blob,rows=self._rows(bid)
-        if not isinstance(index,int) or not 0<=index<blob["total_chunks"]:
-            raise IndexError("invalid chunk index")
-        row=next((item for item in rows if item["chunk_index"]==index),None)
+        """Read one chunk using the indexed key, without loading its full manifest."""
+        with self._db() as db:
+            blob=db.execute(
+                "SELECT total_size,chunk_size,total_chunks FROM blobs WHERE blob_id=?",
+                (bid,),
+            ).fetchone()
+            if blob is None: raise KeyError(bid)
+            if type(index) is not int or not 0<=index<blob["total_chunks"]:
+                raise IndexError("invalid chunk index")
+            row=db.execute(
+                "SELECT sha256,size_bytes FROM chunks WHERE blob_id=? AND chunk_index=?",
+                (bid,index),
+            ).fetchone()
         if row is None: raise IncompleteBlobError(f"missing chunk {index}")
         path=self._path(row["sha256"])
         if not path.is_file(): raise IncompleteBlobError(f"chunk {index} absent")
