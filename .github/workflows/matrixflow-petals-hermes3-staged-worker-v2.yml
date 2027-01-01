@@ -34,10 +34,11 @@ concurrency:
 
 env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
-  BOOTSTRAP_PEER: /dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY
-  OPENBLAS_NUM_THREADS: "1"
-  OMP_NUM_THREADS: "1"
-  MKL_NUM_THREADS: "1"
+  # Both official Petals bootstrap peers, using DNS and fixed IPv4 routes.
+  BOOTSTRAP_PEERS: "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 /dns6/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /dns6/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 /ip4/159.89.214.152/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /ip4/159.203.156.48/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5"
+  OPENBLAS_NUM_THREADS: "4"
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
   TOKENIZERS_PARALLELISM: "false"
   HF_HUB_DISABLE_TELEMETRY: "1"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -91,8 +92,12 @@ jobs:
             "git+https://github.com/bigscience-workshop/petals.git@22afba627a7eb4fcfe9418c49472c6a51334b8ac"
           python -m pip install --no-deps --force-reinstall "numpy==1.26.4"
           python -u - <<'PY'
-          import numpy, torch, petals, transformers, hivemind
-          torch.set_num_threads(1)
+          import numpy, torch, petals, transformers, hivemind, os
+          torch.set_num_threads(4)
+          torch.set_num_interop_threads(1)
+          assert torch.get_num_threads() == 4
+          print("WORKER_CPU_THREAD_POLICY=PASS intra=4 interop=1")
+          print("WORKER_CPU_COUNT=" + str(os.cpu_count()))
           assert torch.tensor([1.0, 2.0]).numpy().tolist() == [1.0, 2.0]
           print("PETALS_VERSION=" + str(petals.__version__))
           print("TRANSFORMERS_VERSION=" + str(transformers.__version__))
@@ -160,9 +165,11 @@ jobs:
         run: |
           set -euo pipefail
           log_file="petals-hermes3-staged-worker-$WORKER_ID.log"
+          read -r -a bootstrap_peers <<< "$BOOTSTRAP_PEERS"
+          echo "PETALS_BOOTSTRAP_CANDIDATES=${#bootstrap_peers[@]}"
           timeout --signal=INT --kill-after=20 138m \
             python -u experiments/petals-eight-worker/run_server_hermes_stream_probe.py "$MODEL_NAME" \
-              --initial_peers "$BOOTSTRAP_PEER" \
+              --initial_peers "${bootstrap_peers[@]}" \
               --dht_prefix "$DHT_PREFIX" \
               --public_name "matrixflow-hermes3-stage-$CONTROLLER_RUN_ID-worker-$WORKER_ID" \
               --daemon_startup_timeout 240 \
