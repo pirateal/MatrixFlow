@@ -15,6 +15,7 @@ if _STORAGE_PATH not in sys.path:
 
 from pool_manager import HardwarePool
 from worker import WorkerRuntime
+from distributed_compute_campaign import run_campaign
 from reverse_tcp_bridge import (
     BridgeController, connect_websocket_retry, find_rendezvous,
     publish_rendezvous, token_proof, send_frame, recv_frame,
@@ -250,6 +251,14 @@ def run_controller(args):
             time.sleep(.25)
         else:
             raise TimeoutError("all eight workers did not register into active/standby slots")
+        if args.compute_suite:
+            print("MATRIXFLOW_COMPUTE_CAMPAIGN_BEGIN", flush=True)
+            run_campaign(
+                manager,
+                timeout_seconds=args.compute_timeout,
+                report_path=args.compute_report,
+            )
+            print("MATRIXFLOW_COMPUTE_CAMPAIGN_END", flush=True)
         snap=manager.snapshot()
         active=sorted(w["worker_id"] for w in snap["workers"] if w["role"]=="active" and w["status"]=="online")
         if len(active)!=4: raise AssertionError("expected exactly four online active workers")
@@ -403,6 +412,10 @@ def main():
     c.add_argument("--checkpoint",action="store_true")
     c.add_argument("--storage-test-size",type=int,default=5*1024*1024)
     c.add_argument("--storage-chunk-size",type=int,default=1024*1024)
+    c.add_argument("--compute-suite",action="store_true",
+                   help="run the large allowlisted eight-worker compute campaign before failover qualification")
+    c.add_argument("--compute-timeout",type=float,default=900.0)
+    c.add_argument("--compute-report",default="compute-campaign-report.json")
     w=sub.add_parser("worker")
     w.add_argument("--worker-id",choices=DEFAULT_WORKERS,required=True)
     w.add_argument("--github-token",default=os.getenv("GITHUB_TOKEN"))
@@ -429,6 +442,8 @@ def main():
         if not all((args.branch,args.head_sha)): parser.error("controller requires branch and head SHA")
         if args.storage_test_size <= 0 or args.storage_test_size > 128 * 1024 * 1024:
             parser.error("storage test size must be between 1 byte and 128 MiB")
+        if args.compute_timeout <= 0 or args.compute_timeout > 3600:
+            parser.error("compute timeout must be between 0 and 3600 seconds")
         if not 1 <= args.storage_chunk_size <= 16 * 1024 * 1024:
             parser.error("storage chunk size must be between 1 byte and 16 MiB")
         raise SystemExit(run_controller(args))
