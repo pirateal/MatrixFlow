@@ -88,7 +88,8 @@ class VmWorkerExecutor:
             vm_id=payload.get("vm_id")
             if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id): raise ValueError("invalid vm_id")
             vm=self.manager.stop(vm_id)
-            return {"vm_id":vm_id,"state":vm["state"]}        if operation=="checkpoint":
+            return {"vm_id":vm_id,"state":vm["state"]}
+        if operation=="checkpoint":
             if set(payload)!={"vm_id","chunk_size"}: raise ValueError("checkpoint payload contains missing or unsupported fields")
             vm_id=payload.get("vm_id")
             chunk_size=payload.get("chunk_size")
