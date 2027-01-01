@@ -128,9 +128,8 @@ jobs:
           elapsed=time.perf_counter()-start
           usage=data.get("usage",{})
           completion=usage.get("completion_tokens")
-          if completion is None:
-              completion=len(data["choices"][0]["message"].get("content","").split())
-          result={"elapsed_seconds":round(elapsed,3),"completion_tokens_reported":usage.get("completion_tokens"),"completion_words_fallback":completion,"tokens_per_second":round(completion/elapsed,3) if elapsed else None,"prompt_tokens":usage.get("prompt_tokens"),"model":data.get("model")}
+          words=len(data["choices"][0]["message"].get("content","").split())
+          result={"elapsed_seconds":round(elapsed,3),"completion_tokens":completion,"tokens_per_second":round(completion/elapsed,3) if completion is not None and elapsed else None,"completion_words_diagnostic":words,"words_per_second":round(words/elapsed,3) if elapsed else None,"prompt_tokens":usage.get("prompt_tokens"),"model":data.get("model")}
           open("results/cpu-throughput.json","w").write(json.dumps(result,indent=2))
           print(json.dumps(result,indent=2))
           PY
