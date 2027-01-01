@@ -179,6 +179,11 @@ jobs:
               cat "$RUNNER_TEMP/swarm-controller.log"
               exit 1
             fi
+            if [ -n "$RELAY_TUNNEL_PID" ] && ! kill -0 "$RELAY_TUNNEL_PID" 2>/dev/null; then
+              echo "MATRIXFLOW_SWARM_BOOT_FAILURE component=relay_tunnel"
+              tail -n 120 "$RUNNER_TEMP/relay-tunnel.log"
+              exit 1
+            fi
             sleep 1
           done
           if [ "$LOCAL_READY" -ne 1 ]; then
@@ -223,6 +228,20 @@ jobs:
             if ! kill -0 "$CONTROLLER_PID" 2>/dev/null; then
               cat "$RUNNER_TEMP/swarm-controller.log"
               echo "Controller exited during public dashboard verification"
+              exit 1
+            fi
+            if [ -n "$DASH_TUNNEL_PID" ] && ! kill -0 "$DASH_TUNNEL_PID" 2>/dev/null; then
+              echo "MATRIXFLOW_SWARM_BOOT_FAILURE component=dashboard_or_named_tunnel"
+              if [ "$NAMED_TUNNEL" -eq 1 ]; then
+                tail -n 120 "$RUNNER_TEMP/named-tunnel.log"
+              else
+                tail -n 120 "$RUNNER_TEMP/dashboard-tunnel.log"
+              fi
+              exit 1
+            fi
+            if [ -n "$RELAY_TUNNEL_PID" ] && ! kill -0 "$RELAY_TUNNEL_PID" 2>/dev/null; then
+              echo "MATRIXFLOW_SWARM_BOOT_FAILURE component=relay_tunnel"
+              tail -n 120 "$RUNNER_TEMP/relay-tunnel.log"
               exit 1
             fi
             sleep 2
