@@ -35,7 +35,7 @@ jobs:
             hf_repo: lmstudio-community/DeepSeek-Coder-V2-Lite-Instruct-GGUF
             model_id: deepseek-coder-v2-lite
             quant: Q4_K_M
-          - model_name: Qwen1.5-MoE-A2.7B-Chat Q4_K_M
+          - model_name: Qwen1.5-MoE-A2.7B-Chat Q3_K_M
             hf_repo: tensorblock/Qwen1.5-MoE-A2.7B-Chat-GGUF
             model_id: qwen1.5-moe-a2.7b-chat
             quant: Q3_K_M
@@ -55,7 +55,7 @@ jobs:
           python3 -m venv .venv
           . .venv/bin/activate
           pip install --upgrade pip huggingface_hub
-      - name: Download Q4_K_M GGUF
+      - name: Download requested quantization GGUF
         env:
           HF_REPO: ${{ matrix.hf_repo }}
           QUANT: ${{ matrix.quant }}
