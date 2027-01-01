@@ -204,7 +204,7 @@ The compiler uses a Z-spider per variable to enforce equality among all clause o
 
 ## Direct TT model counting on gate chains (2027-01-01)
 
-Workflow run [#53093611093](https://github.com/pirateal/MatrixFlow/actions/runs/53093611093) compared three exact paths for the same chain circuit: direct TT physical-mode contraction, generic MFTN network planning/contraction, and scalar assignment enumeration.
+Workflow run [#53094212798](https://github.com/pirateal/MatrixFlow/actions/runs/53094212798) compared three exact paths for the same chain circuit: direct TT physical-mode contraction, generic MFTN network planning/contraction, and scalar assignment enumeration.
 
 | Input width | Precompiled TT x86 | Chain DP x86 | Generic TN x86 | Scalar x86 | Precompiled TT ARM | Chain DP ARM | Generic TN ARM | Scalar ARM |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -220,7 +220,7 @@ This is a specialized linear-chain result, not a general Boolean-network claim. 
 
 ## Arbitrary-precision chain scaling (2027-01-01)
 
-Workflow run [#53093908680](https://github.com/pirateal/MatrixFlow/actions/runs/53093908680) verified exact TT-chain counts through 256 Boolean inputs, beyond the 64-bit integer range.
+Workflow run [#53094212798](https://github.com/pirateal/MatrixFlow/actions/runs/53094212798) verified exact TT-chain counts through 256 Boolean inputs, beyond the 64-bit integer range.
 
 | Inputs | Gates | TT storage elements | Count bit length | Precompiled TT x86 | Chain DP x86 | TT compile + count x86 | Precompiled TT ARM | Chain DP ARM | TT compile + count ARM |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
