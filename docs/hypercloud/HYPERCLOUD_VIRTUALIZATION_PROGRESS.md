@@ -32,32 +32,48 @@ The read-only probe and seven unit tests ran on each runner. Both jobs completed
 - Both remain fully usable as ordinary HyperCloud compute workers. VM capability is an optional worker capability and must not affect ordinary worker health.
 - No hypervisor packages were installed and no host settings or services were changed by this qualification.
 
-## Workflow evidence
+## Initial workflow evidence
 
-Run `53134870606` completed with conclusion `success`:
-- x86-64 job: seven unit tests passed; host probe succeeded; JSON artifact uploaded.
-- ARM64 job: seven unit tests passed; host probe succeeded; JSON artifact uploaded.
+Run [53134870606](https://github.com/pirateal/MatrixFlow/actions/runs/53134870606) completed successfully:
+- x86-64 job: seven unit tests passed; host probe succeeded; JSON capability artifact uploaded.
+- ARM64 job: seven unit tests passed; host probe succeeded; JSON capability artifact uploaded.
 
-The artifacts are named:
-- `hypercloud-virtualization-x86_64`
-- `hypercloud-virtualization-aarch64`
+## Initial decision
 
-The initial workflow and a subsequent code-correction run also passed. The final qualification above uses commit `3af698007dac5de6e761f5c5faf908c28949dfbd`.
-
-## Decision
-
-Do not proceed directly to persistent KVM/libvirt VM hosting on the current GitHub-hosted workers. The observed runner constraints do not support that claim.
-
-Proceed with a disposable QEMU TCG experiment:
-1. Install QEMU system packages only inside a temporary CI job.
-2. Use trusted minimal guest images, architecture-matched first.
-3. Boot with strict CPU, memory, disk and wall-clock limits.
-4. Verify a serial-console boot marker and clean shutdown.
-5. Report TCG software emulation distinctly from KVM.
-6. Do not persist guests on cycling runners or expose guest networking.
-
-If TCG smoke tests pass, HyperCloud can demonstrate short-lived emulated VMs within existing runners. A KVM-backed VM service remains blocked unless an existing worker environment actually exposes accessible `/dev/kvm` and a matching QEMU/libvirt runtime.
+Do not claim persistent KVM/libvirt VM hosting on the current GitHub-hosted workers. Proceed with disposable, architecture-matched QEMU TCG experiments, clearly distinguishing software emulation from KVM.
 
 ## Safety and scope
 
-This qualification is read-only. It did not install packages, load modules, modify kernel settings, create virtual bridges, start guests or change the existing worker service. No changes were made to `main`; no pull request or merge was created.
+The initial probe was read-only. It did not modify host settings, load modules, create bridges, or change the existing worker service. No changes were made to `main`; no pull request or merge was created.
+
+
+## 2027-01-01 follow-up — replicated checkpoints and full lifecycle requalification
+
+**Branch:** `matrixflow-hypercloud-virtualization-v1`  
+**Status:** successful on Ubuntu x86-64 and ARM64; `main` remains untouched.
+
+### Verified results
+
+- [Checkpoint replication qualification — run 53143387193](https://github.com/pirateal/MatrixFlow/actions/runs/53143387193): both architecture jobs passed. The dedicated replication suite passed all six tests on each architecture.
+- [Full VM qualification — run 53143496178](https://github.com/pirateal/MatrixFlow/actions/runs/53143496178): both architecture jobs passed compilation, typed VM/lifecycle tests, durable command queue and worker adapter tests, checkpoint/replication tests, dashboard and bearer API tests, HardwarePool/fabric tests, and the guest lifecycle smoke test.
+- The full qualification emitted `MATRIXFLOW_HYPERCLOUD_REMOTE_VM_COMMAND_START_GUEST_RECOVER_STOP_PASS` on both architectures.
+- Follow-up documentation/qualification runs [53143443705](https://github.com/pirateal/MatrixFlow/actions/runs/53143443705) and [53143473994](https://github.com/pirateal/MatrixFlow/actions/runs/53143473994) also passed on both architectures.
+
+### Replicated checkpoint coverage
+
+The dedicated tests create a 1 MiB + 73 byte VM checkpoint, store it on a source node, replicate it to two distinct storage nodes, verify both SHA-256 digests, download both copies and compare the restored bytes. They also verify idempotent retries, reject conflicting reuse of a command ID, reject digest mismatches, reject non-VM blobs, and reject invalid replica placement.
+
+The replication coordinator persists receipts in SQLite and uses the existing storage client interface. The qualification exercises the service and storage protocol with isolated test nodes; it does **not** yet prove that the controller automatically invokes replication after every checkpoint command.
+
+### VM execution boundary
+
+The end-to-end guest test uses architecture-matched QEMU **TCG software emulation**. It queues VM creation and stop commands, starts the minimal BusyBox guest, observes its serial running marker, recreates the manager/executor to verify recovery of the running VM, then stops the guest through a second leased command.
+
+This is not KVM acceleration or persistent VM hosting. Hosted-runner KVM remains unavailable to the workflow. The guest image and writable disk remain local to the disposable CI job.
+
+### Remaining engineering work
+
+1. Wire successful checkpoint completion to the replicated-checkpoint coordinator, with explicit replica policy and failure/retry state.
+2. Add controller-scheduled restore/boot from a verified replica after source-worker loss.
+3. Qualify restart/recovery across a controller process restart and a worker disappearing during replication.
+4. Keep guest networking and public exposure disabled until authenticated routing and isolation are separately qualified.
