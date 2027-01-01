@@ -1467,11 +1467,14 @@ def _worker_main_once(args, tun_fd=None):
                     time.sleep(args.probe_delay)
                 time.sleep(3)
                 peers = [(peer, ip) for peer, ip in NODE_IPS.items() if peer != node_id]
-                with ThreadPoolExecutor(max_workers=3) as pool:
-                    results.extend(list(pool.map(
-                        lambda pair: test_peer_tcp(node_id, pair[0], pair[1], args.test_timeout),
-                        peers,
-                    )))
+                # Keep one in-flight peer flow per worker while validating the
+                # initial four-node fabric. This isolates routing correctness
+                # from simultaneous TCP probe pressure; concurrency is measured
+                # separately by the transport/multiplexer qualification.
+                for peer_id, peer_ip in peers:
+                    results.append(
+                        test_peer_tcp(node_id, peer_id, peer_ip, args.test_timeout)
+                    )
             except Exception as exc:
                 failures.append(exc)
 
