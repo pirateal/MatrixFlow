@@ -1,0 +1,84 @@
+name: MatrixFlow Hypercloud CPU Cohort Qualification (corrected)
+on:
+  push:
+    branches:
+      - matrixflow-distributed-storage-model-cache-v1
+    paths:
+      - "experiments/hypercloud/cpu_qualification.py"
+      - ".github/workflows/matrixflow-hypercloud-cpu-qualification-rerun.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-hypercloud-cpu-qualification
+  cancel-in-progress: false
+jobs:
+  cpu-cohort:
+    name: CPU qualification (${{ matrix.worker }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {worker: x86-1, runner: ubuntu-24.04}
+          - {worker: x86-2, runner: ubuntu-24.04}
+          - {worker: x86-3, runner: ubuntu-24.04}
+          - {worker: x86-4, runner: ubuntu-24.04}
+          - {worker: arm-1, runner: ubuntu-24.04-arm}
+          - {worker: arm-2, runner: ubuntu-24.04-arm}
+          - {worker: arm-3, runner: ubuntu-24.04-arm}
+          - {worker: arm-4, runner: ubuntu-24.04-arm}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Execute deterministic workload suite
+        env:
+          MATRIXFLOW_WORKER_ID: ${{ matrix.worker }}
+          OUTPUT_JSON: hypercloud-output/${{ matrix.worker }}.json
+        run: |
+          mkdir -p hypercloud-output
+          python -m py_compile experiments/hypercloud/cpu_qualification.py
+          python experiments/hypercloud/cpu_qualification.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-cpu-${{ matrix.worker }}
+          path: hypercloud-output/
+          if-no-files-found: error
+          retention-days: 30
+  aggregate:
+    needs: cpu-cohort
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hypercloud-cpu-*
+          path: reports
+          merge-multiple: true
+      - name: Verify all worker results and summarize
+        run: |
+          python - <<'PY'
+          import glob,json
+          paths=sorted(glob.glob("reports/*.json"))
+          assert len(paths)==8, f"expected 8 reports, got {len(paths)}"
+          reports=[json.load(open(p)) for p in paths]
+          assert len({r["worker_id"] for r in reports})==8
+          for name in ("fp4","int32_gemm","mandelbrot","sha256_64mib","memory_32mib"):
+              values=[r["workloads"][name] for r in reports]
+              checks=[v.get("sha256",v.get("checksum")) for v in values]
+              assert all(c is not None for c in checks), f"{name}: missing integrity value"
+              assert len(set(checks))==1, f"{name}: integrity mismatch"
+              metric=next((k for k in values[0] if k.endswith("_per_second")),None)
+              if metric: print(f"{name}: aggregate {metric}={sum(v[metric] for v in values):.3f}")
+          print("HYPERCLOUD_EIGHT_WORKER_CPU_COHORT_PASS")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-cpu-cohort-reports
+          path: reports/
+          retention-days: 30
