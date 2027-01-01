@@ -14,7 +14,8 @@ int main(void) {
     large->run(a,b,out,513);
     if(memcmp(out,ref,sizeof(ref))) return 3;
     if(mf_kernel_select("unknown","portable",0,999)!=0) return 4;
-    if(mf_kernel_registry_count()!=2||mf_kernel_registry_at(2)!=0) return 5;
+    if(mf_kernel_select("add_u32","mystery",0,999)!=0) return 5;
+    if(mf_kernel_registry_count()!=2||mf_kernel_registry_at(2)!=0) return 6;
     puts("{\"schema\":\"matrixflow-kernel-registry-test-v1\",\"small\":\"add-u32-scalar-v1\",\"large\":\"add-u32-unrolled4-v1\",\"elements\":513,\"correct\":true}");
     return 0;
 }
