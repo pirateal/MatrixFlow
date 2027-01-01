@@ -86,6 +86,9 @@ jobs:
           - model_name: Qwen2.5 Omni 3B vision and audio
             hf_repo: ggml-org/Qwen2.5-Omni-3B-GGUF
             model_id: qwen25-omni-3b
+          - model_name: SmolVLM2 256M video
+            hf_repo: ggml-org/SmolVLM2-256M-Video-Instruct-GGUF
+            model_id: smolvlm2-video
     steps:
       - uses: actions/checkout@v4
       - name: Check runner capacity
@@ -97,7 +100,7 @@ jobs:
       - name: Install dependencies and build llama.cpp
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build git curl jq python3-pip python3-pil python3-numpy
+          sudo apt-get install -y build-essential cmake ninja-build git curl jq python3-pip python3-pil python3-numpy ffmpeg
           git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
           cmake -S llama.cpp -B llama.cpp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=ON -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=ON
           cmake --build llama.cpp/build --config Release -j2
@@ -113,6 +116,7 @@ jobs:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
             w.writeframes(b"".join(struct.pack("<h",int(5000*math.sin(2*math.pi*440*i/16000))) for i in range(16000)))
           PY
+          ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=black:s=256x256:d=2:r=2 -vf drawtext=text=MATRIXFLOW_VIDEO_42:fontcolor=white:fontsize=22:x=20:y=110 -pix_fmt yuv420p results/test-video.mp4
       - name: Download model and projector
         env:
           HF_REPO: ${{ matrix.hf_repo }}
