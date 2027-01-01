@@ -155,6 +155,7 @@ int main(int argc,char **argv){
     if(argc==3&&!strcmp(argv[1],"--repeats"))reps=(unsigned)strtoul(argv[2],0,10);
     else if(argc!=1)return 2;
     if(reps<3||reps>15||!(reps&1u))return 2;
+    if(!check_gates()||!check_cpu())return 1;
     puts("{\"type\":\"parallel_graph_header\",\"levels\":[[0,1],[2,3,4],[5],[6]],"
       "\"parallelism\":\"pthread workers per ready level; thread creation and join included\"}");
     const size_t sizes[]={65536,262144,1048576};
