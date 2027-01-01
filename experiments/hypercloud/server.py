@@ -228,10 +228,27 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("unsupported VM create request fields")
                 if not {"request_id", "image_id", "architecture"} <= set(body):
                     raise ValueError("request_id, image_id and architecture are required")
+                target_worker = body.get("target_worker")
+                if target_worker:
+                    pool_state = read_pool(self.pool_db)
+                    worker = next((item for item in pool_state.get("workers", [])
+                                   if item["worker_id"] == target_worker), None)
+                    if not worker or not worker.get("online"):
+                        raise ValueError("target worker is not currently online")
+                    if worker.get("role") != "active":
+                        raise ValueError("target worker is not in the active pool")
+                    if worker.get("architecture") != body["architecture"]:
+                        raise ValueError("target worker architecture does not match guest")
                 command = queue.enqueue_create(**body)
             else:
                 if set(body) != {"request_id", "vm_id", "target_worker"}:
                     raise ValueError("stop requires request_id, vm_id and target_worker only")
+                instance = next((item for item in queue.list_instances()
+                                 if item["vm_id"] == body["vm_id"]), None)
+                if not instance or instance["state"] != "running":
+                    raise ValueError("VM is not registered as running")
+                if instance["worker_id"] != body["target_worker"]:
+                    raise ValueError("stop target does not own this VM")
                 command = queue.enqueue_stop(**body)
             response = json.dumps({"accepted": True, "command": command},
                                   separators=(",", ":")).encode()
@@ -264,7 +281,10 @@ def main() -> None:
     Handler.pool_db = args.pool_db
     Handler.storage_root = args.storage_root
     Handler.elastic_scaling_enabled = args.enable_elastic_scaling
-    Handler.vm_api_token = os.environ.get("MATRIXFLOW_VM_API_TOKEN")
+    configured_token = os.environ.get("MATRIXFLOW_VM_API_TOKEN")
+    Handler.vm_api_token = configured_token if configured_token and len(configured_token) >= 32 else None
+    if configured_token and Handler.vm_api_token is None:
+        print("VM control API disabled: MATRIXFLOW_VM_API_TOKEN must contain at least 32 characters.")
     stop_event = threading.Event()
     if args.enable_elastic_scaling:
         if args.base_active_workers < 1 or args.max_active_workers < args.base_active_workers:
