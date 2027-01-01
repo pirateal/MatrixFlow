@@ -1,5 +1,15 @@
-"""Hypercloud AI inference primitives.
+"""Hypercloud AI inference contracts, placement and private replica gateway."""
 
-The package begins with model metadata and artifact integrity contracts.
-Runtime adapters and replica scheduling are added in later milestones.
-"""
+from .inference_router import NoReplicaAvailable, select_replica
+from .model_manifest import ManifestError, validate_manifest, verify_artifact
+from .replica_gateway import GatewayError, ReplicaGateway
+
+__all__ = [
+    "GatewayError",
+    "ManifestError",
+    "NoReplicaAvailable",
+    "ReplicaGateway",
+    "select_replica",
+    "validate_manifest",
+    "verify_artifact",
+]
