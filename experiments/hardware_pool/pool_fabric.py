@@ -6,10 +6,11 @@ MuxTunnel session and a single bounded control stream. No new public listener,
 arbitrary shell, or worker-to-host port forwarding is introduced.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, socket, struct, threading, time
+import argparse, base64, hashlib, json, os, socket, struct, threading, time
 from pathlib import Path
 
 from pool_manager import HardwarePool
+from github_state_store import GitHubBranchStore
 from worker import WorkerRuntime
 from reverse_tcp_bridge import (
     BridgeController, connect_websocket_retry, find_rendezvous,
@@ -46,7 +47,7 @@ def recv_rpc(sock):
     return value
 
 
-def rpc_loop(sock, worker_id, manager, registered_event, lock):
+def rpc_loop(sock, worker_id, manager, registered_event, lock, state_store=None):
     """Bind worker identity to the authenticated Mux source, never to caller input."""
     try:
         sock.settimeout(35)
@@ -66,6 +67,20 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock):
                     data=manager.complete(worker_id,request.get("task_id"),request.get("lease_token"),request.get("result"))
                 elif op=="fail":
                     data=manager.fail(worker_id,request.get("task_id"),request.get("lease_token"),request.get("error","worker failure"))
+                elif op=="state_put":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    raw=base64.b64decode(request.get("payload_b64",""),validate=True)
+                    data=state_store.put(request.get("key"),raw)
+                elif op=="state_get":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    raw=state_store.get(request.get("key"))
+                    data={"key":request.get("key"),"payload_b64":base64.b64encode(raw).decode("ascii"),"sha256":hashlib.sha256(raw).hexdigest(),"bytes":len(raw)}
+                elif op=="state_list":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    data={"keys":state_store.list(request.get("prefix",""))}
+                elif op=="state_verify":
+                    if state_store is None: raise RuntimeError("persistent state store is not configured")
+                    data=state_store.verify(request.get("key"))
                 else:
                     raise PermissionError("unsupported pool operation")
                 send_rpc(sock,{"ok":True,"data":data})
@@ -79,8 +94,9 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock):
 
 
 class PoolBridgeController(BridgeController):
-    def __init__(self,*args,manager,registered_event,registration_lock,**kwargs):
+    def __init__(self,*args,manager,registered_event,registration_lock,state_store=None,**kwargs):
         self.pool_manager=manager
+        self.state_store=state_store
         self.registered_event=registered_event
         self.registration_lock=registration_lock
         super().__init__(*args,**kwargs)
@@ -91,7 +107,7 @@ class PoolBridgeController(BridgeController):
                 raise PermissionError("unauthorized pool control source")
             local,remote=socket.socketpair()
             threading.Thread(target=rpc_loop,
-                args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock),
+                args=(remote,source,self.pool_manager,self.registered_event,self.registration_lock,self.state_store),
                 daemon=True).start()
             return local
         return super().route_open(source,metadata)
@@ -120,13 +136,17 @@ def run_controller(args):
         raise ValueError("the qualification requires exactly eight unique worker IDs")
     manager=HardwarePool(args.database,active_capacity=4,standby_capacity=4,
                          heartbeat_timeout=args.heartbeat_timeout,lease_seconds=args.lease_seconds)
+    state_store=GitHubBranchStore(args.state_token or args.github_token,args.state_repository or args.repo,
+        primary=args.state_primary_branch,mirror=args.state_mirror_branch)
+    state_info=state_store.bootstrap()
+    print("MATRIXFLOW_GITHUB_STATE_STORE_READY",json.dumps(state_info),flush=True)
     registered=threading.Event()
     registration_lock=threading.Lock()
     routes={worker:next(other for other in workers if other!=worker) for worker in workers}
     controller=PoolBridgeController(list(workers),args.repo,args.run_id,args.branch,args.head_sha,
         certfile=args.tls_cert,keyfile=args.tls_key,source_workers=list(workers),
         routes=routes,expected_reports=1,auth_validator=None,bind="127.0.0.1",port=args.port,
-        manager=manager,registered_event=registered,registration_lock=registration_lock)
+        manager=manager,registered_event=registered,registration_lock=registration_lock,state_store=state_store)
     controller.start()
     publish_rendezvous(args.public_url,args.github_token,args.repo,args.run_id,args.issue_number,
         list(workers),args.timeout+90,args.branch,args.head_sha,
