@@ -95,8 +95,37 @@ def read_pool(path: Path) -> dict:
                 item["payload"] = json.loads(item.pop("payload_json"))
                 item["result"] = json.loads(item.pop("result_json")) if item.get("result_json") else None
                 vm_commands.append(item)
+            vm_checkpoints = []
+            try:
+                checkpoint_rows=db.execute(
+                    "SELECT command_id,blob_id,source_worker,replica_workers_json,sha256,size_bytes,"
+                    "guest_architecture,state,error,updated_at FROM vm_checkpoint_replications "
+                    "ORDER BY updated_at DESC LIMIT 50"
+                ).fetchall()
+                worker_by_id={worker["worker_id"]:worker for worker in workers}
+                vm_by_id={vm["vm_id"]:vm for vm in virtual_machines}
+                for checkpoint in checkpoint_rows:
+                    item=dict(checkpoint)
+                    item["replica_workers"]=json.loads(item.pop("replica_workers_json"))
+                    command_row=db.execute("SELECT payload_json FROM vm_commands WHERE command_id=?",
+                                            (item["command_id"],)).fetchone()
+                    payload=json.loads(command_row["payload_json"]) if command_row else {}
+                    source_vm_id=payload.get("vm_id")
+                    item["source_vm_id"]=source_vm_id
+                    source_vm=vm_by_id.get(source_vm_id)
+                    item["image_id"]=source_vm.get("image_id") if source_vm else None
+                    item["replica_status"]=[
+                        {"worker_id":worker_id,
+                         "online":bool(worker_by_id.get(worker_id,{}).get("online")),
+                         "role":worker_by_id.get(worker_id,{}).get("role","unknown")}
+                        for worker_id in item["replica_workers"]
+                    ]
+                    vm_checkpoints.append(item)
+            except sqlite3.Error:
+                vm_checkpoints=[]
             virtualization_registry = {"state": "configured", "reason": None}
         except sqlite3.Error:
+            vm_checkpoints = []
             pass
         roles = [worker["role"] for worker in workers if worker["online"]]
         elastic = {
@@ -113,6 +142,7 @@ def read_pool(path: Path) -> dict:
                 "events": events, "elastic": elastic,
                 "virtual_machines": virtual_machines,
                 "vm_commands": vm_commands,
+                "vm_checkpoints": vm_checkpoints,
                 "virtualization_registry": virtualization_registry}
     except (sqlite3.Error, OSError) as exc:
         return {"state": "error", "reason": str(exc), "workers": [], "tasks": {}}
@@ -159,6 +189,7 @@ def snapshot(pool_db: Path, storage_root: Path, elastic_scaling_enabled: bool = 
                 "reason": pool.get("virtualization_registry", {}).get("reason"),
                 "instances": pool.get("virtual_machines", []),
                 "commands": pool.get("vm_commands", []),
+                "checkpoints": pool.get("vm_checkpoints", []),
             },
             "agent_services": {"state": "not_connected",
                 "reason": "No live agent-service telemetry adapter is configured"},
@@ -199,7 +230,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/vms":
             data = read_pool(self.pool_db)
             body = json.dumps({"instances": data.get("virtual_machines", []),
-                               "commands": data.get("vm_commands", [])}, separators=(",", ":")).encode()
+                               "commands": data.get("vm_commands", []),
+                               "checkpoints": data.get("vm_checkpoints", [])}, separators=(",", ":")).encode()
             self._send(200, "application/json; charset=utf-8", body)
             return
         if path in ("/", "/index.html"):
