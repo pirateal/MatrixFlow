@@ -1,0 +1,102 @@
+name: MatrixFlow HyperCloud Strong-Model Terminal Collaboration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-agent-terminal-eval-v1
+    paths:
+      - "experiments/hypercloud/ai_inference/agent_terminal_eval.py"
+      - "experiments/hypercloud/ai_inference/test_fp4_lut.py"
+      - ".github/workflows/matrixflow-hypercloud-agent-terminal-eval.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-terminal-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Alpha builds with Qwen3.5 9B and terminal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Prepare isolated terminal
+        run: |
+          docker pull python:3.12-slim
+          mkdir -p experiments/hypercloud/ai_inference/agent_workspace
+          cp experiments/hypercloud/ai_inference/test_fp4_lut.py experiments/hypercloud/ai_inference/agent_workspace/
+      - name: Install CPU Ollama model
+        env:
+          MODEL: qwen3.5:9b
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull "$MODEL"
+          ollama show "$MODEL"
+      - name: Qwen3.5 9B builds using real terminal tools
+        env:
+          MODEL: qwen3.5:9b
+          ROLE: builder
+          AGENT_WORKSPACE: ${{ github.workspace }}/experiments/hypercloud/ai_inference/agent_workspace
+        run: |
+          python3 experiments/hypercloud/ai_inference/agent_terminal_eval.py --role builder
+      - name: Upload implementation and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: fp4-agent-build
+          path: experiments/hypercloud/ai_inference/agent_workspace/
+          if-no-files-found: error
+
+  review:
+    name: Beta reviews with LFM2.5 8B A1B and terminal
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Download builder workspace
+        uses: actions/download-artifact@v4
+        with:
+          name: fp4-agent-build
+          path: experiments/hypercloud/ai_inference/agent_workspace/
+      - name: Prepare isolated terminal
+        run: docker pull python:3.12-slim
+      - name: Install CPU Ollama model
+        env:
+          MODEL: lfm2.5:8b
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull "$MODEL"
+          ollama show "$MODEL"
+      - name: LFM2.5 independently reviews and tests in terminal
+        env:
+          MODEL: lfm2.5:8b
+          ROLE: reviewer
+          AGENT_WORKSPACE: ${{ github.workspace }}/experiments/hypercloud/ai_inference/agent_workspace
+        run: |
+          python3 experiments/hypercloud/ai_inference/agent_terminal_eval.py --role reviewer
+      - name: Upload independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: fp4-agent-review
+          path: experiments/hypercloud/ai_inference/agent_workspace/reviewer_result.json
+          if-no-files-found: error
