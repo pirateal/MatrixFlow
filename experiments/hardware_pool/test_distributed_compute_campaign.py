@@ -14,7 +14,7 @@ from worker import WorkerRuntime
 
 
 class DistributedComputeCampaignTests(unittest.TestCase):
-    def test_fifty_four_jobs_use_all_eight_leased_worker_runtimes(self) -> None:
+    def test_sixty_five_jobs_use_all_eight_leased_worker_runtimes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             pool = HardwarePool(
                 Path(tmp) / "campaign.sqlite3",
@@ -91,9 +91,9 @@ class DistributedComputeCampaignTests(unittest.TestCase):
 
             self.assertEqual(failures, [])
             self.assertTrue(report["all_results_verified"])
-            self.assertEqual(report["tasks_submitted"], 54)
-            self.assertEqual(report["tasks_completed"], 54)
-            self.assertEqual(report["tasks_verified"], 54)
+            self.assertEqual(report["tasks_submitted"], 65)
+            self.assertEqual(report["tasks_completed"], 65)
+            self.assertEqual(report["tasks_verified"], 65)
             self.assertEqual(report["workers_used"], 8)
             self.assertEqual(report["capacity"]["during"]["active_online"], 8)
             self.assertEqual(report["capacity"]["after"]["active_online"], 4)
