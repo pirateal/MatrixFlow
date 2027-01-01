@@ -103,7 +103,11 @@ static void cache_inventory(void) {
         for (size_t k = 0; k < 4; ++k) {
             snprintf(path, sizeof(path), "%s/%s/%s", root, ent->d_name, fields[k]);
             FILE *f = fopen(path, "r");
-            if (f) { (void)fgets(values[k], 31, f); fclose(f); values[k][strcspn(values[k], "\r\n")] = 0; }
+            if (f) {
+                if (fgets(values[k], 31, f) == NULL) values[k][0] = '\0';
+                fclose(f);
+                values[k][strcspn(values[k], "\r\n")] = 0;
+            }
         }
         printf("CACHE level=%s type=%s size=%s line_bytes=%s\n", level, type, size, line);
         found = 1;
@@ -113,14 +117,6 @@ static void cache_inventory(void) {
 #else
     puts("CACHE_TOPOLOGY=unavailable");
 #endif
-}
-static size_t parse_size(const char *s) {
-    char *end = NULL; errno = 0;
-    unsigned long long v = strtoull(s, &end, 10);
-    if (errno || end == s || *end || v < 4096 || v > 64u * 1024u * 1024u) {
-        fprintf(stderr, "invalid working set: %s (4096..67108864 bytes)\n", s); exit(2);
-    }
-    return (size_t)v;
 }
 static int self_test(void) {
     const size_t n = 100003; const uint32_t seed = 73;
