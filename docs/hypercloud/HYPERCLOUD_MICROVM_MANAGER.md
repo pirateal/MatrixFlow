@@ -74,17 +74,30 @@ python3 experiments/hardware_pool/pool_fabric.py worker \
 
 The worker must also receive the normal authenticated pool connection arguments/environment required by the existing worker runtime. Keep these paths on persistent local storage for a long-lived worker. GitHub-hosted runner filesystems are ephemeral.
 
+Build the included minimal demonstration guest on the worker (run as root because the initramfs contains device nodes):
+
+```bash
+# x86-64 worker:
+sudo apt-get install qemu-system-x86 busybox-static cpio gzip
+
+# ARM64 worker: use qemu-system-arm instead of qemu-system-x86.
+sudo apt-get install qemu-system-arm busybox-static cpio gzip
+
+sudo bash experiments/hypercloud/build_busybox_vm_image.sh \
+  busybox-minimal /var/lib/matrixflow/vm-images 64M
+```
+
 Each image directory has this layout:
 
 ```text
 /var/lib/matrixflow/vm-images/
-  ubuntu-minimal/
+  busybox-minimal/
     kernel
     initramfs
     disk.raw
 ```
 
-The image must match the worker architecture. The base disk is copied before launch, so each VM receives a private writable disk. A turnkey full Linux distribution image builder/importer and cloud-init/SSH provisioning path are not yet qualified.
+The image must match the worker architecture. The builder uses that worker's installed Linux kernel and a static BusyBox initramfs. The base disk is copied before launch, so each VM receives a private writable disk. This minimal demonstration guest boots and emits a serial marker, but has no SSH service, guest networking or interactive console yet. A full Linux distribution image builder/importer and cloud-init/SSH provisioning path are still future work.
 
 ## Dashboard VM controls
 
