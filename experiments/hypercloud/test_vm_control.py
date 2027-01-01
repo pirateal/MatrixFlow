@@ -33,15 +33,15 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertEqual(lease["command_id"],queued["command_id"])
         self.assertEqual(lease["operation"],"stop")
     def test_schema_rejects_unbounded_or_unsafe_requests(self):
-        for kwargs in (
+        for index,kwargs in enumerate((
             {"image_id":"../host","architecture":"x86_64"},
             {"image_id":"image","architecture":"mips"},
             {"image_id":"image","architecture":"x86_64","vcpus":99},
             {"image_id":"image","architecture":"x86_64","memory_mb":999999},
             {"image_id":"image","architecture":"x86_64","acceleration":"shell"},
-        ):
+        )):
             with self.assertRaises(VmCommandError):
-                self.queue.enqueue_create("bad-"+str(len(kwargs))+str(kwargs.get("vcpus")),**kwargs)
+                self.queue.enqueue_create("bad-"+str(index),**kwargs)
     def test_request_id_cannot_be_reused_for_different_operation(self):
         first=self.queue.enqueue_create("same-id","ubuntu-minimal","x86_64")
         second=self.queue.enqueue_stop("same-id","vm-other","worker-a")
