@@ -34,9 +34,11 @@ The next successful run must report separately:
 
 Do not compare the four-replica aggregate rate with the single-request distributed rate as if they were equivalent.
 
-## Execution blocker
+## Hosted execution status
 
-The experiment workflow is currently defined only on this feature branch and is not present on the repository default branch. A push to this feature branch therefore did not start the LFM2 workflow. Running the hosted benchmark requires making the workflow available on the default branch (or another authorized workflow-dispatch route). No merge to `main` has been made or attempted.
+The feature-branch push has now started hosted run [53113601461](https://github.com/pirateal/MatrixFlow/actions/runs/53113601461). Two earlier overlapping attempts were cancelled by the workflow concurrency group; the current run has all five runner jobs active. At the last status check, all five were building the pinned llama.cpp CPU/RPC binaries. No new token-speed or OpenCode pass result is available yet.
+
+The workflow remains isolated on this feature branch and has not been merged to `main`.
 
 ## References
 
