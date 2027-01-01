@@ -1,4 +1,5 @@
 name: MatrixFlow HyperCloud Petals Four-Peer CPU Inference
+# Retry across both public Petals DHT bootstrap peers and their IPv4 endpoints.
 
 on:
   push:
