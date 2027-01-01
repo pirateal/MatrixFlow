@@ -62,7 +62,7 @@ class FenceReceiptValidator:
     def validate(self, receipt, expected, *, now=None):
         if not isinstance(receipt, dict) or set(receipt) != RECEIPT_FIELDS:
             raise FenceError("fence receipt schema mismatch")
-        if receipt["version"] != RECEIPT_VERSION:
+        if type(receipt["version"]) is not int or receipt["version"] != RECEIPT_VERSION:
             raise FenceError("unsupported fence receipt version")
         authority = receipt["authority_id"]
         if not isinstance(authority, str) or not AUTHORITY_ID_RE.fullmatch(authority):
