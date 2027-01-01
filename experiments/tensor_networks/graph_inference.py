@@ -64,25 +64,36 @@ def _factor_product(factors: list[_Factor]) -> _Factor:
     if not factors:
         return _Factor((), np.asarray(1, dtype=object))
     variables = []
+    scalar = 1
+    non_scalar = []
     for factor in factors:
+        if not factor.variables:
+            scalar *= int(np.asarray(factor.values).reshape(-1)[0])
+            continue
+        non_scalar.append(factor)
         for name in factor.variables:
             if name not in variables:
                 variables.append(name)
-    # NumPy einsum exposes 52 distinct labels. High-width fallback remains
-    # exact and is intentionally slower; it is not the expected low-width path.
+    if not non_scalar:
+        return _Factor((), np.asarray(scalar, dtype=factors[0].values.dtype))
+    # NumPy einsum exposes 52 labels and a bounded number of operands.
     labels = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    if len(variables) > len(labels):
-        return _factor_product_reference(factors)
+    if len(variables) > len(labels) or len(non_scalar) > len(labels):
+        combined = _factor_product_reference(non_scalar)
+        combined.values = combined.values * scalar
+        return combined
     label_for = {name: labels[i] for i, name in enumerate(variables)}
-    operands = [factor.values for factor in factors]
+    operands = [factor.values for factor in non_scalar]
     inputs = [
         "".join(label_for[name] for name in factor.variables)
-        for factor in factors
+        for factor in non_scalar
     ]
     expression = ",".join(inputs) + "->" + "".join(
         label_for[name] for name in variables
     )
     result = np.einsum(expression, *operands, optimize=False)
+    if scalar != 1:
+        result = result * np.asarray(scalar, dtype=result.dtype)
     return _Factor(tuple(variables), np.asarray(result))
 
 def _min_fill_variable(factors: list[_Factor], candidates: set[str]) -> str:
