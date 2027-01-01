@@ -183,19 +183,34 @@ The existing read-only status API and dashboard now expose sanitized VM registry
 
 **Qualification:** [run 53137970148](https://github.com/pirateal/MatrixFlow/actions/runs/53137970148) passed on x86-64 and ARM64.
 
-### Phase 3c — Controller-to-worker VM lifecycle integration — NEXT
-1. Extend the existing authenticated MuxTunnel/pool-control protocol with typed VM command polling and result reporting.
-2. Bind every command to the authenticated worker identity from the existing session.
-3. Add a durable controller-side VM request queue with idempotent leases and bounded retries.
-4. Provision and verify guest kernel/initramfs/disk artifacts on the target worker before issuing start.
-5. Expose authenticated operator controls only after command authorization and audit tests pass.
-6. Keep libvirt optional; use the typed QEMU manager as the initial backend.
+### Phase 3c — Authenticated controller-to-worker VM command path — QUALIFIED
+1. Extend the existing authenticated MuxTunnel/pool-control RPC with VM command claim, completion and failure operations.
+2. Bind each command to the authenticated worker identity supplied by the Mux source; caller JSON cannot choose a worker identity.
+3. Add durable SQLite VM commands with idempotent request IDs, architecture filtering, worker affinity, lease tokens and bounded retries on lease expiry.
+4. Accept image IDs and bounded resources only; worker-side image resolution rejects path traversal, symlinks and arbitrary host paths.
+5. Execute create/stop through the worker-local MicroVmManager and return lifecycle results through the existing control stream.
 
-### Phase 4 — Storage, network and dashboard
-1. Add closed-image import/export using DistributedStorageVolume with SHA-256 verification.
-2. Add per-host isolated guest networking and policy enforcement.
-3. Add read-only VM inventory and host capability telemetry to the dashboard.
-4. Add lifecycle controls only after authentication, audit and authorization tests pass.
+**Qualification:** [run 53138781197](https://github.com/pirateal/MatrixFlow/actions/runs/53138781197) passed queue, worker image-catalogue and authenticated RPC tests on x86-64 and ARM64. [run 53138891081](https://github.com/pirateal/MatrixFlow/actions/runs/53138891081) passed actual QEMU TCG guest boot, queued create, worker execution, manager recreation/recovery and queued stop on both architectures.
+
+### Phase 3d — Controller VM inventory and authenticated dashboard controls — QUALIFIED
+The controller records worker-confirmed VM instances in the shared HardwarePool SQLite database. The dashboard now shows VM inventory and command state, and offers typed create/stop controls. Write operations require a configured `MATRIXFLOW_VM_API_TOKEN` bearer token; without it, writes are disabled. Requests reject arbitrary fields and host paths.
+
+**Qualification:** [run 53139502552](https://github.com/pirateal/MatrixFlow/actions/runs/53139502552) passed dashboard telemetry, bearer-token API tests and launch-control static checks on x86-64 and ARM64. [run 53139010451](https://github.com/pirateal/MatrixFlow/actions/runs/53139010451) passed controller inventory create/stop state tests.
+
+### Phase 4 — Persistent image delivery, live state and guest networking — NEXT
+1. Build/import complete guest images and publish immutable image bundles through DistributedStorageVolume with SHA-256 verification.
+2. Deliver image artifacts to the worker image catalogue before a create command can be claimed; retain a private writable disk per VM.
+3. Add worker VM heartbeat/reconciliation so the controller detects stopped guests and worker loss rather than treating the last create result as permanently current.
+4. Qualify disk export/checkpoint and restoration on a different persistent worker; do not assume generic blob storage is safe for live random writes.
+5. Add per-host isolated guest networking and policy enforcement, then integrate with the existing routed overlay only after firewall, identity and teardown tests pass.
+6. Add guest console/SSH access with explicit authentication and audit.
+
+### Phase 5 — HyperCloud VM qualification
+1. Run multiple bounded VMs on eligible persistent workers.
+2. Verify resource isolation, restart recovery, host-loss handling and disk integrity.
+3. Measure VM boot latency, guest CPU throughput, memory overhead, disk I/O and network throughput.
+4. Distinguish VM migration from restart-on-another-host; cross-architecture migration remains unsupported.
+5. Qualify KVM on a host that actually exposes accessible `/dev/kvm`; retain TCG as a compatibility fallback, not a performance mode.
 
 ### Phase 5 — HyperCloud VM qualification
 1. Run multiple bounded VMs on eligible workers.
