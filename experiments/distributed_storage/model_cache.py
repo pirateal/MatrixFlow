@@ -154,6 +154,8 @@ class ModelCacheGateway:
             verified = client.verify(spec.blob_id)
             if not verified.get("verified"):
                 raise IntegrityError("cached model did not pass node verification")
+            if spec.expected_sha256 and verified.get("sha256") != spec.expected_sha256:
+                raise IntegrityError("cached model digest does not match the upstream LFS SHA-256")
             acknowledgements = []
             for target_node in placements:
                 if target_node == source_node:
@@ -261,7 +263,15 @@ class ModelCacheGateway:
             status = getattr(response, "status", 200)
             if status != 200:
                 raise StorageProtocolError(f"unexpected Hugging Face metadata HTTP status {status}")
-            raw = response.read(4 * 1024 * 1024 + 1)
+            parts = []
+            received = 0
+            while received <= 4 * 1024 * 1024:
+                block = response.read(min(64 * 1024, 4 * 1024 * 1024 + 1 - received))
+                if not block:
+                    break
+                parts.append(block)
+                received += len(block)
+            raw = b"".join(parts)
         if len(raw) > 4 * 1024 * 1024:
             raise StorageProtocolError("Hugging Face model metadata exceeds the 4 MiB limit")
         try:
