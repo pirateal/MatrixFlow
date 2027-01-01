@@ -1,0 +1,146 @@
+name: MatrixFlow 3D — Two-model CPU smoke test
+
+on:
+  push:
+    branches:
+      - matrixflow-distributed-storage-model-cache-v1
+    paths:
+      - ".github/workflows/matrixflow-3d-model-smoke-test.yml"
+      - "experiments/3d_asset_generation/make_platonic_inputs.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-3d-model-smoke-test
+  cancel-in-progress: false
+
+jobs:
+  triposr:
+    name: TripoSR single-cube CPU reconstruction
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/3d_asset_generation
+      - name: Install TripoSR with isolated build prerequisites
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build libgl1 libglib2.0-0
+          python3.10 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip setuptools wheel scikit-build-core cmake ninja
+          python -m pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cpu
+          git clone --depth 1 https://github.com/VAST-AI-Research/TripoSR.git "$RUNNER_TEMP/TripoSR"
+          cd "$RUNNER_TEMP/TripoSR"
+          grep -v -E '^[[:space:]]*git\+https://github.com/tatsy/torchmcubes([.]git)?([[:space:]]|$)' requirements.txt > requirements-matrixflow.txt
+          python -m pip install -r requirements-matrixflow.txt
+          python -m pip install --no-build-isolation git+https://github.com/tatsy/torchmcubes.git
+          python - <<'PY'
+          import torch
+          import torchmcubes
+          print("TRIPOSR_IMPORT_OK", torch.__version__, "cuda=", torch.cuda.is_available())
+          assert not torch.cuda.is_available()
+          PY
+      - name: Generate cube input and run TripoSR
+        shell: bash
+        env:
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: |
+          set -euxo pipefail
+          . .venv/bin/activate
+          python -m pip install numpy==1.26.4 pillow scipy
+          python experiments/3d_asset_generation/make_platonic_inputs.py
+          cd "$RUNNER_TEMP/TripoSR"
+          python run.py "$GITHUB_WORKSPACE/platonic-inputs/1_cube.png" \
+            --device cpu --chunk-size 128 --mc-resolution 64 \
+            --no-remove-bg --model-save-format glb --render \
+            --output-dir "$GITHUB_WORKSPACE/model-test-output/triposr"
+          test -s "$GITHUB_WORKSPACE/model-test-output/triposr/0/mesh.glb"
+          test -s "$GITHUB_WORKSPACE/model-test-output/triposr/0/render_000.png"
+          echo "TRIPOSR_CUBE_INFERENCE=PASS" | tee "$GITHUB_WORKSPACE/model-test-output/triposr-result.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-triposr-cpu-smoke
+          path: |
+            model-test-output/
+            platonic-inputs/1_cube.png
+          if-no-files-found: warn
+          retention-days: 14
+
+  shape:
+    name: OpenAI Shap-E text-to-3D CPU smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: experiments/3d_asset_generation
+      - name: Install Shap-E
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+          python3.10 -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install torch==2.1.0 torchvision==0.16.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install git+https://github.com/openai/shap-e.git
+          python - <<'PY'
+          import torch
+          from shap_e.models.download import load_model, load_config
+          print("SHAPE_IMPORT_OK", torch.__version__, "cuda=", torch.cuda.is_available())
+          assert not torch.cuda.is_available()
+          PY
+      - name: Generate a coarse cube mesh with Shap-E
+        shell: bash
+        env:
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: |
+          set -euxo pipefail
+          . .venv/bin/activate
+          mkdir -p model-test-output/shap-e
+          python - <<'PY'
+          import torch
+          from pathlib import Path
+          from shap_e.diffusion.sample import sample_latents
+          from shap_e.models.download import load_model, load_config
+          from shap_e.util.notebooks import decode_latent_mesh
+          from shap_e.util.mesh import write_ply
+          device = torch.device("cpu")
+          xm = load_model("transmitter", device=device)
+          model = load_model("text300M", device=device)
+          diffusion = load_config("diffusion", device=device)
+          latents = sample_latents(
+              batch_size=1, model=model, diffusion=diffusion,
+              guidance_scale=12.0,
+              model_kwargs={"texts": ["a clean solid geometric cube, sharp edges, no texture"]},
+              progress=True, clip_denoised=True, use_fp16=False,
+              use_karras=True, karras_steps=12, sigma_min=1e-3,
+              sigma_max=160, s_churn=0,
+          )
+          mesh = decode_latent_mesh(xm, latents[0]).tri_mesh()
+          out = Path("model-test-output/shap-e/cube.ply")
+          with out.open("wb") as f:
+              write_ply(f, mesh)
+          print("SHAPE_CUBE_MESH_WRITTEN", out, "vertices=", len(mesh.verts), "faces=", len(mesh.faces))
+          assert out.stat().st_size > 1000
+          PY
+          echo "SHAPE_CUBE_INFERENCE=PASS" | tee model-test-output/shap-e-result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-shape-cpu-smoke
+          path: model-test-output/
+          if-no-files-found: warn
+          retention-days: 14
