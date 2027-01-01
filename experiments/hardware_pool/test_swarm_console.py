@@ -50,8 +50,11 @@ class SwarmConsoleTests(unittest.TestCase):
                 with urlopen(base + route, timeout=3) as response:
                     payload = json.loads(response.read())
                     self.assertEqual(response.status, 200)
-                    if "workers" in payload:
+                    if isinstance(payload.get("workers"), list):
                         self.assertEqual(payload["workers"][0]["worker_id"], "console-test-worker")
+                    if route.startswith("/api/v1/health"):
+                        self.assertIn("control_plane_ready", payload)
+                        self.assertIn("ready", payload)
             request = Request(base + "/api/v1/status", data=b"{}", method="POST")
             with self.assertRaises(HTTPError) as caught:
                 urlopen(request, timeout=3)
