@@ -15,6 +15,7 @@ on:
       - ".github/workflows/matrixflow-clawexchange-hypercloud-pilot.yml"
   workflow_dispatch:
 
+# This workflow tests only mocked requests; it never registers or publishes externally.
 permissions:
   contents: read
 
