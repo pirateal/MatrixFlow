@@ -120,6 +120,16 @@ class ElasticScalerTests(unittest.TestCase):
             "completed",
         )
 
+    def test_separate_pool_instance_observes_updated_sqlite_target(self) -> None:
+        observer = HardwarePool(
+            self.db, active_capacity=4, standby_capacity=4,
+            heartbeat_timeout=10000, lease_seconds=100,
+        )
+        self.pool.set_active_capacity(8, now=1002)
+        snapshot = observer.snapshot(now=1003)
+        self.assertEqual(observer.active_capacity, 8)
+        self.assertEqual(snapshot["pool"]["active_online"], 8)
+
     def test_active_target_survives_controller_restart(self) -> None:
         self.pool.set_active_capacity(8, now=1002)
         reopened = HardwarePool(
