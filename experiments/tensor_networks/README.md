@@ -30,9 +30,10 @@ This isolated research track follows the 2027-01-01 Tensor Networks + ZH-Calculu
 - Add treewidth-inspired heuristics only after a reliable baseline exists.
 
 ### B2 — ZH rewrite research
-- Specify Boolean/phase-free generator semantics and rewrite preconditions.
-- Start with local, semantics-preserving simplifications (COPY fusion, NOT propagation, constant propagation).
-- Do not call the initial rules a complete ZH-calculus implementation.
+- Implemented a first exact phase-free subset: Z spiders, X spiders (unnormalised parity convention), H-box tensors, and a normalized Hadamard edge.
+- Implemented local same-colour spider fusion across exactly one shared leg. The rewrite checks the input generators and verifies the contracted tensor equals the fused canonical generator before returning it.
+- This is a small, tested generator/rewrite subset, not a complete ZH-calculus implementation. Phases, general graph rewriting, and a complete calculus rule set remain out of scope until specified.
+- Next: add phase labels and a formally defined scalar/normalization policy, then test additional identities with exact or high-precision semantics.
 
 ### Later gates
 - MPS/TT and tree tensor-network forms; compression only with explicit error bounds.
@@ -56,7 +57,8 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 
 - Minimal Boolean tensor primitives and exact pairwise contraction are implemented.
 - The netlist frontend supports AND/OR/XOR/NAND/NOT and explicit COPY fan-out (one input wire to two named output wires). Every wire is constrained to one consumer unless copied.
-- An independent scalar evaluator provides a second implementation for exhaustive truth-table equivalence checks.
+- An independent scalar evaluator provides a second implementation for exhaustive truth-table equivalence checks, including seeded generated gate chains.
+- The compiler rejects output wires that are also consumed unless an explicit COPY node branches the signal.
 - Greedy contraction planning now completes connected contractions before forming outer products between disconnected components.
 - An exhaustive contraction-order oracle searches up to eight tensors, minimizing peak intermediate elements first and estimated multiply-add work second. It is an exponential small-network reference, not a production planner.
 - The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
