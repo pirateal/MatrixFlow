@@ -72,7 +72,9 @@ class VmWorkerExecutor:
         if not isinstance(command,dict) or not isinstance(command.get("payload"),dict):
             raise ValueError("reconciliation requires a typed VM command")
         operation=command.get("operation"); payload=command["payload"]
-        if operation in {"create","restore"}:
+        if operation=="restore":
+            return {"outcome":"ambiguous","reason":"restore reconciliation requires checkpoint manifest and digest re-verification"}
+        if operation=="create":
             command_id=command.get("command_id")
             if not isinstance(command_id,str) or not command_id.startswith("vmcmd-"):
                 raise ValueError("invalid VM command identity")
@@ -102,8 +104,6 @@ class VmWorkerExecutor:
                 return {"outcome":"ambiguous","reason":"guest-ready marker is absent"}
             if vm.get("state")!="running" or not vm.get("running"):
                 return {"outcome":"ambiguous","reason":"guest booted previously but is not currently running"}
-            if operation=="restore" and (spec.get("architecture")!=payload.get("architecture")):
-                return {"outcome":"ambiguous","reason":"restored guest architecture differs"}
             return {"outcome":"completed","result":{"vm_id":vm_id,"state":"running",
                     "disk_bytes":disk.stat().st_size,"guest_boot_verified":True}}
         if operation=="stop":
