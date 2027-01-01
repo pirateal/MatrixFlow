@@ -34,6 +34,9 @@ jobs:
       - name: Install CPU Ollama model
         env:
           MODEL: qwen3.5:9b
+          CUDA_VISIBLE_DEVICES: "-1"
+          HIP_VISIBLE_DEVICES: "-1"
+          ROCR_VISIBLE_DEVICES: "-1"
         run: |
           set -euo pipefail
           curl -fsSL https://ollama.com/install.sh | sh
@@ -77,6 +80,9 @@ jobs:
       - name: Install CPU Ollama model
         env:
           MODEL: lfm2.5:8b
+          CUDA_VISIBLE_DEVICES: "-1"
+          HIP_VISIBLE_DEVICES: "-1"
+          ROCR_VISIBLE_DEVICES: "-1"
         run: |
           set -euo pipefail
           curl -fsSL https://ollama.com/install.sh | sh
