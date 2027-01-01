@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+import tempfile
+import unittest
+from pathlib import Path
+
+from execution_lease import ExecutionLeaseError, ExecutionLeaseGuard
+
+
+class FakeClock:
+    def __init__(self):
+        self.value = 100.0
+    def __call__(self):
+        return self.value
+    def advance(self, seconds):
+        self.value += seconds
+
+
+class ExecutionLeaseGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.clock = FakeClock()
+        self.expired = []
+        self.db = Path(self.temp.name) / "worker-lease.sqlite3"
+        self.guard = ExecutionLeaseGuard(self.db, "worker-a", self.expired.append,
+                                         clock=self.clock)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def grant(self, epoch=1, sequence=1, lease_id="lease-identity-0001", ttl=10):
+        return {"version": 1, "worker_id": "worker-a", "epoch": epoch,
+                "lease_id": lease_id, "sequence": sequence, "ttl_seconds": ttl}
+
+    def test_accepts_grant_and_strictly_increasing_renewal(self):
+        self.guard.accept(self.grant(), authenticated_worker_id="worker-a")
+        self.assertTrue(self.guard.status()["authorized"])
+        self.guard.accept(self.grant(sequence=2), authenticated_worker_id="worker-a")
+        self.assertEqual(self.guard.status()["epoch"], 1)
+        self.assertEqual(self.guard.status()["sequence"], 2)
+
+    def test_rejects_stale_epoch_replay_and_out_of_order_sequence(self):
+        self.guard.accept(self.grant(epoch=3, sequence=2), authenticated_worker_id="worker-a")
+        for grant in (self.grant(epoch=2, sequence=99),
+                      self.grant(epoch=3, sequence=2),
+                      self.grant(epoch=3, sequence=1),
+                      self.grant(epoch=3, sequence=3, lease_id="different-lease-0001")):
+            with self.assertRaises(ExecutionLeaseError):
+                self.guard.accept(grant, authenticated_worker_id="worker-a")
+
+    def test_rejects_wrong_authenticated_worker_and_invalid_ttl(self):
+        with self.assertRaises(ExecutionLeaseError):
+            self.guard.accept(self.grant(), authenticated_worker_id="worker-b")
+        with self.assertRaises(ExecutionLeaseError):
+            self.guard.accept(self.grant(ttl=120), authenticated_worker_id="worker-a")
+
+    def test_expiry_invokes_watchdog_once(self):
+        self.guard.accept(self.grant(ttl=5), authenticated_worker_id="worker-a")
+        self.clock.advance(6)
+        self.assertTrue(self.guard.tick())
+        self.assertFalse(self.guard.tick())
+        self.assertEqual(self.expired, ["execution lease expired"])
+        self.assertFalse(self.guard.status()["authorized"])
+
+    def test_restart_does_not_restore_old_live_deadline_or_accept_replay(self):
+        self.guard.accept(self.grant(), authenticated_worker_id="worker-a")
+        restarted = ExecutionLeaseGuard(self.db, "worker-a", self.expired.append,
+                                        clock=self.clock)
+        self.assertFalse(restarted.status()["authorized"])
+        with self.assertRaises(ExecutionLeaseError):
+            restarted.accept(self.grant(), authenticated_worker_id="worker-a")
+        restarted.accept(self.grant(sequence=2), authenticated_worker_id="worker-a")
+        self.assertTrue(restarted.status()["authorized"])
+
+    def test_revoke_is_bound_to_current_lease(self):
+        self.guard.accept(self.grant(), authenticated_worker_id="worker-a")
+        with self.assertRaises(ExecutionLeaseError):
+            self.guard.revoke(epoch=1, lease_id="wrong-lease-000000", authenticated_worker_id="worker-a")
+        self.guard.revoke(epoch=1, lease_id="lease-identity-0001", authenticated_worker_id="worker-a")
+        self.assertFalse(self.guard.status()["authorized"])
+        self.assertEqual(self.expired, ["controller revoked execution lease"])
+        with self.assertRaises(ExecutionLeaseError):
+            self.guard.accept(self.grant(sequence=2), authenticated_worker_id="worker-a")
+
+
+if __name__ == "__main__":
+    unittest.main()
