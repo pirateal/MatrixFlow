@@ -68,6 +68,10 @@ SERVICE_CATALOG = {
         "capability": "compute.truth_table", "protocol_version": 1,
         "description": "FP4 Boolean truth-table evaluation for all 16 functions.",
     },
+    "ai.inference.chat": {
+        "capability": "ai.inference.chat", "protocol_version": 1,
+        "description": "Bounded OpenAI-compatible chat inference on a verified model replica.",
+    },
 }
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
