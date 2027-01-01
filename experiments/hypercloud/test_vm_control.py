@@ -80,5 +80,34 @@ class VmCommandQueueTests(unittest.TestCase):
         second=self.queue.enqueue_stop("same-id","vm-other","worker-a")
         self.assertEqual(first["command_id"],second["command_id"])
         self.assertEqual(second["operation"],"create")
+    def test_checkpoint_command_requires_stopped_vm_owned_by_worker(self):
+        create=self.queue.enqueue_create("checkpoint-create","ubuntu-minimal","x86_64",target_worker="worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-checkpoint","state":"running","disk_bytes":1048576})
+        checkpoint=self.queue.enqueue_checkpoint("checkpoint-running","vm-checkpoint","worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        with self.assertRaises(VmCommandError):
+            self.queue.finish(checkpoint["command_id"],"worker-a",lease["lease_token"],
+                {"vm_id":"vm-checkpoint","blob_id":"vm-disk-a","sha256":"a"*64,
+                 "size_bytes":1048576,"guest_architecture":"x86_64","verified":True})
+        self.queue.fail(checkpoint["command_id"],"worker-a",lease["lease_token"],"running VM")
+
+    def test_checkpoint_command_accepts_verified_stopped_vm(self):
+        create=self.queue.enqueue_create("checkpoint-create-2","ubuntu-minimal","x86_64",target_worker="worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-checkpoint-2","state":"running","disk_bytes":1048576})
+        stop=self.queue.enqueue_stop("checkpoint-stop-2","vm-checkpoint-2","worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-checkpoint-2","state":"stopped"})
+        checkpoint=self.queue.enqueue_checkpoint("checkpoint-good-2","vm-checkpoint-2","worker-a",65536)
+        lease=self.queue.claim("worker-a","x86_64")
+        done=self.queue.finish(checkpoint["command_id"],"worker-a",lease["lease_token"],
+            {"vm_id":"vm-checkpoint-2","blob_id":"vm-disk-checkpoint-2","sha256":"b"*64,
+             "size_bytes":1048576,"guest_architecture":"x86_64","verified":True})
+        self.assertEqual(done["state"],"completed")
+        self.assertEqual(done["operation"],"checkpoint")
 
 if __name__=="__main__": unittest.main(verbosity=2)
