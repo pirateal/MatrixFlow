@@ -80,7 +80,7 @@ def validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
             raise VmSpecError(f"{name} must be an integer between {low} and {high}")
 
     acceleration = raw["acceleration"]
-    if acceleration not in {"tcg", "kvm"}:
+    if not isinstance(acceleration, str) or acceleration not in {"tcg", "kvm"}:
         raise VmSpecError("acceleration must be 'tcg' or 'kvm'")
     if raw["network"] != "none":
         raise VmSpecError("Only network='none' is currently supported")
