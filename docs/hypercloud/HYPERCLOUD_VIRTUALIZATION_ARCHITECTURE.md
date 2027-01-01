@@ -213,12 +213,31 @@ The controller records worker-confirmed VM instances in the shared HardwarePool 
 
 **Qualification passed:** [full run 53141203988](https://github.com/pirateal/MatrixFlow/actions/runs/53141203988) passed on Ubuntu x86-64 and ARM64. Each architecture passed 80 unit/integration tests, the authenticated heartbeat reconciliation tests, real QEMU guest boot/recovery/stop, and dashboard launch-control checks. The dashboard-specific workflow [53141203889](https://github.com/pirateal/MatrixFlow/actions/runs/53141203889) also passed.
 
-### Phase 4b — Stopped-VM disk checkpoint and cross-worker restore — IMPLEMENTED, QUALIFICATION PENDING\n\nAdded `experiments/hypercloud/vm_disk_checkpoint.py`, which uses the existing `experiments/distributed_storage/blob_store.py` rather than introducing a second storage engine.\n\n- Export is permitted only when the local VM manager confirms the VM is stopped.\n- Disk paths must resolve to regular files inside the worker's private VM state root; symlinks and paths outside that root are rejected.\n- Disk sizes are bounded to 1 MiB–2 GiB. Export computes SHA-256, writes immutable content-addressed chunks, finalizes the blob and verifies the complete object.\n- Restore validates the checkpoint kind, architecture, size and whole-disk digest before assembly. It uses an atomic no-overwrite hard-link into the destination worker's state root.\n- The restore operation returns a verified local disk path; it does not yet register or boot a VM. Cross-architecture restore is deliberately not treated as migration.\n\n**Qualification passed:** [full workflow 53141901683](https://github.com/pirateal/MatrixFlow/actions/runs/53141901683) passed on Ubuntu x86-64 and ARM64. Both architectures passed checkpoint/restore safety tests, the existing DistributedStorageVolume integrity suite, the complete HyperCloud/HardwarePool regression suite, and the real queued QEMU guest create/boot/recover/stop sequence.\n### Phase 4b — Persistent image delivery, durable disks and guest networking — NEXT
-1. Build/import complete guest images and publish immutable image bundles through DistributedStorageVolume with SHA-256 verification.
-2. Deliver image artifacts to the worker image catalogue before a create command can be claimed; retain a private writable disk per VM.
-3. Qualify disk export/checkpoint and restoration on a different persistent worker; do not assume generic blob storage is safe for live random writes.
-4. Add per-host isolated guest networking and policy enforcement, then integrate with the existing routed overlay only after firewall, identity and teardown tests pass.
-5. Add guest console/SSH access with explicit authentication and audit.
+### Phase 4b — Worker-local VM checkpoint command — IMPLEMENTED
+
+1. Added a typed `checkpoint` command to the durable VM queue, pinned to the worker that owns the VM.
+2. The dashboard/API only queues it when the controller records the VM as stopped and verifies that the owning worker is online and active.
+3. The worker checks its actual local QEMU manager state, then exports the closed disk through `vm_disk_checkpoint.py` into its existing worker-local BlobStore.
+4. The command result contains only a blob ID, whole-disk SHA-256, byte size, guest architecture and verification status; host paths are not sent to the controller.
+
+**Qualification:** the full x86-64/ARM64 VM suite is being extended to include the queued checkpoint API and worker execution. The underlying stopped-disk export/restore utility already passed both architectures in [workflow 53141901683](https://github.com/pirateal/MatrixFlow/actions/runs/53141901683).
+
+### Phase 4c — Replicated VM checkpoint coordinator — IMPLEMENTED, AUTOMATIC CONTROLLER WIRING NEXT
+
+`experiments/hypercloud/vm_checkpoint_replication.py` adds a reusable controller-side replication coordinator over the existing authenticated `StorageClient` / Mux storage streams. It validates the source checkpoint type, metadata, size and SHA-256; replicates immutable chunks to two distinct target storage nodes; waits for each target's full verification acknowledgement; and stores an idempotent replication receipt in SQLite.
+
+The coordinator is not a second storage engine. It calls the existing `replicate_blob` implementation and uses the existing worker storage nodes.
+
+**Current limitation:** the worker checkpoint command creates the initial source-worker blob. The replication coordinator is not yet automatically invoked by the live pool controller after command completion. Controller scheduling of restore/boot is also not implemented. Do not describe a local checkpoint as cross-runner durable until replication receipts show the required replicas are present on other workers and those workers' storage persists across runner recycling.
+
+### Phase 4d — Persistent VM recovery and guest networking — NEXT
+
+1. Wire checkpoint completion events into the controller replication coordinator and persist replica placement/health.
+2. Add a typed restore command that can run only on a worker holding a verified checkpoint replica and a matching architecture-specific kernel/initramfs image.
+3. Restore the disk under a new VM identity, verify it, boot the guest, and update controller inventory only after the worker confirms guest startup.
+4. Add failover policy with explicit operator controls, bounded retries and duplicate-boot prevention.
+5. Qualify guest networking separately: isolated interfaces, authenticated guest identity, firewall policy, teardown and overlay routing before any inbound exposure.
+6. Add guest console/SSH access with explicit authentication and audit.
 ### Phase 5 — HyperCloud VM qualification
 1. Run multiple bounded VMs on eligible persistent workers.
 2. Verify resource isolation, restart recovery, host-loss handling and disk integrity.
