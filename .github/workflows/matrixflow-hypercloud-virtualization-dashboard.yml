@@ -8,6 +8,8 @@ on:
     paths:
       - "experiments/hypercloud/server.py"
       - "experiments/hypercloud/test_server.py"
+      - "experiments/hypercloud/test_vm_api.py"
+      - "experiments/hypercloud/vm_control.py"
       - "experiments/hypercloud/web/index.html"
       - "experiments/hypercloud/microvm_manager.py"
       - ".github/workflows/matrixflow-hypercloud-virtualization-dashboard.yml"
@@ -34,10 +36,14 @@ jobs:
           python3 -m py_compile \
             experiments/hypercloud/server.py \
             experiments/hypercloud/test_server.py \
+            experiments/hypercloud/test_vm_api.py \
+            experiments/hypercloud/vm_control.py \
             experiments/hypercloud/microvm_manager.py \
             experiments/hypercloud/qemu_microvm.py
       - name: Test read-only VM telemetry
-        run: python3 -m unittest discover -s experiments/hypercloud -p 'test_server.py' -v
+        run: |
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_server.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_vm_api.py' -v
       - name: Verify dashboard VM inventory view
         run: |
           grep -q 'Virtual machines' experiments/hypercloud/web/index.html
