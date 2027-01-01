@@ -42,9 +42,14 @@ jobs:
             experiments/hypercloud/test_server.py \
             experiments/hypercloud/elastic_demo.py \
             experiments/hardware_pool/pool_manager.py \
-            experiments/hardware_pool/elastic_scaler.py
+            experiments/hardware_pool/elastic_scaler.py \
+            experiments/hardware_pool/compute_benchmarks.py \
+            experiments/hardware_pool/distributed_compute_campaign.py \
+            experiments/hardware_pool/test_compute_benchmarks.py
       - name: Test elastic HardwarePool transitions
         run: python -m unittest discover -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
+      - name: Test deterministic CPU compute suite
+        run: python -m unittest discover -s experiments/hardware_pool -p 'test_compute_benchmarks.py' -v
       - name: Test live telemetry and Hypercloud facade
         run: python -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
       - name: Run elastic worker-pool demo
