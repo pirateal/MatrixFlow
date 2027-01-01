@@ -54,3 +54,8 @@ These are preliminary single-allocation measurements of this FP4 lane workload. 
 
 The add-kernel registry microbenchmark showed that four-way manual unrolling is not a universal win. It is slower on small arrays and has no consistent ARM64 advantage. The current policy therefore keeps ARM64 on the scalar implementation and selects the x86 unrolled candidate only from 1,048,576 elements upward, where two independent allocations showed a small positive signal. The candidate remains experimental pending broader repeatability.
 
+
+- `tensor_chain_planner.py`: dynamic-programming matrix-chain/tensor-chain contraction-order planner with exact integer cost accounting and reconstructed parenthesization.
+- `test_tensor_chain_planner.py`: validates the classic six-matrix reference (15,125 multiply-accumulates), cross-checks short chains against exhaustive search, and rejects invalid dimensions.
+
+The unified workflow runs the planner tests on both x86-64 and ARM64 and verifies the classic reference result. This planner currently handles dense matrix chains; arbitrary tensor-network hypergraphs and contraction-width constraints remain future work.
