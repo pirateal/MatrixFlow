@@ -97,13 +97,26 @@ The unconstrained scheduler distributed the 64 tiles as follows: worker-1 6, wor
 
 The unconstrained stage was about 12.8% faster than the affinity-constrained eight-worker stage in this single allocation. This is an observation, not evidence that unpinned placement is generally faster; runner CPU/cache differences, task ordering and measurement noise need repeated trials. The 8-worker stage is heterogeneous x86-64 + ARM64, not a same-architecture scaling curve.
 
-After this successful run, shutdown logs exposed a separate protocol race: while a peer was closing, an in-flight PING could provoke a PONG send after local shutdown had begun, aborting the reader before it consumed SHUTDOWN_ACK. The Mux implementation now suppresses PONG once closing starts and permits the final SHUTDOWN_ACK during simultaneous close. A socket-pair regression test was added and wired into scaling preflight. Its workflow verification is pending; do not treat this last shutdown-race change as validated until that run completes.
+After this successful run, shutdown logs exposed a protocol race: an in-flight PING could provoke a PONG after local shutdown began, potentially interrupting the reader before it consumed SHUTDOWN_ACK. The Mux implementation suppresses PONG once closing starts and allows the final SHUTDOWN_ACK during simultaneous close. Socket-pair regression coverage exercises the simultaneous-close case.
+
+**PASS** Run 53125098624 validates the scheduler and Mux shutdown tests on the then-current branch head 3a6c388443a82219e7d7a9cd39162bc1e3bc1c2a: https://github.com/pirateal/MatrixFlow/actions/runs/53125098624. Both architecture preflights, controller, and all eight workers passed. The controller produced all four controlled-stage records and the unconstrained-stage record:
+
+| Workers requested | Workers used | Wall time | Aggregate pixels/s | Speedup vs 1 |
+|---:|---:|---:|---:|---:|
+| 1 | 1 | 8.455 s | 31,003.6 | 1.00× |
+| 2 | 2 | 4.608 s | 56,891.7 | 1.83× |
+| 4 | 4 | 3.515 s | 74,568.6 | 2.41× |
+| 8 | 8 | 1.840 s | 142,438.6 | 4.59× |
+| 8, unconstrained scheduler | 8 | 1.399 s | 187,335.4 | 6.04× |
+
+The unconstrained distribution was worker-1 10, worker-2 9, worker-3 6, worker-4 9, worker-5 8, worker-6 8, worker-7 8, worker-8 6. Every tile passed SHA-256 and pixel-count verification. The unpinned stage was 24.0% faster than the affinity-constrained eight-worker stage in this allocation; this is not a stable placement advantage claim. The eight-worker set remains heterogeneous x86-64 + ARM64.
+
+A further logging cleanup is now committed after this run: a socket EOF caused by our own graceful shutdown is classified as MUX_PEER_CLOSED_DURING_SHUTDOWN, not MUX_READ_ERROR. This distinction does not hide unexpected failures: non-shutdown EOFs and other reader exceptions remain errors. A focused socket-pair regression test checks the expected-close classification. These last logging/test commits still require their own workflow run; the 53125098624 PASS predates them.
 
 ## Next qualification steps
 
-1. Repeat 1/2/4/8 runs with several workload sizes and multiple trials; report median and spread.
-2. Add unconstrained scheduler placement and compare against affinity-constrained placement.
+1. Repeat 1/2/4/8 runs with larger tile sizes, multiple trials, and median/spread reporting.
+2. Add a controlled worker-loss injection during a pinned scaling stage and measure bounded affinity fallback and lease recovery.
 3. Add CPU/cache-aware requirements and compare x86/ARM worker selection using measured cache inventory.
 4. Measure authenticated Mux inter-worker bidirectional latency, sustained throughput, and payload integrity separately from task scheduling.
-5. Exercise worker loss during the scaling workload and measure lease recovery overhead.
-6. Verify durable object archive restoration after the entire ephemeral runner cohort has terminated.
+5. Verify durable object archive restoration after the entire ephemeral runner cohort has terminated.
