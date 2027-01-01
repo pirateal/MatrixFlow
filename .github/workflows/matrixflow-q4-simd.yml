@@ -66,7 +66,8 @@ jobs:
           name: q4-simd-${{ matrix.os }}
           path: |
             q4-dot.json
+            q4-ggml-compare.json
             q4-runner.json
           if-no-files-found: error
 
-# Re-run after adapter declaration-order correction.
+# Pinned upstream GGML comparison; adapter includes quants.h after local block definitions.
