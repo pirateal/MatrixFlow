@@ -2,7 +2,7 @@ import itertools
 import random
 import unittest
 
-from cnf_model_counting import compile_cnf_to_tensors, count_cnf_models
+from cnf_model_counting import (compile_cnf_to_tensors, compile_cnf_network, count_cnf_models)
 
 
 def brute_force_count(variable_count, clauses):
@@ -64,6 +64,11 @@ class CNFModelCountingTests(unittest.TestCase):
             for index in tensor.indices:
                 occurrences[index] = occurrences.get(index, 0) + 1
         self.assertTrue(all(count == 2 for count in occurrences.values()))
+
+    def test_cnf_compiles_to_closed_network_ir(self):
+        network = compile_cnf_network(3, [[1, -2], [2, 3], [-1, -3]])
+        self.assertEqual(network.open_indices, ())
+        self.assertEqual(len(network.bond_indices), 6)
 
     def test_invalid_literal_rejected(self):
         with self.assertRaises(ValueError):
