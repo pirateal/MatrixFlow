@@ -57,6 +57,10 @@ jobs:
           cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=ON \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=ON \
             -DGGML_CUDA=OFF \
             -DGGML_HIP=OFF \
             -DGGML_VULKAN=OFF \
@@ -76,7 +80,16 @@ jobs:
             | tee hypercloud-ai-results/llama-version.txt
           "$RUNNER_TEMP/llama.cpp/build/bin/llama-cli" --list-devices \
             2>&1 | tee hypercloud-ai-results/devices.txt
-          grep -qi 'CPU' hypercloud-ai-results/devices.txt
+          find "$RUNNER_TEMP/llama.cpp/build" -type f -iname '*ggml-cpu*' \
+            | tee hypercloud-ai-results/cpu-backend-build-files.txt
+          test -s hypercloud-ai-results/cpu-backend-build-files.txt
+          ldd "$RUNNER_TEMP/llama.cpp/build/bin/llama-cli" \
+            | tee hypercloud-ai-results/llama-cli-linked-libraries.txt
+          if grep -Ei 'libcuda|libcudart|libvulkan|libOpenCL|libamdhip' \
+            hypercloud-ai-results/llama-cli-linked-libraries.txt; then
+            echo "Unexpected accelerator library linked into CPU-only CLI" >&2
+            exit 1
+          fi
       - name: Download small CPU inference fixture
         run: |
           set -euo pipefail
