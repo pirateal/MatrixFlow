@@ -23,7 +23,12 @@ typedef struct { uint16_t d; int8_t qs[32]; } block_q8_0;
 _Static_assert(sizeof(block_q4_0) == 18, "GGML Q4_0 block layout must be 18 bytes");
 _Static_assert(sizeof(block_q8_0) == 34, "GGML Q8_0 block layout must be 34 bytes");
 #ifdef MATRIXFLOW_WITH_GGML
-static float dot_ggml(const void *a, const void *b, int nb) {
+static float dot_ggml_generic(const void *a, const void *b, int nb) {
+ float result = 0.0f;
+ ggml_vec_dot_q4_0_q8_0_generic(nb * 32, &result, sizeof(float), a, sizeof(block_q4_0), b, sizeof(block_q8_0), 1);
+ return result;
+}
+static float dot_ggml_dispatch(const void *a, const void *b, int nb) {
  float result = 0.0f;
  ggml_vec_dot_q4_0_q8_0(nb * 32, &result, sizeof(float), a, sizeof(block_q4_0), b, sizeof(block_q8_0), 1);
  return result;
@@ -94,7 +99,7 @@ int main(int argc,char**argv){
 #define RUN(label,fn) do{double ts[REPEATS];float got=0;for(int r=0;r<REPEATS;r++){double t=now_s();got=fn(a,b,nb);ts[r]=(now_s()-t)*1e3;}if(fabsf(got-ref)>fmaxf(1e-5f,fabsf(ref)*2e-6f)){fprintf(stderr,"mismatch %s: %.9g != %.9g\n",label,got,ref);return 3;}for(int i=0;i<REPEATS;i++)for(int j=i+1;j<REPEATS;j++)if(ts[j]<ts[i]){double x=ts[i];ts[i]=ts[j];ts[j]=x;}if(!first)printf(",");first=0;printf("{\"name\":\"%s\",\"median_ms\":%.6f,\"giga_elements_s\":%.6f,\"result\":%.9g}",label,ts[REPEATS/2],(double)nb*QK/(ts[REPEATS/2]*1e6),got);}while(0)
  RUN("scalar_scaled_reference",dot_scalar);
 #ifdef MATRIXFLOW_WITH_GGML
- RUN("ggml_upstream_cpu",dot_ggml);
+ RUN("ggml_upstream_generic",dot_ggml_generic);\n RUN("ggml_upstream_dispatch",dot_ggml_dispatch);
 #endif
 #if defined(__AVX2__)
  RUN("avx2_scaled_dot",dot_avx2);
