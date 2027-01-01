@@ -62,6 +62,7 @@ The completed upstream-vs-ik_llama.cpp comparison is recorded on the sibling bra
 - Greedy contraction planning now completes connected contractions before forming outer products between disconnected components. The planner rejects indices appearing in more than two tensors; multiway connections must be represented explicitly with COPY or spider nodes.
 - An exact contraction-order oracle uses subset dynamic programming (O(3^n)), searches up to eight tensors, and minimizes peak intermediate elements first and estimated multiply-add work second. Planning uses shape-only metadata and does not contract or copy tensor data. It is a small-network reference, not a production planner.
 - The benchmark harness separates compilation, planning, planned contraction, planned end-to-end time, and scalar truth-table evaluation. It reports output tensor size and symbolic work/memory estimates.
+- A tensor-train/MPS path now supports exact TT-SVD and optional bond-dimension or relative-cutoff truncation, with a conservative accumulated Frobenius-error bound.
 - GitHub Actions runs exact tests and benchmark sweeps on Ubuntu x86-64 and ARM64.
 
 ## Verified benchmark snapshot (2027-01-01)
@@ -106,3 +107,18 @@ Workflow run [#53092267208](https://github.com/pirateal/MatrixFlow/actions/runs/
 The exact optimizer found a lower estimated operation count for the chain (12.5% lower) and ring (6.7% lower), with no peak-intermediate reduction in these examples. The star had no improvement.
 
 At six tensors, greedy planning took roughly 0.13–0.20 ms on these runners; exact planning took roughly 3.2–4.9 ms. The exact planner is therefore a validation oracle, not the runtime default. The new subset-DP implementation is substantially faster than the original pair-sequence search, but remains exponential and capped at eight tensors. The next sweep extends to the full eight-tensor limit.
+
+
+## Tensor-train / MPS compression snapshot (2027-01-01)
+
+Workflow run [#53092599115](https://github.com/pirateal/MatrixFlow/actions/runs/53092599115) passed on x86-64 and ARM64. The benchmark uses a deliberately structured sum of two rank-one outer products, applies a relative singular-value cutoff of 1e-12, and checks reconstruction against the reported error bound.
+
+| Tensor width | Dense elements | TT storage elements | Compression ratio | Max bond |
+|---:|---:|---:|---:|---:|
+| 8 | 256 | 56 | 4.57x | 2 |
+| 12 | 4,096 | 88 | 46.55x | 2 |
+| 16 | 65,536 | 120 | 546.13x | 2 |
+
+At width 16, the dense tensor occupies 524,288 bytes while the TT cores occupy 960 bytes. Reconstruction remained within the reported numerical tolerance on both architectures. Decomposition took roughly 36–43 ms and reconstruction roughly 0.42–0.52 ms in these jobs.
+
+This demonstrates strong storage compression for a low-rank structured tensor, not a general compression ratio for arbitrary tensors and not a compute-speedup claim. Random/high-rank tensors may need much larger bonds, and TT-SVD conversion cost must be included when evaluating end-to-end workloads. Truncation remains opt-in and carries an explicit error bound.
