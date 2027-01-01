@@ -1,6 +1,34 @@
 name: MatrixFlow Eight-Worker Distributed Storage Swarm
 on:
   workflow_dispatch:
+    inputs:
+      hf_repository:
+        description: "Optional Hugging Face model repository (namespace/name)"
+        required: false
+        type: string
+      hf_revision:
+        description: "Branch, tag or immutable commit to cache"
+        required: false
+        default: "main"
+        type: string
+      hf_weight_pattern:
+        description: "Optional comma-separated weight globs (required for multi-quant GGUF repos)"
+        required: false
+        type: string
+      hf_max_total_bytes:
+        description: "Maximum selected model bytes (default 20 GiB; 0 disables the guard)"
+        required: false
+        default: "21474836480"
+        type: string
+      hf_materialize_node:
+        description: "Optional worker ID to materialize the model on (defaults to first standby)"
+        required: false
+        type: string
+      durable_archive:
+        description: "Archive model chunks in configured S3/R2 storage so they survive runner-cohort loss"
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - matrixflow-distributed-storage-model-cache-v1
@@ -77,6 +105,18 @@ jobs:
       - name: Publish temporary tunnel and coordinate the eight-worker storage volume
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          MATRIXFLOW_OBJECT_STORE_ENDPOINT: ${{ secrets.MATRIXFLOW_OBJECT_STORE_ENDPOINT }}
+          MATRIXFLOW_OBJECT_STORE_BUCKET: ${{ secrets.MATRIXFLOW_OBJECT_STORE_BUCKET }}
+          MATRIXFLOW_OBJECT_STORE_ACCESS_KEY_ID: ${{ secrets.MATRIXFLOW_OBJECT_STORE_ACCESS_KEY_ID }}
+          MATRIXFLOW_OBJECT_STORE_SECRET_ACCESS_KEY: ${{ secrets.MATRIXFLOW_OBJECT_STORE_SECRET_ACCESS_KEY }}
+          MATRIXFLOW_OBJECT_STORE_SESSION_TOKEN: ${{ secrets.MATRIXFLOW_OBJECT_STORE_SESSION_TOKEN }}
+          MATRIXFLOW_HF_REPOSITORY: ${{ inputs.hf_repository }}
+          MATRIXFLOW_HF_REVISION: ${{ inputs.hf_revision }}
+          MATRIXFLOW_HF_WEIGHT_PATTERN: ${{ inputs.hf_weight_pattern }}
+          MATRIXFLOW_HF_MAX_TOTAL_BYTES: ${{ inputs.hf_max_total_bytes }}
+          MATRIXFLOW_HF_MATERIALIZE_NODE: ${{ inputs.hf_materialize_node }}
+          MATRIXFLOW_HF_DURABLE_ARCHIVE: ${{ inputs.durable_archive }}
           PYTHONPATH: experiments/distributed_storage:experiments/hardware_pool:experiments/network_node
         shell: bash
         run: |
@@ -91,15 +131,50 @@ jobs:
             sleep 1
           done
           if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared-storage.log"; exit 1; fi
-          python experiments/hardware_pool/pool_fabric.py controller \
-            --public-url "${URL/https:/wss:}/mfrpc" \
-            --tls-cert "$RUNNER_TEMP/storage-controller.crt" \
-            --tls-key "$RUNNER_TEMP/storage-controller.key" \
-            --database "$RUNNER_TEMP/matrixflow-storage-pool.sqlite3" \
-            --heartbeat-timeout 12 --lease-seconds 30 \
-            --timeout 300 --failover-timeout 120 \
-            --storage-test-size 5242880 --storage-chunk-size 1048576 \
-            | tee "$RUNNER_TEMP/matrixflow-swarm-storage-controller.log"
+          if [[ -n "${MATRIXFLOW_HF_REPOSITORY:-}" && "${MATRIXFLOW_HF_DURABLE_ARCHIVE:-false}" == "true" ]]; then
+            for name in MATRIXFLOW_OBJECT_STORE_ENDPOINT MATRIXFLOW_OBJECT_STORE_BUCKET MATRIXFLOW_OBJECT_STORE_ACCESS_KEY_ID MATRIXFLOW_OBJECT_STORE_SECRET_ACCESS_KEY; do
+              if [[ -z "${!name:-}" ]]; then
+                echo "durable_archive=true but required controller secret $name is not configured" >&2
+                exit 1
+              fi
+            done
+            python -m pip install --disable-pip-version-check boto3
+          elif [[ "${MATRIXFLOW_HF_DURABLE_ARCHIVE:-false}" == "true" ]]; then
+            echo "durable_archive requires hf_repository" >&2
+            exit 1
+          fi
+
+          ARGS=(
+            controller
+            --public-url "${URL/https:/wss:}/mfrpc"
+            --tls-cert "$RUNNER_TEMP/storage-controller.crt"
+            --tls-key "$RUNNER_TEMP/storage-controller.key"
+            --database "$RUNNER_TEMP/matrixflow-storage-pool.sqlite3"
+            --heartbeat-timeout 12 --lease-seconds 30
+            --timeout 300 --failover-timeout 120
+            --storage-test-size 5242880 --storage-chunk-size 1048576
+          )
+          if [[ -n "${MATRIXFLOW_HF_REPOSITORY:-}" ]]; then
+            ARGS+=(--hf-repository "$MATRIXFLOW_HF_REPOSITORY")
+            ARGS+=(--hf-revision "${MATRIXFLOW_HF_REVISION:-main}")
+            if [[ -n "${MATRIXFLOW_HF_WEIGHT_PATTERN:-}" ]]; then
+              IFS=',' read -r -a HF_PATTERNS <<< "$MATRIXFLOW_HF_WEIGHT_PATTERN"
+              for pattern in "${HF_PATTERNS[@]}"; do
+                [[ -n "$pattern" ]] && ARGS+=(--hf-weight-pattern "$pattern")
+              done
+            fi
+            if [[ -n "${MATRIXFLOW_HF_MAX_TOTAL_BYTES:-}" && "$MATRIXFLOW_HF_MAX_TOTAL_BYTES" != "0" ]]; then
+              ARGS+=(--hf-max-total-bytes "$MATRIXFLOW_HF_MAX_TOTAL_BYTES")
+            fi
+            if [[ -n "${MATRIXFLOW_HF_MATERIALIZE_NODE:-}" ]]; then
+              ARGS+=(--hf-materialize-node "$MATRIXFLOW_HF_MATERIALIZE_NODE")
+            fi
+            if [[ "${MATRIXFLOW_HF_DURABLE_ARCHIVE:-false}" == "true" ]]; then
+              ARGS+=(--hf-durable-archive)
+            fi
+          fi
+          python experiments/hardware_pool/pool_fabric.py "${ARGS[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/matrixflow-swarm-storage-controller.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
