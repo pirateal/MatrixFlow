@@ -156,3 +156,23 @@ All output comparisons passed. Break-even occurs between four and eight dependen
 Full details and measurement boundaries: [full-path and resident-pipeline report](../../experiments/npu_backend/full_path_pipeline_results.md). CI: [run 53165206037](https://github.com/pirateal/MatrixFlow/actions/runs/53165206037).
 
 The next experiment is a mixed-operation graph pipeline with explicit intermediate reuse and three comparable paths (scalar, bit-sliced with per-stage conversion, and bit-sliced resident/fused). Qualcomm HTP remains untested pending suitable hardware and SDK.
+
+
+## Mixed-operation resident pipeline (2027-01-02)
+
+Added a three-way comparison for different dependent operations and per-stage operands: scalar arrays; bit-sliced with pack/unpack at every stage; and a resident bit-sliced path with one initial pack and one final unpack. The resident path pre-packs per-stage B/op constants outside invocation timing, modelling static graph weights; dynamic operands require including this preparation cost.
+
+The native x86_64 and aarch64 workflow passed for 65,536, 262,144 and 1,048,576 lanes, with 4/8/16/32 mixed stages and exact output equality across all paths. At 1,048,576 lanes:
+
+| Stages | x86_64 resident speedup | aarch64 resident speedup |
+|---:|---:|---:|
+| 4 | 1.402x | 1.565x |
+| 8 | 2.684x | 2.908x |
+| 16 | 4.895x | 5.237x |
+| 32 | 8.324x | 8.225x |
+
+The conversion-at-every-stage path was only 0.17–0.22x scalar throughput in this workload: repeatedly leaving and re-entering the packed representation dominates. This is a positive result for resident intermediate reuse, subject to the static-operand and CPU-only measurement boundaries.
+
+Detailed methodology and all reported timings: [mixed-operation pipeline results](../../experiments/npu_backend/mixed_pipeline_results.md). GitHub Actions: [run 53165465214](https://github.com/pirateal/MatrixFlow/actions/runs/53165465214).
+
+Next, explicitly measure graph-preparation/prepacking cost and its amortization across repeated invocations, then test graph fan-out and cache working sets.
