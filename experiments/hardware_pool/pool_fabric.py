@@ -338,6 +338,8 @@ def run_controller(args):
                 distribution={}
                 total_pixels=0
                 affinity_fallbacks=[]
+                worker_compute_seconds={}
+                backend_counts={}
                 for task,(task_id,assigned,expected,payload) in zip(states,task_specs):
                     result=task["result"] or {}
                     output=result.get("output",{})
@@ -353,14 +355,75 @@ def run_controller(args):
                         raise AssertionError(f"{task_id} failed deterministic tile verification")
                     distribution[actual_worker]=distribution.get(actual_worker,0)+1
                     total_pixels+=output["pixels"]
+                    compute_seconds=max(0.0,float(result.get("finished_at",0))-float(result.get("started_at",0)))
+                    worker_compute_seconds[actual_worker]=worker_compute_seconds.get(actual_worker,0.0)+compute_seconds
+                    backend=output.get("backend","python-reference")
+                    backend_counts[backend]=backend_counts.get(backend,0)+1
                 if not affinity_fallbacks and set(distribution)!=set(selected):
                     raise AssertionError(f"not all selected workers received work: {distribution}")
                 record={"workers_requested":worker_count,"workers_used":len(distribution),
                         "tasks":len(states),"pixels":total_pixels,
                         "wall_seconds":elapsed,"pixels_per_second":total_pixels/elapsed,
-                        "tasks_per_worker":distribution,"affinity_fallbacks":affinity_fallbacks}
+                        "tasks_per_worker":distribution,"affinity_fallbacks":affinity_fallbacks,
+                        "worker_compute_seconds":sum(worker_compute_seconds.values()),
+                        "worker_compute_seconds_by_worker":worker_compute_seconds,
+                        "backend_counts":backend_counts}
                 stages.append(record)
                 print("MATRIXFLOW_HYPERCLOUD_SCALING_STAGE",json.dumps(record,sort_keys=True),flush=True)
+            # Run the same 8-worker workload through the Python reference path
+            # to isolate native-kernel savings from transport/scheduler overhead.
+            python_specs=[]
+            for tile_index,(y0,x0) in enumerate(
+                ((y,x) for y in range(0,full_height,tile_size)
+                       for x in range(0,full_width,tile_size))):
+                payload={"full_width":full_width,"full_height":full_height,
+                         "x0":x0,"y0":y0,"width":tile_size,"height":tile_size,
+                         "max_iter":max_iter,"force_python_reference":True}
+                expected=mandelbrot_tile(payload)
+                worker_id=active[tile_index % len(active)]
+                python_specs.append((f"hypercloud-mandelbrot-python-reference-{tile_index:03d}",
+                                     worker_id,expected,payload))
+            python_started=time.monotonic()
+            for task_id,worker_id,expected,payload in python_specs:
+                manager.submit(task_id,"mandelbrot.tile",payload,
+                    requirements={"initial_worker_id":worker_id,
+                                  "fallback_worker_ids":list(active)},max_attempts=2)
+            python_deadline=time.monotonic()+args.failover_timeout
+            while time.monotonic()<python_deadline:
+                python_states=[manager.task(item[0]) for item in python_specs]
+                if all(t["status"]=="completed" for t in python_states):
+                    break
+                if any(t["status"]=="failed" for t in python_states):
+                    raise RuntimeError("Python-reference stage contains failed tasks")
+                time.sleep(.1)
+            else:
+                raise TimeoutError("8-worker Python-reference stage timed out")
+            python_elapsed=time.monotonic()-python_started
+            python_states=[manager.task(item[0]) for item in python_specs]
+            python_distribution={}
+            python_compute={}
+            for task,(task_id,assigned,expected,payload) in zip(python_states,python_specs):
+                result=task["result"] or {}
+                output=result.get("output",{})
+                if task["worker_id"] not in active:
+                    raise AssertionError(f"{task_id} executed outside the active worker set")
+                if output.get("sha256")!=expected["sha256"] or output.get("pixels")!=expected["pixels"]:
+                    raise AssertionError(f"{task_id} failed Python-reference tile verification")
+                python_distribution[task["worker_id"]]=python_distribution.get(task["worker_id"],0)+1
+                duration=max(0.0,float(result.get("finished_at",0))-float(result.get("started_at",0)))
+                python_compute[task["worker_id"]]=python_compute.get(task["worker_id"],0.0)+duration
+            if set(python_distribution)!=set(active):
+                raise AssertionError(f"Python-reference stage did not use all workers: {python_distribution}")
+            python_record={"backend":"python-reference","workers_available":8,
+                           "tasks":len(python_states),"pixels":full_width*full_height,
+                           "wall_seconds":python_elapsed,
+                           "pixels_per_second":(full_width*full_height)/python_elapsed,
+                           "worker_compute_seconds":sum(python_compute.values()),
+                           "worker_compute_seconds_by_worker":python_compute,
+                           "tasks_per_worker":python_distribution}
+            print("MATRIXFLOW_HYPERCLOUD_PYTHON_REFERENCE_STAGE",
+                  json.dumps(python_record,sort_keys=True),flush=True)
+
             # Also measure the natural scheduler without worker affinity.
             free_specs=[]
             for tile_index,(y0,x0) in enumerate(
@@ -387,19 +450,31 @@ def run_controller(args):
             free_elapsed=time.monotonic()-free_started
             free_states=[manager.task(item[0]) for item in free_specs]
             free_distribution={}
+            free_compute={}
+            free_backends={}
             for task,(task_id,expected,payload) in zip(free_states,free_specs):
-                output=(task["result"] or {}).get("output",{})
+                result=task["result"] or {}
+                output=result.get("output",{})
                 if task["worker_id"] not in active:
                     raise AssertionError(f"{task_id} executed on an unknown worker")
                 if output.get("sha256")!=expected["sha256"] or output.get("pixels")!=expected["pixels"]:
                     raise AssertionError(f"{task_id} failed unconstrained tile verification")
                 free_distribution[task["worker_id"]]=free_distribution.get(task["worker_id"],0)+1
+                duration=max(0.0,float(result.get("finished_at",0))-float(result.get("started_at",0)))
+                free_compute[task["worker_id"]]=free_compute.get(task["worker_id"],0.0)+duration
+                backend=output.get("backend","python-reference")
+                free_backends[backend]=free_backends.get(backend,0)+1
             free_record={"workers_available":8,"tasks":len(free_states),"pixels":full_width*full_height,
                          "wall_seconds":free_elapsed,"pixels_per_second":(full_width*full_height)/free_elapsed,
-                         "tasks_per_worker":free_distribution}
+                         "tasks_per_worker":free_distribution,
+                         "worker_compute_seconds":sum(free_compute.values()),
+                         "worker_compute_seconds_by_worker":free_compute,
+                         "backend_counts":free_backends}
             print("MATRIXFLOW_HYPERCLOUD_UNPINNED_STAGE",json.dumps(free_record,sort_keys=True),flush=True)
             print("MATRIXFLOW_HYPERCLOUD_POOL_SCALED_MANDELBROT_PASS",
-                  json.dumps({"workers":active,"stages":stages,"unconstrained_stage":free_record},sort_keys=True),flush=True)
+                  json.dumps({"workers":active,"stages":stages,
+                              "python_reference_stage":python_record,
+                              "unconstrained_stage":free_record},sort_keys=True),flush=True)
             return 0
 
         snap=manager.snapshot()

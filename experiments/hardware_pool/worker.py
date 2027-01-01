@@ -127,7 +127,8 @@ class WorkerRuntime:
             if task["capability"]=="system.inspect":
                 output={"inventory":self.inventory}
             elif task["capability"]=="mandelbrot.tile":
-                if os.environ.get("MATRIXFLOW_NAKENGINE_NATIVE_LIB"):
+                if (os.environ.get("MATRIXFLOW_NAKENGINE_NATIVE_LIB")
+                        and not task["payload"].get("force_python_reference", False)):
                     from native_kernel import mandelbrot_tile_native
                     output=mandelbrot_tile_native(task["payload"])
                 else:
