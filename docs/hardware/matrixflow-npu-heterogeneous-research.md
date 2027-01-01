@@ -193,3 +193,18 @@ At 1,048,576 lanes:
 This supports the resident representation on branching graphs, while showing that graph preparation must be amortized. The static B/op operand assumption is explicit; dynamic operands need their packing cost charged per invocation. Full tables and methodology: [branching graph results](../../experiments/npu_backend/branching_graph_results.md).
 
 Next, add graph scheduling and intermediate lifetime analysis to reduce tile copies and peak working set, then test cache-sized graph workloads and branch scheduling. This remains CPU-only software validation; no Qualcomm HTP execution has occurred.
+
+
+## DAG scheduler and bit-plane lifetime reuse (2027-01-02)
+
+Added \`experiments/npu_backend/test_fp4_graph_scheduler.c\`. It topologically schedules the seven-node branching graph, computes last-use positions, assigns reusable storage slots, and verifies each intermediate against the scalar reference before its slot is recycled.
+
+The scheduler selects the order \`N0, N1, N4, N2, N3, N5, N6\`. It prioritizes independent roots, then ready joins with more live parents. When an input reaches its last consumer, its storage slot can become the destination after the consumer's operands have been copied into the tile input planes.
+
+CPU-only x86_64 and aarch64 qualification passed: [GitHub Actions run 53167419246](https://github.com/pirateal/MatrixFlow/actions/runs/53167419246).
+
+At 1,048,576 lanes, the seven-node graph now needs only three intermediate tile slots instead of seven: 5.51 MB versus 12.85 MB, a 57.14% reduction. The scheduled resident invocation measured 18.96 ms on x86_64 and 10.23 ms on aarch64, approximately 2.42x faster than scalar on both runners (graph preparation excluded). Exact intermediate and final output checks passed.
+
+The maximum ready frontier is three nodes. The current benchmark remains sequential; this frontier indicates potential concurrency, not achieved parallel speedup. Full methodology and results: [graph scheduler report](../../experiments/npu_backend/graph_scheduler_results.md).
+
+Next: benchmark concurrent branch execution against the sequential memory-minimizing schedule, including thread dispatch, synchronization, and the extra live storage required by simultaneous branches.
