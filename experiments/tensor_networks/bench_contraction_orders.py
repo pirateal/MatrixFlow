@@ -53,7 +53,7 @@ def run_case(family: str, size: int, repeats: int) -> dict:
     greedy = greedy_plan(tensors)
     exact = optimal_plan(tensors, max_tensors=8)
     greedy_ms = _median_ms(lambda: greedy_plan(tensors), repeats)
-    exact_ms = _median_ms(lambda: optimal_plan(tensors, max_tensors=6), repeats)
+    exact_ms = _median_ms(lambda: optimal_plan(tensors, max_tensors=8), repeats)
     return {
         "family": family,
         "tensor_count": size,
