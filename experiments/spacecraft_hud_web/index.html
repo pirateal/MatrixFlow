@@ -39,7 +39,22 @@ function instrument(x,y,r,label,accent){cyl(r+.12,.18,edge,x,y,.5);cyl(r,.2,dark
 const needles=[instrument(-3.35,-.18,.58,'SPD',glow),instrument(-1.95,-.18,.58,'ALT',glow),instrument(1.95,-.18,.58,'PWR',amber),instrument(3.35,-.18,.58,'TMP',amber)];
 box(2.7,1.65,.22,edge,0,.12,.55);box(2.53,1.48,.16,dark,0,.12,.68);const grid=new THREE.GridHelper(2.2,12,0x1b849a,0x16404d);grid.position.set(0,.12,.79);grid.rotation.x=Math.PI/2;deck.add(grid);
 const ship=new THREE.Group();deck.add(ship);const hull=new THREE.Mesh(new THREE.ConeGeometry(.42,1.25,5),new THREE.MeshStandardMaterial({color:0x8cecff,metalness:.7,roughness:.22,wireframe:true,emissive:0x1a9bb9}));hull.rotation.x=Math.PI/2;hull.position.set(0,.15,.95);ship.add(hull);
-const wingG=new THREE.BufferGeometry();wingG.setAttribute('position',new THREE.Float32BufferAttribute([-.95,.1,.98,0,.2,.98,.95,.1,.98,0,-.1,.98,0,.2,.98],3));wingG.setIndex([0,1,1,2,1,3,3,4,4,1]);ship.add(new THREE.LineSegments(wingG,new THREE.LineBasicMaterial({color:0x56eaff})));
+const wingG=new THREE.BufferGeometry();wingG.setAttribute('position',new THREE.Float32BufferAttribute([-.95,.1,.98,0,.2,.98,.95,.1,.98,0,-.1,.98,0,.2,.98],3));wingG.setIndex([0,1,1,2,1,3,3,4,4,1]);
+ship.add(new THREE.LineSegments(wingG,new THREE.LineBasicMaterial({color:0x56eaff})));
+// Faceted interceptor model: swept wings, raised canopy and twin engine pods.
+const hullGeo=new THREE.BufferGeometry();
+const verts=[0,0.02,0.92, -.2,-.07,.38, .2,-.07,.38, -.29,-.1,-.38, .29,-.1,-.38, -.13,-.04,-.78, .13,-.04,-.78, 0,.13,.32, 0,.13,-.4];
+const faces=[0,7,1,0,2,7,7,2,8,7,8,1,1,8,3,8,4,2,8,2,4,8,4,6,8,6,5,8,5,3,8,3,1,8,3,5,4,4,5,6];
+hullGeo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));hullGeo.setIndex(faces);hullGeo.computeVertexNormals();
+const hullBody=new THREE.Mesh(hullGeo,new THREE.MeshStandardMaterial({color:0x9bc4d2,metalness:.88,roughness:.25,flatShading:true,wireframe:true,emissive:0x16485b}));ship.add(hullBody);
+const canopy=new THREE.Mesh(new THREE.SphereGeometry(.16,16,10),new THREE.MeshBasicMaterial({color:0x45dfff,wireframe:true}));canopy.scale.set(.85,.45,1.45);canopy.position.set(0,.15,.34);ship.add(canopy);
+for(const side of [-1,1]){
+ const wingShape=new THREE.Shape();wingShape.moveTo(0,.1);wingShape.lineTo(side*.18,.12);wingShape.lineTo(side*1.02,-.38);wingShape.lineTo(side*.8,-.48);wingShape.lineTo(side*.12,-.22);wingShape.closePath();
+ const wingMesh=new THREE.Mesh(new THREE.ShapeGeometry(wingShape),new THREE.MeshBasicMaterial({color:0x2a9db5,wireframe:true,side:THREE.DoubleSide}));wingMesh.position.z=-.02;ship.add(wingMesh);
+ const pod=new THREE.Mesh(new THREE.CylinderGeometry(.09,.12,.78,12,1,true),new THREE.MeshStandardMaterial({color:0x7396a4,metalness:.85,roughness:.3,wireframe:true}));pod.rotation.x=Math.PI/2;pod.position.set(side*.28,-.02,-.35);ship.add(pod);
+ const thruster=new THREE.Mesh(new THREE.CircleGeometry(.085,20),new THREE.MeshBasicMaterial({color:0x45eaff}));thruster.position.set(side*.28,-.02,-.75);thruster.rotation.y=Math.PI;ship.add(thruster);
+}
+
 for(let i=0;i<6;i++){const x=-2.4+i*.96;const knob=new THREE.Mesh(new THREE.CylinderGeometry(.16,.16,.11,24),edge);knob.position.set(x,-.88,1.25);deck.add(knob);const sw=box(.09,.32,.09,i%3===0?amber:glow,x,-.67,1.25);sw.rotation.z=i%2?-.2:.2}
 const rings=[];for(let i=0;i<3;i++){const r=new THREE.Mesh(new THREE.TorusGeometry(.35+i*.12,.008,8,80),new THREE.MeshBasicMaterial({color:0x35d9ff,transparent:true,opacity:.3}));r.position.set(0,.15,.92);ship.add(r);rings.push(r)}
 for(let i=0;i<100;i++){const s=new THREE.Mesh(new THREE.SphereGeometry(.012,5,5),new THREE.MeshBasicMaterial({color:i%8===0?0x6eeaff:0x547a91}));s.position.set((Math.random()-.5)*18,(Math.random()-.5)*9,-3-Math.random()*18);scene.add(s)}
