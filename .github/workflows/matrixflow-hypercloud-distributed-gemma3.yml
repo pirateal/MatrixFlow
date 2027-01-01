@@ -8,6 +8,7 @@ on:
     paths:
       - ".github/workflows/matrixflow-hypercloud-distributed-gemma3.yml"
       - "experiments/distributed_llm/run_comparison.py"
+      - "experiments/distributed_llm/test_run_comparison.py"
       - "experiments/network_node/tun_mux_overlay.py"
       - ".github/workflows/matrixflow-hypercloud-distributed-gemma3.yml"
 
@@ -91,6 +92,9 @@ jobs:
               "memory_bytes": mem,
           }, indent=2, sort_keys=True))
           PY
+
+      - name: Test llama.cpp benchmark parsing
+        run: python -m unittest discover -s experiments/distributed_llm -p 'test_*.py' -v
 
       - name: Build llama.cpp with remote CPU RPC enabled
         shell: bash
