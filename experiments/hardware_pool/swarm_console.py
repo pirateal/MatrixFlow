@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only mobile web console plus persistent eight-worker MatrixFlow pool."""
 from __future__ import annotations
-import argparse, json, threading, time
+import argparse, json, os, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(ROOT / "experiments" / "network_node"))
 
 from pool_manager import HardwarePool
+from github_state_store import GitHubBranchStore
 from pool_fabric import PoolBridgeController, task_vectors
 from reverse_tcp_bridge import publish_rendezvous
 from secure_tls_stream import certificate_sha256
@@ -18,7 +19,7 @@ from secure_tls_stream import certificate_sha256
 INDEX = ROOT / "docs" / "swarm" / "index.html"
 
 
-def public_snapshot(manager: HardwarePool) -> dict:
+def public_snapshot(manager: HardwarePool, storage_info: dict | None = None) -> dict:
     """Return only deliberately public, non-secret worker resource metadata."""
     snap = manager.snapshot()
     workers = []
@@ -58,11 +59,12 @@ def public_snapshot(manager: HardwarePool) -> dict:
         "tasks": snap["tasks"],
         "recent_events": snap["recent_events"],
         "services": [],
-        "models": []
+        "models": [],
+        "storage": storage_info or {"configured": False}
     }
 
 
-def make_handler(manager: HardwarePool):
+def make_handler(manager: HardwarePool, storage_info: dict | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "MatrixFlowSwarmDeck/1.0"
 
@@ -79,10 +81,11 @@ def make_handler(manager: HardwarePool):
             self.end_headers()
 
         def do_GET(self):
-            if self.path in ("/api/v1/status", "/api/v1/health"):
+            if self.path in ("/api/v1/status", "/api/v1/health", "/api/v1/storage"):
                 try:
-                    data = public_snapshot(manager) if self.path.endswith("status") else {
-                        "ok": True, "service": "matrixflow-swarm-deck", "read_only": True}
+                    data = public_snapshot(manager, storage_info) if self.path.endswith("status") else (
+                        {"ok": True, "service": "matrixflow-swarm-deck", "read_only": True}
+                        if self.path.endswith("health") else {"storage": storage_info or {"configured": False}})
                     raw = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
                     self._headers(200)
                     self.wfile.write(raw)
@@ -121,7 +124,12 @@ def run_service(args) -> int:
     manager = HardwarePool(args.database, active_capacity=4, standby_capacity=4,
                            heartbeat_timeout=args.heartbeat_timeout,
                            lease_seconds=args.lease_seconds)
-    httpd = ThreadingHTTPServer((args.bind, args.web_port), make_handler(manager))
+    state_store = GitHubBranchStore(args.state_token or args.github_token, args.state_repository or args.repo,
+        primary=args.state_primary_branch, mirror=args.state_mirror_branch)
+    state_bootstrap = state_store.bootstrap()
+    storage_info = {"configured": True, "backend": "github-branches", "repository": args.state_repository or args.repo,
+                    "replicas": list(state_store.branches), "replica_count": 2, "bootstrap": state_bootstrap}
+    httpd = ThreadingHTTPServer((args.bind, args.web_port), make_handler(manager, storage_info))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, name="swarm-web", daemon=True).start()
 
@@ -131,7 +139,7 @@ def run_service(args) -> int:
         certfile=args.tls_cert, keyfile=args.tls_key, source_workers=list(workers),
         routes=routes, expected_reports=1, auth_validator=None, bind="127.0.0.1",
         port=args.relay_port, manager=manager, registered_event=threading.Event(),
-        registration_lock=threading.Lock())
+        registration_lock=threading.Lock(), state_store=state_store)
     controller.start()
     publish_rendezvous(
         args.relay_url, args.github_token, args.repo, args.run_id, args.issue_number,
@@ -140,7 +148,7 @@ def run_service(args) -> int:
     print("MATRIXFLOW_SWARM_DASHBOARD_READY", json.dumps({
         "web_port": args.web_port, "relay_port": args.relay_port,
         "workers": list(workers), "active_capacity": 4, "standby_capacity": 4,
-        "read_only_web_api": True, "duration_seconds": args.duration
+        "read_only_web_api": True, "storage": storage_info, "duration_seconds": args.duration
     }), flush=True)
 
     try:
@@ -197,6 +205,10 @@ def main():
     parser.add_argument("--tls-cert", required=True)
     parser.add_argument("--tls-key", required=True)
     parser.add_argument("--github-token", required=True)
+    parser.add_argument("--state-repository", default=os.getenv("MATRIXFLOW_STATE_REPOSITORY"))
+    parser.add_argument("--state-token", default=os.getenv("MATRIXFLOW_STATE_TOKEN"))
+    parser.add_argument("--state-primary-branch", default=os.getenv("MATRIXFLOW_STATE_PRIMARY_BRANCH", "matrixflow-state-primary"))
+    parser.add_argument("--state-mirror-branch", default=os.getenv("MATRIXFLOW_STATE_MIRROR_BRANCH", "matrixflow-state-mirror"))
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--branch", required=True)
