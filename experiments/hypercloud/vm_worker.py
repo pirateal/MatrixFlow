@@ -34,6 +34,22 @@ class VmWorkerExecutor:
         size=files["disk"].stat().st_size
         if not 1024*1024<=size<=2*1024*1024*1024: raise ValueError("image disk size outside supported range")
         return files
+    def inventory(self):
+        """Return a path-free, bounded snapshot of local QEMU VM state."""
+        records=[]
+        for vm in self.manager.list():
+            vm_id=vm.get("vm_id")
+            if not isinstance(vm_id,str) or not VM_RE.fullmatch(vm_id):
+                continue
+            spec=vm.get("spec") or {}
+            disk_path=spec.get("disk_path")
+            try:
+                disk_bytes=Path(disk_path).stat().st_size if isinstance(disk_path,str) else 0
+            except OSError:
+                disk_bytes=0
+            records.append({"vm_id":vm_id,"state":"running" if vm.get("running") else "stopped",
+                            "disk_bytes":max(0,min(int(disk_bytes),2*1024*1024*1024))})
+        return records[:256]
     def execute(self,command):
         if not isinstance(command,dict): raise ValueError("VM command must be an object")
         operation=command.get("operation"); payload=command.get("payload")
