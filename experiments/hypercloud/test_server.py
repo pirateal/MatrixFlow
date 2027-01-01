@@ -21,6 +21,8 @@ class HypercloudTelemetryTests(unittest.TestCase):
             self.assertEqual(result["components"]["distributed_storage"]["nodes"], [])
             self.assertEqual(result["components"]["routed_network"]["state"], "not_connected")
             self.assertEqual(result["components"]["agent_services"]["state"], "not_connected")
+            self.assertEqual(result["summary"]["vms_running"], 0)
+            self.assertEqual(result["components"]["virtual_machines"]["state"], "not_configured")
 
     def test_reads_actual_pool_worker_and_task_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -32,6 +34,8 @@ class HypercloudTelemetryTests(unittest.TestCase):
               CREATE TABLE tasks(status TEXT);
               CREATE TABLE events(event_id INTEGER,at REAL,event TEXT,worker_id TEXT,
                 task_id TEXT,detail_json TEXT);
+              CREATE TABLE virtual_machines(vm_id TEXT,spec_json TEXT,state TEXT,pid INTEGER,
+                log_path TEXT,created_at REAL,updated_at REAL,last_exit_code INTEGER);
             """)
             import time, json
             now = time.time()
@@ -40,6 +44,9 @@ class HypercloudTelemetryTests(unittest.TestCase):
             db.execute("INSERT INTO tasks VALUES('completed')")
             db.execute("INSERT INTO events VALUES(1,?,'worker_registered','arm-node-1',NULL,?)",
                        (now, json.dumps({"role":"active"})))
+            vm_spec = json.dumps({"architecture":"aarch64","vcpus":1,"memory_mb":256,"acceleration":"tcg"})
+            db.execute("INSERT INTO virtual_machines VALUES(?,?,?,?,?,?,?,NULL)",
+                       ("vm-arm-1", vm_spec, "running", 1234, "/private/log/path", now, now))
             db.commit()
             db.close()
             pool = read_pool(db_path)
@@ -48,6 +55,11 @@ class HypercloudTelemetryTests(unittest.TestCase):
             self.assertTrue(pool["workers"][0]["online"])
             self.assertEqual(pool["tasks"]["completed"], 1)
             self.assertEqual(pool["events"][0]["event"], "worker_registered")
+            self.assertEqual(pool["virtualization_registry"]["state"], "configured")
+            self.assertEqual(pool["virtual_machines"][0]["vm_id"], "vm-arm-1")
+            self.assertEqual(pool["virtual_machines"][0]["architecture"], "aarch64")
+            self.assertEqual(pool["virtual_machines"][0]["memory_mb"], 256)
+            self.assertNotIn("log_path", pool["virtual_machines"][0])
 
     def test_reports_elastic_capacity_from_pool_settings_and_worker_roles(self):
         with tempfile.TemporaryDirectory() as tmp:
