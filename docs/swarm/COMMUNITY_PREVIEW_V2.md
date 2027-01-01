@@ -11,6 +11,7 @@ Evolve the working mobile Swarm Deck into a welcoming MatrixFlow operations and 
 ## New dashboard experiences
 
 - **Universe:** a browser-native Canvas constellation with orbit animation, pointer drag rotation, wheel zoom, pause/resume, reset, and labels. Worker count, identity, architecture, role, and status are populated from the existing controller snapshot. Node positions are intentionally illustrative and are not presented as measured network topology.
+- **3D FP4 lattice:** a second interactive 4×4×4, 64-cell cube with four-bit values, pointer rotation, node inspection, deterministic reset, and local value shuffle. This is a visual logic demonstration, not a distributed worker task.
 - **Hangout:** a local lounge UI with safe text-only message insertion and a controller-event bulletin. The current server has no shared room/message API, so messages are explicitly local to the visitor's browser tab; they are not broadcast or persisted.
 - **Mission Control:** guided links to the Servers, AI Lab, Tools, and Universe pages, plus a compact live fleet/task summary.
 - **AI Lab model discovery:** optional `GET /models` discovery against the visitor-configured OpenAI-compatible endpoint. The model URL and API key remain in the browser tab and requests go directly to that endpoint. Discovery is best-effort; CORS and provider API compatibility apply. Manual model IDs remain supported.
