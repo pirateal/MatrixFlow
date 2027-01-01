@@ -253,7 +253,15 @@ class MuxTunnel:
             self._closed.set()
             with self._lock:
                 states = list(self._streams.values())
-            print("MUX_READ_ERROR", type(exc).__name__, str(exc)[:200], flush=True)
+            expected_shutdown_close = (
+                self._closing.is_set()
+                and isinstance(exc, ConnectionError)
+                and str(exc) == "peer closed"
+            )
+            if expected_shutdown_close:
+                print("MUX_PEER_CLOSED_DURING_SHUTDOWN", flush=True)
+            else:
+                print("MUX_READ_ERROR", type(exc).__name__, str(exc)[:200], flush=True)
             for state in states:
                 try:
                     state["in"].put_nowait(None)
