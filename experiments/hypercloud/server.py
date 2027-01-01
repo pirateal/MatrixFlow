@@ -25,7 +25,7 @@ if str(EXPERIMENTS_ROOT) not in sys.path:
 
 from hardware_pool.pool_manager import HardwarePool
 from hardware_pool.elastic_scaler import ElasticScaler
-from hypercloud.vm_control import VmCommandQueue
+from hypercloud.vm_control import VmCommandQueue, VmCommandError
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POOL_DB = Path(os.environ.get("MATRIXFLOW_POOL_DB", ROOT / "var" / "hypercloud" / "pool.sqlite3"))
@@ -236,7 +236,7 @@ class Handler(BaseHTTPRequestHandler):
             response = json.dumps({"accepted": True, "command": command},
                                   separators=(",", ":")).encode()
             self._send(202, "application/json; charset=utf-8", response)
-        except (ValueError, TypeError, KeyError) as exc:
+        except (ValueError, TypeError, KeyError, VmCommandError) as exc:
             response = json.dumps({"error": str(exc)}, separators=(",", ":")).encode()
             self._send(400, "application/json; charset=utf-8", response)
         except Exception as exc:
