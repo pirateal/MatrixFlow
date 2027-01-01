@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from tcp_mux import MuxTunnel
 from overlay_generation import OverlayGenerationFence
+from routed_device import MatrixFlowRoutedDevice
+from virtual_port_map import VirtualPortRegistry
 from secure_tls_stream import TLSByteStream, certificate_sha256
 from dual_ic import Server as DualICServer, Client as DualICClient, transform as dual_ic_transform
 from ingress_watchdog import read_ready_state
@@ -139,8 +141,9 @@ def validate_ipv4(packet):
 class OverlayRouter:
     """Fixed-address packet switch with per-node and global resource limits."""
 
-    def __init__(self, node_ips=None):
+    def __init__(self, node_ips=None, route_authorizer=None):
         self.node_ips = dict(node_ips or NODE_IPS)
+        self.route_authorizer = route_authorizer
         self.ip_nodes = {address: node for node, address in self.node_ips.items()}
         if len(self.ip_nodes) != len(self.node_ips):
             raise ValueError("virtual IP addresses must be unique")
@@ -217,6 +220,10 @@ class OverlayRouter:
             with self.lock:
                 self.node_stats[source_node]["dropped"] += 1
             return False
+        if self.route_authorizer is not None:
+            route = self.route_authorizer(source_node, destination_ip)
+            if route.get("destination_worker") != target_node:
+                raise PermissionError("shared routed-device registry rejected destination")
 
         with self.lock:
             if self.closed:
@@ -605,7 +612,25 @@ class OverlayController:
             raise ValueError("controller TLS certificate and private key are required")
         self.certfile, self.keyfile = certfile, keyfile
         self.auth_validator = auth_validator or verify_worker_github_token
-        self.router = OverlayRouter()
+        self.virtual_ports = VirtualPortRegistry(
+            list(NODE_IPS),
+            network="10.239.0.0/24",
+            port_services={SERVICE_PORT: "overlay"},
+            addresses=NODE_IPS,
+        )
+        self.routed_device = MatrixFlowRoutedDevice(
+            list(NODE_IPS),
+            {SERVICE_PORT: "overlay"},
+            network="10.239.0.0/24",
+            run_id=self.run_id,
+            lease_seconds=3600,
+            registry=self.virtual_ports,
+        )
+        self.route_sessions = {}
+        self.router = OverlayRouter(
+            node_ips=self.virtual_ports.addresses,
+            route_authorizer=self.routed_device.resolve_worker,
+        )
         self.generation_fence = OverlayGenerationFence(self.router.node_ips)
         self.pending = {}
         self.pending_keepalive_stop = {}
@@ -695,6 +720,14 @@ class OverlayController:
                 if not self.generation_fence.admit(
                         node_id, generation.generation, generation.epoch):
                     raise PermissionError("worker is not admissible in the current generation")
+                session_id = (
+                    str(generation.generation) + ":" + generation.epoch + ":" +
+                    os.urandom(16).hex()
+                )
+                self.routed_device.register_authenticated_worker(
+                    node_id, node_id, self.run_id, session_id
+                )
+                self.route_sessions[node_id] = session_id
                 previous = self.pending.get(node_id)
                 if previous is not None and previous is not ws:
                     old_stop = self.pending_keepalive_stop.get(node_id)
@@ -777,6 +810,9 @@ class OverlayController:
                         stop_event = self.pending_keepalive_stop.pop(node_id, None)
                         if stop_event is not None:
                             stop_event.set()
+                        session_id = self.route_sessions.pop(node_id, None)
+                        if session_id is not None:
+                            self.routed_device.unregister_worker(node_id, session_id)
                         self.generation_fence.release(
                             node_id, generation.generation, generation.epoch
                         )
@@ -952,6 +988,10 @@ class OverlayController:
             self.pending.clear()
             keepalive = list(self.pending_keepalive_stop.values())
             self.pending_keepalive_stop.clear()
+            route_sessions = list(self.route_sessions.items())
+            self.route_sessions.clear()
+        for worker, session_id in route_sessions:
+            self.routed_device.unregister_worker(worker, session_id)
         for stop_event in keepalive:
             stop_event.set()
         for mux in muxes:
@@ -973,7 +1013,10 @@ class OverlayController:
         drained_event.set()
         # Reset every generation-scoped event and report by replacing the
         # router rather than trying to reuse queues or sockets from old links.
-        self.router = OverlayRouter()
+        self.router = OverlayRouter(
+            node_ips=self.virtual_ports.addresses,
+            route_authorizer=self.routed_device.resolve_worker,
+        )
         self.ready.clear()
         # Replace, do not clear, the event. Old handler threads retain the
         # generation-specific event they are waiting on and cannot miss the
@@ -994,8 +1037,12 @@ class OverlayController:
         # request sockets underneath the handshake, producing peer-closed EOF.
         with self.lock:
             muxes = list(self.muxes.values())
+            route_sessions = list(self.route_sessions.items())
+            self.route_sessions.clear()
         for mux in muxes:
             mux.close(graceful=True)
+        for worker, session_id in route_sessions:
+            self.routed_device.unregister_worker(worker, session_id)
         self.done.set()
         self.router.close()
         self.server.shutdown()
