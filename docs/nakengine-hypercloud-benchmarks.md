@@ -61,3 +61,39 @@ All reported checksums matched (737.854423). These hosted-runner timings are noi
 ## Next benchmark
 
 Repeat the distributed 1/2/4/8-worker run to measure run-to-run variance. Then increase image size and tile count to reduce fixed orchestration overhead and test longer sustained throughput. After that, integrate a C++ simulation kernel into the same worker protocol so we can compare the Python reference workload with native NakEngine code. Keep rendering on the local GPU; do not interpret headless cloud Vulkan library availability as remote GPU rendering.
+
+## Repeatability and larger-workload results
+
+### 512 × 512 repeat — run 53133561485
+
+A second run passed all 10 jobs (two architecture preflights, one controller and eight workers). Results varied substantially from run 53133292914:
+
+| Active workers | Wall time | Throughput |
+|---:|---:|---:|
+| 1 | 5.456 s | 48,044 px/s |
+| 2 | 2.821 s | 92,927 px/s |
+| 4 | 3.502 s | 74,864 px/s |
+| 8 | 1.934 s | 135,556 px/s |
+| 8, unpinned | 1.115 s | 235,097 px/s |
+
+The non-monotonic four-worker result and large run-to-run variation confirmed that the 512² workload was too small/noisy for reliable scaling conclusions. This is why the workload was increased to 1024².
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53133561485
+
+### 1024 × 1024 scale-out — run 53133737097
+
+**Result: PASS.** Increased the image to 1,048,576 pixels and tile count from 64 to 256, retaining 64 × 64 tiles and 80 iterations. All 256 tiles per stage were independently verified; no affinity fallbacks occurred.
+
+| Active workers | Worker mix | Tiles | Wall time | Throughput | Speedup vs 1 |
+|---:|---|---:|---:|---:|---:|
+| 1 | 1 x86_64 | 256 | 59.058 s | 17,755 px/s | 1.00× |
+| 2 | 2 x86_64 | 256 | 30.173 s | 34,752 px/s | 1.96× |
+| 4 | 4 x86_64 | 256 | 14.995 s | 69,929 px/s | 3.94× |
+| 8 | 4 x86_64 + 4 ARM64 | 256 | 7.740 s | 135,481 px/s | 7.63× |
+| 8, unpinned | 4 x86_64 + 4 ARM64 | 256 | 5.394 s | 194,401 px/s | 10.95× |
+
+The affinity-pinned eight-worker stage reached **95.4% of ideal linear 8-worker scaling** against the one-worker baseline. The unpinned scheduler was **43.5% faster** than the affinity-pinned eight-worker stage on this run. Unpinned work distribution was 23, 23, 60, 44, 24, 27, 24 and 31 tiles across the eight workers.
+
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53133737097
+
+The 1024² result is the stronger current scale-out signal. A further identical 1024² run is being used to check whether this result repeats.
