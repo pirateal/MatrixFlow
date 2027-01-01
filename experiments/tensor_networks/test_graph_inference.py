@@ -4,7 +4,8 @@ import unittest
 import numpy as np
 
 from graph_inference import (
-    _Factor, _factor_product, _factor_product_reference,
+    _Factor, _build_primal_adjacency, _eliminate_from_adjacency,
+    _factor_product, _factor_product_reference, _min_fill_variable,
     count_boolean_network_models,
 )
 from mftn_compiler import evaluate_boolean_circuit
@@ -38,6 +39,38 @@ class GraphInferenceTests(unittest.TestCase):
         reference = _factor_product_reference(factors)
         self.assertEqual(fast.variables, reference.variables)
         np.testing.assert_array_equal(fast.values, reference.values)
+
+    def test_incremental_min_fill_graph_matches_rebuild_oracle(self):
+        factors = [
+            _Factor(("a", "b"), np.ones((2, 2), dtype=np.uint8)),
+            _Factor(("b", "c"), np.ones((2, 2), dtype=np.uint8)),
+            _Factor(("c", "d"), np.ones((2, 2), dtype=np.uint8)),
+            _Factor(("d", "a"), np.ones((2, 2), dtype=np.uint8)),
+            _Factor(("b", "e"), np.ones((2, 2), dtype=np.uint8)),
+        ]
+        remaining = {"a", "b", "c", "d", "e"}
+        adjacency = _build_primal_adjacency(factors, remaining)
+        while remaining:
+            variable = _min_fill_variable(adjacency, remaining)
+            selected = [factor for factor in factors if variable in factor.variables]
+            union = []
+            for factor in selected:
+                for name in factor.variables:
+                    if name not in union:
+                        union.append(name)
+            output_scope = tuple(name for name in union if name != variable)
+            factors = [factor for factor in factors if variable not in factor.variables]
+            if output_scope:
+                factors.append(_Factor(
+                    output_scope, np.ones((2,) * len(output_scope), dtype=np.uint8)
+                ))
+            remaining.remove(variable)
+            _eliminate_from_adjacency(adjacency, variable, remaining)
+            rebuilt = _build_primal_adjacency(factors, remaining)
+            self.assertEqual(
+                {name: adjacency[name] & remaining for name in remaining},
+                rebuilt,
+            )
 
     def test_reconvergent_network_matches_all_output_assignments(self):
         net = reconvergent_netlist()
