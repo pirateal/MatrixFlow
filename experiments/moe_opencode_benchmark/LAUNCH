@@ -1,0 +1,1 @@
+Run the three-model CPU-only MoE benchmark matrix with a 16 GB-class Ubuntu runner, local llama.cpp inference, tokens-per-second measurement, and OpenCode tool-call verification.
