@@ -212,7 +212,7 @@ jobs:
           - worker_id: pool-worker-8
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 360
+    timeout-minutes: 45
     permissions:
       contents: read
       issues: read
