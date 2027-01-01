@@ -29,25 +29,21 @@ def main():
     rows = []
     for width in args.widths:
         net = make_reconvergent_ladder(width)
-        # Add a second independently exposed output from the first input.
-        from mftn_compiler import compile_boolean_circuit
-        # Existing ladder has a single output; append a NOT-derived output
-        # from a copied branch so explicit fan-out semantics remain intact.
+        root = net["outputs"][0]
         net["gates"].extend([
-            {"op": "COPY", "inputs": [net["inputs"][0]], "outputs": ["marg_a", "marg_b"]},
-            {"op": "NOT", "inputs": ["marg_a"], "output": "out2"},
+            {"op": "COPY", "inputs": [root], "outputs": ["root_keep", "root_branch"]},
+            {"op": "NOT", "inputs": ["root_branch"], "output": "out2"},
         ])
-        net["outputs"].append("out2")
+        net["outputs"] = ["root_keep", "out2"]
         joint_ms, joint = median_ms(lambda: count_boolean_network_output_distribution(net), args.repeats)
 
         def repeated():
-            result = {}
-            for a in (0, 1):
-                for b in (0, 1):
-                    result[(a, b)] = count_boolean_network_models(
-                        net, {net["outputs"][0]: a, "out2": b}
-                    ).count
-            return result
+            return {
+                (a, b): count_boolean_network_models(
+                    net, {"root_keep": a, "out2": b}
+                ).count
+                for a in (0, 1) for b in (0, 1)
+            }
 
         repeated_ms, repeated_counts = median_ms(repeated, args.repeats)
         if dict(joint.counts) != repeated_counts:
