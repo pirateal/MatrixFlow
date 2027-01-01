@@ -283,6 +283,46 @@ def run_worker_session(args, record):
         print("MATRIXFLOW_POOL_WORKER_REGISTERED",json.dumps({
             "worker_id":args.worker_id,"role":role,"architecture":runtime.inventory["cpu"]["architecture"],
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
+        if args.restore_config_prefix:
+            if not args.restore_config_dir:
+                raise ValueError("--restore-config-prefix requires --restore-config-dir")
+            root=Path(args.restore_config_dir).resolve()
+            root.mkdir(parents=True,exist_ok=True)
+            keys=rpc(control,"state_list",prefix=args.restore_config_prefix)["keys"]
+            restored=0
+            for key in keys:
+                relative=key[len(args.restore_config_prefix):]
+                if not relative or relative.startswith("/") or ".." in Path(relative).parts:
+                    raise ValueError("unsafe restored configuration path")
+                target=(root/relative).resolve()
+                if root not in target.parents:
+                    raise ValueError("restored configuration escaped target directory")
+                target.parent.mkdir(parents=True,exist_ok=True)
+                raw=rpc(control,"state_get",key=key)
+                target.write_bytes(base64.b64decode(raw["payload_b64"],validate=True))
+                restored+=1
+            print("MATRIXFLOW_CONFIG_RESTORE_PASS",json.dumps({"prefix":args.restore_config_prefix,"files":restored,"directory":str(root)}),flush=True)
+        if args.publish_config_dir:
+            source=Path(args.publish_config_dir).resolve()
+            if not source.is_dir():
+                raise ValueError("--publish-config-dir must name an existing directory")
+            published=0
+            skipped=[]
+            for item in sorted(source.rglob("*")):
+                if not item.is_file() or item.is_symlink():
+                    continue
+                relative=item.relative_to(source).as_posix()
+                lower=relative.lower()
+                if any(part in (".git",".ssh","__pycache__") for part in Path(relative).parts) or lower.endswith((".pem",".key",".p12",".pfx")) or any(x in Path(relative).name.lower() for x in ("secret","token","credential")) or Path(relative).name==".env":
+                    skipped.append(relative)
+                    continue
+                raw=item.read_bytes()
+                key=args.config_prefix.rstrip("/")+"/"+relative
+                result=rpc(control,"state_put",key=key,payload_b64=base64.b64encode(raw).decode("ascii"))
+                if not result.get("protected"):
+                    raise RuntimeError("configuration did not reach both state replicas: "+key)
+                published+=1
+            print("MATRIXFLOW_CONFIG_PUBLISH_PASS",json.dumps({"prefix":args.config_prefix,"files":published,"skipped_sensitive_names":skipped}),flush=True)
         if args.state_smoke_test:
             payload=json.dumps({"worker_id":args.worker_id,"generation":record["generation"],"purpose":"non-secret state-store qualification"},sort_keys=True).encode()
             saved=rpc(control,"state_put",key="qualification/state-network-smoke.json",payload_b64=base64.b64encode(payload).decode("ascii"))
@@ -376,6 +416,10 @@ def main():
     w.add_argument("--reconnect-poll",type=float,default=4)
     w.add_argument("--enable-fault-injection",action="store_true")
     w.add_argument("--state-smoke-test",action="store_true",help="round-trip a non-secret test object through the GitHub state service")
+    w.add_argument("--restore-config-prefix",default=None,help="restore keys below this prefix, e.g. shared-config/")
+    w.add_argument("--restore-config-dir",default=None,help="local destination directory for restored configuration")
+    w.add_argument("--publish-config-dir",default=None,help="publish non-secret files from this directory")
+    w.add_argument("--config-prefix",default="shared-config/",help="GitHub state key prefix used when publishing")
     args=parser.parse_args()
     if not all((args.github_token,args.repo,args.run_id)):
         parser.error("GitHub token, repository and run ID are required")
