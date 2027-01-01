@@ -146,7 +146,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 526 --timeout 240 --hold-after-report 25 \
+            --issue-number 526 --timeout 240 --max-generations 1 --hold-after-report 90 \
             --lattice-timeout 180
 
   workers:
