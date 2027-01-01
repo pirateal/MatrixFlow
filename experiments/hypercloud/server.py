@@ -210,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in ("/api/vms/create", "/api/vms/stop"):
+        if path not in ("/api/vms/create", "/api/vms/stop", "/api/vms/checkpoint"):
             self._send(404, "text/plain; charset=utf-8", b"Not found")
             return
         token = self.vm_api_token
@@ -248,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                     if worker.get("architecture") != body["architecture"]:
                         raise ValueError("target worker architecture does not match guest")
                 command = queue.enqueue_create(**body)
-            else:
+            elif path == "/api/vms/stop":
                 if set(body) != {"request_id", "vm_id", "target_worker"}:
                     raise ValueError("stop requires request_id, vm_id and target_worker only")
                 instance = next((item for item in queue.list_instances()
@@ -258,6 +258,21 @@ class Handler(BaseHTTPRequestHandler):
                 if instance["worker_id"] != body["target_worker"]:
                     raise ValueError("stop target does not own this VM")
                 command = queue.enqueue_stop(**body)
+            else:
+                allowed = {"request_id", "vm_id", "target_worker", "chunk_size"}
+                if set(body) - allowed or not {"request_id", "vm_id", "target_worker"} <= set(body):
+                    raise ValueError("checkpoint requires request_id, vm_id and target_worker; optional chunk_size")
+                instance = next((item for item in queue.list_instances() if item["vm_id"] == body["vm_id"]), None)
+                if not instance or instance["state"] != "stopped":
+                    raise ValueError("only a controller-confirmed stopped VM can be checkpointed")
+                if instance["worker_id"] != body["target_worker"]:
+                    raise ValueError("checkpoint target does not own this VM")
+                pool_state = read_pool(self.pool_db)
+                worker = next((item for item in pool_state.get("workers", [])
+                               if item["worker_id"] == body["target_worker"]), None)
+                if not worker or not worker.get("online") or worker.get("role") != "active":
+                    raise ValueError("checkpoint worker is not currently online and active")
+                command = queue.enqueue_checkpoint(**body)
             response = json.dumps({"accepted": True, "command": command},
                                   separators=(",", ":")).encode()
             self._send(202, "application/json; charset=utf-8", response)
