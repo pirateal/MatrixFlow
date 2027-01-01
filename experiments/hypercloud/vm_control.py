@@ -210,6 +210,16 @@ class VmCommandQueue:
             self._event(db,cid,wid,state,{"error":error} if error else {},now)
             final=db.execute("SELECT * FROM vm_commands WHERE command_id=?",(cid,)).fetchone()
             db.commit(); return self._decode(final)
+    def uncertain_for_worker(self,worker_id,limit=8):
+        if not isinstance(worker_id,str) or not worker_id or len(worker_id)>128:
+            raise VmCommandError("invalid reconciliation worker identity")
+        if type(limit) is not int or not 1<=limit<=32:
+            raise VmCommandError("reconciliation limit must be 1..32")
+        with self._connect() as db:
+            rows=db.execute("SELECT * FROM vm_commands WHERE state='uncertain' AND target_worker=? ORDER BY updated_at,command_id LIMIT ?",
+                            (worker_id,limit)).fetchall()
+        return [self._decode(row) for row in rows]
+
     def resolve_uncertain(self,command_id,worker_id,evidence):
         """Resolve a quarantined command using evidence returned by its pinned worker.
 
