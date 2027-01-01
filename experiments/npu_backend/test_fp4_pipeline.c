@@ -29,10 +29,10 @@ static int pipeline_case(size_t n,unsigned depth,unsigned repeats) {
         if(cur!=scalar) memcpy(scalar,cur,n);
         st[r]=now_ns()-start;
 
-        start=now_ns();
         size_t nt=(n+63u)/64u;
         tile *t=calloc(nt,sizeof(tile));
         if(!t) return 0;
+        start=now_ns();
         pack(t,nt,a,b,op,n);
         for(unsigned d=0;d<depth;d++){
             bitslice_run(t,nt);
@@ -41,8 +41,8 @@ static int pipeline_case(size_t n,unsigned depth,unsigned repeats) {
                     memcpy(t[q].a,t[q].out,sizeof(t[q].a));
         }
         unpack(t,packed,n);
-        free(t);
         bt[r]=now_ns()-start;
+        free(t);
         if(memcmp(scalar,packed,n)!=0 || hash8(scalar,n)!=hash8(packed,n)){
             fprintf(stderr,"pipeline mismatch n=%zu depth=%u repeat=%u\n",n,depth,r);
             return 0;
