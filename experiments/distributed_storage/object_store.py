@@ -233,7 +233,15 @@ class S3CompatibleObjectStore:
         if body is None:
             raise ObjectArchiveError("object store returned no manifest body")
         try:
-            encoded = body.read(8 * 1024 * 1024 + 1)
+            parts = []
+            received = 0
+            while received <= 8 * 1024 * 1024:
+                part = body.read(min(64 * 1024, 8 * 1024 * 1024 + 1 - received))
+                if not part:
+                    break
+                parts.append(part)
+                received += len(part)
+            encoded = b"".join(parts)
         finally:
             close = getattr(body, "close", None)
             if callable(close):
