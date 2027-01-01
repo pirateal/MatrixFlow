@@ -82,3 +82,45 @@ def compile_boolean_circuit(netlist: dict) -> list[Tensor]:
         if wire not in consumers and wire not in outputs:
             raise ValueError(f"unobserved internal wire {wire!r}")
     return compiled
+
+
+def evaluate_boolean_circuit(netlist: dict, values: dict[str, int]) -> dict[str, int]:
+    """Independent scalar reference evaluator for supported netlists.
+
+    This deliberately evaluates gate functions directly rather than using
+    tensor contraction, providing an oracle for exhaustive small-circuit tests.
+    """
+    input_names = list(netlist.get("inputs", []))
+    if set(values) != set(input_names):
+        raise ValueError("values must provide exactly the declared circuit inputs")
+    wires: dict[str, int] = {}
+    for name in input_names:
+        value = values[name]
+        if value not in (0, 1):
+            raise ValueError(f"input {name!r} must be Boolean")
+        wires[name] = int(value)
+
+    for gate in netlist.get("gates", []):
+        op = str(gate["op"]).upper()
+        args = [wires[name] for name in gate["inputs"]]
+        if op == "AND":
+            result = args[0] & args[1]
+        elif op == "OR":
+            result = args[0] | args[1]
+        elif op == "XOR":
+            result = args[0] ^ args[1]
+        elif op == "NAND":
+            result = 1 ^ (args[0] & args[1])
+        elif op == "NOT":
+            result = 1 ^ args[0]
+        elif op == "COPY":
+            names = list(gate["outputs"])
+            if len(names) != 2:
+                raise ValueError("COPY requires two outputs")
+            wires[names[0]] = args[0]
+            wires[names[1]] = args[0]
+            continue
+        else:
+            raise ValueError(f"unsupported Boolean gate: {op}")
+        wires[str(gate["output"])] = result
+    return {name: wires[name] for name in netlist.get("outputs", [])}
