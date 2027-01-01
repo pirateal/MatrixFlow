@@ -32,7 +32,8 @@ jobs:
         id: desktop
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'status=$?; echo "Desktop startup failed (exit $status). Diagnostics:"; for f in /tmp/xfce.log /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout /tmp/xvfb.log; do if [ -f "$f" ]; then echo "--- $f ---"; tail -n 100 "$f"; fi; done; exit "$status"' ERR
           ALEX_USER="alex"
           AUDIO_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
           sudo useradd --create-home --shell /bin/bash "$ALEX_USER"
@@ -64,11 +65,26 @@ jobs:
               set -euo pipefail
               export DISPLAY=:99
               export XDG_RUNTIME_DIR="'"$ALEX_RUNTIME"'"
-              printf '%s\\n' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/matrixflow-dbus-address"
+              printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS" > "$XDG_RUNTIME_DIR/matrixflow-dbus-address"
               chmod 0600 "$XDG_RUNTIME_DIR/matrixflow-dbus-address"
-              pulseaudio --start --exit-idle-time=-1
+
+              # Avoid the session/systemd autospawn path that failed on the
+              # hosted runner. Start a minimal user PulseAudio server with
+              # only a Unix socket and null sink (no physical sound device).
+              install -d -m 0700 "$XDG_RUNTIME_DIR/pulse"
+              export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+              pulseaudio -n --daemonize=no --exit-idle-time=-1 \
+                --log-target=file:/tmp/matrixflow-pulseaudio.log \
+                --load="module-native-protocol-unix socket=$XDG_RUNTIME_DIR/pulse/native" \
+                --load="module-null-sink sink_name=matrixflow sink_properties=device.description=MatrixFlow_Audio" \
+                >/tmp/matrixflow-pulseaudio.stdout 2>&1 &
+              PULSE_PID=$!
+              for i in $(seq 1 30); do
+                if pactl info >/tmp/matrixflow-pactl-info.txt 2>&1; then break; fi
+                kill -0 "$PULSE_PID" 2>/dev/null || { cat /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout 2>/dev/null || true; exit 1; }
+                sleep 1
+              done
               pactl info
-              pactl load-module module-null-sink sink_name=matrixflow sink_properties=device.description=MatrixFlow_Audio
               pactl set-default-sink matrixflow
               pactl set-default-source matrixflow.monitor
               exec startxfce4
