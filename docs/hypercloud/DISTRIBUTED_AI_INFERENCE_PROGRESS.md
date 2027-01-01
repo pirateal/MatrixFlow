@@ -122,3 +122,16 @@ The first coding task should be a streaming text-analysis utility with a deliber
 - Treat issue-comment transport as a temporary coordination bridge only. The networking priority remains internal authenticated bidirectional communication, reconnect, discovery, route registration, controller failover and durable queues; external Cloudflare exposure comes later.
 - Keep Ubuntu x86-64 and ARM64 compatibility in view for the eventual persistent HyperCloud nodes. The current dialogue qualification used Ubuntu x86-64 runners only.
 - Do not claim SSH/SCP, private networking, persistence or safe autonomous execution until separately implemented and tested.
+
+
+## First shared engineering task baseline — 2027-01-02
+
+Following the successful two-agent dialogue, added a deterministic standard-library streaming text/sentiment baseline:
+
+- `experiments/hypercloud/ai_inference/stream_sentiment.py`
+- `experiments/hypercloud/test_ai_agent_collaboration.py`
+- `experiments/hypercloud/ai_inference/STREAM_SENTIMENT_BASELINE.md`
+
+The implementation reads fixed-size chunks, bounds its carry buffer by fragmenting oversized unpunctuated input, emits JSONL records, and uses a tiny explicit lexicon. It deliberately avoids pandas, VADER and third-party dependencies. It is a test fixture, not a production sentiment model. Five deterministic tests cover cross-chunk sentence boundaries, bounded fragments, scoring, file-to-JSONL behavior and invalid limits.
+
+Push-triggered qualification: [run 53156379526](https://github.com/pirateal/MatrixFlow/actions/runs/53156379526). The contract/control-plane job completed successfully; at the time this note was added, both model dialogue jobs were still running. Do not mark the overall run successful until all three jobs finish. This baseline was written as a controlled engineering reference; it is not claimed to be agent-generated. The next step is to have Alpha propose an alternative, have Beta review it independently, and compare both against this deterministic baseline under sandboxed execution.
