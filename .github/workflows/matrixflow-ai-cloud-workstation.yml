@@ -27,6 +27,12 @@ jobs:
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
+      - name: Validate workstation code
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/ai_cloud_workstation/server.py
+          python3 -m unittest discover -s experiments/ai_cloud_workstation -p 'test_*.py' -v
       - name: Install tunnel and publish browser interface
         env:
           SESSION_MINUTES: ${{ inputs.session_minutes || '60' }}
@@ -67,17 +73,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (
+          nohup bash -c '
+            set -euo pipefail
+            MODEL="$1"
             curl -fsSL https://ollama.com/install.sh | sh
-            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 < /dev/null &
             for i in $(seq 1 60); do
               if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
               sleep 2
             done
-            ollama pull "$OLLAMA_MODEL"
+            ollama pull "$MODEL"
             ollama list
-            echo "Model provisioning complete: $OLLAMA_MODEL"
-          ) > "$RUNNER_TEMP/model-setup.log" 2>&1 &
+            echo "Model provisioning complete: $MODEL"
+          ' _ "$OLLAMA_MODEL" > "$RUNNER_TEMP/model-setup.log" 2>&1 < /dev/null &
           echo "Local AI model setup started in background."
       - name: Keep workstation online
         env:
