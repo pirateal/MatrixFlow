@@ -1,4 +1,5 @@
 import hashlib
+import io
 import socket
 import sys
 import tempfile
@@ -53,7 +54,7 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def make_source(self):
-        data = bytes((i * 73 + i // 19) & 255 for i in range(311_111))
+        data = bytes((i * 73 + i // 19) & 255 for i in range(1_311_111))
         source = self.root / "model-fragment.gguf"
         source.write_bytes(data)
         return source, data
@@ -79,6 +80,11 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(len(record["replica_acknowledgements"]), 2)
         self.assertTrue(all(x["verified"] for x in record["replica_acknowledgements"]))
         self.assertEqual(record["sha256"], hashlib.sha256(expected).hexdigest())
+        # The fixture has more than 256 chunks, so this also exercises paged
+        # manifest retrieval without placing a large control frame on the tunnel.
+        manifest = self.nodes["node-primary"].manifest("model-fragment-v1")
+        self.assertGreater(len(manifest["chunks"]), 256)
+        self.assertEqual(manifest["total_chunks"], len(manifest["chunks"]))
 
         # Simulate the primary worker disappearing. Retrieval must succeed
         # from a separately acknowledged standby replica.
@@ -91,6 +97,28 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertEqual(result["source_node"], "node-standby-a")
         self.assertTrue(result["verified"])
         self.assertEqual(destination.read_bytes(), expected)
+
+    def test_streaming_upload_resumes_missing_chunks(self):
+        data = bytes((i * 29 + 17) & 255 for i in range(37_777))
+        chunk_size = 4096
+        digest = hashlib.sha256(data).hexdigest()
+        node = self.nodes["node-primary"]
+        node.begin_blob(
+            "resume-stream-v1", "resume-model.bin", len(data), chunk_size,
+            digest, {"kind": "resume-test"},
+        )
+        self.stores["node-primary"].put_chunk(
+            "resume-stream-v1", 0, data[:chunk_size]
+        )
+        result = node.upload_stream(
+            io.BytesIO(data), "resume-stream-v1", "resume-model.bin",
+            len(data), metadata={"kind": "resume-test"},
+            chunk_size=chunk_size, expected_sha256=digest,
+        )
+        expected_chunks = (len(data) + chunk_size - 1) // chunk_size
+        self.assertEqual(result["uploaded_chunks"], expected_chunks - 1)
+        self.assertEqual(result["verification"]["sha256"], digest)
+        self.assertTrue(node.verify("resume-stream-v1")["verified"])
 
     def test_corrupt_replica_is_not_accepted(self):
         source, _ = self.make_source()
