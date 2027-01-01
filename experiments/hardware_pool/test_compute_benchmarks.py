@@ -92,6 +92,9 @@ class DistributedComputeWorkloadTests(unittest.TestCase):
             ("compute.prime_sieve", {"limit": 5_000_001}),
             ("compute.sort", {"count": 500_001, "seed": 1}),
             ("compute.monte_carlo", {"samples": 5_000_001, "seed": 1}),
+            ("compute.cache_layout", {"size_bytes": 4_194_305, "passes": 1, "seed": 1, "traversal": "linear"}),
+            ("compute.cache_layout", {"size_bytes": 65536, "passes": 1, "seed": 1, "traversal": "random"}),
+            ("compute.cellular_lattice", {"width": 129, "height": 32, "generations": 4, "seed": 1}),
         ]
         for capability, payload in invalid:
             with self.subTest(capability=capability):
