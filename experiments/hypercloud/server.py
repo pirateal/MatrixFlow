@@ -73,10 +73,18 @@ def read_pool(path: Path) -> dict:
         try:
             vm_rows = db.execute(
                 "SELECT vm_id,worker_id,image_id,guest_architecture,vcpus,memory_mb,acceleration,"
-                "state,disk_bytes,created_at,updated_at,last_command_id "
+                "state,disk_bytes,created_at,updated_at,last_command_id,worker_seen_at "
                 "FROM vm_instances ORDER BY created_at,vm_id"
             ).fetchall()
-            virtual_machines = [dict(vm) for vm in vm_rows]
+            observed_at=time.time()
+            virtual_machines=[]
+            for vm in vm_rows:
+                item=dict(vm)
+                seen=item.get("worker_seen_at")
+                item["health"]="unknown" if seen is None else ("reachable" if observed_at-float(seen)<=90 else "unreachable")
+                if item["state"]=="running" and item["health"]=="unreachable":
+                    item["state"]="unreachable"
+                virtual_machines.append(item)
             command_rows = db.execute(
                 "SELECT command_id,request_id,operation,target_worker,guest_architecture,payload_json,"
                 "state,attempts,error,created_at,updated_at,result_json "
