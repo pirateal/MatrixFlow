@@ -52,7 +52,7 @@ class HypercloudTelemetryTests(unittest.TestCase):
             db.execute("INSERT INTO events VALUES(1,?,'worker_registered','arm-node-1',NULL,?)",
                        (now, json.dumps({"role":"active"})))
             vm_spec = json.dumps({"architecture":"aarch64","vcpus":1,"memory_mb":256,"acceleration":"tcg"})
-            db.execute("INSERT INTO vm_instances VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO vm_instances VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        ("vm-arm-1","arm-node-1","ubuntu-minimal","aarch64",1,256,"tcg","running",
                         16777216,now,now,"vmcmd-123",now))
             db.commit()
@@ -72,6 +72,7 @@ class HypercloudTelemetryTests(unittest.TestCase):
     def test_marks_running_vm_unreachable_when_worker_heartbeat_is_stale(self):
         with tempfile.TemporaryDirectory() as tmp:
             db_path=Path(tmp)/"pool.sqlite3"
+            HardwarePool(db_path,active_capacity=1,standby_capacity=0)
             queue=VmCommandQueue(db_path)
             queued=queue.enqueue_create("stale-vm-create","busybox-minimal","x86_64")
             lease=queue.claim("worker-stale","x86_64")
