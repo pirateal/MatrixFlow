@@ -3,6 +3,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from server import Handler, read_pool
 from hypercloud.vm_control import VmCommandQueue
+from hardware_pool.pool_manager import HardwarePool
 
 class VmApiTests(unittest.TestCase):
     def setUp(self):
@@ -10,6 +11,7 @@ class VmApiTests(unittest.TestCase):
         self.root=Path(self.temp.name)
         self.db=self.root/"pool.sqlite3"
         VmCommandQueue(self.db)
+        HardwarePool(self.db,active_capacity=1,standby_capacity=0)
         Handler.pool_db=self.db
         Handler.storage_root=self.root/"storage"
         Handler.elastic_scaling_enabled=False
