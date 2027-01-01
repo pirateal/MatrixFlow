@@ -27,13 +27,18 @@ class BackendCapabilities:
     max_elements: int = 1 << 24
     custom_operations: FrozenSet[str] = field(default_factory=frozenset)
 
-    def supports(self, node: GraphNode) -> bool:
+    def supports(self, node: GraphNode, *, require_custom_registration: bool = False) -> bool:
         if not node.shape or any(dimension <= 0 for dimension in node.shape):
             return False
         elements = 1
         for dimension in node.shape:
             elements *= dimension
-        return (
+        custom_registered = (
+            not require_custom_registration
+            or not node.operation.startswith("matrixflow.")
+            or node.operation in self.custom_operations
+        )
+        return custom_registered and (
             node.operation in self.operations
             and node.dtype in self.dtypes
             and len(node.shape) <= self.max_rank
@@ -68,7 +73,7 @@ def plan_graph(
         seen.add(node.node_id)
 
         selected = next(
-            (backend for backend in accelerator_list if backend.supports(node)),
+            (backend for backend in accelerator_list if backend.supports(node, require_custom_registration=True)),
             None,
         )
         if selected is not None:
