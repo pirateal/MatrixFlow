@@ -156,3 +156,22 @@ Workflow run [#53092801049](https://github.com/pirateal/MatrixFlow/actions/runs/
 The tensor-contraction path was slower on the small cases because of setup and planning overhead, but at width 16 it was about 35x faster than the Python scalar enumerator on x86-64 and 41x on ARM64. Its reported peak intermediate tensor size remained 8 elements in this chain, and the symbolic work estimate grew linearly with gate count.
 
 This is a promising result for low-treewidth structured circuits, not a general #SAT speedup. The scalar comparison is a Python reference enumerator, not an optimized native solver or a state-of-the-art SAT/#SAT engine. The implemented scope is deterministic acyclic Boolean netlists with explicit COPY semantics; arbitrary CNF, cyclic constraints and general #SAT remain future work.
+
+
+## Direct chain-to-TT compilation (2027-01-01)
+
+Workflow run [#53093089158](https://github.com/pirateal/MatrixFlow/actions/runs/53093089158) passed on x86-64 and ARM64. This new specialized compiler maps each local gate tensor directly into MPS/TT cores. It does not construct the global dense truth tensor. The first two input bits are grouped into one size-4 physical mode; later inputs and the output remain binary modes.
+
+| Input width | Dense truth elements | Direct TT elements | Storage ratio | Dense pipeline x86 | Direct TT x86 | Dense pipeline ARM | Direct TT ARM |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 32 | 28 | 1.14x | 0.164 ms | 0.055 ms | 0.096 ms | 0.033 ms |
+| 8 | 512 | 60 | 8.53x | 0.717 ms | 0.112 ms | 0.410 ms | 0.062 ms |
+| 12 | 8,192 | 92 | 89.04x | 1.551 ms | 0.119 ms | 1.258 ms | 0.095 ms |
+| 16 | 131,072 | 124 | 1,057.03x | 3.953 ms | 0.162 ms | 3.187 ms | 0.132 ms |
+| 20 | 2,097,152 | 156 | 13,443.28x | 15.334 ms | 0.201 ms | 12.323 ms | 0.166 ms |
+
+All direct TT representations had maximum bond dimension 2. At width 20, the compact representation contains 156 elements instead of a 2,097,152-element dense truth tensor. Construction of the TT representation was about 76x faster on x86-64 and 74x on ARM64 than building the dense MFTN truth tensor in this experiment.
+
+Correctness coverage: unit tests exhaustively compare small chains (2–8 inputs) against both dense MFTN contraction and the independent scalar evaluator. The benchmark additionally checked 128 sampled assignments at each tested width, including 16 and 20.
+
+This is a specialized result for strict linear gate chains, not arbitrary circuit graphs. The timing compares construction of two different representations of the same function; it is not a general compute-throughput claim. The next step is to extend direct TT compilation to tree-shaped circuits and then broader low-treewidth graphs, while preserving exact semantics.
