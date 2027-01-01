@@ -61,8 +61,8 @@ class MatrixFlowRoutedDevice:
     """
 
     def __init__(self, workers, port_services, network="10.64.0.0/16",
-                 run_id="local", lease_seconds=90, clock=time.monotonic):
-        self.registry = VirtualPortRegistry(
+                 run_id="local", lease_seconds=90, clock=time.monotonic, registry=None):
+        self.registry = registry or VirtualPortRegistry(
             workers, network=network, port_services=port_services
         )
         self.run_id = str(run_id)
@@ -99,6 +99,14 @@ class MatrixFlowRoutedDevice:
                 current.worker_id, current.virtual_ip, current.run_id,
                 current.session_id, self.clock() + self.lease_seconds
             )
+
+    def unregister_worker(self, authenticated_principal, session_id):
+        with self._lock:
+            current = self._sessions.get(authenticated_principal)
+            if current is None or current.session_id != session_id:
+                return False
+            del self._sessions[authenticated_principal]
+            return True
 
     def expire_sessions(self):
         now = self.clock()
