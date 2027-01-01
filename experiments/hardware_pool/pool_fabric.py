@@ -87,6 +87,8 @@ def rpc_loop(sock, worker_id, manager, registered_event, lock, vm_queue=None):
                 elif op=="vm_fail" and vm_queue is not None:
                     data=vm_queue.fail(request.get("command_id"),worker_id,
                         request.get("lease_token"),request.get("error","VM command failed"))
+                elif op=="vm_heartbeat" and vm_queue is not None:
+                    data=vm_queue.report_worker_state(worker_id,request.get("instances"))
                 else:
                     raise PermissionError("unsupported pool operation")
                 send_rpc(sock,{"ok":True,"data":data})
@@ -367,6 +369,7 @@ def run_worker_session(args, record):
             "logical_cpus":runtime.inventory["cpu"]["logical_cpus"]}),flush=True)
         deadline=time.monotonic()+args.duration
         last_heartbeat=0.0
+        last_vm_heartbeat=0.0
         while time.monotonic()<deadline:
             try:
                 now=time.monotonic()
@@ -374,6 +377,9 @@ def run_worker_session(args, record):
                     state=rpc(control,"heartbeat")
                     role=state["role"]
                     last_heartbeat=now
+                if vm_executor is not None and now-last_vm_heartbeat>=args.heartbeat_interval:
+                    rpc(control,"vm_heartbeat",instances=vm_executor.inventory())
+                    last_vm_heartbeat=now
                 if role=="active":
                     if vm_executor is not None:
                         vm_command=rpc(control,"vm_claim")
