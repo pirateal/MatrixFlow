@@ -31,7 +31,7 @@ class HypercloudImageGenerationTests(unittest.TestCase):
             self.assertLess(len(json.dumps(result["output"]).encode()), 48 * 1024)
             outputs.append(result["output"])
         png = assemble_fractal_png(256, 128, outputs, 64)
-        self.assertTrue(png.startswith(b"\\x89PNG\\r\\n\\x1a\\n"))
+        self.assertTrue(png.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10])))
         self.assertGreater(len(png), 100)
 
     def test_image_suite_rejects_oversized_or_invalid_requests(self):
