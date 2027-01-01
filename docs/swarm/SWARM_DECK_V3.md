@@ -40,6 +40,36 @@ The V3 console consumes the existing read-only endpoints:
 
 No new privileged endpoint is introduced. The client treats status data as optional. When the controller is unreachable, the page displays an offline state while static research and browser-local labs remain usable.
 
+## Boot lifecycle and process supervision
+
+The live preview uses a staged boot rather than treating an open HTTP port as a healthy swarm.
+
+1. **Relay ingress:** start the Cloudflare relay tunnel, extract its Quick Tunnel URL with the shared tested parser, and fail immediately with the tunnel log if the process exits or no URL appears.
+2. **Local services:** start the read-only HTTP service, then bind the authenticated MatrixFlow reverse-link relay listener.
+3. **Rendezvous:** publish the run-scoped worker rendezvous record only after the relay listener is bound.
+4. **Worker admission:** wait for all eight expected worker IDs to authenticate and register, with four active and four standby.
+5. **Data-plane smoke test:** submit four small FP4 vector-add jobs through the real queue and verify each returned SHA-256 digest.
+6. **Public readiness:** only then report `ready=true`; the dashboard URL is not published before the public homepage and full readiness check pass.
+7. **Runtime watch:** the workflow checks controller and Cloudflare child processes and the local health endpoint every ten seconds. Worker loss after boot is reported as degraded telemetry. A failed controller or tunnel process fails the run with retained diagnostics rather than silently leaving a broken public page.
+
+The health endpoint separates process liveness from useful service readiness:
+
+- `ok`: the service has not entered its explicit failed state.
+- `control_plane_ready`: the relay listener is bound and worker rendezvous is published.
+- `ready`: the full worker roster is registered and startup FP4 jobs passed digest checks.
+- `degraded`: the booted pool has since lost a worker or active capacity.
+- `checks`: individual HTTP, relay, rendezvous, worker-fabric and startup-task gates.
+
+Controller and tunnel logs, local/public health snapshots, and per-worker logs are retained as workflow artifacts. Supervisor heartbeat lines include the current phase, worker counts, pool capacity and child PIDs.
+
+### Failure evidence and current qualification state
+
+The cancelled preview run `53083814547` showed that Cloudflare had successfully created a relay Quick Tunnel, but the workflow's double-escaped shell regular expression failed to extract the URL. The controller stopped before publishing rendezvous; workers consequently waited for a record that did not exist. This was a bootstrap parsing error, not a demonstrated TLS/MuxTunnel failure.
+
+The first preflight of the revised boot code (`53084636236`) then caught an outdated test assumption: the health endpoint now returns structured worker/readiness fields. The test was updated to distinguish the status snapshot's worker list from the health endpoint's worker summary. The latest commits still require a fresh Actions run before the boot changes can be treated as CI-verified.
+
+The Quick Tunnel URL remains temporary. Stable-address failover requires a Cloudflare Named Tunnel and a separately qualified controller ownership/lease procedure. Process monitoring on one controller runner does not, by itself, prove controller failover or uninterrupted address continuity.
+
 ## Data provenance labels
 
 V3 separates three types of information:
