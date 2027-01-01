@@ -249,6 +249,72 @@ class SwarmStorageServiceTests(unittest.TestCase):
         self.assertTrue(index["verified"])
         self.assertEqual(index["sha256"], receipt["manifest_sha256"])
 
+    def test_auto_discovery_resolves_commit_and_caches_all_safetensors_shards(self):
+        repository = "matrixflow-test/auto-discovery"
+        requested_revision = "main"
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        contents = {
+            "config.json": b'{"model_type":"test"}',
+            "tokenizer.json": b'{"tokenizer_class":"TestTokenizer"}',
+            "model.safetensors.index.json": b'{"metadata":{"total_size":100}}',
+            "model-00001-of-00002.safetensors": bytes((i * 13 + 7) & 255 for i in range(25_013)),
+            "model-00002-of-00002.safetensors": bytes((i * 19 + 2) & 255 for i in range(27_019)),
+        }
+        siblings = []
+        for filename, payload in contents.items():
+            siblings.append({
+                "rfilename": filename, "size": len(payload),
+                "lfs": {"sha256": hashlib.sha256(payload).hexdigest()},
+            })
+        siblings.append({"rfilename": "README.md", "size": 123})
+        model_info = {"sha": commit, "siblings": siblings}
+
+        def fake_opener(request, timeout=120.0):
+            if "/api/models/" in request.full_url:
+                encoded = json.dumps(model_info).encode("utf-8")
+                return MemoryResponse(encoded, {"Content-Length": str(len(encoded))})
+            filename = request.full_url.split("?")[0].rsplit("/", 1)[-1]
+            payload = contents[filename]
+            digest = hashlib.sha256(payload).hexdigest()
+            return MemoryResponse(payload, {
+                "Content-Length": str(len(payload)),
+                "X-Linked-ETag": f'"{digest}"',
+            })
+
+        gateway = ModelCacheGateway(self.volume, opener=fake_opener)
+        receipt = gateway.cache_huggingface_model(
+            repository, requested_revision, "node-primary",
+            ["node-standby-a", "node-standby-b"], chunk_size=8192,
+        )
+        self.assertEqual(receipt["requested_revision"], "main")
+        self.assertEqual(receipt["resolved_revision"], commit)
+        self.assertEqual(receipt["revision"], commit)
+        self.assertEqual(receipt["file_count"], 5)
+        self.assertEqual(set(receipt["selected_weight_files"]), {
+            "model-00001-of-00002.safetensors",
+            "model-00002-of-00002.safetensors",
+        })
+        self.assertEqual(
+            receipt["known_total_size_bytes"],
+            sum(len(value) for value in contents.values()),
+        )
+        worker_result = gateway.materialize_model_files(receipt, "node-standby-b")
+        self.assertTrue(worker_result["verified"])
+        for filename, expected in contents.items():
+            path = self.stores["node-standby-b"].root / "materialized" / filename
+            self.assertEqual(path.read_bytes(), expected)
+
+        gguf = [
+            {"rfilename": "model-Q4_K_M.gguf"},
+            {"rfilename": "model-Q8_0.gguf"},
+        ]
+        with self.assertRaises(StorageProtocolError):
+            gateway.select_model_files(gguf)
+        self.assertEqual(
+            gateway.select_model_files(gguf, ["*Q4_K_M.gguf"]),
+            ["model-Q4_K_M.gguf"],
+        )
+
     def test_corrupt_replica_is_not_accepted(self):
         source, _ = self.make_source()
         self.volume.upload_file(
