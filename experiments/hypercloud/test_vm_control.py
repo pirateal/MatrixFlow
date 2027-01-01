@@ -243,4 +243,34 @@ class VmCommandQueueTests(unittest.TestCase):
         self.assertIsNone(second_restart.claim("worker-a","x86_64"))
         self.assertEqual(second_restart.get(queued["command_id"])["state"],"uncertain")
 
+
+    def test_uncertain_restore_stays_quarantined_after_controller_restart(self):
+        create=self.queue.enqueue_create("restore-restart-source","ubuntu-minimal","x86_64",
+                                         target_worker="worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(create["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-restore-restart-source","state":"running","disk_bytes":1048576})
+        stop=self.queue.enqueue_stop("restore-restart-stop","vm-restore-restart-source","worker-a")
+        lease=self.queue.claim("worker-a","x86_64")
+        self.queue.finish(stop["command_id"],"worker-a",lease["lease_token"],
+                          {"vm_id":"vm-restore-restart-source","state":"stopped"})
+        restore=self.queue.enqueue_restore("restore-restart-request","vm-restore-restart-source",
+            "checkpoint-restart","ubuntu-minimal","x86_64","worker-b")
+        lease=self.queue.claim("worker-b","x86_64")
+        with self.queue._connect() as db:
+            db.execute("UPDATE vm_commands SET lease_until=? WHERE command_id=?",
+                       (time.time()-1,restore["command_id"]))
+
+        restarted=VmCommandQueue(self.queue.database,lease_seconds=5,max_attempts=2)
+        self.assertIsNone(restarted.claim("worker-b","x86_64"))
+        uncertain=restarted.get(restore["command_id"])
+        self.assertEqual(uncertain["state"],"uncertain")
+        with self.assertRaises(VmCommandError):
+            restarted.resolve_uncertain(restore["command_id"],"worker-b",
+                {"outcome":"completed","result":{}})
+        self.assertEqual(restarted.get(restore["command_id"])["state"],"uncertain")
+        reopened=VmCommandQueue(self.queue.database,lease_seconds=5,max_attempts=2)
+        self.assertIsNone(reopened.claim("worker-b","x86_64"))
+        self.assertEqual(reopened.get(restore["command_id"])["state"],"uncertain")
+
 if __name__=="__main__": unittest.main(verbosity=2)
