@@ -131,7 +131,7 @@ class VmCommandQueueTests(unittest.TestCase):
         result={"vm_id":"vm-recovered-restore","source_vm_id":"vm-source-restore",
                 "blob_id":"blob-restore","worker_architecture":"x86_64",
                 "guest_architecture":"x86_64","disk_bytes":1048576,"sha256":digest,
-                "verified":True,"state":"running","network":"none"}
+                "verified":True,"guest_boot_verified":True,"state":"running","network":"none"}
         done=self.queue.finish(queued["command_id"],"worker-b",lease["lease_token"],result)
         self.assertEqual(done["state"],"completed")
         rows={x["vm_id"]:x for x in self.queue.list_instances()}
@@ -153,7 +153,7 @@ class VmCommandQueueTests(unittest.TestCase):
         lease=self.queue.claim("worker-b","x86_64")
         invalid={"vm_id":"vm-recovered-bad","source_vm_id":"vm-source-bad","blob_id":"blob-bad",
                  "worker_architecture":"aarch64","guest_architecture":"x86_64",
-                 "disk_bytes":1048576,"sha256":"d"*64,"verified":False,
+                 "disk_bytes":1048576,"sha256":"d"*64,"verified":False,"guest_boot_verified":False,
                  "state":"running","network":"none"}
         with self.assertRaises(VmCommandError):
             self.queue.finish(queued["command_id"],"worker-b",lease["lease_token"],invalid)
