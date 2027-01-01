@@ -224,10 +224,11 @@ class VmCommandQueue:
         """Resolve a quarantined command using evidence returned by its pinned worker.
 
         This method is intended only behind the authenticated worker control RPC.
-        Ambiguous evidence never changes command state. A completed create must use
-        the deterministic VM ID and passes the ordinary finish() result validation.
-        A not_executed create may be requeued only when the worker proves both its
-        manager record and deterministic disk are absent.
+        Ambiguous evidence never changes command state. Completed create and restore
+        evidence must use the deterministic VM ID. Restore additionally binds the
+        worker's disk digest and size to a controller-recorded completed checkpoint.
+        Only create may be requeued after a worker proves both its manager record and
+        deterministic disk are absent; restore absence remains ambiguous.
         """
         if not isinstance(worker_id,str) or not worker_id or len(worker_id)>128:
             raise VmCommandError("invalid reconciliation worker identity")
