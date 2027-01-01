@@ -137,6 +137,39 @@ class RoutedDeviceTests(unittest.TestCase):
         with self.assertRaises(RouteError):
             adapter.open_stream("worker", "echo")
 
+    def test_shared_registry_authorizes_authenticated_l3_routes(self):
+        addresses = {
+            "farm-a-x86": "10.239.0.11",
+            "farm-a-arm": "10.239.0.12",
+            "farm-b-x86": "10.239.0.13",
+            "farm-b-arm": "10.239.0.14",
+        }
+        device = MatrixFlowRoutedDevice(
+            list(addresses), {24000: "overlay"},
+            network="10.239.0.0/24", run_id="overlay-run",
+            lease_seconds=60, clock=self.clock,
+            registry=__import__("virtual_port_map").VirtualPortRegistry(
+                list(addresses), network="10.239.0.0/24",
+                port_services={24000: "overlay"}, addresses=addresses,
+            ),
+        )
+        for worker in addresses:
+            device.register_authenticated_worker(
+                worker, worker, "overlay-run", "sid-" + worker
+            )
+        route = device.resolve_worker("farm-a-x86", "10.239.0.14")
+        self.assertEqual(route["destination_worker"], "farm-b-arm")
+        self.assertEqual(route["destination_ip"], "10.239.0.14")
+        with self.assertRaises(RouteError):
+            device.resolve_worker("farm-a-x86", "10.239.0.250")
+        with self.assertRaises(RouteError):
+            device.resolve_worker("not-authenticated", "10.239.0.14")
+        with self.assertRaises(RouteError):
+            device.resolve_worker("farm-a-x86", "10.239.0.11")
+        device.unregister_worker("farm-b-arm", "sid-farm-b-arm")
+        with self.assertRaises(ConnectionError):
+            device.resolve_worker("farm-a-x86", "10.239.0.14")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
