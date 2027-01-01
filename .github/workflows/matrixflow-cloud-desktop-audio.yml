@@ -44,6 +44,7 @@ jobs:
         shell: bash
         env:
           MATRIXFLOW_SSH_PUBLIC_KEY: ${{ secrets.MATRIXFLOW_SSH_PUBLIC_KEY }}
+          MATRIXFLOW_SSH_BRIDGE_TOKEN: ${{ secrets.MATRIXFLOW_SSH_BRIDGE_TOKEN }}
         run: |
           set -Eeuo pipefail
           trap 'status=$?; echo "Desktop startup failed (exit $status). Diagnostics:"; for f in /tmp/xfce.log /tmp/matrixflow-pulseaudio.log /tmp/matrixflow-pulseaudio.stdout /tmp/xvfb.log; do if [ -f "$f" ]; then echo "--- $f ---"; tail -n 100 "$f"; fi; done; exit "$status"' ERR
@@ -59,7 +60,11 @@ jobs:
           # key remains on the operator's computer and is never put in Actions.
           SSH_ENABLED=false
           SSH_HOST_FINGERPRINT=""
-          if [ -n "$MATRIXFLOW_SSH_PUBLIC_KEY" ]; then
+          if [ -n "$MATRIXFLOW_SSH_PUBLIC_KEY" ] && [ -n "$MATRIXFLOW_SSH_BRIDGE_TOKEN" ]; then
+            if ! [[ "$MATRIXFLOW_SSH_BRIDGE_TOKEN" =~ ^[A-Za-z0-9+/=_-]{32,}$ ]]; then
+              echo "MATRIXFLOW_SSH_BRIDGE_TOKEN must be at least 32 characters using URL/base64-safe characters."
+              exit 1
+            fi
             SSH_KEY_FILE="$(mktemp)"
             printf '%s\n' "$MATRIXFLOW_SSH_PUBLIC_KEY" | tr -d '\r' > "$SSH_KEY_FILE"
             if ! awk 'NF { if ($1 != "ssh-ed25519") exit 1; count++ } END { if (count == 0) exit 1 }' "$SSH_KEY_FILE"; then
@@ -115,7 +120,7 @@ jobs:
               exit 1
             fi
             SSH_HOST_FINGERPRINT="$(sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')"
-            SSH_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')"
+            SSH_TOKEN="$MATRIXFLOW_SSH_BRIDGE_TOKEN"
             echo "::add-mask::$SSH_TOKEN"
             echo "SSH_ENABLED=true" >> "$GITHUB_ENV"
             echo "MATRIXFLOW_SSH_TOKEN=$SSH_TOKEN" >> "$GITHUB_ENV"
@@ -411,11 +416,11 @@ jobs:
               echo
               echo "**SSH WebSocket endpoint:** $URL/ssh/"
               echo
-              echo "**One-run SSH bridge ticket:** $MATRIXFLOW_SSH_TOKEN"
-              echo
               echo "**SSH server host-key fingerprint:** $MATRIXFLOW_SSH_HOST_FINGERPRINT"
               echo
-              echo "Download experiments/cloud_desktop/ssh_bridge_client.py from branch matrixflow-cloud-desktop-ssh-bridge-v1. Install websocket-client on Windows, run the bridge client with this desktop URL, then connect PuTTY to 127.0.0.1:2222 as alex using the matching private key."
+              echo "The bridge ticket is not printed here. Enter the locally saved value of repository secret MATRIXFLOW_SSH_BRIDGE_TOKEN when the Windows launcher prompts."
+              echo
+              echo "Download both experiments/cloud_desktop/ssh_bridge_client.py and experiments/cloud_desktop/run_matrixflow_ssh_bridge.cmd from branch matrixflow-cloud-desktop-ssh-bridge-v1. Run the CMD launcher with this desktop URL, then connect PuTTY to 127.0.0.1:2222 as alex using the matching private key."
             else
               echo "**SSH:** not enabled. Add the repository Actions secret MATRIXFLOW_SSH_PUBLIC_KEY containing your OpenSSH-format Ed25519 public key, then start this workflow again."
             fi
