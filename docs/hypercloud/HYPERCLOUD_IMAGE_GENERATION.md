@@ -113,3 +113,18 @@ python -m py_compile experiments/hypercloud/stable_diffusion_smoke.py
 The local tests qualify tile bounds, bounded result size, independent pixel
 verification and PNG assembly. They do not substitute for a successful
 eight-worker remote campaign or a real GPU inference run.
+
+### Windows NVIDIA workstation pilot
+
+For a Windows x86-64 GPU machine, the repository also includes
+`experiments/hypercloud/run_stable_diffusion_smoke.bat`. It creates an isolated
+Python 3.11 virtual environment, installs CUDA-enabled PyTorch and Diffusers,
+checks `nvidia-smi`/CUDA, then runs the same Tiny-SD smoke test. Run it from
+the checked-out repository; it does not alter the system Python environment.
+
+The matching optional Actions workflow is
+`.github/workflows/matrixflow-stable-diffusion-windows-gpu-smoke.yml`.
+Register a trusted Windows self-hosted runner with labels
+`self-hosted, windows, x64, gpu, matrixflow` before using that workflow.
+Only register a machine to repositories and branches you trust, because
+self-hosted Actions jobs execute repository workflow code on that machine.
