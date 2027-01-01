@@ -134,3 +134,24 @@ bound to localhost unless authentication and TLS are configured externally.
 python3 -m unittest discover -s experiments/hardware_pool -p 'test_elastic_scaler.py' -v
 python3 -m unittest discover -s experiments/hypercloud -p 'test_*.py' -v
 ```
+
+
+## Experimental VM capability
+
+The isolated `matrixflow-hypercloud-virtualization-v1` branch now qualifies QEMU TCG microVM execution on the existing Ubuntu x86-64 and ARM64 hosted runners.
+
+Verified milestones:
+- Minimal same-architecture Linux guest boot and clean shutdown: [workflow 53136108838](https://github.com/pirateal/MatrixFlow/actions/runs/53136108838).
+- Virtio raw-disk write, QEMU stop/restart and guest readback: [workflow 53136395467](https://github.com/pirateal/MatrixFlow/actions/runs/53136395467).
+- Typed, bounded QEMU microVM profile with no shell passthrough or guest networking: [workflow 53136883605](https://github.com/pirateal/MatrixFlow/actions/runs/53136883605).
+- Actual manager start, guest marker, manager recreation/recovery and stop on both architectures: [workflow 53137691272](https://github.com/pirateal/MatrixFlow/actions/runs/53137691272).
+- Read-only VM inventory in the dashboard status API: [workflow 53137970148](https://github.com/pirateal/MatrixFlow/actions/runs/53137970148).
+
+Implementation and qualification notes:
+- [Virtualization architecture](../../docs/hypercloud/HYPERCLOUD_VIRTUALIZATION_ARCHITECTURE.md)
+- [QEMU TCG guest qualification](../../docs/hypercloud/HYPERCLOUD_QEMU_TCG_QUALIFICATION.md)
+- [Virtio disk persistence qualification](../../docs/hypercloud/HYPERCLOUD_QEMU_DISK_QUALIFICATION.md)
+- [Typed microVM profile](../../docs/hypercloud/HYPERCLOUD_MICROVM_PROFILE.md)
+- [Worker-local VM manager](../../docs/hypercloud/HYPERCLOUD_MICROVM_MANAGER.md)
+
+**Important limitations:** this is TCG software emulation, not KVM acceleration. The qualification installs QEMU inside disposable CI jobs; it does not permanently install a hypervisor into a long-lived worker. The current guest is a minimal kernel/BusyBox environment, and VM disks are local to a runner job. Full guest OS images, persistence across runner cycling, remote controller-issued VM commands and guest networking remain future work. The main branch is untouched.
