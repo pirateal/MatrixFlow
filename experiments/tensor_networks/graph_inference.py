@@ -83,7 +83,7 @@ def _factor_product(factors: list[_Factor]) -> _Factor:
         label_for[name] for name in variables
     )
     result = np.einsum(expression, *operands, optimize=False)
-    return _Factor(tuple(variables), np.asarray(result, dtype=object))
+    return _Factor(tuple(variables), np.asarray(result))
 
 def _min_fill_variable(factors: list[_Factor], candidates: set[str]) -> str:
     adjacency = {name: set() for name in candidates}
@@ -124,8 +124,12 @@ def count_boolean_network_models(
         raise ValueError("output values must be Boolean")
 
     tensors = compile_boolean_circuit(netlist)
+    # For at most 63 primary inputs, every partial count is <= 2^63,
+    # so uint64 arithmetic is exact. Larger networks retain Python integers.
+    input_count = len(netlist.get("inputs", []))
+    factor_dtype = np.uint64 if input_count <= 63 else object
     factors = [
-        _Factor(tuple(tensor.indices), np.asarray(tensor.data, dtype=object))
+        _Factor(tuple(tensor.indices), np.asarray(tensor.data, dtype=factor_dtype))
         for tensor in tensors
     ]
 
@@ -159,7 +163,7 @@ def count_boolean_network_models(
             # of two when summed.
             remaining.remove(variable)
             order.append(variable)
-            factors.append(_Factor((), np.asarray(2, dtype=object)))
+            factors.append(_Factor((), np.asarray(2, dtype=factor_dtype)))
             continue
 
         combined = _factor_product(selected)
@@ -168,7 +172,8 @@ def count_boolean_network_models(
             combined.variables[:axis] + combined.variables[axis + 1:]
         )
         reduced = np.asarray(
-            np.sum(combined.values, axis=axis, dtype=object), dtype=object
+            np.sum(combined.values, axis=axis, dtype=factor_dtype),
+            dtype=factor_dtype,
         )
         factors = [factor for factor in factors if variable not in factor.variables]
         factors.append(_Factor(output_variables, reduced))
