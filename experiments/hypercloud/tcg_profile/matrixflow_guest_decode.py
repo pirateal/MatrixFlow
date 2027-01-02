@@ -133,6 +133,9 @@ def main():
               "\n".join(rows) + "\n};\n"
               "#define MF_DECODED_GUEST_OP_COUNT "
               "(sizeof(mf_decoded_guest_ops) / sizeof(mf_decoded_guest_ops[0]))\n"
+              "#define MF_DECODED_GUEST_TB_PC UINT64_C(0)\n"
+              "#define MF_DECODED_GUEST_START_PC UINT64_C(0)\n"
+              "#define MF_DECODED_GUEST_RESUME_PC UINT64_C(0)\n"
               "#endif\n")
     Path(args.output).write_text(header, encoding="utf-8")
     print("MATRIXFLOW_GUEST_DECODE_PASS instructions=%d output=%s" %
