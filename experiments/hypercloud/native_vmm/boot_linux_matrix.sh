@@ -66,6 +66,8 @@ packages:
   - sysbench
   - gcc
   - make
+  - python3
+  - tar
 runcmd:
   - [ sh, -c, "systemctl enable --now $OS_SERVICE" ]
   - [ sh, -c, "touch /var/tmp/matrixflow-cloud-init-ready" ]
@@ -117,5 +119,42 @@ fi
   lscpu | grep -E 'Architecture|CPU(s):|Model name|Virtualization'
   sysbench cpu --threads=2 --time=10 --cpu-max-prime=20000 run
 } | tee "$REPORT"
+
+echo "--- MatrixFlow worker runtime qualification ---"
+echo "--- MatrixFlow worker runtime qualification ---"
+RUNTIME_ROOT="$ROOT/matrixflow-runtime"
+RUNTIME_BUNDLE="$ROOT/matrixflow-runtime.tar.gz"
+mkdir -p "$RUNTIME_ROOT"
+tar -czf "$RUNTIME_BUNDLE" -C "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}" \
+  experiments/hardware_pool experiments/cache_circuits/fp4_logic_fabric.c
+scp -i "$KEY" -P "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  "$RUNTIME_BUNDLE" "$OS_USER@127.0.0.1:/tmp/matrixflow-runtime.tar.gz"
+"${SSH[@]}" "mkdir -p /tmp/matrixflow-runtime && tar -xzf /tmp/matrixflow-runtime.tar.gz -C /tmp/matrixflow-runtime"
+RUNTIME_REMOTE="/tmp/matrixflow-runtime/experiments/hardware_pool"
+"${SSH[@]}" "cd '$RUNTIME_REMOTE' && PYTHONPATH='$RUNTIME_REMOTE' python3 -m unittest test_runtime test_compute_benchmarks -v"
+"${SSH[@]}" "cd /tmp/matrixflow-runtime && gcc -O2 -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/fp4_logic_fabric.c -o fp4_logic_fabric"
+"${SSH[@]}" "cd /tmp/matrixflow-runtime && ./fp4_logic_fabric --target-ms 5 --repeats 3" > "$ROOT/fp4-native-report.jsonl"
+python3 - "$ROOT/fp4-native-report.jsonl" <<'PY'
+import json, sys
+records = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.startswith("{")]
+checks = [item for item in records if item.get("type") == "correctness"]
+cpu = [item for item in records if item.get("type") == "cpu"]
+bench = [item for item in records if item.get("type") == "bench"]
+if len(checks) != 1 or checks[0].get("status") != "PASS":
+    raise SystemExit("native FP4 exhaustive gate/ALU validation did not pass")
+if len(cpu) != 1 or cpu[0].get("status") != "PASS":
+    raise SystemExit("MF4-0 CPU validation did not pass")
+if len(bench) != 12:
+    raise SystemExit(f"expected 12 scalar/bitsliced benchmark records, got {len(bench)}")
+by_size = {}
+for item in bench:
+    by_size.setdefault(item["logical_input_bytes"], {})[item["backend"]] = item["checksum"]
+for size, backends in by_size.items():
+    if len(backends) != 2 or len(set(backends.values())) != 1:
+        raise SystemExit(f"scalar/bitsliced checksum mismatch at logical size {size}")
+print("MATRIXFLOW_NATIVE_FP4_C_QUALIFICATION_PASS")
+print("MATRIXFLOW_NATIVE_FP4_CHECKSUMS", json.dumps(by_size, sort_keys=True))
+PY
+echo "MATRIXFLOW_GUEST_RUNTIME_QUALIFICATION_PASS os=$OS_NAME"
 
 echo "MATRIXFLOW_OS_KVM_BENCHMARK_COMPLETE os=$OS_NAME report=$REPORT"
