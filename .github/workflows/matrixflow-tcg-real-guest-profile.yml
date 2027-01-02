@@ -151,7 +151,8 @@ jobs:
           python3 experiments/hypercloud/tcg_profile/matrixflow_profile_stream.py \
             --profile tcg-profile-results/hot-prefix-profile.jsonl \
             --output tcg-profile-results/matrixflow_guest_decoded_stream.h \
-            --minimum 8 --limit 8
+            --minimum 8 --limit 8 \
+            | tee tcg-profile-results/profile-stream.stdout
           cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
             -I tcg-profile-results \
             -DMATRIXFLOW_GUEST_STATE_TEST -DMATRIXFLOW_GUEST_DECODED_STREAM_TEST \
@@ -162,10 +163,14 @@ jobs:
           import re
           guest = open("tcg-profile-results/hot-prefix-guest.stdout", encoding="utf-8").read()
           host = open("tcg-profile-results/matrixflow-profile-fp4.stdout", encoding="utf-8").read()
+          profile = open("tcg-profile-results/profile-stream.stdout", encoding="utf-8").read()
           g = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", guest)
-          h = re.search(r"MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=([0-9a-f]+)", host)
-          assert g and h and g.group(1) == h.group(1), (guest, host)
-          print(f"MATRIXFLOW_LIVE_PROFILE_FP4_MATCH lanes=64 hash={g.group(1)}")
+          h = re.search(r"MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=([0-9a-f]+) start_pc=([0-9a-f]+) resume_pc=([0-9a-f]+)", host)
+          p = re.search(r"MATRIXFLOW_PROFILE_STREAM_PASS tb_pc=0x[0-9a-f]+ start_pc=0x([0-9a-f]+) resume_pc=0x([0-9a-f]+)", profile)
+          assert g and h and p and g.group(1) == h.group(1), (guest, host, profile)
+          assert int(h.group(2), 16) == int(p.group(1), 16), (h.group(2), p.group(1))
+          assert int(h.group(3), 16) == int(p.group(2), 16), (h.group(3), p.group(2))
+          print(f"MATRIXFLOW_LIVE_PROFILE_FP4_MATCH lanes=64 hash={g.group(1)} start_pc=0x{p.group(1)} resume_pc=0x{p.group(2)}")
           PY
       - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
         run: |
