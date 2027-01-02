@@ -1,0 +1,30 @@
+name: MatrixFlow Free Public API Probe Retest
+
+on:
+  push:
+    branches:
+      - matrixflow-free-public-api-probe-v1
+    paths:
+      - ".github/workflows/free-public-api-probe-retest.yml"
+      - "experiments/external_apis/free_public_api_probe.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run corrected unauthenticated probes
+        run: python3 experiments/external_apis/free_public_api_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-free-public-api-probe-retest
+          path: |
+            free-api-probe.json
+            free-api-probe.md
+          retention-days: 30
