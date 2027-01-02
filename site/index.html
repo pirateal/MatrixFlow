@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MatrixFlow HyperCloud · D3Q19 Flow Lab</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui;background:#08111d;color:#e7f0fb}
+body{margin:0;background:radial-gradient(ellipse at 20% 0%,#132b43,#08111d 55%);min-height:100vh}
+main{max-width:1180px;margin:auto;padding:32px 22px 60px}
+h1{font-size:clamp(28px,4vw,46px);margin:8px 0}.sub{color:#9fb4c9;max-width:780px;line-height:1.6}
+.tag{font-size:12px;letter-spacing:.12em;color:#79d8cb;text-transform:uppercase}
+.grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:18px;margin-top:26px}
+.panel{background:#101d2c;border:1px solid #233b52;border-radius:16px;padding:18px;box-shadow:0 12px 40px #0004}
+canvas{width:100%;aspect-ratio:1;image-rendering:pixelated;background:#07101a;border-radius:10px;display:block}
+.controls{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:15px;color:#b8c9d9}
+input{accent-color:#55d6c2;flex:1;min-width:160px}select{background:#182a3c;color:#e7f0fb;border:1px solid #34516b;border-radius:8px;padding:8px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metric{background:#0b1724;border-radius:10px;padding:13px}
+.metric small{display:block;color:#91a9bf;font-size:11px;text-transform:uppercase;letter-spacing:.08em}.metric strong{font-size:20px;display:block;margin-top:5px}
+.note{font-size:13px;color:#9fb4c9;line-height:1.55;margin-top:18px}
+footer{margin-top:22px;color:#738ba2;font-size:12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+</style></head><body><main>
+<div class="tag">MatrixFlow · HyperCloud compute experiment</div>
+<h1>3D fluid flow around an obstacle</h1>
+<p class="sub">D3Q19 lattice-Boltzmann simulation, BGK collision model, CPU execution. Explore the computed velocity magnitude through the 3D volume using the slice control.</p>
+<div class="grid">
+<section class="panel"><canvas id="view" width="48" height="48"></canvas>
+<div class="controls"><label for="z">Z slice <b id="zval">24</b></label><input id="z" type="range" min="0" max="47" value="24"><select id="palette"><option value="thermal">Thermal</option><option value="ocean">Ocean</option><option value="mono">Monochrome</option></select></div>
+<p class="note">Each pixel represents normalized fluid speed at one lattice site. The dark circular region is the solid spherical obstacle intersecting the selected plane. Move the slider to inspect other depths.</p></section>
+<aside class="panel"><div class="tag">Run measurements</div><div class="metrics" id="metrics"><div class="metric"><small>Status</small><strong>Loading…</strong></div></div>
+<p class="note" id="status">Loading simulation output…</p>
+<p class="note">This page displays the numerical field produced by the CPU simulation. It is not an AI-generated illustration.</p></aside>
+</div>
+<footer>MatrixFlow experimental viewer · D3Q19 · CPU only</footer>
+</main>
+<script>
+(async()=>{
+const r=await fetch('./data.json'); if(!r.ok)throw Error('simulation data unavailable'); const d=await r.json();
+const n=d.dimensions[0], raw=d.speed_u8; const c=document.getElementById('view'),ctx=c.getContext('2d');
+c.width=n;c.height=n; const slider=document.getElementById('z'),zval=document.getElementById('zval'),palette=document.getElementById('palette');
+slider.max=n-1;slider.value=d.slice_z;
+const fmt=x=>Number(x).toLocaleString(undefined,{maximumFractionDigits:2});
+document.getElementById('metrics').innerHTML=[
+['Lattice',d.dimensions.join(' × ')],['Time steps',d.steps],['Lattice updates/s',fmt(d.lattice_updates_per_second)],['Runtime',fmt(d.elapsed_seconds)+' s'],['Mass drift',fmt(d.relative_mass_drift*100)+'%'],['Mean fluid speed',fmt(d.mean_fluid_speed)],['Obstacle sites',fmt(d.obstacle_cells)],['Compute',d.device]
+].map(([a,b])=>'<div class="metric"><small>'+a+'</small><strong>'+b+'</strong></div>').join('');
+document.getElementById('status').textContent='Model: '+d.model+'. The sphere is fixed at the centre; periodic boundaries are applied to the lattice.';
+function color(v,p){if(p==='mono')return [v,v,v];if(p==='ocean')return [5+30*v,45+170*v,75+175*v];return [Math.min(255,255*v),Math.min(255,25+180*Math.max(0,v-.25)),Math.min(255,90+80*(1-v))]}
+function draw(){const z=+slider.value;zval.textContent=z;const im=ctx.createImageData(n,n);
+for(let y=0;y<n;y++)for(let x=0;x<n;x++){const v=raw[(z*n+y)*n+x]/255, [R,G,B]=color(v,palette.value),i=(y*n+x)*4;im.data[i]=R;im.data[i+1]=G;im.data[i+2]=B;im.data[i+3]=255}
+ctx.putImageData(im,0,0)}
+slider.addEventListener('input',draw);palette.addEventListener('change',draw);draw();
+})().catch(e=>{document.getElementById('status').textContent='Could not load result: '+e.message});
+</script></body></html>
