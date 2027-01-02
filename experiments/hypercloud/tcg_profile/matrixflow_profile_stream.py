@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Extract a fully decoded pure-op window from a live QEMU TB profile."""
+import argparse
+import json
+from pathlib import Path
+
+from matrixflow_tb_eligibility import classify_block
+
+OPCODES = {
+    "MOV": "MF_G_MOV", "MOVI": "MF_G_MOVI", "ADD": "MF_G_ADD",
+    "SUB": "MF_G_SUB", "XOR": "MF_G_XOR", "AND": "MF_G_AND",
+    "OR": "MF_G_OR", "SHL": "MF_G_SHL", "LSR": "MF_G_LSR",
+    "ASR": "MF_G_ASR", "EOR_LSL": "MF_G_EOR_LSL",
+    "EOR_LSR": "MF_G_EOR_LSR", "EOR_ASR": "MF_G_EOR_ASR",
+    "NOP": "MF_G_NOP",
+}
+
+def extract(profile_path, output_path, minimum=8):
+    rows = [json.loads(line) for line in
+            Path(profile_path).read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    blocks = [row for row in rows if row.get("type") == "tb"]
+    candidates = []
+    for row in blocks:
+        result = classify_block("aarch64", row)
+        for window in result.get("safe_windows", []):
+            if window["start_index"] == 0 and window["instruction_count"] >= minimum:
+                candidates.append((window["instruction_count"],
+                                   row.get("executions", 0), row, window))
+    if not candidates:
+        raise SystemExit(f"no AArch64 TB with a safe prefix of at least {minimum} ops")
+    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    count, executions, row, window = candidates[0]
+    ops = window["typed_ops"]
+    lines = []
+    for op in ops:
+        lines.append("    {%s, %d, %d, %d, %d, UINT64_C(%d), %d}," % (
+            OPCODES[op["opcode"]], op["dst"], op["src_a"], op["src_b"],
+            op["width"], op["immediate"], int(op["immediate_operand"])))
+    header = ("/* Generated from a live QEMU plugin profile; do not edit. */\n"
+              "#ifndef MATRIXFLOW_GUEST_DECODED_STREAM_H\n"
+              "#define MATRIXFLOW_GUEST_DECODED_STREAM_H\n"
+              "static const mf_guest_op mf_decoded_guest_ops[] = {\n" +
+              "\n".join(lines) + "\n};\n"
+              "#define MF_DECODED_GUEST_OP_COUNT "
+              "(sizeof(mf_decoded_guest_ops) / sizeof(mf_decoded_guest_ops[0]))\n"
+              "#endif\n")
+    Path(output_path).write_text(header, encoding="utf-8")
+    print("MATRIXFLOW_PROFILE_STREAM_PASS pc=%s executions=%d instructions=%d" %
+          (row.get("pc"), executions, count))
+    return row, window
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--profile", required=True)
+    ap.add_argument("--output", required=True)
+    ap.add_argument("--minimum", type=int, default=8)
+    args = ap.parse_args()
+    extract(args.profile, args.output, args.minimum)
+
+if __name__ == "__main__":
+    main()
