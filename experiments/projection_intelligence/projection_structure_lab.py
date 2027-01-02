@@ -30,7 +30,7 @@ FIELD_SHAPES = {
         "6d": (4, 4, 4, 4, 4, 4),
     },
 }
-METHODS = ("global_phase", "axis_local")
+METHODS = ("global_phase", "axis_local", "axis_local_feedback")
 RELATION_COUNT = 4
 ENTITY_COUNT = 64
 DISTRACTOR_COUNT = 32
@@ -71,14 +71,56 @@ def axis_local_coupling(field: np.ndarray, kernel_spectrum: np.ndarray,
     return np.fft.ifft(transformed, axis=axis).astype(np.complex64)
 
 
+
+def make_local_feedback_masks(rng: np.random.Generator,
+                              shape: tuple[int, ...]) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Relation-specific, spatially heterogeneous neighbour coupling masks."""
+    masks = []
+    for _ in range(RELATION_COUNT):
+        left = np.exp(1j * rng.uniform(-np.pi, np.pi, size=shape)).astype(np.complex64)
+        right = np.exp(1j * rng.uniform(-np.pi, np.pi, size=shape)).astype(np.complex64)
+        masks.append((left, right))
+    return masks
+
+
+def phase_projection(field: np.ndarray) -> np.ndarray:
+    spectrum = np.fft.fftn(field)
+    return np.fft.ifftn(np.exp(1j * np.angle(spectrum))).astype(np.complex64)
+
+
+def axis_local_feedback(field: np.ndarray,
+                        masks: tuple[np.ndarray, np.ndarray],
+                        axis: int, iterations: int = 2) -> np.ndarray:
+    """Iterate local neighbour coupling with a global phase-manifold projection.
+
+    The mask coefficients vary by cell, while interaction remains restricted
+    to the selected axis and its immediate neighbours. Each projection is a
+    nonlinear feedback step that keeps the field on the unit-spectrum
+    representation manifold.
+    """
+    left, right = masks
+    state = field.astype(np.complex64, copy=True)
+    for _ in range(iterations):
+        neighbours = (
+            0.42 * left * np.roll(state, 1, axis=axis)
+            + 0.30 * right * np.roll(state, -1, axis=axis)
+        )
+        state = phase_projection(state + neighbours)
+    return state
+
+
 def relation_key(subject: np.ndarray, relation_id: int, method: str,
                  global_relations: list[np.ndarray],
-                 local_kernels: list[np.ndarray]) -> np.ndarray:
+                 local_kernels: list[np.ndarray],
+                 local_feedback_masks: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
     if method == "global_phase":
         return global_bind(subject, global_relations[relation_id])
     if method == "axis_local":
         axis = relation_id % subject.ndim
         return axis_local_coupling(subject, local_kernels[relation_id], axis)
+    if method == "axis_local_feedback":
+        axis = relation_id % subject.ndim
+        return axis_local_feedback(subject, local_feedback_masks[relation_id], axis)
     raise ValueError(f"unknown method: {method}")
 
 
@@ -111,6 +153,7 @@ def build_dataset(rng: np.random.Generator, shape: tuple[int, ...]) -> dict:
         make_local_kernel(rng, shape[relation_id % len(shape)])
         for relation_id in range(RELATION_COUNT)
     ]
+    local_feedback_masks = make_local_feedback_masks(rng, shape)
 
     facts: list[tuple[int, int, int]] = []
     contradictory_pairs: set[tuple[int, int]] = set()
@@ -127,6 +170,7 @@ def build_dataset(rng: np.random.Generator, shape: tuple[int, ...]) -> dict:
         "entities": entities,
         "global_relations": global_relations,
         "local_kernels": local_kernels,
+        "local_feedback_masks": local_feedback_masks,
         "facts": facts,
         "contradictory_pairs": contradictory_pairs,
     }
@@ -140,7 +184,8 @@ def build_memory(dataset: dict, method: str) -> tuple[np.ndarray, dict]:
     for subject_id, relation_id, target_id in dataset["facts"]:
         key = relation_key(
             entities[subject_id], relation_id, method,
-            dataset["global_relations"], dataset["local_kernels"]
+            dataset["global_relations"], dataset["local_kernels"],
+            dataset["local_feedback_masks"]
         )
         key_cache[(subject_id, relation_id)] = key
         memory_spectrum += (
@@ -186,7 +231,8 @@ def evaluate_method(dataset: dict, method: str, rng: np.random.Generator) -> dic
                 query_subject = subject
             key = relation_key(
                 query_subject.astype(np.complex64), relation_id, method,
-                dataset["global_relations"], dataset["local_kernels"]
+                dataset["global_relations"], dataset["local_kernels"],
+                dataset["local_feedback_masks"]
             )
             predicted, best, margin = retrieve(memory_spectrum, key, candidate_matrix)
             output.append({
@@ -255,7 +301,10 @@ def evaluate_method(dataset: dict, method: str, rng: np.random.Generator) -> dic
         "method": method,
         "association_field_bytes": int(memory_spectrum.nbytes),
         "entity_codebook_bytes": int(candidate_matrix.nbytes),
-        "local_kernel_bytes": int(sum(x.nbytes for x in dataset["local_kernels"])),
+        "local_kernel_bytes": int(
+            sum(x.nbytes for x in dataset["local_kernels"])
+            + sum(left.nbytes + right.nbytes for left, right in dataset["local_feedback_masks"])
+        ),
         "fact_count": len(dataset["facts"]),
         "known_pair_count": len(known_queries),
         "contradictory_pair_count": len(contradictory_queries),
