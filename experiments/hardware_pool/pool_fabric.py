@@ -297,6 +297,36 @@ def run_controller(args):
             time.sleep(.25)
         else:
             raise TimeoutError("all eight workers did not register into active/standby slots")
+        if args.phase=="serve":
+            initial=manager.snapshot()
+            print("MATRIXFLOW_HYPERCLOUD_GATEWAY_POOL_READY",json.dumps({
+                "pool":initial["pool"],
+                "workers":[{"worker_id":w["worker_id"],"role":w["role"],
+                            "status":w["status"],"architecture":w["architecture"]}
+                           for w in initial["workers"]],
+                "database":str(Path(args.database).resolve()),
+                "serve_seconds":args.serve_seconds},sort_keys=True),flush=True)
+            deadline=time.monotonic()+args.serve_seconds
+            last_signature=None
+            while time.monotonic()<deadline:
+                state=manager.snapshot()
+                signature=tuple((w["worker_id"],w["status"],w["role"])
+                                for w in state["workers"])
+                if signature!=last_signature:
+                    print("MATRIXFLOW_HYPERCLOUD_GATEWAY_POOL_STATE",json.dumps({
+                        "pool":state["pool"],
+                        "workers":[{"worker_id":w["worker_id"],"role":w["role"],
+                                    "status":w["status"],"architecture":w["architecture"]}
+                                   for w in state["workers"]]},sort_keys=True),flush=True)
+                    last_signature=signature
+                time.sleep(5)
+            final=manager.snapshot()
+            print("MATRIXFLOW_HYPERCLOUD_GATEWAY_SESSION_COMPLETE",json.dumps({
+                "pool":final["pool"],"tasks":final["tasks"],
+                "online_workers":sum(w["status"]=="online" for w in final["workers"])},
+                sort_keys=True),flush=True)
+            return 0
+
         if args.phase=="benchmark":
             active=sorted(w["worker_id"] for w in manager.snapshot()["workers"]
                           if w["role"]=="active" and w["status"]=="online")
@@ -551,7 +581,8 @@ def main():
     c.add_argument("--database",default=os.getenv("MATRIXFLOW_POOL_DB","matrixflow-pool.sqlite3"))
     c.add_argument("--workers",default=",".join(DEFAULT_WORKERS))
     c.add_argument("--generation",type=int,default=1)
-    c.add_argument("--phase",choices=("initial","takeover","benchmark"),default="initial")
+    c.add_argument("--phase",choices=("initial","takeover","benchmark","serve"),default="initial")
+    c.add_argument("--serve-seconds",type=int,default=1800)
     c.add_argument("--active-capacity",type=int,default=4)
     c.add_argument("--standby-capacity",type=int,default=4)
     c.add_argument("--checkpoint",action="store_true")
