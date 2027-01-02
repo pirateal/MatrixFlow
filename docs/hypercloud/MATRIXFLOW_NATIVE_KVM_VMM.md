@@ -45,10 +45,10 @@ Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs 
 
 ## Next milestones
 
-1. Exercise additional vCPU error, interrupt and shutdown paths.
-2. Expand guest memory-slot lifecycle tests, including updates and removal.
+1. Integrate the versioned control ABI with the existing typed HyperCloud VM worker boundary.
+2. Implement command dispatch for VM create/destroy, memory-slot set/remove and vCPU lifecycle.
 3. Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
-4. Define a stable MatrixFlow VMM control ABI and integrate through the existing typed VM worker boundary.
+4. Exercise additional vCPU error, interrupt and shutdown paths.
 5. Qualify on persistent physical x86-64 and ARM64 hosts with KVM enabled.
 
 ## First CI qualification — 2027-01-02
@@ -110,3 +110,10 @@ The x86-64 PIO handler now validates the KVM-provided I/O data offset against th
 The mocked KVM harness now counts descriptor closes and memory unmaps. It asserts that the vCPU, VM and KVM descriptors are closed on all exercised paths, that both mappings are unmapped after normal execution and guest-exit failures, and that the guest arena is still unmapped when an undersized `kvm_run` mapping is rejected before the run mapping is created.
 
 **Run:** [53246200751](https://github.com/pirateal/MatrixFlow/actions/runs/53246200751) — x86-64 and ARM64 strict builds, guest-path simulations, malformed-exit rejection, run-mapping bounds and cleanup checks all passed. Real KVM execution remains explicitly skipped because the hosted runners do not expose usable `/dev/kvm`.
+
+
+## Versioned control ABI — 2027-01-02
+
+Added `mf_vmm_abi.h` as a pointer-free, fixed-width control-message contract for a future local worker transport. Version 1 defines a common message header, generic requests/results, memory-slot operations, vCPU state messages, command identifiers and capability bits. Opaque object and backing tokens are integers rather than process-local pointers. Compile-time assertions lock the structure sizes and important field offsets across x86-64 and ARM64. The ABI is defined and validated but is not yet wired into a running IPC endpoint or HyperCloud worker.
+
+`test_abi.c` verifies valid messages and rejects invalid magic, version, header size, structure size, command, flags, reserved fields and null headers. **Run:** [53246358343](https://github.com/pirateal/MatrixFlow/actions/runs/53246358343) — both architecture jobs passed strict compilation, KVM mock tests, ABI tests and architecture self-tests. Real KVM device access remained unavailable.
