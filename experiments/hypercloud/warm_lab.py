@@ -12,6 +12,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import platform
 import re
 import signal
 import socket
@@ -249,6 +250,10 @@ class WarmRuntimeManager:
         manifest = validate_manifest(raw_manifest)
         if manifest["runtime"] != "llama.cpp":
             raise WarmLabError("this warm runtime adapter supports llama.cpp only")
+        machine = platform.machine().lower()
+        local_arch = "aarch64" if machine in {"aarch64", "arm64"} else "x86_64" if machine in {"x86_64", "amd64"} else None
+        if local_arch is None or local_arch not in manifest["architectures"]:
+            raise WarmLabError("model manifest does not support this worker architecture")
         if context_length > manifest["context_length"]:
             raise WarmLabError("requested context exceeds model manifest limit")
         model_path = self.cache.resolve(manifest)
