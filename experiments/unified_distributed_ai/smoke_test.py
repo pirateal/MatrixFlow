@@ -7,6 +7,7 @@ from .worker import WorkerServer
 from .protocol import request_json
 from .memory_fabric import build_manifest,transfer_plan,verify_remote_chunk
 from .fp4_kernels import pack_nibbles,unpack_nibbles,add_packed,matmul as fp4_matmul
+from .scheduler import choose_worker
 KEY="matrixflow-test-shared-key-000000000000000000000000"
 def free_port():
     s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
@@ -42,8 +43,10 @@ def run():
             assert r["result"]["result"]["values"]==[0,3,1]
             p=request_json(base+"/v1/pipeline",{"values":[-2,1,3],"stages":[{"op":"scale","factor":2},{"op":"relu"},{"op":"bias","bias":1}]},key=KEY)
             assert p["values"]==[1,3,7] and len({x["worker_id"] for x in p["trace"]})==2
-            m=request_json(base+"/v1/moe",{"values":[-1,2],"experts":[{"expert_id":0,"scale":1},{"expert_id":1,"scale":2,"bias":1}]},key=KEY)
-            assert len(m["results"])==2 and len({x["worker_id"] for x in m["results"]})==2
+            m=request_json(base+"/v1/moe",{"values":[-1,2],"top_k":2,"expert_scores":{"0":0.2,"1":0.9,"2":0.6},"experts":[{"expert_id":0,"scale":1},{"expert_id":1,"scale":2,"bias":1},{"expert_id":2,"scale":3}]},key=KEY)
+            assert len(m["results"])==2 and m["selected_experts"]==[1,2] and len({x["worker_id"] for x in m["results"]})==2
+            cache_choice=choose_worker([{"worker_id":"small-cache","state":"ready","free_memory_bytes":8,"total_memory_bytes":16,"max_concurrency":4,"active_tasks":0,"largest_cache_bytes":8*1024**2},{"worker_id":"large-cache","state":"ready","free_memory_bytes":8,"total_memory_bytes":16,"max_concurrency":4,"active_tasks":0,"largest_cache_bytes":64*1024**2}],required_cache_bytes=32*1024**2)
+            assert cache_choice["worker_id"]=="large-cache"
             infer=request_json(base+"/v1/infer",{"model":"tiny-test","messages":[{"role":"user","content":"hello"}]},key=KEY)
             assert infer["response"]["message"]["content"]=="MatrixFlow replica route passed"
             manifest={"model_id":"test-model","sha256":"a"*64,"shards":[{"shard_id":"a","size_bytes":5*1024**3,"sha256":"b"*64},{"shard_id":"b","size_bytes":5*1024**3,"sha256":"c"*64}]}
@@ -64,7 +67,7 @@ def run():
             req=urllib.request.Request(base+"/v1/register",data=b"{}",headers={"Content-Type":"application/json"})
             try: urllib.request.urlopen(req,timeout=3); raise AssertionError("unsigned request accepted")
             except urllib.error.HTTPError as exc: assert exc.code==401
-            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel","cross_worker_pipeline","parallel_expert_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
+            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel","cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
         finally:
             for server in [c,mock]+workers: server.shutdown(); server.server_close()
 if __name__=="__main__": run()
