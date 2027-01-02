@@ -260,7 +260,9 @@ static int run_demo_guest(struct managed_vm *vm, uint64_t *observed_value,
         run_size = (size_t)mmap_size;
         run_area = mmap(NULL, run_size, PROT_READ | PROT_WRITE, MAP_SHARED, vcpu_fd, 0);
         if (run_area == MAP_FAILED) { status = -errno; goto demo_cleanup; }
-        const uint32_t guest_code[] = {0xd2800540u, 0xd2820001u, 0xf9000020u};
+        if (page > UINT16_MAX) { status = -EOPNOTSUPP; goto demo_cleanup; }
+        const uint32_t guest_code[] = {0xd2800540u,
+            (uint32_t)(0xd2800001u | ((uint32_t)page << 5)), 0xf9000020u};
         struct managed_backing *backing = find_backing(vm, token);
         if (backing == NULL) { status = -ENOENT; goto demo_cleanup; }
         memcpy(backing->address, guest_code, sizeof(guest_code));
