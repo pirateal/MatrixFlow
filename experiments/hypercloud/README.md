@@ -159,3 +159,18 @@ Implementation and qualification notes:
 - Minimal worker image builder: `build_busybox_vm_image.sh` (same-architecture BusyBox guest; serial marker only, no SSH/network yet).
 
 **Important limitations:** this is TCG software emulation, not KVM acceleration. The qualification installs QEMU inside disposable CI jobs; it does not permanently install a hypervisor into a long-lived worker. The current guest is a minimal kernel/BusyBox environment, and VM disks are local to a runner job. Full guest OS images, persistent worker storage across runner cycling, automatic controller-scheduled restore/boot, and guest networking remain future work. Stopped-VM export/restore and the authenticated worker checkpoint command are implemented. The controller automatically replicates checkpoints to two other online workers and records verified receipts. Automatic restore/boot scheduling remains in development. This proves cross-worker replication while those workers are alive, not persistence across a full runner-recycling event. Remote create/stop command delivery and bearer-authenticated dashboard controls are implemented, but require an enabled worker and a pre-provisioned local image catalogue. The main branch is untouched.
+
+
+## Public AI access preparation
+
+The current dashboard is **not safe to expose directly to the public Internet**:
+its read-only GET endpoints are unauthenticated and the VM control API uses one
+shared bearer token. Do not publish port 8787 as-is.
+
+The public AI access architecture, security boundaries, Cloudflare Tunnel
+topology, per-AI identity model, and deployment prerequisites are documented in
+[HYPERCLOUD_PUBLIC_AI_ACCESS.md](../../docs/hypercloud/HYPERCLOUD_PUBLIC_AI_ACCESS.md).
+This is a design/preflight milestone only; no public hostname, tunnel, persistent
+host, SSH login, or AI credential has been deployed yet. A persistent Ubuntu
+host is required; disposable GitHub Actions runners are not suitable public
+Hypercloud hosts.
