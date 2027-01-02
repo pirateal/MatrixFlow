@@ -37,16 +37,20 @@ def extract(profile_path, output_path, minimum=8, limit=8):
         disasm = [item.get("disasm", "").strip().lower()
                   for item in row.get("instructions", [])]
         for window in result.get("safe_windows", []):
-            if (window["start_index"] == 0 and
-                    window["instruction_count"] >= minimum and
-                    disasm[:len(EXPECTED_PREFIX)] == EXPECTED_PREFIX):
-                candidates.append((window["instruction_count"],
-                                   row.get("executions", 0), row, window))
+            if window["instruction_count"] < minimum:
+                continue
+            start = window["start_index"]
+            segment = disasm[start:start + window["instruction_count"]]
+            for offset in range(0, len(segment) - len(EXPECTED_PREFIX) + 1):
+                if segment[offset:offset + len(EXPECTED_PREFIX)] == EXPECTED_PREFIX:
+                    op_offset = offset
+                    ops = window["typed_ops"][op_offset:op_offset + limit]
+                    candidates.append((len(ops), row.get("executions", 0),
+                                       row, start + offset, ops, window))
     if not candidates:
-        raise SystemExit(f"no AArch64 TB with a safe prefix of at least {minimum} ops")
-    candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    count, executions, row, window = candidates[0]
-    ops = window["typed_ops"][:limit]
+        raise SystemExit(f"no AArch64 TB with the expected pure-op prefix of at least {minimum} ops")
+    candidates.sort(key=lambda x: (x[1], x[0]), reverse=True)
+    count, executions, row, start_index, ops, window = candidates[0]
     lines = []
     for op in ops:
         lines.append("    {%s, %d, %d, %d, %d, UINT64_C(%d), %d}," % (
@@ -61,9 +65,12 @@ def extract(profile_path, output_path, minimum=8, limit=8):
               "(sizeof(mf_decoded_guest_ops) / sizeof(mf_decoded_guest_ops[0]))\n"
               "#endif\n")
     Path(output_path).write_text(header, encoding="utf-8")
-    print("MATRIXFLOW_PROFILE_STREAM_PASS pc=%s executions=%d instructions=%d window=%d" %
-          (row.get("pc"), executions, len(ops), count))
-    return row, window
+    insns = row.get("instructions", [])
+    start_pc = insns[start_index].get("pc") if start_index < len(insns) else row.get("pc")
+    print("MATRIXFLOW_PROFILE_STREAM_PASS tb_pc=%s start_pc=%s executions=%d instructions=%d window=%d" %
+          (row.get("pc"), start_pc, executions, len(ops), count))
+    return row, {"start_index": start_index, "instruction_count": len(ops),
+                 "typed_ops": ops, "source_window": window}
 
 def main():
     ap = argparse.ArgumentParser()
