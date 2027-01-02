@@ -21,3 +21,16 @@ A correctness pass proves independent lane semantics for this operation sequence
 Workflow: [MatrixFlow independent 64-lane CPU qualification](../.github/workflows/matrixflow-64-lane-benchmark.yml).
 
 The workflow runs the same strict C11 test on x86-64 and ARM64 and uploads timing output. No GPU/CUDA is used.
+
+## Initial measured result (2027-01-02)
+
+Workflow: [run 53270971262](https://github.com/pirateal/MatrixFlow/actions/runs/53270971262). Both jobs passed, with identical output hash `52e1f65c51e40bb8` after 20,000 rounds over 64 independent inputs.
+
+| Host | Scalar loop | Generic bit-sliced FP4 | Scalar / bit-sliced |
+|---|---:|---:|---:|
+| Ubuntu x86-64 | 0.292 ms | 5.018 ms | 0.0583× |
+| Ubuntu ARM64 | 0.702 ms | 2.958 ms | 0.2373× |
+
+The generic bit-sliced path was approximately 17.1× slower on x86-64 and 4.2× slower on ARM64 in this microbenchmark. This is a useful negative result: correctness and 64-lane semantics are established, but this implementation is not yet an acceleration technique for this workload.
+
+Likely cost centres to investigate next are the generic per-op zeroing, repeated full-width bit-plane passes, scalar packing/unpacking, and the host compiler's ability to vectorize the scalar reference. The next experiment should compare a fused bit-plane dataflow, compiler-vectorized scalar/SIMD baselines, and larger independent batches. Do not promote the FP4 adapter as an accelerator until end-to-end results beat those baselines.
