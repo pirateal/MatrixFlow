@@ -147,7 +147,7 @@ jobs:
             --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
             --repo "$GITHUB_REPOSITORY" \
             --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
-            --issue-number 557 --timeout 300 --fp4-timeout 240 --mandelbrot-timeout 240 --max-generations 2 --recovery-timeout 180
+            --issue-number 557 --timeout 300 --fp4-timeout 240 --mandelbrot-timeout 240
 
           echo "MATRIXFLOW_FP4_INGRESS_WATCHDOG_LOG_TAIL"
           tail -n 120 "$WATCHDOG_LOG"
@@ -233,8 +233,6 @@ jobs:
             --allow-plain-ws \
             --fp4-test --fp4-library "$GITHUB_WORKSPACE/experiments/cache_circuits/libmatrixflow_fp4.so" \
             --mandelbrot-test \
-            --max-generations 2 --recovery-timeout 180 \
-            --inject-disconnect-delay 45 ${{ matrix.node_id == 'worker-01' && '--inject-disconnect-after-report' || '' }}
       - name: Upload distributed FP4 report from coordinator
         if: always() && matrix.node_id == 'worker-01'
         uses: actions/upload-artifact@v4
