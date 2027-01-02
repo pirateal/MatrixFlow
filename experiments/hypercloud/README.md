@@ -38,20 +38,17 @@ Security tests:
 python3 -m unittest discover -s experiments/hypercloud -p 'test_ai_gateway.py' -v
 ```
 
-The AI gateway test workflow currently passes on GitHub Actions. The current
-API accepts allowlisted task requests into a queue but does not execute them;
-a successful HTTP 202 is not proof of remote execution.
+The AI gateway and fixed CPU task-executor unit tests pass on GitHub Actions. The production Cloudflare Worker + D1 dispatch path is implemented in `cloudflare/hypercloud/` but not deployed yet. The public API will dispatch a fixed runner workflow through a dedicated GitHub App; the AI itself receives no GitHub credential. Deployment and operator setup: [Cloudflare deployment guide](../../docs/hypercloud/HYPERCLOUD_CLOUDFLARE_DEPLOYMENT.md).
 
-## Launch
+## Launch the local observer
 
-From the repository root on Ubuntu x86-64 or ARM64. **Do not expose this legacy dashboard server directly to the public Internet**: its read-only GET routes are unauthenticated and its VM control API uses a single shared token. Use the separate scoped AI gateway for future external integrations.
+From the repository root on Ubuntu x86-64 or ARM64. **Do not expose this legacy dashboard server directly to the public Internet**: its read-only GET routes are unauthenticated and its VM control API uses a single shared token. Use the separate scoped AI gateway for external integrations.
 
 ```bash
-python3 experiments/hypercloud/server.py --host 0.0.0.0 --port 8787
+python3 experiments/hypercloud/server.py --host 127.0.0.1 --port 8787
 ```
 
-Open `http://SERVER_ADDRESS:8787/`. For a local-only session use
-`--host 127.0.0.1`. The JSON telemetry endpoint is `/api/status`.
+Open `http://127.0.0.1:8787/`. The JSON telemetry endpoint is `/api/status`.
 
 Configure the actual MatrixFlow state locations with:
 
