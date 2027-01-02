@@ -45,6 +45,34 @@ Try larger cubic lattices (dimensions must be divisible by each partition
 axis): 64, 128, then 256. The reference implementation is deliberately
 separate from the partitioned implementation.
 
+## Eight-runner distributed demonstration
+
+The \`.github/workflows/matrixflow-3d-cellular-automaton-eight-worker.yml\`
+workflow runs a real two-generation distributed test:
+
+- Eight independent GitHub-hosted Ubuntu machines: four x86-64 and four ARM64.
+- A 2×2×2 decomposition of a 32³ lattice (4,096 cells per worker).
+- Each worker executes the bounded \`matrixflow.ca3d.partition_step\` CPU task.
+- Each worker returns a packed FP4 partition and SHA-256 digest.
+- The coordinator verifies and merges all eight partitions after each generation.
+- The final 32³ state is compared byte-for-byte with the serial reference.
+
+The first eight-worker run passed:
+[GitHub Actions run 53264395083](https://github.com/pirateal/MatrixFlow/actions/runs/53264395083).
+
+It completed two generations (65,536 cell updates) with exact serial-reference
+agreement. All 16 worker invocations (eight per generation) succeeded across
+x86-64 and ARM64. Per-partition CPU compute times were approximately 5–9 ms.
+
+**Transport boundary:** this first real multi-machine demonstration uses
+short-lived GitHub Actions artifacts to pass packed global state between
+generations. It proves independent worker execution, mixed-architecture
+correctness, partition integrity and deterministic reassembly. It does not
+yet use live peer-to-peer halo messages over the MatrixFlow network overlay.
+The worker task contract is deliberately kept transport-independent so the
+artifact exchange can later be replaced with the authenticated HyperCloud
+gateway/relay.
+
 ## HyperCloud roadmap
 
 1. **Core correctness:** exact serial-versus-partitioned equivalence.
