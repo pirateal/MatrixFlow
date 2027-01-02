@@ -697,6 +697,27 @@ static int serve_client(int fd) {
                 command, object_id, response.status);
     return write_full(fd, &response, sizeof(response));
 }
+static int accept_one_client(int server) {
+    int client = accept4(server, NULL, NULL, SOCK_CLOEXEC);
+    if (client < 0) return -errno;
+    struct timeval client_timeout = {.tv_sec = 5, .tv_usec = 0};
+    (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &client_timeout, sizeof(client_timeout));
+    (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &client_timeout, sizeof(client_timeout));
+#if defined(SO_PEERCRED)
+    struct ucred peer;
+    socklen_t peer_len = sizeof(peer);
+    if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0 ||
+        peer.uid != geteuid()) {
+        audit_event("reject_peer", 0, 0, -EACCES);
+        close(client);
+        return 0;
+    }
+#endif
+    (void)serve_client(client);
+    close(client);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc != 3 || strcmp(argv[1], "--serve") != 0) {
         fprintf(stderr, "Usage: %s --serve SOCKET_PATH\n", argv[0]);
@@ -746,33 +767,14 @@ int main(int argc, char **argv) {
     printf("MATRIXFLOW_NATIVE_VMM_CONTROL_READY path=%s mode=0600\n", path);
     fflush(stdout);
     while (!stop_requested) {
-        int client = accept4(server, NULL, NULL, SOCK_CLOEXEC);
-        if (client < 0) {
-            if (errno == EINTR && stop_requested) break;
-            if (errno == EINTR) continue;
+        int accept_status = accept_one_client(server);
+        if (accept_status == -EINTR && stop_requested) break;
+        if (accept_status == -EINTR) continue;
+        if (accept_status != 0) {
+            errno = -accept_status;
             perror("accept");
             break;
         }
-#if defined(SO_PEERCRED)
-        struct timeval client_timeout = {.tv_sec = 5, .tv_usec = 0};
-        (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &client_timeout, sizeof(client_timeout));
-        (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &client_timeout, sizeof(client_timeout));
-        struct ucred peer;
-        socklen_t peer_len = sizeof(peer);
-        if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0 ||
-            peer.uid != geteuid()) {
-            audit_event("reject_peer", 0, 0, -EACCES);
-            close(client);
-            continue;
-        }
-#endif
-#if !defined(SO_PEERCRED)
-        struct timeval client_timeout = {.tv_sec = 5, .tv_usec = 0};
-        (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &client_timeout, sizeof(client_timeout));
-        (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &client_timeout, sizeof(client_timeout));
-#endif
-        (void)serve_client(client);
-        close(client);
     }
     close(server);
     vm_destroy_all();
