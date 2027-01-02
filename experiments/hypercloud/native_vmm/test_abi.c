@@ -12,6 +12,7 @@ int main(void) {
     memset(&slot, 0, sizeof(slot));
     mf_vmm_abi_header_init(&slot.header, MF_VMM_ABI_CMD_MEMORY_SLOT_SET,
                            sizeof(slot));
+    slot.vm_id = 7;
     slot.slot = 1;
     slot.guest_phys_addr = 8192;
     slot.memory_size = 4096;
@@ -38,6 +39,9 @@ int main(void) {
     if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
     bad_slot = slot;
     bad_slot.guest_phys_addr = UINT64_MAX - 4095u;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.vm_id = 0;
     if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
     bad_slot = slot;
     bad_slot.backing_token = 0;
