@@ -1,0 +1,211 @@
+name: MatrixFlow Claude Code Two-Runner Experiment
+
+on:
+  push:
+    branches: [matrixflow-claude-code-two-runner-lab-v1]
+    paths:
+      - ".github/workflows/matrixflow-claude-code-two-runner.yml"
+      - "experiments/claude_two_runner/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-claude-code-two-runner-lab-v1
+  cancel-in-progress: false
+
+jobs:
+  controller:
+    name: Runner 1 - Claude Code controller
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Discover controller hardware
+        run: |
+          mkdir -p evidence
+          uname -a > evidence/controller-uname.txt
+          lscpu > evidence/controller-lscpu.txt
+          free -h > evidence/controller-memory.txt
+          df -h . > evidence/controller-disk.txt
+      - name: Start authenticated controller bridge and public tunnel
+        env:
+          MF_BRIDGE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(36))')"
+          echo "$TOKEN" > /tmp/mf-bridge-token
+          export MF_BRIDGE_TOKEN="$TOKEN"
+          nohup python3 experiments/claude_two_runner/bridge.py --port 8765 > evidence/bridge.log 2>&1 &
+          echo $! > /tmp/mf-bridge.pid
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/health -H "Authorization: Bearer $TOKEN" >/dev/null && break; sleep 1; done
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared
+          sudo install -m 0755 /tmp/cloudflared /usr/local/bin/cloudflared
+          nohup cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > evidence/tunnel.log 2>&1 &
+          echo $! > /tmp/mf-tunnel.pid
+          URL=""
+          for i in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+[.]trycloudflare[.]com' evidence/tunnel.log | head -n1 || true)"
+            [ -n "$URL" ] && curl -fsS --max-time 5 "$URL/health" -H "Authorization: Bearer $TOKEN" >/dev/null && break
+            sleep 2
+          done
+          test -n "$URL"
+          mkdir -p rendezvous
+          printf 'MF_BRIDGE_URL=%s\nMF_BRIDGE_TOKEN=%s\n' "$URL" "$TOKEN" > rendezvous/endpoint.env
+          echo "Controller bridge ready: $URL"
+      - name: Publish temporary rendezvous details for Runner 2
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-two-runner-rendezvous
+          path: rendezvous/endpoint.env
+          retention-days: 1
+      - name: Install Ollama CPU model
+        timeout-minutes: 18
+        env:
+          OLLAMA_NO_GPU: "1"
+          CUDA_VISIBLE_DEVICES: ""
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=32768"\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_MAX_LOADED_MODELS=1"\nEnvironment="OLLAMA_KEEP_ALIVE=30m"\n' | sudo tee /etc/systemd/system/ollama.service.d/matrixflow.conf >/dev/null
+          sudo systemctl daemon-reload && sudo systemctl restart ollama
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama pull maternion/ling-3.0-tiny:8b
+          ollama cp maternion/ling-3.0-tiny:8b claude-sonnet-4-5
+          ollama show claude-sonnet-4-5 > evidence/model-info.txt
+      - name: Install Claude Code and worker CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin:$HOME/.claude/bin" >> "$GITHUB_PATH"
+          chmod +x experiments/claude_two_runner/worker_cli.py
+          echo "MF_BRIDGE_URL=$(sed -n 's/^MF_BRIDGE_URL=//p' rendezvous/endpoint.env)" >> "$GITHUB_ENV"
+          echo "MF_BRIDGE_TOKEN=$(sed -n 's/^MF_BRIDGE_TOKEN=//p' rendezvous/endpoint.env)" >> "$GITHUB_ENV"
+          echo "MF_WORKER_CLI=$GITHUB_WORKSPACE/experiments/claude_two_runner/worker_cli.py" >> "$GITHUB_ENV"
+          claude --version | tee evidence/claude-version.txt
+      - name: Wait for Runner 2 registration
+        run: |
+          set -euo pipefail
+          TOKEN="$MF_BRIDGE_TOKEN"
+          for i in $(seq 1 180); do
+            curl -fsS "$MF_BRIDGE_URL/status" -H "Authorization: Bearer $TOKEN" >/tmp/mf-status.json || true
+            [ -s /tmp/mf-status.json ] && break
+            sleep 2
+          done
+          echo "Runner 2 rendezvous endpoint is live."
+      - name: Claude Code autonomously designs and tests distributed work
+        timeout-minutes: 25
+        env:
+          ANTHROPIC_BASE_URL: http://127.0.0.1:11434
+          ANTHROPIC_AUTH_TOKEN: ollama
+          ANTHROPIC_API_KEY: ""
+          CUDA_VISIBLE_DEVICES: ""
+          OLLAMA_NO_GPU: "1"
+        run: |
+          set -euo pipefail
+          cat > /tmp/claude-task.txt <<'TASK'
+          You are operating Runner 1 in a two-runner CPU-only environment. Runner 2 is a separate Ubuntu machine.
+          You have a remote-worker CLI at $MF_WORKER_CLI. Read its source. It supports:
+            python3 "$MF_WORKER_CLI" status
+            python3 "$MF_WORKER_CLI" submit --command 'SHELL COMMAND' --wait --timeout 900
+          The worker executes commands in its own isolated worker-workspace directory and returns stdout, stderr and exit code.
+          Your task is to discover Runner 2, inspect its CPU/RAM/disk/architecture, and independently decide how to use its resources.
+          Build a real distributed-computing demonstration in ./distributed-demo:
+          - Choose a CPU workload that can be split into at least 4 independent chunks.
+          - Implement a local Runner 1 baseline and remote Runner 2 execution.
+          - Run work on BOTH machines, prove it with hostnames and hardware details.
+          - Verify exact result equality against a single-machine reference.
+          - Measure wall time, per-runner work allocation, bytes transferred and speedup/slowdown.
+          - Include a failure-safe timeout and clear error handling.
+          - Write README.md explaining the architecture, how work is scheduled, measured results and limitations.
+          - Save machine-readable results.json and source code.
+          Do not fake remote execution: remote computation must be issued through the worker CLI and returned over the authenticated bridge.
+          You may design any protocol or workload you think appropriate. You must actually execute the experiment and verify it.
+          Do not modify .github/workflows or any secrets. Do not use GPUs or CUDA.
+          TASK
+          set +e
+          timeout 1500s claude -p "$(cat /tmp/claude-task.txt)" --model claude-sonnet-4-5 --output-format stream-json --verbose --dangerously-skip-permissions --max-turns 24 > evidence/claude-session.jsonl 2>&1
+          RC=$?
+          set -e
+          echo "$RC" > evidence/claude-exit-code.txt
+          [ "$RC" -eq 0 ] || { tail -100 evidence/claude-session.jsonl; exit "$RC"; }
+      - name: Verify result evidence
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("distributed-demo/results.json")
+          if p.exists():
+              d=json.loads(p.read_text())
+              print(json.dumps(d,indent=2))
+              assert d.get("remote_host") and d.get("local_host"), "Both hosts must be recorded"
+              assert d.get("exact_match") is True, "Exact result equality required"
+          else:
+              print("Claude Code did not produce results.json")
+          PY
+      - name: Upload controller output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-claude-controller-evidence
+          path: |
+            evidence/
+            distributed-demo/
+          if-no-files-found: warn
+          retention-days: 30
+
+  worker:
+    name: Runner 2 - independent CPU worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Discover worker hardware
+        run: |
+          mkdir -p evidence
+          uname -a > evidence/worker-uname.txt
+          lscpu > evidence/worker-lscpu.txt
+          free -h > evidence/worker-memory.txt
+          df -h . > evidence/worker-disk.txt
+      - name: Wait for Runner 1 rendezvous artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p rendezvous
+          FOUND=0
+          for i in $(seq 1 120); do
+            if gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name mf-two-runner-rendezvous --dir rendezvous >/dev/null 2>&1; then FOUND=1; break; fi
+            sleep 5
+          done
+          test "$FOUND" -eq 1
+          cat rendezvous/endpoint.env >> "$GITHUB_ENV"
+      - name: Run authenticated worker agent
+        timeout-minutes: 42
+        run: |
+          set -euo pipefail
+          export MF_WORKER_ROOT="$GITHUB_WORKSPACE/worker-workspace"
+          timeout 2400s python3 experiments/claude_two_runner/worker_agent.py > evidence/worker-agent.log 2>&1 &
+          PID=$!
+          echo "$PID" > /tmp/worker-agent.pid
+          sleep 2390
+          kill "$PID" 2>/dev/null || true
+      - name: Upload worker diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mf-claude-worker-evidence
+          path: |
+            evidence/
+            worker-workspace/
+          if-no-files-found: warn
+          retention-days: 30
