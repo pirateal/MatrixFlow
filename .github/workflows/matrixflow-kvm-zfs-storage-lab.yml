@@ -102,11 +102,10 @@ jobs:
           sudo mount /dev/vde /mnt/ext4baseline
           echo "=== CREATE MIRRORED ZFS POOL ==="
           sudo zpool create -f -o ashift=12 tank mirror /dev/vdb /dev/vdc
-          sudo zfs create tank/data
+          sudo zfs create -o mountpoint=/mnt/zfsdata tank/data
           sudo zfs set compression=lz4 tank/data
           sudo zfs set atime=off tank/data
           sudo zfs set recordsize=128K tank/data
-          sudo mount -t zfs tank/data /mnt/zfsdata
           sudo chown ubuntu:ubuntu /mnt/zfsdata
           sudo zpool create -f -o ashift=12 backup /dev/vdd
           sudo zfs create backup/replica
