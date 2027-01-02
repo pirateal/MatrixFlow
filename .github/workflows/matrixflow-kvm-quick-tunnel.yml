@@ -86,7 +86,8 @@ jobs:
           runcmd:
             - [ systemctl, enable, --now, nginx ]
             - [ systemctl, enable, --now, ssh ]
-            - [ bash, -lc, "runuser -u matrixflow -- bash -lc 'curl -fsSL https://opencode.ai/v2/install | bash' && runuser -u matrixflow -- bash -lc 'export PATH=\$HOME/.opencode/bin:\$PATH; opencode --version > /var/lib/matrixflow-opencode-version'" ]
+            - [ bash, -lc, "runuser -u matrixflow -- bash -lc 'curl -fsSL https://opencode.ai/v2/install | bash'" ]
+            - [ bash, -lc, "runuser -u matrixflow -- /home/matrixflow/.opencode/bin/opencode --version > /var/lib/matrixflow-opencode-version" ]
           EOF
           cat > meta-data.yaml <<'EOF'
           instance-id: matrixflow-kvm-quick-test
