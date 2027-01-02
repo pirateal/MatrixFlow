@@ -89,6 +89,16 @@ async function dispatchTask(env, task) {
   if (!response.ok) throw new Error("github_dispatch_failed_" + response.status);
 }
 export default {
+  async scheduled(controller, env, ctx) {
+    // GitHub-hosted runners are ephemeral. Mark tasks with no callback after
+    // the eight-minute runner deadline plus queue/dispatch margin as failed,
+    // so they do not occupy an AI identity's concurrency quota forever.
+    const result = await env.DB.prepare(
+      "UPDATE tasks SET state='failed', result_json=?, updated_at=CURRENT_TIMESTAMP " +
+      "WHERE state IN ('queued','running') AND created_at < datetime('now','-15 minutes')"
+    ).bind(JSON.stringify({ error: "task_timeout", message: "No runner result arrived before the task deadline." })).run();
+    return result.meta.changes;
+  },
   async fetch(request, env) {
     const url = new URL(request.url), path = url.pathname, method = request.method;
     if (method === "GET" && path === "/healthz") return json({ service: "matrixflow-hypercloud", status: "ok" });
@@ -161,7 +171,10 @@ export default {
       if (!env.PROVISIONING_SECRET || request.headers.get("authorization") !== "Bearer " + env.PROVISIONING_SECRET)
         return json({ error: "unauthorized" }, 401);
       let body;
-      try { body = await readJson(request, 8192); } catch { return json({ error: "invalid_json" }, 400); }
+      try { body = await readJson(request, 8192); } catch (error) {
+        return json({ error: error.message === "body_too_large" ? "request_too_large" : "invalid_json" },
+          error.message === "body_too_large" ? 413 : 400);
+      }
       if (!body || typeof body.identity !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(body.identity))
         return json({ error: "invalid_identity" }, 400);
       const allowed = ["status:read", "tasks:submit", "tasks:read"];
