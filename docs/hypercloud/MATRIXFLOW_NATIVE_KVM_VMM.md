@@ -16,7 +16,7 @@ The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM an
 
 The ARM64 backend queries `KVM_ARM_PREFERRED_TARGET`, initializes one vCPU with `KVM_ARM_VCPU_INIT`, sets PC/PSTATE and general-purpose registers through `KVM_SET_ONE_REG`, and executes a fixed AArch64 program. It registers RAM at guest physical addresses 0 and 8192, deliberately leaving the 4096 page unmapped. The guest stores the value 42 to that gap; the VMM validates the resulting `KVM_EXIT_MMIO` address, direction, width and payload.
 
-This is a minimal VMM proof, not a general-purpose hypervisor. It does not boot Linux, implement general virtual devices, provide guest networking, support multiple vCPUs, or isolate hostile guests.
+This is a minimal VMM proof, not a general-purpose hypervisor. It does not boot Linux, implement general virtual devices, provide guest networking, accept arbitrary guest code, or isolate hostile guests. The control service can manage up to 16 vCPUs per VM for the fixed demonstration guest.
 
 ## Commands
 
@@ -65,7 +65,7 @@ The local control service now owns guest RAM allocations. `RAM_ALLOC` takes a VM
 
 The memory-slot message is now VM-scoped and includes the opaque backing token. `MEMORY_SLOT_SET` validates the VM, token ownership, slot bounds, allocation length, page alignment, GPA overflow, duplicate slot use, overlap with existing guest ranges, and repeated use of one backing token across slots before issuing `KVM_SET_USER_MEMORY_REGION`. `MEMORY_SLOT_REMOVE` unregisters the slot. A backing allocation cannot be freed while registered. VM destruction closes the KVM VM fd before releasing all backing mappings.
 
-The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. The capability-gated integration test exercises these operations on a KVM-enabled host. GitHub-hosted x86-64 and ARM64 runners still lack usable `/dev/kvm`, so the actual KVM memory-slot ioctls have not yet been hardware-qualified. The memory-control plane is now used by the fixed `VM_RUN_DEMO` control command described below; a reusable multi-vCPU lifecycle remains future work.
+The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. The capability-gated integration test exercises these operations on a KVM-enabled host. GitHub-hosted x86-64 and ARM64 runners still lack usable `/dev/kvm`, so the actual KVM memory-slot ioctls have not yet been hardware-qualified. The memory-control plane is used by both the fixed `VM_RUN_DEMO` command and the separately managed vCPU lifecycle described below.
 
 ## Control-managed guest execution — 2027-01-02
 
@@ -76,14 +76,14 @@ The control ABI now includes `VM_RUN_DEMO`. On a KVM-enabled host, the C service
 - The Python client exposes `run_demo_guest(vm_id)` and validates the returned value and exit count.
 - The end-to-end test now uses the managed VM/control socket path rather than a separate standalone VM.
 
-This is a bounded fixed guest only. It does not accept arbitrary guest code, disk images, host paths, or guest networking. A reusable multi-vCPU lifecycle API remains future work. The complete control → VM → RAM → vCPU → guest exit path is implemented in code, but actual hardware execution remains unqualified because GitHub-hosted runners have no usable `/dev/kvm`.
+This is a bounded fixed guest only. It does not accept arbitrary guest code, disk images, host paths, or guest networking. A VM-scoped vCPU API is now available for the fixed built-in guest: create IDs 0–15, run each once, and stop it; a completed vCPU rejects another run. Each vCPU owns its KVM fd and `kvm_run` mapping, and VM destruction tears down any remaining active vCPUs before releasing guest RAM. This remains a fixed demonstration workload, not arbitrary guest execution. Actual hardware execution remains unqualified because GitHub-hosted runners have no usable `/dev/kvm`.
 
 ## Next milestones
 
-1. Implement a reusable multi-vCPU create/run/stop/destroy API; the current control service has a bounded one-vCPU fixed-demo execution path.
-2. Add richer guest state and exit reporting, interrupt/shutdown behavior, and adversarial protocol/resource-limit tests.
+1. Add general guest memory loading, initial register-state configuration and structured exit reporting beyond the fixed demonstration program.
+2. Add explicit wall-clock cancellation and broader coverage-guided protocol fuzzing.
 3. Add seccomp and a dedicated unprivileged worker process before accepting any dynamic guest content.
-4. Qualify actual KVM execution on persistent physical x86-64 and ARM64 hosts.
+4. Qualify actual KVM execution on persistent physical x86-64 and ARM64 hosts using the opt-in self-hosted workflow.
 5. Keep QEMU as the default worker backend until hardware qualification and operational hardening are complete.
 
 ## First CI qualification — 2027-01-02
@@ -170,7 +170,7 @@ The service owns up to 64 KVM VM objects. VM creation opens `/dev/kvm`, validate
 
 The RAM and memory-slot lifecycle uses VMM-allocated anonymous mappings and opaque backing tokens. Slot registration verifies token ownership, allocation size, slot range, GPA alignment/overflow, host address overflow, duplicate slots and overlapping guest ranges before issuing KVM. Slot removal unregisters the region; free is rejected while the backing remains mapped. Teardown order is covered by deterministic mocked-KVM tests.
 
-`VM_RUN_DEMO` allocates a RAM page, registers it, creates/initializes one vCPU, maps the KVM run structure, and runs a fixed built-in guest. x86-64 must produce PIO value 42 and HLT; AArch64 must produce an MMIO write of 42. The vCPU, slot and RAM are cleaned up on completion or error. A reusable multi-vCPU lifecycle API is not implemented.
+`VM_RUN_DEMO` allocates a RAM page, registers it, creates/initializes one vCPU, maps the KVM run structure, and runs a fixed built-in guest. x86-64 must produce PIO value 42 and HLT; AArch64 must produce an MMIO write of 42. The vCPU, slot and RAM are cleaned up on completion or error. The control API now supports up to 16 separately managed fixed-demo vCPUs per VM. `VCPU_CREATE` initializes the architecture-specific demo program and register state, `VCPU_RUN` performs a bounded exit loop and validates PIO/MMIO value 42, and `VCPU_STOP` releases the vCPU mapping and fd. A completed vCPU cannot be run again. VM destruction automatically reclaims any vCPUs left active. This is lifecycle support for the built-in demo only; caller-supplied guest programs and arbitrary register state are not supported.
 
 **Latest two-architecture qualification:** [Run 53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53250297023) passed on Ubuntu x86-64 and ARM64. Both jobs passed strict C11 compilation, KVM mock tests, ABI tests, the control service tests, the Python client wire-encoding tests, the end-to-end capability-gated test and HyperCloud worker integration tests. The mock-control guest path passed under ASan/UBSan. Both hosted runners reported no usable `/dev/kvm`, so actual hardware guest execution was explicitly skipped. This is strong code-path qualification, not hardware KVM qualification.
 
@@ -198,3 +198,10 @@ Hosted GitHub runners do not expose `/dev/kvm`. The workflow now has opt-in hard
 The runner service account must be able to read and write `/dev/kvm`. In Actions, run **MatrixFlow Native KVM VMM** using `workflow_dispatch` and set `run_kvm_hardware=true`. Each available architecture job checks the KVM device, builds and runs all tests, executes the standalone native guest, and executes the Python-to-control-service-to-guest path. Do not register untrusted or shared public repositories on these hosts; self-hosted runners execute repository code with the runner account's permissions.
 
 The workflow support is implemented, but physical hardware qualification remains pending until both architecture-specific KVM hosts are actually registered and the jobs complete successfully.
+
+
+## Managed multi-vCPU lifecycle — 2027-01-02
+
+The ABI's `VCPU_CREATE`, `VCPU_RUN`, and `VCPU_STOP` commands are now implemented by the C service and Python client. Each VM supports vCPU IDs 0–15. Creation requires guest RAM registered in slot 0, installs the fixed architecture-specific demo program and initializes its CPU state. Run executes at most eight KVM exits, validates x86-64 PIO value 42 followed by HLT or ARM64 64-bit MMIO value 42, and marks the vCPU complete. A second run returns `-EALREADY`. Stop unmaps the per-vCPU `kvm_run` area and closes its descriptor. VM destruction also cleans up any vCPUs left active before closing the VM and releasing RAM.
+
+The mock control suite creates two independent vCPUs in one VM, executes each, checks duplicate IDs and repeated-run rejection, stops both, then verifies VM destruction cleans up a third active vCPU without an explicit STOP. The Python client has dedicated wire-encoding tests. These are deterministic mocked KVM paths; real hardware qualification remains pending.
