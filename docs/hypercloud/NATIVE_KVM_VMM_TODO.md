@@ -39,9 +39,9 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 5. [ ] **End-to-end hardware qualification**
    - Run query → VM create → RAM allocate → slot register → vCPU create/run → expected PIO/MMIO exit → teardown on real KVM-enabled x86-64 and ARM64 hosts.
    - Keep mock tests as unit tests, not a substitute for hardware qualification.
-6. [ ] **Worker integration**
-   - Replace empty-descriptor-only wrappers only after full lifecycle tests pass.
-   - Keep QEMU launch as the production fallback until native guest lifecycle is qualified.
+6. [x] **Opt-in worker integration**
+   - Added `VmWorkerExecutor.native_vmm_run_demo_guest()` to create, run, and destroy the fixed native guest VM with failure cleanup; dedicated worker tests are in CI.
+   - QEMU remains the default VM launch/stop backend until real KVM guest execution is qualified. Do not silently switch existing worker operations.
 7. [ ] **Security and operations**
    - Add resource quotas, timeout/cancellation, crash cleanup, audit logging, and adversarial protocol tests.
    - Document that this prototype is not yet a production hypervisor and does not support untrusted guest images.
@@ -68,3 +68,8 @@ This closes the code path from Python client → Unix control socket → managed
 
 
 The control ABI version is now 2. This intentionally marks the VM-scoped memory-slot message layout and new RAM/guest-execution commands as incompatible with the earlier version-1 draft; the C server and Python client are updated together.
+
+
+## HyperCloud worker integration
+
+The worker now exposes `native_vmm_run_demo_guest()`, which creates a native VM through the local control client, executes the fixed demo guest, and destroys the VM on both success and failure. Focused worker tests verify normal teardown, failure teardown, and missing-endpoint rejection. This is an explicit opt-in diagnostic path; QEMU remains the default for normal worker create/stop/restore operations.
