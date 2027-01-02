@@ -6,6 +6,7 @@ the native fixed guest PIO/MMIO -> HLT/exit path. On hosted runners without
 usable /dev/kvm it verifies explicit, non-fabricated unavailability.
 """
 import pathlib
+import platform
 import subprocess
 import tempfile
 import time
@@ -41,11 +42,16 @@ class NativeVmmEndToEndTests(unittest.TestCase):
                 if kvm_available:
                     vm_id = client.create_vm()
                     self.assertGreater(vm_id, 0)
-                    guest = client.run_demo_guest(vm_id)
-                    self.assertEqual(guest["value"], 42)
-                    self.assertIn(guest["exits"], (1, 2))
-                    client.destroy_vm(vm_id)
-                    print("MATRIXFLOW_NATIVE_VMM_E2E_PASS control=ok vm_lifecycle=ok guest=42 exits=" + str(guest["exits"]))
+                    try:
+                        guest = client.run_demo_guest(vm_id)
+                        self.assertEqual(guest["value"], 42)
+                        expected_exits = 2 if platform.machine().lower() in ("x86_64", "amd64") else 1
+                        self.assertEqual(guest["exits"], expected_exits)
+                        print("MATRIXFLOW_NATIVE_VMM_E2E_PASS control=ok vm_lifecycle=ok guest=42 exits=" + str(guest["exits"]))
+                    finally:
+                        # Never leak a managed VM if an assertion or guest
+                        # execution fails during qualification.
+                        client.destroy_vm(vm_id)
                 else:
                     with self.assertRaises(NativeVmmError):
                         client.create_vm()
