@@ -63,3 +63,18 @@ At `-O3 -march=native`, the generic MatrixFlow kernel improved substantially com
 The benchmark now includes an explicit native SIMD implementation of the same 64-lane xorshift dataflow: four 64-bit lanes per AVX2 vector on x86-64, and two 64-bit lanes per NEON vector on AArch64. The SIMD path is checked lane-by-lane against the scalar reference after the full requested round count. Both baseline and native-optimized builds use `-march=native` so the correct host SIMD path is compiled.
 
 This is the next experiment because it distinguishes a MatrixFlow-specific advantage from ordinary CPU vectorization. Results are pending; no performance conclusion is claimed until both hosted architectures pass and timings are inspected.
+
+### AVX2 / NEON qualification results (2027-01-02)
+
+Workflow: [run 53271767650](https://github.com/pirateal/MatrixFlow/actions/runs/53271767650). Both architectures passed all 64 independent lane comparisons with the same hash, `52e1f65c51e40bb8`, in both compiler builds.
+
+| Host / build | Scalar C | Explicit SIMD | SIMD speed relative to scalar |
+|---|---:|---:|---:|
+| x86-64, O2 + native | 0.256 ms | 0.280 ms | 0.91× |
+| x86-64, O3 + native | 0.234 ms | 0.223 ms | 1.05× |
+| ARM64, O2 + native | 0.661 ms | 0.671 ms | 0.98× |
+| ARM64, O3 + native | 0.639 ms | 0.640 ms | 1.00× |
+
+The explicit SIMD implementation is approximately tied with the compiler-optimized scalar loop, with only a small x86-64 O3 advantage in this run. The host compiler is already vectorizing the scalar dataflow effectively. In contrast, the generic and fused FP4 bit-sliced implementations remain substantially slower for this workload (roughly 3–10× slower than scalar in these runs).
+
+**Finding:** merely expressing 64 independent integer streams as FP4 bit planes is not an acceleration technique for this workload. The immediate opportunities are not more bit-plane micro-optimizations; they are (a) larger batches that amortize control and packing overhead, (b) workloads with strong cross-lane Boolean structure that maps naturally to LUT2 logic, and (c) cache-resident multi-operation reuse where packed state is not repeatedly unpacked. Next, test those workload shapes against SIMD baselines before integrating any more guest dispatch.
