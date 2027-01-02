@@ -24,9 +24,9 @@ jobs:
           declare -A URL USER
           URL[ubuntu]="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"; USER[ubuntu]="ubuntu"
           URL[debian]="https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2"; USER[debian]="debian"
-          URL[fedora]="https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-45-1.4.x86_64.qcow2"; USER[fedora]="fedora"
-          URL[alpine]="https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/cloud/generic_alpine-3.22.2-x86_64-bios-cloudinit-r0.qcow2"; USER[alpine]="alpine"
-          for os in ubuntu debian fedora alpine; do curl -fL --retry 3 "${URL[$os]}" -o "$os-base.qcow2"; qemu-img info "$os-base.qcow2" >> images.txt; done
+          URL[fedora]="https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"; USER[fedora]="fedora"
+          URL[alpine]="https://cdn.alpinelinux.org/v3.25/releases/cloud/alpine-3.25.1-x86_64-cloudinit-r0.qcow2"; USER[alpine]="alpine"
+          for os in ubuntu debian fedora alpine; do echo "FETCH_IMAGE os=$os url=${URL[$os]}"; curl -fL --retry 3 "${URL[$os]}" -o "$os-base.qcow2"; qemu-img info "$os-base.qcow2" >> images.txt; done
           ssh-keygen -q -t ed25519 -N "" -f key
           PUB="$(cat key.pub)"
           sudo ip link add br-mfos type bridge
