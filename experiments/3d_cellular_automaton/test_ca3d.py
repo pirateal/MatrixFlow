@@ -15,6 +15,14 @@ class CellularAutomaton3DTests(unittest.TestCase):
         self.assertEqual(len(cells), 12 ** 3)
         self.assertTrue(all(value < 16 for value in cells))
 
+    def test_state_histogram_accounts_for_every_cell(self):
+        dims = (8, 8, 8)
+        initial = initialize(*dims, seed=55)
+        final = run_partitioned(initial, dims, (2, 2, 2), 5)
+        histogram = [final.count(value) for value in range(16)]
+        self.assertEqual(sum(histogram), len(final))
+        self.assertTrue(all(count >= 0 for count in histogram))
+
     def test_zero_steps_preserves_state(self):
         initial = initialize(8, 8, 8, seed=7)
         self.assertEqual(run_partitioned(initial, (8, 8, 8), (2, 2, 2), 0), initial)
