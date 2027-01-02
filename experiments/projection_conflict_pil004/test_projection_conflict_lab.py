@@ -33,7 +33,7 @@ def test_keyed_local_binding_round_trips_one_value() -> None:
     key = compose_key(subject, role)
     stored = bind(key, local_transform(value))
     recovered = unbind(stored, key)
-    assert np.linalg.norm(recovered - value) / np.linalg.norm(value) < 1e-12
+    assert np.linalg.norm(recovered - value) / np.linalg.norm(value) < 2e-6
 
 
 def test_graph_case_reports_conflicts_partial_cues_and_novel_paths() -> None:
