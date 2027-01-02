@@ -1,0 +1,88 @@
+name: MatrixFlow PIL-004 Factorised Projection Masks
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-pil004-v1]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL004.md
+      - .github/workflows/matrixflow-projection-factorized.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL004.md
+      - .github/workflows/matrixflow-projection-factorized.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  factorized-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Run PIL-004 factorised-mask correctness tests
+        run: python experiments/projection_intelligence/test_projection_structure_lab.py
+      - name: Execute structure and compact-mask sweep
+        run: >-
+          python experiments/projection_intelligence/projection_structure_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --output-dir structure-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: factorized-${{ matrix.arch }}-${{ matrix.shard }}
+          path: structure-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: factorized-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: factorized-*
+          path: structure-results
+          merge-multiple: true
+      - name: Validate architecture pairs and aggregate
+        run: >-
+          python experiments/projection_intelligence/aggregate_structure_reports.py
+          --input-dir structure-results
+          --output-dir structure-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-factorized-summary
+          path: structure-summary/*
+          if-no-files-found: error
+          retention-days: 30
