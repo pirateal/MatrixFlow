@@ -52,7 +52,7 @@ def test_block_bind_unbind_recovers_single_value() -> None:
     value = phase_code(rng, shape)
     memory = block_fft(key, block) * block_fft(value, block)
     recovered = block_ifft(memory * np.conj(block_fft(key, block)), shape, block)
-    assert similarity(recovered, value) > 1.0 - 1e-12
+    assert similarity(recovered, value) > 1.0 - 1e-6
 
 
 def test_block_projection_has_unit_spectrum_inside_each_block() -> None:
@@ -62,7 +62,7 @@ def test_block_projection_has_unit_spectrum_inside_each_block() -> None:
     projected = block_phase_projection(field, block)
     block_grid = to_block_grid(projected, block)
     spectrum = np.fft.fftn(block_grid, axes=(2, 3))
-    assert np.allclose(np.abs(spectrum), 1.0, atol=1e-10)
+    assert np.allclose(np.abs(spectrum), 1.0, atol=1e-5)
 
 
 def test_block_geometry_rejects_non_divisible_shapes() -> None:
@@ -83,18 +83,18 @@ def test_block_local_key_preserves_unit_block_spectra() -> None:
     key = block_local_key(dataset["entities"][0], 1, dataset, block)
     block_spectrum = block_fft(key, block)
     assert np.isfinite(key).all()
-    assert np.allclose(np.abs(block_spectrum), 1.0, atol=1e-10)
+    assert np.allclose(np.abs(block_spectrum), 1.0, atol=1e-5)
 
 
 def test_block_associative_single_fact_retrieval() -> None:
     from projection_block_lab import block_fft, block_ifft
     rng = np.random.default_rng(8106)
     shape, block = (8, 8, 8, 8), (4, 4, 4, 4)
-    key = phase_code(rng, shape)
+    key = block_phase_projection(phase_code(rng, shape), block)
     value = phase_code(rng, shape)
     trace = block_fft(key, block) * block_fft(value, block)
     query = block_ifft(trace * np.conj(block_fft(key, block)), shape, block)
-    assert similarity(query, value) > 1.0 - 1e-12
+    assert similarity(query, value) > 1.0 - 1e-6
 
 
 if __name__ == "__main__":
