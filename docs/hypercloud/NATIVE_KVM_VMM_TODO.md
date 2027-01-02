@@ -65,3 +65,6 @@ The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `re
 Added `VM_RUN_DEMO` to the local ABI. The C service now creates a VMM-owned page of guest RAM, registers it as guest physical memory, creates and initializes one architecture-specific vCPU, maps and bounds-checks `kvm_run`, runs a fixed built-in guest, validates the expected result, removes the memory slot, frees RAM, and closes the vCPU. x86-64 validates the PIO write of 42 followed by HLT; AArch64 validates the 64-bit MMIO write of 42. The Python client exposes `run_demo_guest(vm_id)`; the capability-gated end-to-end test now invokes this command on the VM managed by the control service rather than running an unrelated standalone VM.
 
 This closes the code path from Python client → Unix control socket → managed KVM VM → VMM-owned RAM → vCPU → validated guest exit on hosts with KVM. The hosted runners still lack usable `/dev/kvm`, so CI can only verify the unavailable-device branch and all compile/mock/ABI tests. Real end-to-end hardware execution remains an explicit outstanding qualification item.
+
+
+The control ABI version is now 2. This intentionally marks the VM-scoped memory-slot message layout and new RAM/guest-execution commands as incompatible with the earlier version-1 draft; the C server and Python client are updated together.
