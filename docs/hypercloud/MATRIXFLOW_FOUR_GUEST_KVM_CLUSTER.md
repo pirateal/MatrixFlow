@@ -48,3 +48,23 @@ The first phase deliberately keeps all four guests on one host. It proves guest-
 ## Execution record
 
 Initial workflow execution is triggered by the workflow commit. Record the actual GitHub Actions run, per-guest boot status, report checksums, elapsed time, and any failures here after the run completes. Do not mark the cluster qualified solely because the workflow was committed or queued.
+
+
+## First four-guest networking qualification — passed
+
+Workflow run [53279019623](https://github.com/pirateal/MatrixFlow/actions/runs/53279019623) completed successfully. All four Ubuntu guests booted, all three workers accepted controller tasks, and all three independently connected back to the controller with matching receipts. The smoke test reported `passed: true` and completed its three-worker workload in approximately 0.183 seconds. This validates the single-host KVM private-LAN topology and bidirectional task/receipt flow; it does not yet validate MatrixFlow compute distribution.
+
+## Distributed MatrixFlow FP4 tile qualification — implementation added
+
+The harness now imports the existing `experiments/hardware_pool/worker.py` runtime and `compute_benchmarks.py` workload rather than using a synthetic SHA-only worker. Three workers receive separate row bands of a logical 1024×1024 FP4 matrix:
+
+| Worker | Matrix rows | FP4 cells |
+|---|---:|---:|
+| worker-1 | 341 | 349,184 |
+| worker-2 | 341 | 349,184 |
+| worker-3 | 342 | 350,208 |
+| **Total** | **1,024** | **1,048,576** |
+
+Each worker runs the existing allowlisted `compute.fp4_vector` modular FP4 addition kernel on its contiguous tile. The controller independently generates expected FP4 values and validates each tile's packed-output SHA-256, sum and carry count. It also verifies the worker identity and the separate callback receipt. The controller combines ordered tile metadata into a manifest digest and checks that all tile row counts and cell counts cover the logical matrix exactly.
+
+This is a distributed FP4 matrix-tile experiment, not yet a distributed native-C FP4 fabric or an FP4 matrix multiplication. The first networking qualification is complete; the new actual FP4 execution run is pending. Record its run ID, per-worker timings, tile digests and final correctness result here only after the workflow completes.
