@@ -107,3 +107,18 @@ The same three tile tasks were executed sequentially on the controller guest usi
 Interpretation: this run shows a `1.549×` kernel-only advantage for the concurrent worker execution over the single controller guest's sequential kernel execution. It does **not** show end-to-end speedup: total distributed elapsed time (`0.365463 s`) exceeded the sequential kernel-only time (`0.269210 s`). The comparison is within four VMs sharing one hosted machine, not four independent physical servers, and the measurements are preliminary.
 
 Next qualification should target native C FP4 fabric execution and a repeated, warmed-up benchmark with identical input, output validation, and end-to-end serial/distributed timing.
+
+
+## Native C FP4 LUT2-ALU worker smoke test — passed
+
+Workflow [run 53281006234](https://github.com/pirateal/MatrixFlow/actions/runs/53281006234) completed successfully on commit `fe55892da1030b728d0d7eabaa03e872b4122d9f`.
+
+- The existing `experiments/cache_circuits/fp4_logic_fabric.c` source was included in this isolated branch.
+- A native x86-64 C executable was compiled on the KVM host and copied to each worker guest; each worker executed it inside its own Ubuntu 24.04 KVM guest.
+- Three workers processed 1,048,576 total FP4 cells (349,184 / 349,184 / 350,208).
+- Each worker ran the C `gatealu` path, which evaluates the composed four-bit ALU using LUT2 logic descriptors.
+- The controller independently reproduced each tile's result summary; all three worker summaries matched.
+- All three workers completed successfully; the workflow marker `MATRIXFLOW_NATIVE_C_FP4_FABRIC_PASS` was emitted.
+- This first C pass used the scalar gate-ALU function per element. It did **not** yet exercise the 64-lane bit-sliced kernel or run the full built-in LUT2/ALU/MF4-0 self-tests through the worker wrapper.
+
+The next iteration upgrades the worker executable to call the source's `matrixflow_fp4_compute_shard` bit-sliced path, run `check_gates()` and `check_cpu()` on every worker, and validate all output bytes against an independent scalar reference using global matrix offsets. That stronger qualification is tracked separately; do not conflate it with this scalar C smoke pass.
