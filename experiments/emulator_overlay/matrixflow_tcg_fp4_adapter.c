@@ -28,7 +28,7 @@ static void eval64(mf_opcode op,const mf_word64*a,const mf_word64*b,unsigned imm
  memset(out,0,sizeof(*out));
  switch(op){
  case MF_MOV:*out=*a;break;
- case MF_MOVI:for(unsigned i=0;i<64;i++)out->bit[i]=((imm>>i)&1u)?UINT64_MAX:0;break;
+ case MF_MOVI:for(unsigned i=0;i<64;i++)out->bit[i]=(i<32u&&((imm>>i)&1u))?UINT64_MAX:0;break;
  case MF_AND:case MF_OR:case MF_XOR:for(unsigned i=0;i<64;i++)out->bit[i]=op==MF_AND?ga(a->bit[i],b->bit[i]):op==MF_OR?go(a->bit[i],b->bit[i]):gx(a->bit[i],b->bit[i]);break;
  case MF_ADD:addp(a,b,0,out,0);break;
  case MF_SUB:{mf_word64 nb;for(unsigned i=0;i<64;i++)nb.bit[i]=gn(b->bit[i]);addp(a,&nb,UINT64_MAX,out,0);break;}
