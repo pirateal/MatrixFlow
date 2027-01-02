@@ -62,7 +62,7 @@ cloud-localds "$SEED" user-data meta-data
 
 echo "Starting real Debian Linux guest with hardware KVM acceleration..."
 sudo qemu-system-x86_64 \
-  -enable-kvm -accel kvm -cpu host -smp 2 -m 2048 \
+  -accel kvm -cpu host -smp 2 -m 2048 \
   -machine q35 -drive "file=$IMAGE,if=virtio,format=qcow2,cache=none" \
   -drive "file=$SEED,if=virtio,format=raw,readonly=on" \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22 \
