@@ -40,7 +40,7 @@ static void simd_xorshift64x64(const uint64_t in[LANES],uint64_t out[LANES]) {
     for(unsigned i=0;i<LANES;i+=2) {
         uint64x2_t x=vld1q_u64(in+i);
         x=veorq_u64(x,vshlq_n_u64(x,13));
-        x=veorq_u64(x,vshlq_n_u64(x,-7));
+        x=veorq_u64(x,vshrq_n_u64(x,7));
         x=veorq_u64(x,vshlq_n_u64(x,17));
         vst1q_u64(out+i,x);
     }
@@ -84,8 +84,9 @@ int main(int argc,char **argv) {
     }
     uint64_t fabric_ns=ns_now()-start;
     uint64_t simd_values[LANES];
+    memcpy(simd_values,input,sizeof(simd_values));
     start=ns_now();
-    for(unsigned r=0;r<rounds;r++) simd_xorshift64x64(input,simd_values);
+    for(unsigned r=0;r<rounds;r++) simd_xorshift64x64(simd_values,simd_values);
     uint64_t simd_ns=ns_now()-start;
     mf_word64 fused_in,fused_out;
     pack64(&fused_in,input);
