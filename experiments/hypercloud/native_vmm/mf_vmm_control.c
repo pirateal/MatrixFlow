@@ -184,6 +184,20 @@ static int ram_alloc(struct managed_vm *vm, uint64_t size, uint64_t *token_out) 
     *token_out = token;
     return 0;
 }
+static int ram_write(struct mf_vmm_abi_ram_write *message) {
+    if (message->vm_id == 0 || message->backing_token == 0 ||
+        message->data_size == 0 || message->data_size > MF_VMM_ABI_MAX_RAM_WRITE ||
+        message->reserved != 0) return -EINVAL;
+    struct managed_vm *vm = find_vm(message->vm_id);
+    if (vm == NULL) return -ENOENT;
+    struct managed_backing *backing = find_backing(vm, message->backing_token);
+    if (backing == NULL) return -ENOENT;
+    if (message->offset > backing->size ||
+        message->data_size > backing->size - message->offset) return -ERANGE;
+    memcpy((uint8_t *)backing->address + (size_t)message->offset,
+           message->data, message->data_size);
+    return 0;
+}
 static int ram_free(struct managed_vm *vm, uint64_t token) {
     struct managed_backing *backing = find_backing(vm, token);
     if (backing == NULL) return -ENOENT;
@@ -600,6 +614,7 @@ static int serve_client(int fd) {
     union {
         struct mf_vmm_abi_request request;
         struct mf_vmm_abi_memory_slot memory_slot;
+        struct mf_vmm_abi_ram_write ram_write;
     } input;
     memset(&input, 0, sizeof(input));
     int got = read_full(fd, &input.request.header, sizeof(input.request.header));
@@ -608,6 +623,8 @@ static int serve_client(int fd) {
     uint32_t expected_size = (command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
                               command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE) ?
                              (uint32_t)sizeof(input.memory_slot) :
+                             command == MF_VMM_ABI_CMD_RAM_WRITE ?
+                             (uint32_t)sizeof(input.ram_write) :
                              (uint32_t)sizeof(input.request);
     if (input.request.header.struct_size != expected_size) {
         audit_event("reject_size", command, 0, -EPROTO);
@@ -622,7 +639,15 @@ static int serve_client(int fd) {
     struct mf_vmm_abi_result response;
     memset(&response, 0, sizeof(response));
     mf_vmm_abi_header_init(&response.header, command, sizeof(response));
-    if (command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
+    if (command == MF_VMM_ABI_CMD_RAM_WRITE) {
+        if (!mf_vmm_abi_header_valid(&input.ram_write.header, command,
+                                     sizeof(input.ram_write))) {
+            response.status = -EPROTO;
+        } else {
+            response.status = ram_write(&input.ram_write);
+            response.value0 = input.ram_write.data_size;
+        }
+    } else if (command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
         command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE) {
         if (!mf_vmm_abi_header_valid(&input.memory_slot.header, command,
                                      sizeof(input.memory_slot))) {
@@ -690,7 +715,8 @@ static int serve_client(int fd) {
             response.status = -ENOTSUP;
         }
     }
-    uint64_t object_id = command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
+    uint64_t object_id = command == MF_VMM_ABI_CMD_RAM_WRITE ? input.ram_write.vm_id :
+                         command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
                          command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE ?
                          input.memory_slot.vm_id : input.request.object_id;
     audit_event(response.status == 0 ? "request_ok" : "request_error",
