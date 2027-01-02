@@ -116,7 +116,15 @@ jobs:
           hot = max(report["blocks"], key=lambda row: row["executions"])
           assert not hot["eligible"], hot
           assert hot["rejected"], hot
-          print("PASS: hottest mixed-effect TB remains on QEMU TCG.")
+          safe_prefix = 0
+          if report["guest_isa"] == "aarch64":
+              windows = hot.get("safe_windows", [])
+              safe_prefix = max((w["instruction_count"] for w in windows), default=0)
+              assert safe_prefix >= 8, hot
+              assert windows[0]["start_index"] == 0, windows
+              print(f"PASS: hottest AArch64 TB has {safe_prefix} decoded pure-op prefix instructions; remainder stays on TCG.")
+          else:
+              print("PASS: hottest mixed-effect TB remains on QEMU TCG.")
           print(json.dumps({
               "guest_isa": report["guest_isa"],
               "translated_blocks": report["translated_blocks"],
@@ -124,6 +132,7 @@ jobs:
               "tcg_fallback_blocks": report["tcg_fallback_blocks"],
               "hottest_pc": hot["pc"],
               "hottest_executions": hot["executions"],
+              "safe_prefix_instructions": safe_prefix,
               "hottest_fallback_reasons": sorted({x["reason"] for x in hot["rejected"]})
           }, sort_keys=True))
           PY
