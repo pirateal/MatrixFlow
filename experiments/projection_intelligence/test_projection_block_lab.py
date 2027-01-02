@@ -70,6 +70,29 @@ def test_block_geometry_rejects_non_divisible_shapes() -> None:
         raise AssertionError("non-divisible block shape should be rejected")
 
 
+def test_block_local_key_preserves_unit_block_spectra() -> None:
+    from projection_block_lab import block_local_key
+    from projection_structure_lab import build_dataset
+    rng = np.random.default_rng(8105)
+    shape, block = (8, 8, 8, 8), (4, 4, 4, 4)
+    dataset = build_dataset(rng, shape)
+    key = block_local_key(dataset["entities"][0], 1, dataset, block)
+    block_spectrum = block_fft(key, block)
+    assert np.isfinite(key).all()
+    assert np.allclose(np.abs(block_spectrum), 1.0, atol=1e-10)
+
+
+def test_block_associative_single_fact_retrieval() -> None:
+    from projection_block_lab import block_fft, block_ifft
+    rng = np.random.default_rng(8106)
+    shape, block = (8, 8, 8, 8), (4, 4, 4, 4)
+    key = phase_code(rng, shape)
+    value = phase_code(rng, shape)
+    trace = block_fft(key, block) * block_fft(value, block)
+    query = block_ifft(trace * np.conj(block_fft(key, block)), shape, block)
+    assert similarity(query, value) > 1.0 - 1e-12
+
+
 if __name__ == "__main__":
     tests = [
         test_block_fft_round_trip,
@@ -77,6 +100,8 @@ if __name__ == "__main__":
         test_block_bind_unbind_recovers_single_value,
         test_block_projection_has_unit_spectrum_inside_each_block,
         test_block_geometry_rejects_non_divisible_shapes,
+        test_block_local_key_preserves_unit_block_spectra,
+        test_block_associative_single_fact_retrieval,
     ]
     for test in tests:
         test()
