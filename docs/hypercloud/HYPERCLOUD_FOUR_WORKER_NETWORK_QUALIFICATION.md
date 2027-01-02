@@ -4,68 +4,116 @@ Date: 2027-01-02
 
 Branch: `matrixflow-hypercloud-foundation-v1`
 
-## Current four-runner demonstration
+## Latest four-runner qualification — passed
 
 Workflow: `.github/workflows/matrixflow-hypercloud-four-worker-demo.yml`
 
+Run: https://github.com/pirateal/MatrixFlow/actions/runs/53232247546
+
+The workflow provisioned four independent `ubuntu-24.04` CPU runners
+(`worker-01` through `worker-04`) plus one controller. The run used the
+MatrixFlow TUN/MuxTunnel overlay, run-scoped pinned TLS ingress, GitHub
+rendezvous, native FP4 shard service, and native Mandelbrot tile worker.
+All preflight, controller, and worker jobs completed successfully.
+
+### IPv4 peer fabric
+
+All four workers authenticated and reached the overlay-ready barrier.
+All-to-all peer reachability passed: every worker exchanged a 16,431-byte
+payload with each of the other three workers and verified the SHA-256 result.
+
+The recorded router counters were:
+- 428,232 aggregate bytes and 648 packets.
+- 107,058 bytes and 162 packets per worker.
+- Zero dropped packets in the recorded probe window.
+
+This proves bidirectional data delivery between all four virtual worker
+addresses for the tested TCP probe. It does not prove general-purpose
+unrestricted IP forwarding.
+
+### Distributed FP4
+
+The controller received a completed report with 108 cases and
+`all_hashes_match=true`. The matrix covered LUT2 and ALU4 modes, 4 KiB
+through 4 MiB working sets, work scales 1/4/16, and 1/2/4 worker counts.
+
+The 36 four-worker cases were correct, but none beat their matched
+single-worker full-path baseline. Across those cases:
+- Median four-worker speedup ratio: 0.057x.
+- Best four-worker ratio: 0.758x (LUT2, 256 KiB working set, scale 16).
+- Four-worker full-path times ranged from about 0.218 to 0.573 seconds.
+
+A ratio below 1.0 means the four-worker full path was slower than the
+single-worker full path. This is a correctness and transport qualification,
+not a distributed-performance win. The likely dominant cost is moving small
+shards through the controller-proxied MuxTunnel path; the next experiment is
+to measure authenticated direct peer transport and reduce per-shard round trips.
+
+### Distributed Mandelbrot
+
+The distributed native Mandelbrot job rendered 1920 x 1080 pixels in 8 tiles
+across the four-worker allocation. The result was 2,073,600 pixels at about
+4.43 million pixels/second, with 0.468423 seconds distributed wall time.
+Its SHA-256 exactly matched the native serial reference:
+`8000002eeb96f6e001601b7adb6bccdaf79e6f7e949b57f9c67c97d7c98c056f`.
+
+The native serial reference took 0.256018 seconds, so this distributed run
+was about 1.83x slower than the native serial implementation
+(`end_to_end_speedup_vs_native_serial=0.547`). It was much faster than the
+Python reference (9.641 seconds), but the native reference is the relevant
+performance comparison.
+
+### Interpretation and next steps
+
+Run 53232247546 is the first completed four-runner qualification on this
+branch that proves, in one run:
+- Four independently authenticated CPU workers.
+- All-to-all IPv4 peer traffic with integrity checks.
+- Distributed FP4/ALU shard execution with all reference hashes matching.
+- Distributed Mandelbrot output matching the native serial reference.
+
+It does not test overlay generation restart or worker-loss recovery; that was
+deliberately removed from this stable compute run after the earlier combined
+test exposed that the controller cannot re-admit a worker after the cluster
+has entered READY. Keep overlay-generation recovery as a separate milestone.
+
+The next networking milestone is a two-peer direct UDP/QUIC qualification
+on this branch, using the existing X25519/AES-GCM rendezvous, pinned run-scoped
+QUIC identity, and relay-first path selector. Direct is eligible only after
+peer authentication and QUIC handshake completion; the authenticated relay
+must remain available as fallback. This first qualification uses one x86-64
+and one ARM64 hosted runner. It is not yet a four-peer direct mesh and does
+not yet route HyperCloud FP4 jobs over direct QUIC.
+
+## Earlier failed four-runner qualification
+
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/53231383768
 
-The workflow provisions four independent `ubuntu-24.04` GitHub-hosted CPU runners
-(`worker-01` through `worker-04`) plus one controller. It uses the existing
-MatrixFlow TUN/MuxTunnel overlay, run-scoped TLS certificate pinning, GitHub
-rendezvous, IPv4 peer probes, native FP4 shard service, and a native Mandelbrot
-workload. The first version also injected a worker disconnect and attempted to
-restart the entire overlay generation in the same run. That combination was
-invalid because the controller does not currently support re-admitting workers
-into a cluster already marked ready.
+The first version injected a worker disconnect during the peer-reachability
+phase and attempted to restart the entire overlay generation in the same run.
+That combination was invalid because the controller does not currently
+support re-admitting workers into a cluster already marked ready.
 
-Preflight completed successfully on the run:
-- Secure TLS stream and certificate pinning tests.
-- TCP multiplexer graceful shutdown, concurrent streams and unexpected-disconnect tests.
-- Native FP4 LUT/ALU and local shard service qualification.
-- Reverse-link rendezvous, route and Mandelbrot integration tests.
-- A resilience test fixture was corrected to initialize `route_sessions`
-  before testing pending-worker release.
+Preflight and all-to-all IPv4 probes passed, but distributed FP4 did not
+complete. Worker 01 was deliberately disconnected before reporting FP4
+completion. Its reconnect was rejected with
+`PermissionError: cluster is already in ready state`; the controller then
+timed out waiting for FP4 completion. Generation-2 restart attempts also
+failed after the ingress/controller session was unavailable. No compute
+throughput or successful generation-reformation result is claimed from this
+run.
 
-### Run 53231383768: partial pass, overall failed/cancelled
-
-The logs establish the following:
-- All four independent runner jobs authenticated with the controller.
-- All four TUN links reached the ready state.
-- All-to-all IPv4 TCP reachability passed: each worker exchanged a 16,431-byte
-  payload with each of the other three workers and verified the returned SHA-256.
-- Router statistics reported 429,696 bytes and 650 packets, with zero dropped
-  packets in the recorded probe window.
-
-The distributed FP4 workload did not complete. Worker 01 was deliberately
-injected to disconnect immediately after the peer reachability report, before
-it reported FP4 completion. The controller then repeatedly rejected its
-reconnection with `PermissionError: cluster is already in ready state`, and
-ultimately failed with `TimeoutError: worker-01 did not report FP4 completion`.
-The worker restart attempts for generation 2 then failed because the controller
-session/ingress was no longer available; workers logged peer-closed and DNS
-resolution errors. The run was subsequently cancelled during cleanup.
-
-No four-worker FP4 throughput, Mandelbrot throughput, or successful overlay
-reformation result is claimed from this run.
-
-### Corrective change
-
-The four-worker demo workflow has been changed to run a single stable overlay
-generation without injecting a disconnect during the compute workload. The
-next qualification should first complete distributed FP4 and Mandelbrot work
-across all four peers. Recovery must be tested separately through the existing
-lease/scheduler failover campaign, which already exercises worker loss, task
-retry, standby promotion, and checksum verification. A future overlay-recovery
+The corrective change was to first qualify one stable overlay generation,
+without injecting a disconnect into the compute sequence. The next recovery
 test requires explicit controller support for a new generation/epoch and
-worker re-admission; simply reconnecting the old worker to a ready cluster is
-not a valid recovery protocol.
+worker re-admission; simply reconnecting a worker to a READY cluster is not a
+valid recovery protocol.
 
-## Prior completed remote-compute benchmark
+## Prior completed eight-worker remote-compute campaign
 
 Run: https://github.com/pirateal/MatrixFlow/actions/runs/53129985738
 
-This earlier eight-worker HyperCloud compute campaign completed successfully:
+This separate campaign completed successfully:
 - 8 independent Ubuntu workers: 4 x86-64 and 4 ARM64.
 - 65 of 65 deterministic tasks completed and independently verified.
 - 630,663,972 total work units.
@@ -78,16 +126,16 @@ The campaign included FP4/FP8 vectors, INT32 GEMM, Mandelbrot tiles, cache
 layouts, cellular lattices, memory scans, Monte Carlo, prime sieve, SHA-256,
 sorting and FP4 truth tables.
 
-Its failover qualification deliberately dropped `pool-worker-1`. The abandoned
-task was retried twice and completed on promoted standby `pool-worker-2` with
-the expected SHA-256. A separate 16 MiB distributed-storage qualification
-verified the reconstructed data and two replicas.
+Its failover qualification deliberately dropped `pool-worker-1`. The
+abandoned task was retried twice and completed on promoted standby
+`pool-worker-2` with the expected SHA-256. A separate 16 MiB
+distributed-storage qualification verified the reconstructed data and two
+replicas.
 
-## Interpretation
+## Evidence boundaries
 
-The eight-worker run is evidence of real remote CPU execution and task-lease
-failover. It is a separate workflow from the current four-runner TUN-overlay
-qualification. Do not conflate the local preflight integration tests with the
-independent-host run. The current four-runner test must finish with all four
-worker identities, peer routes, distributed FP4/Mandelbrot checksums, and
-generation-2 recovery visible in its logs before being marked passed.
+The eight-worker lease/scheduler test proves task retry and standby promotion.
+The four-worker overlay test proves peer reachability and integrity-checked
+distributed compute over the current controller-proxied MuxTunnel. Neither
+result proves direct peer transport or overlay generation-2 recovery. Keep
+these claims separate until those paths have their own independent runs.
