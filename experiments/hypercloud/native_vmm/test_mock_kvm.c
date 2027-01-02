@@ -1,0 +1,166 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/kvm.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <unistd.h>
+#if defined(__aarch64__)
+#include <asm/kvm.h>
+#endif
+
+static int mock_open(const char *path, int flags, ...);
+static int mock_close(int fd);
+static int mock_ioctl(int fd, unsigned long request, ...);
+static void *mock_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset);
+static int mock_munmap(void *addr, size_t length);
+
+#define open mock_open
+#define close mock_close
+#define ioctl mock_ioctl
+#define mmap mock_mmap
+#define munmap mock_munmap
+#define main mf_vmm_program_main
+#include "mf_vmm.c"
+#undef main
+#undef munmap
+#undef mmap
+#undef ioctl
+#undef close
+#undef open
+
+static struct kvm_run *mock_run_area;
+static unsigned int mock_run_count;
+
+static int mock_open(const char *path, int flags, ...) {
+    (void)flags;
+    if (strcmp(path, "/dev/kvm") != 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    return 10;
+}
+
+static int mock_close(int fd) {
+    (void)fd;
+    return 0;
+}
+
+static void *mock_mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset) {
+    (void)addr;
+    (void)prot;
+    (void)offset;
+    void *memory = calloc(1, length);
+    if (memory == NULL) {
+        errno = ENOMEM;
+        return MAP_FAILED;
+    }
+    if ((flags & MAP_SHARED) != 0 && fd == 12) {
+        mock_run_area = (struct kvm_run *)memory;
+    }
+    return memory;
+}
+
+static int mock_munmap(void *addr, size_t length) {
+    (void)length;
+    if (addr == (void *)mock_run_area) {
+        mock_run_area = NULL;
+    }
+    free(addr);
+    return 0;
+}
+
+static int mock_ioctl(int fd, unsigned long request, ...) {
+    (void)fd;
+    if (request == KVM_GET_API_VERSION) return KVM_API_VERSION;
+    if (request == KVM_CREATE_VM) return 11;
+    if (request == KVM_CREATE_VCPU) return 12;
+    if (request == KVM_GET_VCPU_MMAP_SIZE) return 8192;
+    if (request == KVM_RUN) {
+        if (mock_run_area == NULL) {
+            errno = EFAULT;
+            return -1;
+        }
+#if defined(__x86_64__)
+        if (mock_run_count++ == 0) {
+            mock_run_area->exit_reason = KVM_EXIT_IO;
+            mock_run_area->io.direction = KVM_EXIT_IO_OUT;
+            mock_run_area->io.port = 0x00f1u;
+            mock_run_area->io.size = 1;
+            mock_run_area->io.count = 1;
+            mock_run_area->io.data_offset = sizeof(struct kvm_run);
+            *((uint8_t *)mock_run_area + mock_run_area->io.data_offset) = 0x2au;
+        } else {
+            mock_run_area->exit_reason = KVM_EXIT_HLT;
+        }
+#elif defined(__aarch64__)
+        mock_run_area->exit_reason = KVM_EXIT_MMIO;
+        mock_run_area->mmio.phys_addr = 4096;
+        mock_run_area->mmio.len = 8;
+        mock_run_area->mmio.is_write = 1;
+        const uint64_t sentinel = 42;
+        memcpy(mock_run_area->mmio.data, &sentinel, sizeof(sentinel));
+        ++mock_run_count;
+#else
+        errno = ENOTSUP;
+        return -1;
+#endif
+        return 0;
+    }
+
+    va_list ap;
+    va_start(ap, request);
+    void *arg = va_arg(ap, void *);
+    va_end(ap);
+
+    if (request == KVM_GET_SREGS) {
+        memset(arg, 0, sizeof(struct kvm_sregs));
+        return 0;
+    }
+#if defined(__aarch64__)
+    if (request == KVM_ARM_PREFERRED_TARGET) {
+        struct kvm_vcpu_init *init = (struct kvm_vcpu_init *)arg;
+#ifdef KVM_ARM_TARGET_GENERIC_V8
+        init->target = KVM_ARM_TARGET_GENERIC_V8;
+#else
+        init->target = 0;
+#endif
+        return 0;
+    }
+    if (request == KVM_ARM_VCPU_INIT || request == KVM_SET_ONE_REG) return 0;
+#endif
+    if (request == KVM_SET_USER_MEMORY_REGION ||
+        request == KVM_SET_SREGS ||
+        request == KVM_SET_REGS) return 0;
+
+    errno = ENOTTY;
+    return -1;
+}
+
+int main(void) {
+    char *args[] = {(char *)"mf-vmm", (char *)"--run", NULL};
+    int rc = mf_vmm_program_main(2, args);
+    if (rc != 0) {
+        fprintf(stderr, "MATRIXFLOW_NATIVE_KVM_MOCK_FAIL rc=%d\n", rc);
+        return 1;
+    }
+#if defined(__x86_64__)
+    if (mock_run_count != 2) {
+        fprintf(stderr, "Expected x86 KVM mock to observe two exits, got %u\n", mock_run_count);
+        return 1;
+    }
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT");
+#elif defined(__aarch64__)
+    if (mock_run_count != 1) {
+        fprintf(stderr, "Expected ARM64 KVM mock to observe one exit, got %u\n", mock_run_count);
+        return 1;
+    }
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO");
+#endif
+    return 0;
+}
