@@ -12,15 +12,11 @@ available after deployment if the Cloudflare account has Workers enabled.
 
 - Worker source, D1 schema, and deployment configuration are on the isolated
   branch `matrixflow-hypercloud-virtualization-v1`.
-- The runner workflow and fixed CPU executor are also on that branch.
-- Gateway authentication, runner task validation, Cloudflare Worker JavaScript syntax, and D1 schema tests pass in GitHub Actions: [run 53241056230](https://github.com/pirateal/MatrixFlow/actions/runs/53241056230).
-- The minimal default-branch runner integration is prepared as draft [PR #592](https://github.com/pirateal/MatrixFlow/pull/592); it has not been merged.
-- **Not deployed:** no Cloudflare Worker/D1, GitHub App, hostname, production
-  secret, AI credential, or live task execution has been configured.
-- The runner workflow must be present on the repository default branch for
-  workflow_dispatch to work. The current branch is deliberately not merged.
-  Get explicit approval before merging the small reviewed deployment set to
-  `main`.
+- The fixed CPU executor and `workflow_dispatch` runner integration were merged to `main` in [PR #592](https://github.com/pirateal/MatrixFlow/pull/592) (merge commit `562eb6922b75565cd378d6c5df6730f2017bf7ab`).
+- Gateway authentication, runner task validation, Worker syntax, and D1 schema checks passed in GitHub Actions; the latest concurrency-limit test is tracked on this branch.
+- The Worker source, D1 schema, and deployment configuration remain on the isolated branch `matrixflow-hypercloud-virtualization-v1`; they have not been merged or deployed.
+- **Not deployed:** no Cloudflare Worker/D1, GitHub App, hostname, production secret, AI credential, or live external task execution has been configured.
+- The runner workflow is now present on the default branch, satisfying GitHub's `workflow_dispatch` requirement. The public API still needs its Cloudflare and GitHub App configuration.
 
 ## GitHub App (operator setup)
 
