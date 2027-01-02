@@ -1,0 +1,37 @@
+name: MatrixFlow Free Public API Probe
+
+on:
+  push:
+    branches:
+      - matrixflow-free-public-api-probe-v1
+    paths:
+      - ".github/workflows/free-public-api-probe.yml"
+      - "experiments/external_apis/free_public_api_probe.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-free-public-api-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run unauthenticated public API probes
+        run: python3 experiments/external_apis/free_public_api_probe.py
+      - name: Upload machine-readable and human-readable report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-free-public-api-probe
+          path: |
+            free-api-probe.json
+            free-api-probe.md
+          if-no-files-found: warn
+          retention-days: 30
