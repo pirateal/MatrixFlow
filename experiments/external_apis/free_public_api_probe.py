@@ -39,7 +39,7 @@ CASES = [
     {
         "name": "Wikidata SPARQL/entity API",
         "kind": "GET",
-        "url": "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q42&format=json,
+        "url": "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q42&format=json",
         "expect": "json",
         "check": lambda d, t: isinstance(d, dict) and "entities" in d,
         "use": "Structured entity facts and knowledge-graph lookups.",
