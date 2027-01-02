@@ -1,0 +1,127 @@
+name: MatrixFlow KVM single-guest resource capacity
+
+on:
+  push:
+    branches: [matrixflow-kvm-resource-capacity-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-resource-capacity.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kvm-resource-capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Inspect physical host and KVM limits
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "=== HOST CPU ==="
+          lscpu
+          echo "=== HOST MEMORY ==="
+          free -h
+          echo "=== CGROUP CPU LIMIT ==="
+          cat /sys/fs/cgroup/cpu.max || true
+          echo "=== CGROUP MEMORY LIMIT ==="
+          cat /sys/fs/cgroup/memory.max || true
+          echo "=== KVM DEVICE ==="
+          ls -l /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+
+      - name: Boot one larger KVM guest (8 vCPU, 8 GiB)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/mf-kvm-capacity"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 20G
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          cat > user-data <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $(cat guest_key.pub)
+          ssh_pwauth: false
+          package_update: true
+          packages:
+            - python3
+          runcmd:
+            - [ bash, -lc, "touch /var/tmp/mf-kvm-capacity-ready" ]
+          EOF
+          cat > meta-data <<EOF
+          instance-id: matrixflow-kvm-resource-capacity
+          local-hostname: matrixflow-kvm-capacity
+          EOF
+          cloud-localds seed.iso user-data meta-data
+          qemu-system-x86_64 \
+            -name matrixflow-kvm-capacity \
+            -machine q35,accel=kvm -cpu host \
+            -smp 8,sockets=1,cores=8,threads=1 -m 8192 \
+            -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none \
+            -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
+            -device virtio-net-pci,netdev=net0 \
+            -display none -serial file:serial.log -monitor none \
+            -daemonize -pidfile qemu.pid
+          cleanup() {
+            if [[ -s qemu.pid ]]; then kill "$(cat qemu.pid)" 2>/dev/null || true; fi
+          }
+          trap cleanup EXIT
+          SSH=(ssh -i "$ROOT/guest_key" -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3)
+          ready=0
+          for attempt in $(seq 1 180); do
+            if "${SSH[@]}" ubuntu@127.0.0.1 "test -f /var/tmp/mf-kvm-capacity-ready" >/dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          if [[ "$ready" != 1 ]]; then
+            echo "Guest did not become ready"
+            tail -n 160 serial.log || true
+            exit 1
+          fi
+          echo "=== GUEST INVENTORY ==="
+          "${SSH[@]}" ubuntu@127.0.0.1 "lscpu; free -h; grep -E 'MemTotal|MemAvailable' /proc/meminfo; nproc; uname -a"
+          echo "=== 8-WORKER CPU SATURATION TEST ==="
+          "${SSH[@]}" ubuntu@127.0.0.1 "python3 - <<'PY'
+          import multiprocessing as mp, os, time, json
+          def work(seconds):
+              end=time.monotonic()+seconds
+              x=0
+              while time.monotonic()<end:
+                  x=(x*1664525+1013904223)&0xffffffff
+              return x
+          start=time.monotonic()
+          with mp.Pool(8) as pool:
+              results=pool.map(work,[8]*8)
+          elapsed=time.monotonic()-start
+          print(json.dumps({'workers':8,'guest_cpu_count':os.cpu_count(),'elapsed_seconds':round(elapsed,3),'results':len(results)}))
+          assert os.cpu_count() >= 8 and len(results)==8
+          PY"
+          echo "=== GUEST 4-GiB MEMORY TOUCH TEST ==="
+          "${SSH[@]}" ubuntu@127.0.0.1 "python3 - <<'PY'
+          import json, resource
+          size=4*1024**3
+          block=bytearray(size)
+          for i in range(0,size,4096): block[i]=1
+          print(json.dumps({'allocated_bytes':size,'max_rss_kib':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}))
+          assert len(block)==size and block[-1]==0
+          PY"
+          echo "MATRIXFLOW_KVM_RESOURCE_CAPACITY_PASS guest_vcpus=8 guest_ram_gib=8 cpu_workers=8 memory_test_gib=4"
+          cp serial.log "$GITHUB_WORKSPACE/kvm-guest-serial.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-kvm-resource-capacity
+          path: kvm-guest-serial.log
+          if-no-files-found: warn
+          retention-days: 30
