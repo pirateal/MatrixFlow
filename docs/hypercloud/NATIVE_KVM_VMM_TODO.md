@@ -12,7 +12,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Pointer-free versioned control ABI and same-UID Unix socket service.
 - [x] QUERY, VM lifecycle, VMM-owned RAM, memory slots and fixed guest execution are implemented.
 - [x] Python client exposes RAM, slots, fixed guest execution and managed vCPU lifecycle; opt-in HyperCloud worker guest-execution wrapper exists.
-- [x] x86-64 and ARM64 CI passed on latest full qualification [53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944).
+- [x] x86-64 and ARM64 CI passed on latest full qualification [53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985).
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM, 1 GiB process-wide; bounded backing count).
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
