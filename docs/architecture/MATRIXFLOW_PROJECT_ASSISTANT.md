@@ -8,8 +8,8 @@
 
 - Starts a GitHub-hosted Ubuntu 24.04 runner.
 - Installs Ollama and runs a configurable local model on CPU (default: `qwen2.5-coder:3b`).
-- Starts an authenticated MatrixFlow assistant API and serves `docs/assistant/index.html`.
-- Exposes the dashboard through a temporary Cloudflare Quick Tunnel.
+- Starts an anonymous, rate-limited MatrixFlow assistant API and serves `docs/assistant/index.html`.
+- Exposes the dashboard through a temporary Cloudflare Quick Tunnel with no login or access token.
 - Shows runner architecture, logical CPU count, load average, RAM, disk, model health, task queue and runner uptime.
 - Accepts tasks, asks the local model to decompose them, displays subtasks, questions, assumptions, risks and acceptance criteria, and lets you accept or cancel the breakdown.
 - Supports follow-up text chat for the interview.
@@ -19,33 +19,25 @@
 
 ## Important execution boundary
 
-This is an **interview and planning milestone**, not an autonomous code execution agent yet. It does not expose shell execution, arbitrary Python, project file writes, GitHub writes, SSH, or worker RPC. Accepting a plan records your review; it does not run the plan. Only the fixed, allowlisted public read tools in the tool catalogue can be called during planning.
+This is an **open public interview and planning milestone**, not an autonomous code execution agent yet. Anyone who obtains the temporary URL can read the session tasks and submit prompts. It does not expose shell execution, arbitrary Python, project file writes, GitHub writes, SSH, or worker RPC. Accepting a plan records your review; it does not run the plan. Only the fixed, allowlisted public read tools in the tool catalogue can be called during planning.
 
 The model runs locally in Ollama on the GitHub runner. Model output is treated as untrusted data, then validated against the plan schema and public-tool registry. Every read-tool call is recorded before and after execution. No provider key is sent to the browser. Public-service requests are only executed for tasks where you tick the explicit consent checkbox; otherwise proposed lookups are shown as skipped in the trace.
 
-## Before launching the live dashboard
+## Open public test access
 
-The repository is public, so the temporary dashboard URL must not be treated as a password. The API requires a separate bearer token.
+No Cloudflare account, dashboard login, GitHub secret, API token or user registration is required. Anyone who knows the temporary Quick Tunnel URL can load the page, see the tasks and submit prompts while the session is online.
 
-1. Generate a random access token locally:
+**Treat this as a public demonstration room, not a private workspace. Do not enter passwords, API keys, personal information, private source code, confidential design information or anything you would not publish.** The URL is not an access-control mechanism.
 
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
+The public API applies per-IP limits: 180 read requests per minute, 30 write requests per minute, four task creations per IP every ten minutes, twenty chat messages per minute, and a global limit of three queued/planning tasks. These are abuse and resource safeguards, not authentication. A shared/NATed IP can cause users to share a limit.
 
-2. In GitHub, open **MatrixFlow → Settings → Secrets and variables → Actions → New repository secret**.
-3. Create a secret named `MATRIXFLOW_ASSISTANT_TOKEN` and paste in the generated value.
-4. Keep the generated value somewhere private. GitHub will not show it again after saving.
-5. Run the workflow **MatrixFlow Project Assistant — CPU Runner + Cloudflare Dashboard** from the Actions tab, or push a change to this branch after the secret is configured.
-6. Open the dashboard URL from the workflow run summary and enter the same token. The dashboard stores it in this browser tab's `sessionStorage`, not in the URL.
-
-If the secret is absent or shorter than 32 characters, qualification tests still run but the public dashboard session is not started.
+The agent is planning-only in this milestone. It cannot execute shell commands, run arbitrary Python, alter files, push commits, or administer GitHub. Public lookup tools still require task-level opt-in. Do not enable them for prompts containing non-public information.
 
 ## Session lifetime and Cloudflare
 
-This prototype uses a Cloudflare **Quick Tunnel**. It requires no Cloudflare account or domain, but it gives the service a temporary `trycloudflare.com` address. Anyone who learns the URL can load the page, but the task and status APIs remain token-protected. The address and backend stop working when the GitHub runner ends; the default session is 30 minutes. This is for evaluation, not a permanent production hostname.
+This prototype uses a Cloudflare **Quick Tunnel**. It needs no Cloudflare account or domain and supplies a temporary `trycloudflare.com` address. The address and backend stop working when the GitHub runner ends; the default session is 30 minutes. This is for evaluation, not a permanent production hostname.
 
-For an always-on dashboard, the next deployment stage should use an authenticated, named Cloudflare Tunnel or a Cloudflare Worker/Static Assets app with durable task storage. That requires connecting the relevant Cloudflare account and setting up production identity/access controls.
+For private or durable use later, add Cloudflare Access or another proper identity layer and use durable task storage. A no-login public mode must not be reused for private project work.
 
 ## Voice interface
 
@@ -66,7 +58,7 @@ Install Python 3.12. From the repository root:
 PYTHONPATH=experiments/agent_assistant:experiments/agent_network python experiments/agent_assistant/server.py --host 127.0.0.1 --port 8080
 ```
 
-Set `MATRIXFLOW_ASSISTANT_TOKEN` and `OLLAMA_HOST` in the environment first. Start Ollama locally and pull a model. Then open `http://127.0.0.1:8080`.
+Set `MATRIXFLOW_ASSISTANT_PUBLIC_MODE=1` and `OLLAMA_HOST` in the environment first. Start Ollama locally and pull a model. Then open `http://127.0.0.1:8080`.
 
 Run tests:
 
