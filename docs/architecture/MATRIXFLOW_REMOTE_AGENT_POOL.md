@@ -46,7 +46,7 @@ Workers keep the token out of prompts and model context. The server never return
 
 - Ollama streams locally on each worker.
 - The worker batches small token fragments before sending them to the controller to reduce HTTP overhead.
-- The browser polls for only chunks newer than its last received chunk ID.
+- The browser polls for only chunks newer than its last received chunk ID. The remote terminal retains a separate bounded eight-message conversation history for each selected worker, so follow-up prompts keep their own agent context; the user can clear that context explicitly.
 - The browser displays model name, first-token latency and measured generation tokens/second when a job completes.
 - The worker persists Ollama's actual token count and generation duration with each completed job; the dashboard does not infer a rate from wall-clock latency.
 - A worker sends a lease heartbeat during long inference.
