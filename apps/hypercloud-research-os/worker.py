@@ -17,6 +17,7 @@ import uuid
 CONTROL_URL = os.getenv("HYPERCLOUD_URL", "https://research-os-production.up.railway.app").rstrip("/")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5-coder:3b")
+WORKER_VERSION = "0.2.1"
 WORKER_ID = os.getenv("WORKER_ID", socket.gethostname() + "-" + uuid.uuid4().hex[:8])
 WORKER_NAME = os.getenv("WORKER_NAME", WORKER_ID)
 WORKER_TOKEN = os.getenv("WORKER_TOKEN", "")
@@ -101,7 +102,7 @@ def process(task):
 
 
 def main():
-    print("HyperCloud CPU worker", WORKER_ID, "model", MODEL, "control", CONTROL_URL, flush=True)
+    print("HyperCloud CPU worker", WORKER_VERSION, WORKER_ID, "model", MODEL, "control", CONTROL_URL, flush=True)
     register()
     print("registered", flush=True)
     processed = 0
