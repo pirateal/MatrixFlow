@@ -51,3 +51,26 @@ The full benchmark covers four resolutions, three scene profiles and four tile s
 5. Eight-node swarm qualification; only claim an advantage from end-to-end evidence.
 
 The GitHub Actions workflow tests and benchmarks independently on x86-64 and ARM64 Linux runners.
+
+## Initial tile benchmark findings (2027-01-02)
+
+GitHub Actions run [53228645272](https://github.com/pirateal/MatrixFlow/actions/runs/53228645272) passed on both Ubuntu x86-64 and ARM64. Both test suites passed, all tile sizes produced exact matching checksums, and CSV artifacts were uploaded.
+
+Representative 4K results, four workers, 5 measured repetitions after warm-up (milliseconds):
+
+| Scene profile | Platform | Direct MT | 256px tile total | Direct / tile |
+|---|---|---:|---:|---:|
+| Sparse | x86-64 | 0.854 | 1.008 | 0.91x |
+| Sparse | ARM64 | 0.942 | 0.838 | 1.16x |
+| Medium | x86-64 | 6.824 | 6.436 | 1.05x |
+| Medium | ARM64 | 4.231 | 4.299 | 0.99x |
+| Large / overlapping | x86-64 | 14.028 | 9.968 | 1.41x |
+| Large / overlapping | ARM64 | 12.833 | 6.521 | 1.97x |
+
+At 1080p in the large/overlapping profile, 256px tiles measured 1.25x on x86-64 and 1.57x on ARM64. The 128px tile was slightly better on ARM64 in that case (1.72x). Tile-size optimum therefore depends on resolution and CPU architecture.
+
+### Interpretation
+
+This is the first evidence that tile binning can help: for scenes with many large, overlapping primitives, it avoids repeatedly testing every primitive in every horizontal band. At 4K, the 256px tile path beat the direct baseline in the large/overlapping profile on both architectures. Sparse scenes often did not benefit because binning and tile dispatch are additional overhead. Medium scenes were near break-even.
+
+This is not evidence that distributed rendering is faster, and the scene set is still limited to rectangles and ellipses. The current renderer deliberately keeps painter's order and exclusive tile ownership to make exact output comparison possible. The next local optimization should be a persistent worker pool and more representative vector workloads before adding network costs.
