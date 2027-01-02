@@ -8,8 +8,8 @@ Branch: `matrixflow-kvm-os-cluster-lab-v1` (based on the KVM performance lab; ma
 |---|---|---|
 | 0 | Ubuntu Server 24.04 | General-purpose reference |
 | 1 | Debian 13 | Lean general-purpose node |
-| 2 | Fedora Cloud 45 | Newer kernel/userspace comparison |
-| 3 | Alpine Linux 3.22 | Minimal guest footprint |
+| 2 | Fedora Cloud 44 | Newer kernel/userspace comparison |
+| 3 | Alpine Linux 3.25.1 | Minimal guest footprint |
 
 Four guests run on one Ubuntu GitHub Actions runner, each with 2 vCPUs and 2 GiB RAM. The guests share the runner's four logical CPUs, RAM and physical storage. This is a single-host virtual cluster experiment, not four physical hosts.
 
