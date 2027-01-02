@@ -30,6 +30,7 @@ from urllib.parse import unquote, urlsplit
 import ipaddress
 
 from protocol import TaskRequest
+from workspace import ProjectWorkspace, WorkspaceError
 from public_tools import PublicApiExecutor, PublicApiError
 from tool_catalog import TOOL_REGISTRY
 
@@ -92,6 +93,15 @@ Rules:
 - Keep each plan to at most 10 subtasks, at most 8 steps per subtask, and concise fields.
 - Do not put secrets or private source code in tool requests.
 """
+SYSTEM_BUILD = """You are the MatrixFlow static web project builder.
+Return ONLY JSON: {"files":[{"path":"index.html","content":"..."}]}.
+Create a polished, responsive, self-contained site or interactive browser demo.
+Use plain HTML, CSS and JavaScript only. No external libraries, remote scripts, fonts,
+network calls, tracking, credentials, or external form submissions. Include index.html.
+Use at most 8 files and keep total output under 180 KiB. Do not claim tests were run.
+The preview is sandboxed and has no network access.
+"""
+
 SYSTEM_CHAT = """You are the MatrixFlow project assistant in an interactive technical interview.
 Help the owner refine project ideas, question assumptions, explain tradeoffs, and keep track
 of what has and has not been done. This runtime is currently planning-only: you cannot run
@@ -410,6 +420,19 @@ class OllamaClient:
         metrics["raw_model_output"] = raw[:12000]
         return plan, metrics
 
+    def build_files(self, prompt: str) -> tuple[list[dict], dict]:
+        messages = [{"role": "system", "content": SYSTEM_BUILD},
+                    {"role": "user", "content": prompt}]
+        raw, metrics = self._chat(messages, json_mode=True)
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("model output was not valid project JSON: " + raw[:300]) from exc
+        if not isinstance(value, dict) or not isinstance(value.get("files"), list):
+            raise RuntimeError("model response must contain a files array")
+        metrics["raw_model_output"] = raw[:12000]
+        return value["files"], metrics
+
     def reply(self, history: list[dict]) -> tuple[str, dict]:
         messages = [{"role": "system", "content": SYSTEM_CHAT}] + history[-20:]
         return self._chat(messages, json_mode=False)
@@ -489,8 +512,43 @@ class AgentService:
         self.store = store
         self.model = model
         self.tools = PublicApiExecutor()
+        self.workspace = ProjectWorkspace(str(Path(store.path).resolve().parent / "workspace"))
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._loop, name="matrixflow-assistant-agent", daemon=True)
+
+    def build_project(self, task_id: str, prompt: str):
+        worker = threading.Thread(target=self._process_build, args=(task_id, prompt),
+                                  name="matrixflow-project-build", daemon=True)
+        worker.start()
+
+    def _process_build(self, task_id: str, prompt: str):
+        self.store.event(task_id, "workspace.build_started", {
+            "prompt": prompt, "model": self.model.model,
+            "policy": "static HTML/CSS/JS only; no shell, network, or GitHub writes",
+        })
+        try:
+            self.store.event(task_id, "model.request", {
+                "purpose": "generate static project files", "model": self.model.model,
+                "system_prompt": SYSTEM_BUILD, "prompt": prompt,
+            })
+            files, metrics = self.model.build_files(prompt)
+            self.store.event(task_id, "model.response", metrics)
+            written = self.workspace.write_files(task_id, files)
+            self.store.event(task_id, "workspace.files_written", {
+                "files": written, "count": len(written),
+                "preview": "/preview/" + task_id + "/index.html",
+            })
+            self.store.add_assistant_message(
+                task_id, "Project files generated: " + ", ".join(x["path"] for x in written)
+                + ". Open the Live Preview panel to inspect the result. This builder writes only "
+                "bounded static files; it does not run shell commands or access external networks."
+            )
+        except Exception as exc:
+            self.store.event(task_id, "workspace.build_failed", {
+                "error": "%s: %s" % (type(exc).__name__, str(exc)[:1000])
+            }, "error")
+            self.store.add_assistant_message(task_id, "Project build failed: " + str(exc)[:800]
+                                              + ". The error is recorded in the execution trace.")
 
     def start(self):
         self.thread.start()
@@ -793,6 +851,21 @@ def make_handler(
             return data
 
         def do_GET(self):
+            if self.path.startswith("/preview/"):
+                parts = self.path.split("?", 1)[0].strip("/").split("/")
+                if len(parts) < 2 or len(parts) > 3:
+                    self._error(404, "Preview not found.")
+                    return
+                task_id = parts[1]
+                relative = parts[2] if len(parts) == 3 else "index.html"
+                try:
+                    preview = ProjectWorkspace(str(Path(store.path).resolve().parent / "workspace"))
+                    raw, mime = preview.read_preview(task_id, relative)
+                    self._send(200, raw, mime)
+                    return
+                except (WorkspaceError, FileNotFoundError, OSError):
+                    self._error(404, "Preview file not found.")
+                    return
             if self.path in ("/", "/index.html"):
                 try:
                     page = INDEX.read_bytes()
@@ -823,8 +896,10 @@ def make_handler(
                 if not task:
                     self._error(404, "Task not found.")
                     return
+                workspace = ProjectWorkspace(str(Path(store.path).resolve().parent / "workspace"))
                 self._send(200, {"task": task, "messages": store.messages(task_id),
-                                "events": store.events(task_id)})
+                                "events": store.events(task_id), "files": workspace.list_files(task_id),
+                                "preview_url": "/preview/" + task_id + "/index.html"})
                 return
             if self.path == "/api/v1/events":
                 self._send(200, {"events": store.events()})
@@ -859,6 +934,18 @@ def make_handler(
                 task_id = unquote(parts[3])
                 if not re.fullmatch(r"[a-f0-9]{32}", task_id):
                     self._error(404, "Task not found.")
+                    return
+                if parts[4:] == ["build"]:
+                    prompt = bounded_text(data.get("prompt"), "build prompt", 4000)
+                    if public_mode and not rate_allowed(self, "project-build", 3, 600):
+                        self._error(429, "Public session limit: at most three builds per IP every ten minutes.")
+                        return
+                    if not store.get_task(task_id):
+                        self._error(404, "Task not found.")
+                        return
+                    store.event(task_id, "workspace.build_requested", {"prompt": prompt})
+                    agent.build_project(task_id, prompt)
+                    self._send(202, {"status": "building", "task_id": task_id})
                     return
                 if parts[4:] == ["messages"]:
                     if public_mode and not rate_allowed(self, "chat-message", 20, 60):
