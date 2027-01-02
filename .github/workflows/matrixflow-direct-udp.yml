@@ -5,12 +5,15 @@ on:
     branches:
       - matrixflow-three-architecture-lab
       - matrixflow-internal-network-secure-v1
+      - matrixflow-hypercloud-foundation-v1
     paths:
       - ".github/workflows/matrixflow-direct-udp.yml"
       - "experiments/network_node/direct_udp_probe.py"
       - "experiments/network_node/direct_udp_probe_test.py"
       - "experiments/network_node/direct_quic_transport.py"
       - "experiments/network_node/direct_quic_transport_test.py"
+      - "experiments/network_node/adaptive_transport.py"
+      - "experiments/network_node/adaptive_transport_test.py"
 permissions:
   contents: read
   issues: write
@@ -39,11 +42,19 @@ jobs:
           python-version: "3.12"
       - name: Install pinned QUIC and cryptography dependencies
         run: python -m pip install --disable-pip-version-check "aioquic==1.10.0"
-      - name: Test authenticated direct-UDP rendezvous and QUIC transport
+      - name: Test direct transport and relay-first path selection
         run: |
-          python -m py_compile experiments/network_node/direct_udp_probe.py experiments/network_node/direct_udp_probe_test.py experiments/network_node/direct_quic_transport.py experiments/network_node/direct_quic_transport_test.py
+          set -euo pipefail
+          python -m py_compile \
+            experiments/network_node/direct_udp_probe.py \
+            experiments/network_node/direct_udp_probe_test.py \
+            experiments/network_node/direct_quic_transport.py \
+            experiments/network_node/direct_quic_transport_test.py \
+            experiments/network_node/adaptive_transport.py \
+            experiments/network_node/adaptive_transport_test.py
           python experiments/network_node/direct_udp_probe_test.py
           python experiments/network_node/direct_quic_transport_test.py
+          python experiments/network_node/adaptive_transport_test.py
       - name: Discover public endpoints and test coordinated direct UDP
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
