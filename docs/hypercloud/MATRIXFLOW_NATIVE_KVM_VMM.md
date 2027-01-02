@@ -261,10 +261,12 @@ In addition to the ABI validator fuzzer, `fuzz_control_server.c` now feeds arbit
 
 ## Dedicated-account service runtime smoke test — 2027-01-02
 
-The two-architecture CI now creates the dedicated service account and KVM group, installs the VMM binary and unit, validates unit syntax with `systemd-analyze verify`, and runs the control daemon as the dedicated account outside systemd. A same-UID client successfully issues QUERY; CI verifies the socket mode is 0600 and that SIGTERM removes the owned socket. [Run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811) passed on x86-64 and ARM64. This is a process-level service smoke test, not activation under systemd: the real systemd sandbox, device cgroup and KVM access policies still require validation on trusted target hosts.
+The two-architecture CI now creates the dedicated service account and KVM group, installs the VMM binary and unit, validates unit syntax with `systemd-analyze verify`, and runs the control daemon as the dedicated account outside systemd. A same-UID client successfully issues QUERY; CI verifies the socket mode is 0600 and that SIGTERM removes the owned socket. [Run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530) passed on x86-64 and ARM64. This is a process-level service smoke test, not activation under systemd: the real systemd sandbox, device cgroup and KVM access policies still require validation on trusted target hosts.
 
 
-Latest full x86-64 and ARM64 CI after the dedicated-account runtime smoke test: [run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811), success on both architectures. Optional hardware jobs remained skipped because no trusted self-hosted KVM-labelled runners were available.
+Latest full x86-64 and ARM64 CI after the dedicated-account runtime smoke test: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530), success on both architectures. Optional hardware jobs remained skipped because no trusted self-hosted KVM-labelled runners were available.
 
 
 The service seccomp allowlist explicitly includes `getitimer` and `setitimer`, required by the bounded KVM_RUN wall-clock cancellation path, in addition to the system-service, network-I/O and ioctl syscall groups. Static service-profile tests enforce these entries.
+
+Latest qualification including the explicit timer syscall seccomp allowlist: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530), successful on x86-64 and ARM64.
