@@ -81,6 +81,8 @@ def run():
                 by_id={x["worker_id"]:x for x in worker_records}
                 moved=transfer_plan(transfer_manifest,transfer_placement,by_id,{source.name:source},KEY)
                 assert moved["transferred_shards"]==len(transfer_manifest["shards"])
+                resumed=transfer_plan(transfer_manifest,transfer_placement,by_id,{source.name:source},KEY)
+                assert resumed["transferred_shards"]==0 and resumed["skipped_shards"]==len(transfer_manifest["shards"])
                 for shard in transfer_manifest["shards"]:
                     place=next(x for x in transfer_placement["placements"] if x["shard_id"]==shard["shard_id"])
                     remote=verify_remote_chunk(by_id[place["worker_id"]],shard["sha256"],KEY)
@@ -97,11 +99,11 @@ def run():
                 assert exc.code==401
             checks=["registration","durable_registry_restart","authenticated_dispatch","llama_cpp_rpc_adapter","fp4_vector","packed_fp4","fp4_matrix_kernel",
                     "cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route",
-                    "distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification",
+                    "distributed_weight_placement","content_addressed_shard_transfer","idempotent_resume","remote_sha256_verification",
                     "mutual_tls" if tls else "hmac_authentication","unsigned_request_rejected"]
             print(json.dumps({"status":"PASS","workers":2,"checks":checks,
                               "transferred_shards":moved["transferred_shards"],
-                              "transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
+                              "transferred_bytes":moved["transferred_bytes"],"resumed_skipped_shards":resumed["skipped_shards"]},sort_keys=True))
         finally:
             for server in [c,mock]+workers:
                 server.shutdown(); server.server_close()
