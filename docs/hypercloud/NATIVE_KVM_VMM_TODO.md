@@ -52,7 +52,8 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
    - [x] Same-UID socket access, five-second client I/O deadlines, inode-checked socket cleanup, and kernel fd/mapping cleanup on process exit.
    - [x] Structured audit events for command success/failure, malformed sizes/truncated frames, peer rejection and accept errors (no guest payloads or backing tokens logged).
    - [x] Adversarial protocol tests for oversized declared lengths, invalid magic, unknown commands and post-rejection daemon recovery.
-   - [ ] Add broader coverage-guided protocol fuzzing and explicit vCPU wall-clock cancellation.
+   - [ ] Add coverage-guided protocol fuzzing and explicit vCPU wall-clock cancellation.
+   - [x] Added a deterministic one-million-iteration ABI header/memory-slot validator mutation regression, built and run with AddressSanitizer and UndefinedBehaviorSanitizer (`make abi-fuzz-test`). This checks that every accepted mutated structure still satisfies the validator invariants; it is a regression harness, not coverage-guided fuzzing and not a substitute for socket-state-machine fuzzing.
    - [x] Added optional systemd service profile using dedicated `matrixflow-vmm` account, `kvm` supplementary group, `/dev/kvm`-only device access, AF_UNIX-only sockets, systemd seccomp syscall filtering, and filesystem/process hardening; four static profile tests are part of `make test`.
    - [ ] Install and validate the service profile on real target hosts; it has not been deployed by CI. Do not accept arbitrary guest content until deployment and security review are complete.
    - Document that this prototype is not a production hypervisor and does not support untrusted guest images.
@@ -140,3 +141,8 @@ The managed-vCPU boundary test now explicitly verifies that ID 16 is rejected (t
 ## Latest full CI including systemd hardening profile
 
 [Run 53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985) passed on x86-64 and ARM64. Each architecture passed the native build, KVM mock and ASan/UBSan suites, 11 control/client protocol tests, four systemd/seccomp profile tests, the capability-gated E2E test, and three HyperCloud worker tests. The optional real-hardware jobs were skipped because no KVM-labeled self-hosted runners were registered. No physical KVM execution is claimed.
+
+
+## ABI mutation-fuzz regression — 2027-01-02
+
+Added `experiments/hypercloud/native_vmm/fuzz_abi.c` and wired it into the normal `make test` path. The deterministic harness performs one million seeded byte-mutation trials against the fixed-width ABI header and memory-slot validators, checks the invariants of every accepted structure, and explicitly exercises null pointers, invalid page sizes and guest-address overflow. It is compiled with AddressSanitizer and UndefinedBehaviorSanitizer. This improves repeatable parser-boundary coverage but is not coverage-guided fuzzing; socket framing/state-machine fuzzing and vCPU wall-clock cancellation remain open.
