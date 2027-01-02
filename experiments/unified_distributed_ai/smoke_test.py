@@ -1,4 +1,4 @@
-"""End-to-end local HTTP qualification using two independent worker servers."""
+"""End-to-end local HTTP/HTTPS qualification using two independent worker servers."""
 import json,socket,threading,urllib.request,urllib.error,tempfile,os,ssl
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -22,11 +22,20 @@ class MockHandler(BaseHTTPRequestHandler):
 def run():
     cp,p1,p2,mp=free_port(),free_port(),free_port(),free_port()
     c=ControllerServer(("127.0.0.1",cp),KEY); mock=MockOllama(("127.0.0.1",mp),MockHandler)
+    tls=os.environ.get("MF_TEST_TLS")=="1"; scheme="https" if tls else "http"
     with tempfile.TemporaryDirectory() as storage:
-        workers=[WorkerServer(("127.0.0.1",p1),KEY,"node-a",storage_dir=str(Path(storage)/"a")),
-                 WorkerServer(("127.0.0.1",p2),KEY,"node-b",inference_backend="ollama",inference_endpoint=f"http://127.0.0.1:{mp}",models=["tiny-test"],storage_dir=str(Path(storage)/"b"))]
-        for server in [c,mock]+workers: threading.Thread(target=server.serve_forever,daemon=True).start()
-        base=f"http://127.0.0.1:{cp}"
+        workers=[
+            WorkerServer(("127.0.0.1",p1),KEY,"node-a",storage_dir=str(Path(storage)/"a")),
+            WorkerServer(("127.0.0.1",p2),KEY,"node-b",inference_backend="ollama",
+                         inference_endpoint=f"http://127.0.0.1:{mp}",models=["tiny-test"],
+                         storage_dir=str(Path(storage)/"b"))
+        ]
+        if tls:
+            cert=os.environ["MF_TLS_CERT"]; key=os.environ["MF_TLS_KEY"]; ca=os.environ["MF_TLS_CA"]
+            for server in [c]+workers: configure_server_tls(server,cert,key,ca)
+        for server in [c,mock]+workers:
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+        base=f"{scheme}://127.0.0.1:{cp}"
         try:
             worker_records=[]
             for w,p in zip(workers,[p1,p2]):
@@ -45,7 +54,10 @@ def run():
             assert p["values"]==[1,3,7] and len({x["worker_id"] for x in p["trace"]})==2
             m=request_json(base+"/v1/moe",{"values":[-1,2],"top_k":2,"expert_scores":{"0":0.2,"1":0.9,"2":0.6},"experts":[{"expert_id":0,"scale":1},{"expert_id":1,"scale":2,"bias":1},{"expert_id":2,"scale":3}]},key=KEY)
             assert len(m["results"])==2 and m["selected_experts"]==[1,2] and len({x["worker_id"] for x in m["results"]})==2
-            cache_choice=choose_worker([{"worker_id":"small-cache","state":"ready","free_memory_bytes":8,"total_memory_bytes":16,"max_concurrency":4,"active_tasks":0,"largest_cache_bytes":8*1024**2},{"worker_id":"large-cache","state":"ready","free_memory_bytes":8,"total_memory_bytes":16,"max_concurrency":4,"active_tasks":0,"largest_cache_bytes":64*1024**2}],required_cache_bytes=32*1024**2)
+            cache_choice=choose_worker([
+                {"worker_id":"small-cache","state":"ready","free_memory_bytes":8,"total_memory_bytes":16,"max_concurrency":4,"active_tasks":0,"largest_cache_bytes":8*1024**2},
+                {"worker_id":"large-cache","state":"ready","free_memory_bytes":8,"total_memory_bytes":16,"max_concurrency":4,"active_tasks":0,"largest_cache_bytes":64*1024**2}
+            ],required_cache_bytes=32*1024**2)
             assert cache_choice["worker_id"]=="large-cache"
             infer=request_json(base+"/v1/infer",{"model":"tiny-test","messages":[{"role":"user","content":"hello"}]},key=KEY)
             assert infer["response"]["message"]["content"]=="MatrixFlow replica route passed"
@@ -66,11 +78,22 @@ def run():
                     assert remote==source.read_bytes()[shard["offset"]:shard["offset"]+shard["size_bytes"]]
             req=urllib.request.Request(base+"/v1/register",data=b"{}",headers={"Content-Type":"application/json"})
             context=None
-        if tls:
-            context=ssl.create_default_context(cafile=os.environ["MF_TLS_CA"]); context.load_cert_chain(os.environ["MF_TLS_CERT"],os.environ["MF_TLS_KEY"])
-        try: urllib.request.urlopen(req,timeout=3,context=context); raise AssertionError("unsigned request accepted")
-            except urllib.error.HTTPError as exc: assert exc.code==401
-            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel","cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","mutual_tls" if tls else "hmac_authentication","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
+            if tls:
+                context=ssl.create_default_context(cafile=os.environ["MF_TLS_CA"])
+                context.load_cert_chain(os.environ["MF_TLS_CERT"],os.environ["MF_TLS_KEY"])
+            try:
+                urllib.request.urlopen(req,timeout=3,context=context)
+                raise AssertionError("unsigned request accepted")
+            except urllib.error.HTTPError as exc:
+                assert exc.code==401
+            checks=["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel",
+                    "cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route",
+                    "distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification",
+                    "mutual_tls" if tls else "hmac_authentication","unsigned_request_rejected"]
+            print(json.dumps({"status":"PASS","workers":2,"checks":checks,
+                              "transferred_shards":moved["transferred_shards"],
+                              "transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
         finally:
-            for server in [c,mock]+workers: server.shutdown(); server.server_close()
+            for server in [c,mock]+workers:
+                server.shutdown(); server.server_close()
 if __name__=="__main__": run()
