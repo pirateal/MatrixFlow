@@ -43,13 +43,25 @@ make test
 
 Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs deterministic tests on Ubuntu x86-64 and ARM64. `test_mock_kvm.c` substitutes a bounded KVM userspace interface and verifies the VMM ioctl lifecycle and guest-exit validation on both architectures without requiring the KVM device. Both architecture jobs additionally attempt their native hardware guest test only when `/dev/kvm` is accessible. The mocked test is not counted as hardware execution; unavailable hardware runtime is explicitly skipped.
 
+## Local control endpoint — 2027-01-02
+
+Added `mf_vmm_control.c`, a small Unix-domain control service using the version-1 ABI, plus `native_vmm_client.py` for the typed Python worker. The socket is created with mode 0600, refuses to replace an existing path, and on Linux accepts only clients with the same effective UID (`SO_PEERCRED`). Messages are fixed-size ABI records; partial messages are rejected by closing the connection.
+
+The first implemented operation is `QUERY`: it reports architecture, memory-slot support, the maximum slot count, and whether the process can open a compatible `/dev/kvm`. Other lifecycle commands are explicitly returned as unsupported; this is intentional until VM/vCPU resource ownership and cleanup are implemented. The Python client validates the complete response header and reserved fields.
+
+`VmWorkerExecutor` now accepts an optional `native_vmm_socket` and exposes `native_vmm_status()`. This is capability discovery only. Existing VM create/restore/stop operations still use the QEMU-backed `MicroVmManager`; no native VM lifecycle is claimed yet. The local IPC protocol is same-host and uses the host ABI byte order; it is not a network transport.
+
+The control round-trip test launches the real C service, verifies the socket permissions, sends a versioned QUERY from Python, and checks the returned capability/slot values. Missing-socket handling is also tested.
+
 ## Next milestones
 
-1. Integrate the versioned control ABI with the existing typed HyperCloud VM worker boundary.
-2. Implement command dispatch for VM create/destroy, memory-slot set/remove and vCPU lifecycle.
-3. Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
-4. Exercise additional vCPU error, interrupt and shutdown paths.
-5. Qualify on persistent physical x86-64 and ARM64 hosts with KVM enabled.
+1. Implement a native VM object with explicit ownership of KVM, VM, vCPU, run-mapping and guest-memory resources.
+2. Add validated VM create/destroy and memory-slot set/remove commands, including rollback on every partial failure.
+3. Add vCPU create/run/stop commands and structured exit results; keep unsupported commands fail-closed.
+4. Add worker-side opt-in routing for a deliberately restricted native guest profile, retaining QEMU as the default until hardware qualification.
+5. Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
+6. Exercise additional vCPU error, interrupt and shutdown paths.
+7. Qualify on persistent physical x86-64 and ARM64 hosts with KVM enabled.
 
 ## First CI qualification — 2027-01-02
 
@@ -123,3 +135,8 @@ The version-1 ABI also now validates memory-slot message semantics: slot range, 
 
 
 The native VMM mock qualification now also runs under AddressSanitizer and UndefinedBehaviorSanitizer, with leak detection and halt-on-error enabled. Both x86-64 and ARM64 sanitized executions passed in [run 53246684987](https://github.com/pirateal/MatrixFlow/actions/runs/53246684987); no sanitizer or undefined-behavior diagnostics were emitted. Hardware KVM remained unavailable to these hosted jobs.
+
+
+## Native control endpoint qualification — 2027-01-02
+
+The local ABI is now exercised end-to-end between the compiled C Unix-socket service and the Python client. The test verifies a successful QUERY response, the 0600 socket mode, the memory-slot capability and the advertised slot limit. The HyperCloud worker can optionally query this endpoint through `native_vmm_status()`; this does not yet change its VM execution backend. The next step is implementing lifecycle dispatch with owned KVM resources, not forwarding existing QEMU commands into the prototype.
