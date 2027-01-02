@@ -8,7 +8,7 @@ int main(int argc, char **argv) {
     uint32_t seed = (uint32_t)strtoul(argv[2], NULL, 10);
     if (!n || n > 1048576u) return 2;
     if (!check_gates() || !check_cpu()) {
-        fprintf(stderr, "FP4 fabric exhaustive logic/CPU checks failed\\n");
+        fprintf(stderr, "FP4 fabric exhaustive logic/CPU checks failed\n");
         return 3;
     }
     uint8_t *output = (uint8_t *)calloc(n, sizeof(uint8_t));
@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
     int rc = matrixflow_fp4_compute_shard(0, n, seed, 3, 1, output, &elapsed);
     if (rc != 0) {
         free(output);
-        fprintf(stderr, "matrixflow_fp4_compute_shard failed: %d\\n", rc);
+        fprintf(stderr, "matrixflow_fp4_compute_shard failed: %d\n", rc);
         return 5;
     }
     unsigned long long sum = 0, carries = 0;
@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
         uint8_t op = (uint8_t)(fp4_sample(i, seed, UINT32_C(0x13198a2e)) & 3u);
         uint8_t expected = refalu(a, b, op);
         if (output[i] != expected) {
-            fprintf(stderr, "reference mismatch at %zu: got=%u expected=%u\\n",
+            fprintf(stderr, "reference mismatch at %zu: got=%u expected=%u\n",
                     i, output[i], expected);
             free(output);
             return 6;
@@ -36,11 +36,11 @@ int main(int argc, char **argv) {
         if (op == 0u && (unsigned)a + (unsigned)b > 15u) carries++;
     }
     uint64_t digest = hash8(output, n);
-    printf("{\\"cells\\":%zu,\\"seed\\":%" PRIu32
-           ",\\"sum\\":%llu,\\"carry_count\\":%llu,"
-           "\\"fnv1a64\\":\\"%016" PRIx64 "\\","
-           "\\"fabric_checks\\":true,\\"cpu_model_checks\\":true,"
-           "\\"reference_match\\":true,\\"kernel_seconds\\":%.9f}\\n",
+    printf("{\"cells\":%zu,\"seed\":%" PRIu32
+           ",\"sum\":%llu,\"carry_count\":%llu,"
+           "\"fnv1a64\":\"%016" PRIx64 "\","
+           "\"fabric_checks\":true,\"cpu_model_checks\":true,"
+           "\"reference_match\":true,\"kernel_seconds\":%.9f}\n",
            n, seed, sum, carries, digest, elapsed);
     free(output);
     return 0;
