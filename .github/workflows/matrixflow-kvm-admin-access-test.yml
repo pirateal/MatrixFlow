@@ -1,0 +1,145 @@
+name: MatrixFlow Temporary KVM Administration Access Test
+
+on:
+  push:
+    branches: [matrixflow-kvm-admin-access-test-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-admin-access-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: matrixflow-kvm-admin-access-test
+  cancel-in-progress: true
+
+jobs:
+  temporary-kvm-admin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Verify KVM hardware virtualization
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          if [[ ! -c /dev/kvm ]]; then
+            echo "::error::This runner does not expose /dev/kvm."
+            exit 1
+          fi
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          grep -m1 -E 'vmx|svm' /proc/cpuinfo >/dev/null
+          echo "KVM device and CPU virtualization extensions are present."
+
+      - name: Install KVM, Cockpit and Cloudflare connector
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            cockpit cockpit-machines qemu-kvm qemu-utils libvirt-daemon-system \
+            libvirt-clients virtinst cloud-image-utils curl openssl
+          curl -fL --retry 3 \
+            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb \
+            -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+          qemu-system-x86_64 --version
+          cloudflared --version
+
+      - name: Create temporary administrator and prepare libvirt
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ADMIN_USER="mfadmin"
+          ADMIN_PASSWORD="$(openssl rand -base64 27 | tr -d '\n')"
+          if ! id "$ADMIN_USER" >/dev/null 2>&1; then
+            sudo useradd --create-home --shell /bin/bash "$ADMIN_USER"
+          fi
+          printf '%s:%s\n' "$ADMIN_USER" "$ADMIN_PASSWORD" | sudo chpasswd
+          sudo usermod -aG sudo,libvirt "$ADMIN_USER"
+          sudo systemctl enable --now libvirtd
+          sudo systemctl enable --now cockpit.socket
+          sudo virsh net-start default || true
+          sudo virsh net-autostart default || true
+          sudo install -d -m 0755 /var/lib/libvirt/images
+          curl -fL --retry 3 \
+            https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img \
+            -o "$RUNNER_TEMP/ubuntu-24.04-base.img"
+          sudo install -m 0644 "$RUNNER_TEMP/ubuntu-24.04-base.img" \
+            /var/lib/libvirt/images/matrixflow-ubuntu-24.04-base.img
+          sudo qemu-img info /var/lib/libvirt/images/matrixflow-ubuntu-24.04-base.img
+          sudo virsh -c qemu:///system list --all
+          printf '%s' "$ADMIN_PASSWORD" > "$RUNNER_TEMP/mfadmin-password"
+          chmod 600 "$RUNNER_TEMP/mfadmin-password"
+          echo "Temporary Cockpit administrator created: $ADMIN_USER (password stored only in short-lived workflow artifact)."
+
+      - name: Start authenticated Cockpit administration through temporary Cloudflare Quick Tunnel
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          LOG="$RUNNER_TEMP/matrixflow-cloudflared.log"
+          cloudflared tunnel --no-autoupdate --url https://127.0.0.1:9090 \
+            --no-tls-verify --logfile "$LOG" run &
+          echo $! > "$RUNNER_TEMP/matrixflow-cloudflared.pid"
+          TUNNEL_URL=""
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null; then
+              echo "::error::Cloudflare connector exited."
+              tail -n 100 "$LOG" || true
+              exit 1
+            fi
+            TUNNEL_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -n1 || true)"
+            if [[ -n "$TUNNEL_URL" ]]; then break; fi
+            sleep 2
+          done
+          if [[ -z "$TUNNEL_URL" ]]; then
+            echo "::error::No Quick Tunnel URL was issued."
+            tail -n 100 "$LOG" || true
+            exit 1
+          fi
+          curl -kfsS --retry 10 --retry-delay 2 "$TUNNEL_URL/" -o /dev/null
+          ADMIN_PASSWORD="$(cat "$RUNNER_TEMP/mfadmin-password")"
+          mkdir -p "$RUNNER_TEMP/matrixflow-admin-access"
+          {
+            echo "MatrixFlow temporary KVM administration test"
+            echo "URL=$TUNNEL_URL"
+            echo "USERNAME=mfadmin"
+            echo "PASSWORD=$ADMIN_PASSWORD"
+            echo "WEB_CONSOLE=Cockpit on HTTPS port 9090"
+            echo "KVM_CONNECTION=qemu:///system"
+            echo "PRELOADED_IMAGE=/var/lib/libvirt/images/matrixflow-ubuntu-24.04-base.img"
+            echo "HOST_LIMIT=temporary GitHub-hosted runner; job lifetime is at most 55 minutes"
+            echo "SCOPE=isolated disposable runner only; do not reuse this credential elsewhere"
+          } > "$RUNNER_TEMP/matrixflow-admin-access/access.txt"
+          chmod 600 "$RUNNER_TEMP/matrixflow-admin-access/access.txt"
+          echo "Cockpit URL: $TUNNEL_URL"
+          echo "Login name: mfadmin"
+          echo "Password is intentionally not printed to workflow logs."
+          echo "KVM host is temporary. Use Cockpit > Virtual Machines to create and manage guests."
+          echo "Host shell is available in Cockpit Terminal; sudo is enabled for this temporary account."
+
+      - name: Publish short-lived credentials artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-admin-test-credentials
+          path: ${{ runner.temp }}/matrixflow-admin-access/access.txt
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Keep test host available
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "Temporary KVM administration environment is ready."
+          echo "It will be destroyed automatically when this job ends (maximum 55 minutes)."
+          sleep 2700
+
+      - name: Stop temporary tunnel
+        if: always()
+        shell: bash
+        run: |
+          if [[ -s "$RUNNER_TEMP/matrixflow-cloudflared.pid" ]]; then
+            kill "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null || true
+          fi
