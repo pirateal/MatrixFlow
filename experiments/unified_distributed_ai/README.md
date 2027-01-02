@@ -47,11 +47,13 @@ Build a manifest without reading a complete model into RAM:
 from experiments.unified_distributed_ai.memory_fabric import build_manifest, transfer_plan
 from experiments.unified_distributed_ai.scheduler import plan_model
 from experiments.unified_distributed_ai.protocol import request_json
+import os
 
 manifest = build_manifest("my-model", ["/models/part-1.gguf", "/models/part-2.gguf"])
 workers = request_json("http://CONTROLLER:8765/v1/workers")["workers"]
 plan = plan_model(manifest, workers)
-# files maps each manifest filename to its original local path.
+files = {"part-1.gguf": "/models/part-1.gguf", "part-2.gguf": "/models/part-2.gguf"}
+shared_key = os.environ["MF_SHARED_KEY"]
 transfer_plan(manifest, plan, {w["worker_id"]: w for w in workers}, files, shared_key)
 \`\`\`
 Each shard is SHA-256 verified before transfer and again on retrieval. The worker stores
