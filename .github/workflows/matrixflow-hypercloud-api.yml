@@ -1,4 +1,4 @@
-name: MatrixFlow HyperCloud External API
+name: MatrixFlow HyperCloud External API and MCP
 on:
   push:
     branches:
@@ -6,12 +6,16 @@ on:
     paths:
       - "experiments/hardware_pool/hypercloud_api.py"
       - "experiments/hardware_pool/test_hypercloud_api.py"
+      - "experiments/hardware_pool/hypercloud_mcp.py"
+      - "experiments/hardware_pool/test_hypercloud_mcp.py"
       - "experiments/hardware_pool/pool_manager.py"
       - ".github/workflows/matrixflow-hypercloud-api.yml"
   pull_request:
     paths:
       - "experiments/hardware_pool/hypercloud_api.py"
       - "experiments/hardware_pool/test_hypercloud_api.py"
+      - "experiments/hardware_pool/hypercloud_mcp.py"
+      - "experiments/hardware_pool/test_hypercloud_mcp.py"
       - "experiments/hardware_pool/pool_manager.py"
       - ".github/workflows/matrixflow-hypercloud-api.yml"
   workflow_dispatch:
@@ -34,8 +38,15 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile
-        run: python -m py_compile experiments/hardware_pool/hypercloud_api.py experiments/hardware_pool/test_hypercloud_api.py
-      - name: Run gateway tests
+        run: |
+          python -m py_compile \
+            experiments/hardware_pool/hypercloud_api.py \
+            experiments/hardware_pool/test_hypercloud_api.py \
+            experiments/hardware_pool/hypercloud_mcp.py \
+            experiments/hardware_pool/test_hypercloud_mcp.py
+      - name: Run gateway and MCP tests
         env:
           PYTHONPATH: experiments/hardware_pool
-        run: python -m unittest discover -s experiments/hardware_pool -p 'test_hypercloud_api.py' -v
+        run: |
+          python -m unittest discover -s experiments/hardware_pool -p 'test_hypercloud_api.py' -v
+          python -m unittest discover -s experiments/hardware_pool -p 'test_hypercloud_mcp.py' -v
