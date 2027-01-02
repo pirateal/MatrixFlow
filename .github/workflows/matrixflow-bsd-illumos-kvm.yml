@@ -1,0 +1,72 @@
+name: MatrixFlow FreeBSD and illumos KVM Guest Qualification
+
+on:
+  push:
+    branches: [matrixflow-multi-os-kvm-qualification-v1]
+    paths:
+      - "experiments/hypercloud/native_vmm/boot_bsd_illumos_matrix.sh"
+      - "experiments/hardware_pool/**"
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
+      - ".github/workflows/matrixflow-bsd-illumos-kvm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guest-os:
+    name: ${{ matrix.os.label }} on hardware KVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - label: FreeBSD 15.2
+            name: freebsd-15.2
+            family: freebsd
+            image_url: https://download.freebsd.org/releases/VM-IMAGES/15.2-RELEASE/amd64/Latest/FreeBSD-15.2-RELEASE-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz
+            checksum_url: https://download.freebsd.org/releases/VM-IMAGES/15.2-RELEASE/amd64/Latest/CHECKSUM.SHA256
+            user: freebsd
+          - label: OpenIndiana Hipster 2026.10 (illumos)
+            name: openindiana-2026.10
+            family: illumos
+            image_url: https://dlc.openindiana.org/isos/hipster/20261107/OI-hipster-cloudimage-20261107.img.zst
+            image_sha256: cd56ca63763b48ded9563fd029719390321193bf209ef9c9fa2c1821697875bc
+            user: root
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host KVM and image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client xz-utils zstd
+      - name: Verify hardware KVM
+        run: |
+          ls -l /dev/kvm
+          sudo test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          qemu-system-x86_64 --version
+      - name: Boot guest and qualify MatrixFlow runtime
+        env:
+          OS_NAME: ${{ matrix.os.name }}
+          OS_FAMILY: ${{ matrix.os.family }}
+          OS_IMAGE_URL: ${{ matrix.os.image_url }}
+          OS_IMAGE_SHA256: ${{ matrix.os.image_sha256 }}
+          OS_CHECKSUM_URL: ${{ matrix.os.checksum_url }}
+          OS_USER: ${{ matrix.os.user }}
+        run: |
+          chmod +x experiments/hypercloud/native_vmm/boot_bsd_illumos_matrix.sh
+          experiments/hypercloud/native_vmm/boot_bsd_illumos_matrix.sh
+      - name: Upload guest report, serial and runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-${{ matrix.os.name }}-kvm-evidence
+          path: |
+            matrixflow-${{ matrix.os.name }}-report.txt
+            ${{ runner.temp }}/matrixflow-${{ matrix.os.name }}/serial.log
+            ${{ runner.temp }}/matrixflow-${{ matrix.os.name }}/runtime-tests.log
+            ${{ runner.temp }}/matrixflow-${{ matrix.os.name }}/fp4-native-report.jsonl
+          if-no-files-found: warn
+          retention-days: 30
