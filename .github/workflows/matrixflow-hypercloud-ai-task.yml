@@ -43,7 +43,7 @@ jobs:
       - name: Checkout reviewed MatrixFlow branch
         uses: actions/checkout@v4
         with:
-          ref: matrixflow-hypercloud-virtualization-v1
+          ref: main
           persist-credentials: false
       - name: Verify task envelope and run fixed CPU workload
         id: execute
