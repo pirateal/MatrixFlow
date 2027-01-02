@@ -4,6 +4,7 @@ import argparse,base64,hashlib,json,os,platform,re,socket,threading,time,tempfil
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from .protocol import Authenticator,canonical,request_json
+from .fp4_kernels import matmul as fp4_matmul
 _SHA=re.compile(r"^[0-9a-f]{64}$")
 def memory():
     total=available=0
@@ -24,6 +25,7 @@ def execute(task):
         a,b=data.get("a",[]),data.get("b",[])
         if len(a)!=len(b) or len(a)>100000: raise ValueError("invalid FP4 vector lengths")
         return {"values":[(int(x)+int(y))&15 for x,y in zip(a,b)]}
+    if op=="fp4_matmul": return {"c":fp4_matmul(data["a"],data["b"],tile=int(data.get("tile",16)))}
     if op=="matmul_i32":
         a,b=data["a"],data["b"]
         if not a or not b or len(a[0])!=len(b) or len(a)>256 or len(b[0])>256: raise ValueError("invalid matrix")
