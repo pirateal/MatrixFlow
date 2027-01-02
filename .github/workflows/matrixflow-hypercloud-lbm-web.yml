@@ -30,7 +30,6 @@ jobs:
   relay-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
-    if: ${{ secrets.MF_RELAY_URL != '' && secrets.MF_RELAY_TOKEN != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +43,12 @@ jobs:
         env:
           MF_RELAY_URL: ${{ secrets.MF_RELAY_URL }}
           MF_RELAY_TOKEN: ${{ secrets.MF_RELAY_TOKEN }}
-        run: python experiments/cloudflare_relay/client.py --role "${{ matrix.role }}" --payload-mib 1 --timeout 60
+        run: |
+          if [ -z "$MF_RELAY_URL" ] || [ -z "$MF_RELAY_TOKEN" ]; then
+            echo "::notice::Relay smoke test skipped; repository secrets MF_RELAY_URL and MF_RELAY_TOKEN are not configured."
+            exit 0
+          fi
+          python experiments/cloudflare_relay/client.py --role "${{ matrix.role }}" --payload-mib 1 --timeout 60
   publish:
     needs: simulate
     runs-on: ubuntu-24.04
