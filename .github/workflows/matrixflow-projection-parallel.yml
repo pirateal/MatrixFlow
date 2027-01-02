@@ -1,0 +1,103 @@
+name: MatrixFlow PIL-007 OpenMP Projection Tile Scaling
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-pil007-v1]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL007.md
+      - .github/workflows/matrixflow-projection-parallel.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL007.md
+      - .github/workflows/matrixflow-projection-parallel.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  parallel-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    env:
+      OMP_DYNAMIC: "FALSE"
+      OMP_PROC_BIND: "close"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture and OpenMP compiler
+        shell: bash
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          cc --version
+      - name: Compile OpenMP C11 kernel for runner CPU
+        shell: bash
+        run: |
+          mkdir -p build
+          cc -O3 -march=native -std=c11 -fopenmp -fPIC -shared -Wall -Wextra -Werror \
+            experiments/projection_intelligence/projection_tile_parallel.c \
+            -o build/libprojection_tile_parallel.so
+      - name: Run OpenMP numerical parity tests
+        run: >-
+          python experiments/projection_intelligence/test_projection_parallel_lab.py
+          --library build/libprojection_tile_parallel.so
+      - name: Execute larger-field thread and tile sweep
+        run: >-
+          python experiments/projection_intelligence/projection_parallel_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --library build/libprojection_tile_parallel.so
+          --output-dir parallel-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parallel-${{ matrix.arch }}-${{ matrix.shard }}
+          path: parallel-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: parallel-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: parallel-*
+          path: parallel-results
+          merge-multiple: true
+      - name: Validate parity and aggregate scaling
+        run: >-
+          python experiments/projection_intelligence/aggregate_parallel_reports.py
+          --input-dir parallel-results
+          --output-dir parallel-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-parallel-summary
+          path: parallel-summary/*
+          if-no-files-found: error
+          retention-days: 30
