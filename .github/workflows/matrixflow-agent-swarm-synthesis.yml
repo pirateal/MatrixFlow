@@ -1,0 +1,54 @@
+name: MatrixFlow Swarm Coordinator Synthesis
+
+on:
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - "experiments/agent_assistant/swarm_synthesize.py"
+      - ".github/workflows/matrixflow-agent-swarm-synthesis.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  synthesize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      HIP_VISIBLE_DEVICES: "-1"
+      ROCR_VISIBLE_DEVICES: "-1"
+      OLLAMA_HOST: "127.0.0.1:11434"
+      OLLAMA_KEEP_ALIVE: "15m"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download the eight completed worker outputs
+        uses: actions/download-artifact@v4
+        with:
+          run-id: 53252529812
+          github-token: ${{ github.token }}
+          pattern: worker-*
+          path: results
+          merge-multiple: false
+      - name: Install and start CPU-only coordinator model
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/agent_assistant/swarm_synthesize.py
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull qwen2.5-coder:3b
+      - name: Synthesize the eight specialist reports
+        run: python experiments/agent_assistant/swarm_synthesize.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-eight-agent-coordinator-synthesis
+          path: SWARM_SYNTHESIS.md
+          retention-days: 14
