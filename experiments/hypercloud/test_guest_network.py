@@ -11,7 +11,7 @@ class GuestNetworkProfileTests(unittest.TestCase):
         normalized = validate_network_profile(profile)
         self.assertEqual(normalized["services"][0]["host_address"], "127.0.0.1")
         args = qemu_network_args(profile, "x86_64")
-        self.assertIn("hostfwd=tcp:127.0.0.1:29191-:19391", args)
+        self.assertIn("user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:29191-:19391", args)
         self.assertIn("virtio-net-pci,netdev=net0", args)
         arm = qemu_network_args(profile, "aarch64")
         self.assertIn("virtio-net-device,netdev=net0", arm)
