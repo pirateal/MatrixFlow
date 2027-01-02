@@ -1,8 +1,6 @@
 # HyperCloud public AI access — GitHub runner architecture
 
-Status: runner preflight workflow added; public gateway and tunnel are not deployed.
-No public endpoint, Cloudflare Tunnel, DNS route, AI credential, or SSH account has
-been created.
+Status: runner preflight and scoped AI gateway code are implemented and passing CI security tests. The gateway has not been deployed publicly. No public endpoint, Cloudflare Tunnel, DNS route, production AI credential, or SSH account has been created.
 
 ## Operating model
 
@@ -17,11 +15,13 @@ workspace and processes disappear when its job ends. Therefore HyperCloud is
 available only while a requested runner session is active; reconnecting requires
 a new session. Do not describe this as a persistent server.
 
-The new workflow
-`.github/workflows/matrixflow-hypercloud-runner-preflight.yml` inventories
-Ubuntu 24.04 x86-64 and ARM64 runner hardware. It is manual-only, read-only,
-has `contents: read`, does not receive secrets, and does not open a tunnel.
-Run this qualification before adding any public connectivity.
+The workflow `.github/workflows/matrixflow-hypercloud-runner-preflight.yml` inventories Ubuntu 24.04 x86-64 and ARM64 runner hardware. The latest combined qualification passed both architecture checks and the gateway security tests. The separate `.github/workflows/matrixflow-hypercloud-ai-gateway-tests.yml` also runs the gateway tests. These workflows are read-only, use `contents: read`, receive no secrets, and do not open a tunnel.
+
+## Implemented gateway (not yet public)
+
+`experiments/hypercloud/ai_gateway.py` provides a loopback-only HTTP API with per-identity SHA-256 token verification, independent scopes, identity-bound task reads, strict task-type and payload allowlists, and a SQLite queue. `provision_ai_identity.py` creates a random one-time API token and stores only its SHA-256 digest in a mode-0600 identity file. The token is printed once; it is not committed.
+
+The current queue accepts only `matrixflow.health_check`, `matrixflow.fp4_truth_table`, and `matrixflow.cpu_benchmark` requests. It does not yet dispatch them to GitHub runners or execute them. A queued response explicitly reports that no runner is attached. There is no arbitrary shell or workflow-dispatch endpoint. Five security tests cover authentication, scopes, task identity isolation, disabled identities, and command/task allowlisting.
 
 ## Public topology — target, not yet deployed
 
@@ -137,9 +137,7 @@ violations must fail closed.
 
 ## Important limits
 
-GitHub-hosted runners are temporary and job execution is time-limited. This
-design is suitable for on-demand compute sessions, not continuous availability,
-persistent user data, or a permanent SSH server. Persist required task outputs
+GitHub-hosted runners are temporary and job execution is time-limited. This design is suitable for on-demand compute sessions, not continuous availability, persistent user data, or a permanent SSH server. The current API queue is only an authenticated front end; until a runner-side executor and public tunnel are deployed, submitted tasks remain queued and cannot be executed. Persist required task outputs
 to a separately secured artifact/object-storage mechanism; never rely on the
 runner filesystem surviving a job.
 
