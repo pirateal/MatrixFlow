@@ -12,10 +12,10 @@ The policy is intentionally narrower than the FP4 adapter's arithmetic opcode se
 ## Current conservative candidate set
 
 - x86-64: register/immediate `mov`, `movabs`, and `nop`. Arithmetic/logical instructions are rejected because their architectural RFLAGS effects are not represented by the current adapter interface.
-- AArch64: non-flag-setting `mov`, `mvn`, `add`, `sub`, `eor`, `and`, `orr`, `lsl`, `lsr`, `asr`, and `nop`.
+- AArch64: non-flag-setting `mov`, `add`, `sub`, `eor`, `and`, `orr`, `lsl`, `lsr`, `asr`, `nop`, and supported shifted-register EOR forms (`lsl`/`lsr`/`asr`).
 - Memory syntax, branches, flag-setting AArch64 forms, unknown instructions, malformed metadata, and unknown guest ISAs fail closed to QEMU TCG.
 
-This list is an eligibility policy fixture, not an instruction decoder or executor. It does not yet validate operand widths, aliasing, register-file mappings, or the actual state-transfer ABI. Passing this gate is therefore necessary but not sufficient for dispatch.
+A strict Capstone-text decoder now maps the supported AArch64 forms into typed operations, including width and immediate/register operand metadata. The typed subset is executed by the existing FP4 bit-sliced adapter in a transactional 64-lane guest-state harness. The decoder still does not verify instruction bytes or derive the full architectural state from QEMU.
 
 ## Reproduction
 
@@ -26,14 +26,18 @@ python3 matrixflow_tb_eligibility.py --arch x86_64 --profile profile.jsonl
 python3 matrixflow_tb_eligibility.py --arch aarch64 --profile profile.jsonl
 ```
 
-The profile workflow now runs the classifier on both host/guest combinations and asserts that the hottest translated block is rejected. This protects the observed mixed arithmetic/memory/branch loop from accidental whole-block dispatch. The completion workflow runs synthetic positive and negative tests on x86-64 and ARM64.
+The profile workflow runs the classifier on both host/guest combinations and rejects every whole mixed-effect translated block. It also records contiguous `safe_windows`: runs of decoded register-only operations inside a TB. These windows are candidate prefixes only; they do not authorize partial dispatch and do not modify QEMU.
+
+Live profile evidence (run `53265913378`): the x86-64 host/AArch64 guest hottest TB is at `0x400670`, executes 3,999,999 times, and contains 17 instructions. Its first eight instructions decode as a pure arithmetic prefix; the following load/store, additional stateful work and conditional branch remain on TCG. The ARM64 host/x86-64 guest profile correctly reports no AArch64 candidate prefix.
+
+The eight-instruction prefix is separately executed as real AArch64 guest machine code under QEMU user-mode TCG on x86-64 and natively on ARM64, and matches the MatrixFlow FP4 batch exactly (run `53265889446`, hash `749148c5fb084bec`). The completion workflow also tests whole-block fallback and decoder fail-closed behaviour.
 
 ## Required next engineering gates
 
-1. Define operand decoding and a typed guest architectural-state representation for one guest ISA at a time.
-2. Implement exact semantics for a small candidate block, including register aliasing and all flags/state effects.
-3. Add a dispatcher contract that snapshots state, commits only after successful MatrixFlow execution, and otherwise returns to TCG without partial side effects.
-4. Differentially compare full architectural state against QEMU for generated states and real guest inputs.
-5. Benchmark complete dispatch including state packing, conversion, synchronization and fallback.
+1. Replace the fixed disassembly fixture with an operation stream extracted from the live QEMU plugin profile and execute that generated stream through the FP4 batch API.
+2. Add instruction-byte or QEMU TCG IR verification and complete architectural register mapping at the selected prefix entry.
+3. Define a QEMU-side mid-TB exit/dispatch contract that snapshots state, commits only after successful MatrixFlow execution, and resumes TCG at the first unsupported instruction.
+4. Differentially compare full architectural state, including flags and memory, against QEMU.
+5. Benchmark complete dispatch including state packing, conversion, synchronization, exit/resume and fallback.
 
-Until these gates pass, every real profiled block remains on QEMU TCG. No QEMU hot-path patch or MatrixFlow execution handoff is claimed.
+Until the QEMU mid-TB handoff and full state model are implemented, all live execution remains on QEMU TCG. The MatrixFlow FP4 batch is currently a separately invoked executor for a verified eight-operation AArch64 prefix, not a QEMU hot-path dispatch.
