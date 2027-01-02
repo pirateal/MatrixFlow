@@ -13,7 +13,8 @@ available after deployment if the Cloudflare account has Workers enabled.
 - Worker source, D1 schema, and deployment configuration are on the isolated
   branch `matrixflow-hypercloud-virtualization-v1`.
 - The runner workflow and fixed CPU executor are also on that branch.
-- Gateway and task executor tests are being qualified in Actions.
+- Gateway authentication, runner task validation, Cloudflare Worker JavaScript syntax, and D1 schema tests pass in GitHub Actions: [run 53241056230](https://github.com/pirateal/MatrixFlow/actions/runs/53241056230).
+- The minimal default-branch runner integration is prepared as draft [PR #592](https://github.com/pirateal/MatrixFlow/pull/592); it has not been merged.
 - **Not deployed:** no Cloudflare Worker/D1, GitHub App, hostname, production
   secret, AI credential, or live task execution has been configured.
 - The runner workflow must be present on the repository default branch for
