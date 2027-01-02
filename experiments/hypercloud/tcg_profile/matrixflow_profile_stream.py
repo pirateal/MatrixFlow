@@ -6,6 +6,17 @@ from pathlib import Path
 
 from matrixflow_tb_eligibility import classify_block
 
+EXPECTED_PREFIX = [
+    "eor x0, x0, x0, lsl #13",
+    "eor x0, x0, x0, lsr #7",
+    "and x6, x0, #0xff",
+    "and w1, w0, #0xff",
+    "add w1, w1, #0x11",
+    "eor x0, x0, x0, lsl #17",
+    "eor x3, x0, x2",
+    "and x1, x1, #0xff",
+]
+
 OPCODES = {
     "MOV": "MF_G_MOV", "MOVI": "MF_G_MOVI", "ADD": "MF_G_ADD",
     "SUB": "MF_G_SUB", "XOR": "MF_G_XOR", "AND": "MF_G_AND",
@@ -23,8 +34,12 @@ def extract(profile_path, output_path, minimum=8, limit=8):
     candidates = []
     for row in blocks:
         result = classify_block("aarch64", row)
+        disasm = [item.get("disasm", "").strip().lower()
+                  for item in row.get("instructions", [])]
         for window in result.get("safe_windows", []):
-            if window["start_index"] == 0 and window["instruction_count"] >= minimum:
+            if (window["start_index"] == 0 and
+                    window["instruction_count"] >= minimum and
+                    disasm[:len(EXPECTED_PREFIX)] == EXPECTED_PREFIX):
                 candidates.append((window["instruction_count"],
                                    row.get("executions", 0), row, window))
     if not candidates:
