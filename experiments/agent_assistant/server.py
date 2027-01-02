@@ -1113,7 +1113,7 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--database", default=os.environ.get("MATRIXFLOW_ASSISTANT_DB", "matrixflow-assistant.sqlite3"))
     parser.add_argument("--model-url", default=os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
-    parser.add_argument("--model", default=os.environ.get("MATRIXFLOW_MODEL", "qwen2.5-coder:3b"))
+    parser.add_argument("--model", default=os.environ.get("MATRIXFLOW_MODEL", "deepseek-coder:1.3b"))
     args = parser.parse_args(argv)
 
     token = os.environ.get("MATRIXFLOW_ASSISTANT_TOKEN", "")
