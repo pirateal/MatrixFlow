@@ -1,5 +1,6 @@
 CC ?= cc
 PYTHON ?= python3
+CLANG ?= clang
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -pedantic
 TARGET := build/mf-vmm
 CONTROL_TARGET := build/mf-vmm-control
@@ -9,7 +10,8 @@ SANITIZED_MOCK_TARGET := build/test-mock-kvm-sanitized
 CONTROL_MOCK_TARGET := build/test-mock-control
 CONTROL_MOCK_SANITIZED_TARGET := build/test-mock-control-sanitized
 ABI_FUZZ_TARGET := build/fuzz-abi
-.PHONY: all test probe mock-test abi-test abi-fuzz-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
+PROTOCOL_FUZZ_TARGET := build/fuzz-protocol
+.PHONY: all test probe mock-test abi-test abi-fuzz-test protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -38,6 +40,11 @@ $(ABI_FUZZ_TARGET): fuzz_abi.c mf_vmm_abi.h
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer -o $@ fuzz_abi.c
 abi-fuzz-test: $(ABI_FUZZ_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(ABI_FUZZ_TARGET)
+$(PROTOCOL_FUZZ_TARGET): fuzz_protocol_libfuzzer.c mf_vmm_abi.h
+	mkdir -p build
+	$(CLANG) -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -o $@ fuzz_protocol_libfuzzer.c
+protocol-fuzz-smoke: $(PROTOCOL_FUZZ_TARGET)
+	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(PROTOCOL_FUZZ_TARGET) -runs=50000 -max_len=128 -timeout=2
 sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
 control-mock-test: $(CONTROL_MOCK_TARGET)
