@@ -68,7 +68,7 @@ jobs:
   launch:
     needs: qualify
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - name: Check that private dashboard access is configured
         id: auth
@@ -153,7 +153,6 @@ jobs:
         env:
           ASSISTANT_TOKEN: ${{ secrets.MATRIXFLOW_ASSISTANT_TOKEN }}
           OLLAMA_HOST: "http://127.0.0.1:11434"
-          MATRIXFLOW_MODEL: ${{ env.MATRIXFLOW_MODEL }}
           PYTHONPATH: experiments/agent_assistant:experiments/agent_network
         shell: bash
         run: |
