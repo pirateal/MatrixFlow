@@ -9,6 +9,7 @@ The lattice uses periodic boundaries.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import time
@@ -192,6 +193,50 @@ def unpack_fp4(packed: bytearray, cell_count: int) -> bytearray:
         value = packed[i >> 1]
         cells[i] = (value >> 4) & 0x0F if i & 1 else value & 0x0F
     return cells
+
+
+
+def build_worker_payload(blocks: dict[tuple[int, int, int], Block],
+                         dims: tuple[int, int, int],
+                         grid: tuple[int, int, int],
+                         coord: tuple[int, int, int]) -> dict:
+    """Build a compact FP4 halo message for one HyperCloud worker task."""
+    nx, ny, nz = dims
+    px, py, pz = grid
+    lx, ly, lz = nx // px, ny // py, nz // pz
+    if coord not in blocks:
+        raise ValueError("unknown_partition_coordinate")
+    bx, by, bz = coord
+    hx, hy, hz = lx + 2, ly + 2, lz + 2
+    halo = bytearray(hx * hy * hz)
+    for z in range(hz):
+        gz = (bz * lz + z - 1) % nz
+        sbz, lz_src = divmod(gz, lz)
+        for y in range(hy):
+            gy = (by * ly + y - 1) % ny
+            sby, ly_src = divmod(gy, ly)
+            for x in range(hx):
+                gx = (bx * lx + x - 1) % nx
+                sbx, lx_src = divmod(gx, lx)
+                source = blocks[(sbx, sby, sbz)].core
+                halo[flat_index(x, y, z, hx, hy)] = source[
+                    flat_index(lx_src, ly_src, lz_src, lx, ly)
+                ]
+    packed = pack_fp4(halo)
+    return {
+        "core_shape": [lx, ly, lz],
+        "halo_fp4_base64": base64.b64encode(packed).decode("ascii"),
+    }
+
+
+def worker_result_to_block(coord: tuple[int, int, int], result: dict,
+                           core_shape: tuple[int, int, int]) -> Block:
+    """Validate and decode a worker's packed FP4 partition result."""
+    packed = base64.b64decode(result["core_fp4_base64"], validate=True)
+    count = core_shape[0] * core_shape[1] * core_shape[2]
+    if digest(packed) != result.get("core_sha256"):
+        raise ValueError("worker_result_digest_mismatch")
+    return Block(coord, unpack_fp4(packed, count))
 
 
 def digest(cells: bytearray) -> str:
