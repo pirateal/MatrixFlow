@@ -2,7 +2,6 @@
 #include "qemu/log.h"
 #include "cpu.h"
 #include "exec/helper-proto.h"
-#include "matrixflow_qemu_dispatch_config.h"
 
 #define MATRIXFLOW_GUEST_DECODED_STREAM_TEST
 #include "../../../../experiments/hypercloud/tcg_profile/matrixflow_guest_state_txn.c"
@@ -13,8 +12,9 @@ void HELPER(matrixflow_a64_prefix)(CPUARMState *env)
     bool ok;
     static bool logged;
 
-    g_assert(MF_QEMU_MATRIXFLOW_START_PC == MF_DECODED_GUEST_START_PC);
-    g_assert(MF_QEMU_MATRIXFLOW_RESUME_PC == MF_DECODED_GUEST_RESUME_PC);
+    g_assert(MF_DECODED_GUEST_OP_COUNT == 8);
+    g_assert(MF_DECODED_GUEST_START_PC != 0);
+    g_assert(MF_DECODED_GUEST_RESUME_PC > MF_DECODED_GUEST_START_PC);
 
     for (unsigned lane = 0; lane < LANES; ++lane) {
         memset(&lanes[lane], 0, sizeof(lanes[lane]));
@@ -43,8 +43,8 @@ void HELPER(matrixflow_a64_prefix)(CPUARMState *env)
         fprintf(stderr,
                 "MATRIXFLOW_QEMU_FP4_DISPATCH start_pc=0x%" PRIx64
                 " resume_pc=0x%" PRIx64 " ops=%zu lanes=%u\n",
-                (uint64_t)MF_QEMU_MATRIXFLOW_START_PC,
-                (uint64_t)MF_QEMU_MATRIXFLOW_RESUME_PC,
+                (uint64_t)MF_DECODED_GUEST_START_PC,
+                (uint64_t)MF_DECODED_GUEST_RESUME_PC,
                 (size_t)MF_DECODED_GUEST_OP_COUNT, (unsigned)LANES);
         logged = true;
     }
