@@ -39,7 +39,6 @@ cat > user-data <<EOF
 #cloud-config
 hostname: matrixflow-linux-guest
 users:
-  - default
   - name: debian
     groups: [sudo]
     shell: /bin/bash
@@ -67,8 +66,8 @@ sudo qemu-system-x86_64 \
   -machine q35 -drive "file=$IMAGE,if=virtio,format=qcow2,cache=none" \
   -drive "file=$SEED,if=virtio,format=raw,readonly=on" \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22 \
-  -device virtio-net-pci,netdev=net0 -nographic \
-  -serial "file:$SERIAL" -display none -daemonize -pidfile "$PIDFILE"
+  -device virtio-net-pci,netdev=net0 -serial "file:$SERIAL" \
+  -display none -monitor none -daemonize -pidfile "$PIDFILE"
 
 SSH=(ssh -i "$KEY" -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 debian@127.0.0.1)
 ready=0
