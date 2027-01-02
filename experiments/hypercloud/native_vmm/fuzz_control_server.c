@@ -35,6 +35,7 @@ static int fuzz_ioctl(int fd, unsigned long request, ...) {
 
 static int fuzz_dispatch(const void *request, size_t request_size,
                          struct mf_vmm_abi_result *response) {
+    if (request == NULL || request_size == 0 || response == NULL) return -1;
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0) return -1;
     int status = 0;
