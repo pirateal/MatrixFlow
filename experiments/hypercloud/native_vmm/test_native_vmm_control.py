@@ -58,13 +58,14 @@ class NativeVmmControlTests(unittest.TestCase):
             proc = self.start_server(path)
             try:
                 client = NativeVmmClient(str(path))
-                try:
-                    vm_id = client.create_vm()
-                except NativeVmmError as exc:
+                kvm_available = bool(client.query()["capabilities"] & 1)
+                if not kvm_available:
                     # Hosted runners commonly do not expose /dev/kvm. The
                     # service must fail cleanly rather than fabricate a VM.
-                    self.assertRegex(str(exc), r"status -(?:2|13|19|93|95)")
+                    with self.assertRaises(NativeVmmError):
+                        client.create_vm()
                 else:
+                    vm_id = client.create_vm()
                     self.assertGreater(vm_id, 0)
                     client.destroy_vm(vm_id)
                     with self.assertRaisesRegex(NativeVmmError, "status -2"):
