@@ -68,4 +68,4 @@ Workers keep the token out of prompts and model context. The server never return
 
 ## Qualification
 
-Automated tests cover worker registration, token rejection, queue assignment, job ownership, streaming chunk cursors, lease heartbeat, completion/failure, and dashboard HTTP integration. The manual remote-worker workflow still needs a live session URL and its temporary enrolment token before an eight-runner end-to-end test can be performed.
+Automated tests cover worker registration, token rejection, queue assignment, job ownership, streaming chunk cursors, lease heartbeat, completion/failure, metrics persistence, offline-worker reassignment, and dashboard HTTP integration. A live CPU-only Ollama test has also run a real `qwen2.5:1.5b` inference through the worker daemon and controller relay successfully: [run #53254561302](https://github.com/pirateal/MatrixFlow/actions/runs/53254561302). This live test used one worker and a local test controller. The eight-runner persistent workflow still needs a live dashboard URL and temporary enrolment token before its full remote cohort can be qualified.
