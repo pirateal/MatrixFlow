@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
+
 typedef struct block_record {
     uint64_t pc;
     uint64_t insns;
