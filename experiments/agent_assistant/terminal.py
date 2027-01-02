@@ -39,7 +39,7 @@ def ask(url, model, history, timeout):
 def main():
     p=argparse.ArgumentParser(description="MatrixFlow streaming agent terminal")
     p.add_argument("--url",default=os.environ.get("MATRIXFLOW_OLLAMA_URL",os.environ.get("OLLAMA_HOST","http://127.0.0.1:11434")))
-    p.add_argument("--model",default=os.environ.get("MATRIXFLOW_MODEL","qwen2.5-coder:3b"))
+    p.add_argument("--model",default=os.environ.get("MATRIXFLOW_MODEL","deepseek-coder:1.3b"))
     p.add_argument("--timeout",type=int,default=300); a=p.parse_args()
     if "://" not in a.url:
         a.url="http://"+a.url
