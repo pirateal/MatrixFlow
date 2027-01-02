@@ -72,14 +72,16 @@ def main() -> int:
                     local = sum(x["local_update_one_pass_median_seconds"] for x in values) / len(values)
                     end_to_end = sum(x["end_to_end_two_pass_median_seconds"] for x in values) / len(values)
                     errors = [x["relative_output_error"] for x in values]
-                    speedups = [x["speedup_vs_single_thread_same_tile"] for x in values]
+                    local_speedups = [x["local_update_speedup_vs_single_thread"] for x in values]
+                    end_speedups = [x["end_to_end_speedup_vs_single_thread"] for x in values]
                     rows.append({
                         "tile_size": tile,
                         "threads": threads,
                         "mean_local_update_one_pass_seconds": local,
                         "mean_end_to_end_seconds": end_to_end,
                         "end_to_end_speed_ratio_vs_numpy": reference_seconds / max(end_to_end, 1e-15),
-                        "mean_parallel_speedup_vs_single_thread": sum(speedups) / len(speedups),
+                        "mean_parallel_speedup_local_vs_single_thread": sum(local_speedups) / len(local_speedups),
+                        "mean_parallel_speedup_end_to_end_vs_single_thread": sum(end_speedups) / len(end_speedups),
                         "max_relative_output_error": max(errors),
                     })
             aggregates.append({
@@ -105,7 +107,7 @@ def main() -> int:
             "The local-update timing excludes the FFT; end-to-end timing includes two local passes and two NumPy phase-manifold projections.",
             "The C11/OpenMP kernel avoids full-size neighbour masks and per-element index/neighbour arrays.",
             "The end-to-end speed ratio compares native OpenMP local updates plus NumPy FFT projection against the vectorised NumPy full-mask reference.",
-            "Parallel speedup is measured against one native thread at the same tile size on the same runner.",
+            "Local-stage parallel speedup compares one local C pass against one thread at the same tile size; end-to-end parallel speedup also includes both FFT projections.",
             "The experiment uses hosted CPU workers and is not a controlled cross-processor ranking.",
         ],
     }
@@ -130,15 +132,15 @@ def main() -> int:
             lines.append(
                 f"| {item['dimension']:,} | {item['topology']} | {row['tile_size']} | "
                 f"{row['threads']} | {row['mean_local_update_one_pass_seconds']:.6f} s | "
-                f"{row['mean_parallel_speedup_vs_single_thread']:.2f}× |"
+                f"{row['mean_parallel_speedup_local_vs_single_thread']:.2f}× |"
             )
 
     lines += [
         "",
         "## End-to-end local update plus FFT",
         "",
-        "| Samples | Layout | Tile | Threads | End-to-end median | Speed ratio vs NumPy reference | Max relative error |",
-        "|---:|---|---:|---:|---:|---:|---:|",
+        "| Samples | Layout | Tile | Threads | End-to-end median | Speed ratio vs NumPy reference | End-to-end speedup vs 1 thread | Max relative error |",
+        "|---:|---|---:|---:|---:|---:|---:|---:|",
     ]
     for item in aggregates:
         for row in item["configurations"]:
@@ -146,6 +148,7 @@ def main() -> int:
                 f"| {item['dimension']:,} | {item['topology']} | {row['tile_size']} | "
                 f"{row['threads']} | {row['mean_end_to_end_seconds']:.6f} s | "
                 f"{row['end_to_end_speed_ratio_vs_numpy']:.2f}× | "
+                f"{row['mean_parallel_speedup_end_to_end_vs_single_thread']:.2f}× | "
                 f"{row['max_relative_output_error']:.2e} |"
             )
     lines += [
