@@ -106,6 +106,6 @@ int main(int argc,char**argv){unsigned n=4;int reps=5;bool quick=false;for(int i
  std::cout<<"resolution,primitives,profile,threads,tile_px,direct_mt_ms,threaded_tile_ms,pool_render_ms,bin_ms,pool_total_ms,direct_over_pool_total,pool_startup_ms,nonempty_tiles,primitive_tile_refs,checksum\n";
  const int sizes[]={64,128,256};const int widths[]={640,1280,1920,3840},heights[]={360,720,1080,2160},counts[]={500,1000,1800,3000};int lim=quick?1:4,profiles=quick?1:3;
  for(int r=0;r<lim;++r)for(int profile=0;profile<profiles;++profile)for(int tile:sizes)mvf::run_case(widths[r],heights[r],counts[r],profile,n,tile,reps,pool,startup);
- std::cout<<"mode,resolution,primitives,profile,threads,tile_px,bin_rebuild_ms,row_pool_ms,morton_pool_ms,row_total_ms,morton_total_ms,nonempty_tiles,primitive_tile_refs\\n";
+ std::cout<<"mode,resolution,primitives,profile,threads,tile_px,bin_rebuild_ms,row_pool_ms,morton_pool_ms,row_total_ms,morton_total_ms,nonempty_tiles,primitive_tile_refs\n";
  for(int r=0;r<lim;++r)for(int profile=0;profile<profiles;++profile)for(int tile:sizes)mvf::run_reuse_case(widths[r],heights[r],counts[r],profile,n,tile,reps,pool);
 }
