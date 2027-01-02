@@ -9,6 +9,9 @@ CMD_QUERY = 9
 CMD_RAM_ALLOC = 10
 CMD_RAM_FREE = 11
 CMD_VM_RUN_DEMO = 12
+CMD_VCPU_CREATE = 6
+CMD_VCPU_RUN = 7
+CMD_VCPU_STOP = 8
 CMD_MEMORY_SLOT_SET = 4
 CMD_MEMORY_SLOT_REMOVE = 5
 HEADER = struct.Struct("=IHHIIII")
@@ -16,6 +19,7 @@ REQUEST = struct.Struct("=IHHIIIIQQQ")
 MEMORY_SLOT = struct.Struct("=IHHIIIIQIIQQQ")
 RESULT = struct.Struct("=IHHIIIIIIQQ")
 MAX_MEMORY_SLOTS = 32
+MAX_VCPUS = 16
 MAX_GUEST_RAM_PER_VM = 256 * 1024 * 1024
 
 
@@ -101,6 +105,36 @@ class NativeVmmClient:
         status, _, _ = self._request(3, vm_id)
         if status != 0:
             raise NativeVmmError(f"VM destruction failed with status {status}")
+
+    def create_vcpu(self, vm_id: int, vcpu_id: int) -> int:
+        self._uint(vm_id, "vm_id")
+        if not isinstance(vcpu_id, int) or not 0 <= vcpu_id < MAX_VCPUS:
+            raise ValueError("vcpu_id is outside the supported range")
+        status, created_id, _ = self._request(CMD_VCPU_CREATE, vm_id, vcpu_id)
+        if status != 0:
+            raise NativeVmmError(f"vCPU creation failed with status {status}")
+        if created_id != vcpu_id:
+            raise NativeVmmError("VMM returned an unexpected vCPU identity")
+        return created_id
+
+    def run_vcpu(self, vm_id: int, vcpu_id: int) -> dict:
+        self._uint(vm_id, "vm_id")
+        if not isinstance(vcpu_id, int) or not 0 <= vcpu_id < MAX_VCPUS:
+            raise ValueError("vcpu_id is outside the supported range")
+        status, value, exits = self._request(CMD_VCPU_RUN, vm_id, vcpu_id)
+        if status != 0:
+            raise NativeVmmError(f"vCPU execution failed with status {status}")
+        if value != 42 or exits not in (1, 2):
+            raise NativeVmmError("vCPU returned an invalid fixed-demo exit result")
+        return {"value": value, "exits": exits}
+
+    def stop_vcpu(self, vm_id: int, vcpu_id: int) -> None:
+        self._uint(vm_id, "vm_id")
+        if not isinstance(vcpu_id, int) or not 0 <= vcpu_id < MAX_VCPUS:
+            raise ValueError("vcpu_id is outside the supported range")
+        status, _, _ = self._request(CMD_VCPU_STOP, vm_id, vcpu_id)
+        if status != 0:
+            raise NativeVmmError(f"vCPU stop failed with status {status}")
 
     def run_demo_guest(self, vm_id: int) -> dict:
         self._uint(vm_id, "vm_id")
