@@ -9,71 +9,215 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+
 #define GUEST_MEM_SIZE 4096u
 #define PIO_PORT 0x00f1u
 #define PIO_VALUE 0x2au
-static void usage(const char *n){fprintf(stderr,"Usage: %s --probe | --self-test | --run\n",n);}
-static int self_test(void){
+
+static void usage(const char *name) {
+    fprintf(stderr, "Usage: %s --probe | --self-test | --run\n", name);
+}
+
+static int self_test(void) {
 #if defined(__x86_64__)
- puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=x86_64 backend=kvm-api");
+    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=x86_64 backend=kvm-api");
 #elif defined(__aarch64__)
- puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=not-yet-implemented");
+    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=not-yet-implemented");
 #else
- puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=unsupported backend=not-yet-implemented");
+    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=unsupported backend=not-yet-implemented");
 #endif
- return 0;
+    return 0;
 }
-static int probe(void){
- int fd=open("/dev/kvm",O_RDWR|O_CLOEXEC);
- if(fd<0){printf("{\"kvm_device\":false,\"usable\":false,\"reason\":\"%s\"}\n",strerror(errno));return 0;}
- int v=ioctl(fd,KVM_GET_API_VERSION,0),e=errno;close(fd);
- if(v<0){printf("{\"kvm_device\":true,\"usable\":false,\"reason\":\"%s\"}\n",strerror(e));return 0;}
- printf("{\"kvm_device\":true,\"usable\":%s,\"api_version\":%d}\n",v==KVM_API_VERSION?"true":"false",v);
- return v==KVM_API_VERSION?0:1;
+
+static int probe(void) {
+    int fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        printf("{\"kvm_device\":false,\"usable\":false,\"reason\":\"%s\"}\n", strerror(errno));
+        return 0;
+    }
+
+    int version = ioctl(fd, KVM_GET_API_VERSION, 0);
+    int saved_errno = errno;
+    close(fd);
+    if (version < 0) {
+        printf("{\"kvm_device\":true,\"usable\":false,\"reason\":\"%s\"}\n", strerror(saved_errno));
+        return 0;
+    }
+
+    printf("{\"kvm_device\":true,\"usable\":%s,\"api_version\":%d}\n",
+           version == KVM_API_VERSION ? "true" : "false", version);
+    return version == KVM_API_VERSION ? 0 : 1;
 }
+
 #if defined(__x86_64__)
-static int run_guest(void){
- int k=-1,vm=-1,vcpu=-1,rc=1;void *mem=MAP_FAILED,*run=MAP_FAILED;size_t run_size=0;
- k=open("/dev/kvm",O_RDWR|O_CLOEXEC);
- if(k<0){fprintf(stderr,"KVM_UNAVAILABLE: %s\n",strerror(errno));return 77;}
- int api=ioctl(k,KVM_GET_API_VERSION,0);
- if(api!=KVM_API_VERSION){fprintf(stderr,"KVM_UNAVAILABLE: KVM API %d\n",api);goto out;}
- vm=ioctl(k,KVM_CREATE_VM,0);if(vm<0){perror("KVM_CREATE_VM");goto out;}
- mem=mmap(NULL,GUEST_MEM_SIZE,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
- if(mem==MAP_FAILED){perror("mmap guest");goto out;}
- const uint8_t code[]={0xb0,PIO_VALUE,0xe6,PIO_PORT,0xf4};memcpy(mem,code,sizeof(code));
- struct kvm_userspace_memory_region region={.slot=0,.guest_phys_addr=0,.memory_size=GUEST_MEM_SIZE,.userspace_addr=(uint64_t)(uintptr_t)mem};
- if(ioctl(vm,KVM_SET_USER_MEMORY_REGION,&region)<0){perror("KVM_SET_USER_MEMORY_REGION");goto out;}
- vcpu=ioctl(vm,KVM_CREATE_VCPU,0);if(vcpu<0){perror("KVM_CREATE_VCPU");goto out;}
- int ms=ioctl(k,KVM_GET_VCPU_MMAP_SIZE,0);if(ms<=0){perror("KVM_GET_VCPU_MMAP_SIZE");goto out;}run_size=(size_t)ms;
- run=mmap(NULL,run_size,PROT_READ|PROT_WRITE,MAP_SHARED,vcpu,0);if(run==MAP_FAILED){perror("mmap kvm_run");goto out;}
- struct kvm_sregs s;if(ioctl(vcpu,KVM_GET_SREGS,&s)<0){perror("KVM_GET_SREGS");goto out;}s.cs.base=0;s.cs.selector=0;
- if(ioctl(vcpu,KVM_SET_SREGS,&s)<0){perror("KVM_SET_SREGS");goto out;}
- struct kvm_regs regs={.rip=0,.rflags=2};if(ioctl(vcpu,KVM_SET_REGS,&regs)<0){perror("KVM_SET_REGS");goto out;}
- struct kvm_run *kr=(struct kvm_run*)run;bool pio=false,hlt=false;
- for(unsigned i=0;i<8;i++){
-  if(ioctl(vcpu,KVM_RUN,0)<0){if(errno==EINTR)continue;perror("KVM_RUN");goto out;}
-  if(kr->exit_reason==KVM_EXIT_IO){
-   if(kr->io.direction!=KVM_EXIT_IO_OUT||kr->io.port!=PIO_PORT||kr->io.size!=1||kr->io.count!=1){fprintf(stderr,"Unexpected guest I/O exit\n");goto out;}
-   uint8_t value=*((uint8_t*)run+kr->io.data_offset);if(value!=PIO_VALUE){fprintf(stderr,"Guest PIO mismatch: %u\n",value);goto out;}pio=true;
-  }else if(kr->exit_reason==KVM_EXIT_HLT){hlt=true;break;}
-  else{fprintf(stderr,"Unexpected KVM exit: %u\n",kr->exit_reason);goto out;}
- }
- if(pio&&hlt){puts("MATRIXFLOW_NATIVE_KVM_GUEST_PASS pio=42 hlt=observed");rc=0;}else fprintf(stderr,"Guest did not complete PIO/HLT sequence\n");
-out:
- if(run!=MAP_FAILED)munmap(run,run_size);if(vcpu>=0)close(vcpu);if(mem!=MAP_FAILED)munmap(mem,GUEST_MEM_SIZE);if(vm>=0)close(vm);if(k>=0)close(k);return rc;
+static int run_guest(void) {
+    int kvm_fd = -1;
+    int vm_fd = -1;
+    int vcpu_fd = -1;
+    int result = 1;
+    void *guest_mem = MAP_FAILED;
+    void *run_area = MAP_FAILED;
+    size_t run_size = 0;
+
+    kvm_fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (kvm_fd < 0) {
+        fprintf(stderr, "KVM_UNAVAILABLE: %s\n", strerror(errno));
+        return 77;
+    }
+
+    int api_version = ioctl(kvm_fd, KVM_GET_API_VERSION, 0);
+    if (api_version != KVM_API_VERSION) {
+        fprintf(stderr, "KVM_UNAVAILABLE: KVM API %d\n", api_version);
+        goto cleanup;
+    }
+
+    vm_fd = ioctl(kvm_fd, KVM_CREATE_VM, 0);
+    if (vm_fd < 0) {
+        perror("KVM_CREATE_VM");
+        goto cleanup;
+    }
+
+    guest_mem = mmap(NULL, GUEST_MEM_SIZE, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (guest_mem == MAP_FAILED) {
+        perror("mmap guest memory");
+        goto cleanup;
+    }
+
+    /* Fixed real-mode guest: OUT 0xF1, AL followed by HLT. */
+    const uint8_t guest_code[] = {0xb0, PIO_VALUE, 0xe6, PIO_PORT, 0xf4};
+    memcpy(guest_mem, guest_code, sizeof(guest_code));
+
+    struct kvm_userspace_memory_region region = {
+        .slot = 0,
+        .guest_phys_addr = 0,
+        .memory_size = GUEST_MEM_SIZE,
+        .userspace_addr = (uint64_t)(uintptr_t)guest_mem
+    };
+    if (ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) {
+        perror("KVM_SET_USER_MEMORY_REGION");
+        goto cleanup;
+    }
+
+    vcpu_fd = ioctl(vm_fd, KVM_CREATE_VCPU, 0);
+    if (vcpu_fd < 0) {
+        perror("KVM_CREATE_VCPU");
+        goto cleanup;
+    }
+
+    int mmap_size = ioctl(kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
+    if (mmap_size <= 0) {
+        perror("KVM_GET_VCPU_MMAP_SIZE");
+        goto cleanup;
+    }
+    run_size = (size_t)mmap_size;
+
+    run_area = mmap(NULL, run_size, PROT_READ | PROT_WRITE, MAP_SHARED, vcpu_fd, 0);
+    if (run_area == MAP_FAILED) {
+        perror("mmap kvm_run");
+        goto cleanup;
+    }
+
+    struct kvm_sregs sregs;
+    if (ioctl(vcpu_fd, KVM_GET_SREGS, &sregs) < 0) {
+        perror("KVM_GET_SREGS");
+        goto cleanup;
+    }
+    sregs.cs.base = 0;
+    sregs.cs.selector = 0;
+    if (ioctl(vcpu_fd, KVM_SET_SREGS, &sregs) < 0) {
+        perror("KVM_SET_SREGS");
+        goto cleanup;
+    }
+
+    struct kvm_regs regs = {.rip = 0, .rflags = 0x2};
+    if (ioctl(vcpu_fd, KVM_SET_REGS, &regs) < 0) {
+        perror("KVM_SET_REGS");
+        goto cleanup;
+    }
+
+    struct kvm_run *run = (struct kvm_run *)run_area;
+    bool saw_pio = false;
+    bool saw_hlt = false;
+
+    for (unsigned int exits = 0; exits < 8; ++exits) {
+        if (ioctl(vcpu_fd, KVM_RUN, 0) < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            perror("KVM_RUN");
+            goto cleanup;
+        }
+
+        if (run->exit_reason == KVM_EXIT_IO) {
+            if (run->io.direction != KVM_EXIT_IO_OUT ||
+                run->io.port != PIO_PORT ||
+                run->io.size != 1 ||
+                run->io.count != 1) {
+                fprintf(stderr, "Unexpected guest I/O exit\n");
+                goto cleanup;
+            }
+            uint8_t value = *((uint8_t *)run_area + run->io.data_offset);
+            if (value != PIO_VALUE) {
+                fprintf(stderr, "Guest PIO mismatch: %u\n", value);
+                goto cleanup;
+            }
+            saw_pio = true;
+        } else if (run->exit_reason == KVM_EXIT_HLT) {
+            saw_hlt = true;
+            break;
+        } else {
+            fprintf(stderr, "Unexpected KVM exit: %u\n", run->exit_reason);
+            goto cleanup;
+        }
+    }
+
+    if (saw_pio && saw_hlt) {
+        puts("MATRIXFLOW_NATIVE_KVM_GUEST_PASS pio=42 hlt=observed");
+        result = 0;
+    } else {
+        fprintf(stderr, "Guest did not complete expected PIO/HLT sequence\n");
+    }
+
+cleanup:
+    if (run_area != MAP_FAILED) {
+        munmap(run_area, run_size);
+    }
+    if (vcpu_fd >= 0) {
+        close(vcpu_fd);
+    }
+    if (guest_mem != MAP_FAILED) {
+        munmap(guest_mem, GUEST_MEM_SIZE);
+    }
+    if (vm_fd >= 0) {
+        close(vm_fd);
+    }
+    if (kvm_fd >= 0) {
+        close(kvm_fd);
+    }
+    return result;
 }
 #endif
-int main(int argc,char **argv){
- if(argc!=2){usage(argv[0]);return 2;}
- if(!strcmp(argv[1],"--self-test"))return self_test();
- if(!strcmp(argv[1],"--probe"))return probe();
- if(!strcmp(argv[1],"--run")){
+
+int main(int argc, char **argv) {
+    if (argc != 2) {
+        usage(argv[0]);
+        return 2;
+    }
+    if (strcmp(argv[1], "--self-test") == 0) {
+        return self_test();
+    }
+    if (strcmp(argv[1], "--probe") == 0) {
+        return probe();
+    }
+    if (strcmp(argv[1], "--run") == 0) {
 #if defined(__x86_64__)
- return run_guest();
+        return run_guest();
 #else
- fprintf(stderr,"KVM_RUN_BACKEND_UNAVAILABLE: native vCPU backend currently x86_64 only\n");return 77;
+        fprintf(stderr, "KVM_RUN_BACKEND_UNAVAILABLE: native vCPU backend currently x86_64 only\n");
+        return 77;
 #endif
- }
- usage(argv[0]);return 2;
+    }
+    usage(argv[0]);
+    return 2;
 }
