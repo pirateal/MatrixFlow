@@ -103,3 +103,10 @@ The mock harness now runs both valid and deliberately malformed guest-exit cases
 The x86-64 PIO handler now validates the KVM-provided I/O data offset against the mapped `kvm_run` length before dereferencing it. Both architecture backends reject a vCPU run mapping smaller than `struct kvm_run` before attempting `KVM_RUN`. The mock suite injects a PIO data offset of `UINT64_MAX` on x86-64, an invalid MMIO width on ARM64, and a too-small run mapping on both architectures; all must be rejected without running the vCPU or reading outside the mapping.
 
 **Run:** [53245983871](https://github.com/pirateal/MatrixFlow/actions/runs/53245983871) — strict builds and deterministic tests passed on x86-64 and ARM64. Actual hardware KVM remains unavailable in these hosted jobs.
+
+
+## Cleanup-path qualification — 2027-01-02
+
+The mocked KVM harness now counts descriptor closes and memory unmaps. It asserts that the vCPU, VM and KVM descriptors are closed on all exercised paths, that both mappings are unmapped after normal execution and guest-exit failures, and that the guest arena is still unmapped when an undersized `kvm_run` mapping is rejected before the run mapping is created.
+
+**Run:** [53246200751](https://github.com/pirateal/MatrixFlow/actions/runs/53246200751) — x86-64 and ARM64 strict builds, guest-path simulations, malformed-exit rejection, run-mapping bounds and cleanup checks all passed. Real KVM execution remains explicitly skipped because the hosted runners do not expose usable `/dev/kvm`.
