@@ -227,8 +227,15 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_RAM_FREE, vm_id, token, 0);
     if (send_request(&request, -EBUSY) != 0) return 1;
 
+    request_init(&request, MF_VMM_ABI_CMD_RAM_ALLOC, vm_id, page, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 || response.status != 0) return 1;
+    uint64_t token2 = response.value0;
+    slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, vm_id, 1, 0, page, token2);
+    if (send_slot(&slot, -EEXIST) != 0) return 1; /* overlapping GPA */
     slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, vm_id, 1, page, page, token);
-    if (send_slot(&slot, -EEXIST) != 0) return 1;
+    if (send_slot(&slot, -EEXIST) != 0) return 1; /* same backing alias */
+    request_init(&request, MF_VMM_ABI_CMD_RAM_FREE, vm_id, token2, 0);
+    if (send_request(&request, 0) != 0) return 1;
 
     slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE, vm_id, 0, 0, 0, 0);
     if (send_slot(&slot, 0) != 0) return 1;
@@ -238,7 +245,7 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0) return 1;
     if (bad_region || set_region_calls != 1 || remove_region_calls != 1 ||
-        unmap_calls != 1 || close_calls != 2) return 1;
+        unmap_calls != 2 || close_calls != 2) return 1;
 
     /* A VM destroyed with a still-registered slot must close the VM fd before
        unmapping the backing, allowing the kernel to drop its reference first. */
@@ -253,7 +260,7 @@ int main(void) {
     if (send_slot(&slot, 0) != 0) return 1;
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0) return 1;
-    if (!vm_fd_closed || unmap_calls != 2 || bad_region) return 1;
+    if (!vm_fd_closed || unmap_calls != 3 || bad_region) return 1;
 
     /* Exercise the complete control-managed vCPU path with deterministic KVM
        responses: fixed guest, expected PIO/HLT or ARM64 MMIO exit, cleanup. */
@@ -274,6 +281,6 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region) return 1;
 
-    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected busy_free=rejected vm_teardown=ordered control_guest=42 vcpu_cleanup=ok");
+    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 vcpu_cleanup=ok");
     return 0;
 }
