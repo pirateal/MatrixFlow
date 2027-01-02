@@ -78,7 +78,7 @@ async def create_room(b:Room,req:Request):
  with db() as c:c.execute("INSERT INTO rooms VALUES(?,?,?,?)",(rid,b.name.strip(),u["id"],int(time.time())))
  return {"room":{"id":rid,"name":b.name.strip()}}
 class Hub:
- def __init__(self):self.rooms={}
+ def __init__(self):self.rooms={};self.names={}
  async def send(self,room,msg,exclude=None):
   dead=[]
   for uid,ws in list(self.rooms.get(room,{}).items()):
@@ -87,8 +87,8 @@ class Hub:
    except Exception:dead.append(uid)
   for uid in dead:self.rooms.get(room,{}).pop(uid,None)
  async def leave(self,room,uid):
-  p=self.rooms.get(room,{ });p.pop(uid,None)
-  if p:await self.send(room,{"type":"presence","users":list(p)})
+  p=self.rooms.get(room,{ });p.pop(uid,None);self.names.pop(uid,None)
+  if p:await self.send(room,{"type":"presence","users":[{"id":x,"name":self.names.get(x,"Guest")} for x in p]})
   else:self.rooms.pop(room,None)
 hub=Hub()
 @app.websocket("/ws/{room_id}")
@@ -103,8 +103,8 @@ async def socket(ws:WebSocket,room_id:str):
  if not r:await ws.close(code=4404);return
  peers=hub.rooms.setdefault(room_id,{})
  if len(peers)>=MAX_ROOM_PEERS and u["id"] not in peers:await ws.close(code=4429);return
- await ws.accept();peers[u["id"]]=ws
- await hub.send(room_id,{"type":"presence","users":list(peers)})
+ await ws.accept();peers[u["id"]]=ws;hub.names[u["id"]]=u["display_name"]
+ await hub.send(room_id,{"type":"presence","users":[{"id":x,"name":hub.names.get(x,"Guest")} for x in peers]})
  try:
   while True:
    m=await ws.receive_json()
