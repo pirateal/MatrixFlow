@@ -103,7 +103,7 @@
    <div class="stack">
     <pre id="agentOutput" class="terminal-output">Remote agent output will appear here. Start the worker workflow to connect agents.</pre>
     <textarea id="agentPrompt" class="field" rows="3" placeholder="Ask the selected specialist agent a question…"></textarea>
-    <div class="row"><button id="sendAgentPrompt" class="btn primary">Send to agent</button><span id="agentJobState" class="tiny muted">Idle</span></div>
+    <div class="row"><button id="sendAgentPrompt" class="btn primary">Send to agent</button><button id="clearAgentContext" class="btn ghost">Clear conversation</button><span id="agentJobState" class="tiny muted">Idle</span></div>
    </div>
   </div>
  </section>
@@ -122,6 +122,9 @@
  let remoteChunkCursor = 0;
  let remotePollTimer = null;
  let remoteJobBusy = false;
+ let activeRemoteWorker = null;
+ let activeRemotePrompt = "";
+ const remoteHistories = Object.create(null);
  const api = async (path, options={}) => {
   const headers = Object.assign({"Content-Type":"application/json"},options.headers||{});
   const response = await fetch(path,Object.assign({},options,{headers,cache:"no-store"}));
@@ -254,10 +257,12 @@
   const prompt=$("agentPrompt").value.trim(),worker_id=$("agentSelect").value;
   if(!prompt){$("agentJobState").textContent="Enter a prompt first.";return;}
   if(!worker_id){$("agentJobState").textContent="No online worker selected.";return;}
-  remoteJobBusy=true;$("sendAgentPrompt").disabled=true;$("agentJobState").textContent="Queuing…";
-  $("agentOutput").textContent="";
+  remoteJobBusy=true;$("sendAgentPrompt").disabled=true;$("clearAgentContext").disabled=true;$("agentJobState").textContent="Queuing…";
+  activeRemoteWorker=worker_id;activeRemotePrompt=prompt;
+  $("agentOutput").textContent+="\n\nyou> "+prompt+"\nagent> ";
+  const history=remoteHistories[worker_id]||[];
   try{
-   const result=await api("/api/v1/agents/jobs",{method:"POST",body:JSON.stringify({prompt,worker_id})});
+   const result=await api("/api/v1/agents/jobs",{method:"POST",body:JSON.stringify({prompt,worker_id,history})});
    activeRemoteJob=result.job.job_id;remoteChunkCursor=0;$("agentPrompt").value="";
    $("agentJobState").textContent="Queued on "+worker_id;
    pollRemoteJob();
@@ -275,7 +280,14 @@
    const ttft=m.time_to_first_token_ms?" · first token "+m.time_to_first_token_ms+" ms":"";
    $("agentJobState").textContent=job.status+(m.model?" · "+m.model:"")+speed+ttft+(job.error?" · "+job.error:"");
    if(job.status==="complete"||job.status==="failed"){
-    remoteJobBusy=false;$("sendAgentPrompt").disabled=false;activeRemoteJob=null;refreshAgents();return;
+    if(job.status==="complete"&&activeRemoteWorker){
+     const history=remoteHistories[activeRemoteWorker]||[];
+     history.push({role:"user",content:activeRemotePrompt},{role:"assistant",content:job.response||""});
+     remoteHistories[activeRemoteWorker]=history.slice(-8);
+    }
+    $("agentOutput").textContent+="\n";
+    remoteJobBusy=false;$("sendAgentPrompt").disabled=false;$("clearAgentContext").disabled=false;
+    activeRemoteJob=null;activeRemotePrompt="";activeRemoteWorker=null;refreshAgents();return;
    }
    remotePollTimer=setTimeout(pollRemoteJob,500);
   }catch(e){
@@ -389,6 +401,13 @@
  $("refreshBtn").onclick=refreshAll;
  $("refreshAgents").onclick=refreshAgents;
  $("sendAgentPrompt").onclick=sendAgentPrompt;
+ $("clearAgentContext").onclick=()=>{
+  if(remoteJobBusy)return;
+  const worker_id=$("agentSelect").value;
+  if(worker_id)delete remoteHistories[worker_id];
+  $("agentOutput").textContent="Conversation context cleared for "+(worker_id||"selected agent")+".";
+  $("agentJobState").textContent="Context cleared";
+ };
  $("agentPrompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendAgentPrompt()}});
  $("submitTask").onclick=createTask;
  $("newTaskBtn").onclick=()=>$("newPrompt").focus();
