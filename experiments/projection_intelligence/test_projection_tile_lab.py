@@ -35,9 +35,9 @@ def test_tile_scratch_estimate_scales_with_tile_not_field() -> None:
         for _topology, shape in topologies.items():
             for tile_size in TILE_SIZES:
                 effective = min(tile_size, dimension)
-                scratch = effective * 80
+                scratch = effective * 128
                 assert scratch < dimension * 16
-                assert scratch == effective * 80
+                assert scratch == effective * 128
 
 
 if __name__ == "__main__":
