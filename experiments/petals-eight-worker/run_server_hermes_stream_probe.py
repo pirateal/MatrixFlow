@@ -7,6 +7,16 @@ import hashlib
 import os
 import json
 
+import torch
+
+# Enforce the four-thread allocation inside the actual long-running worker process.
+MFC_TORCH_THREADS = int(os.environ.get("MFC_TORCH_THREADS", "4"))
+torch.set_num_threads(MFC_TORCH_THREADS)
+torch.set_num_interop_threads(1)
+if torch.get_num_threads() != 4:
+    raise RuntimeError(f"Expected exactly four PyTorch intra-op threads, got {torch.get_num_threads()}")
+print(f"WORKER_RUNTIME_CPU_THREADS=PASS intra={torch.get_num_threads()} interop={torch.get_num_interop_threads()}", flush=True)
+
 os.environ["GOLOG_LOG_LEVEL"] = "debug"
 
 from multiaddr import Multiaddr, protocols
