@@ -75,7 +75,7 @@ jobs:
             sysctl -n hw.ncpu | tee cross-os-output/logical-cpus.txt
             sysctl -n hw.memsize | tee cross-os-output/memory-bytes.txt
           else
-            systeminfo | findstr /B /C:"OS Name" /C:"OS Version" /C:"System Type" /C:"Processor(s)" > cross-os-output/os-version.txt
+            cmd.exe /c ver | tee cross-os-output/os-version.txt
           fi
       - name: Run MatrixFlow worker and distributed-compute tests
         shell: bash
