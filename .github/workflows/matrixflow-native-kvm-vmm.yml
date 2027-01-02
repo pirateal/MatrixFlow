@@ -84,8 +84,14 @@ jobs:
             sudo systemctl stop matrixflow-native-vmm.service >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-          sudo systemctl daemon-reload
+          if ! sudo systemctl daemon-reload; then
+            echo "SYSTEMD_MANAGER_DAEMON_RELOAD_FAILED"
+            sudo systemctl status --no-pager || true
+            sudo journalctl -n 40 --no-pager || true
+            exit 1
+          fi
           if ! sudo systemctl start matrixflow-native-vmm.service; then
+            echo "SYSTEMD_MANAGER_SERVICE_START_FAILED"
             sudo systemctl status matrixflow-native-vmm.service --no-pager || true
             sudo journalctl -u matrixflow-native-vmm.service -n 80 --no-pager || true
             exit 1
