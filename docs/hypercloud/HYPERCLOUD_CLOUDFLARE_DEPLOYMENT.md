@@ -89,11 +89,12 @@ Call the operator-only endpoint once, from a trusted admin machine:
 curl -sS -X POST "https://YOUR-WORKER.workers.dev/v1/admin/identities" \
   -H "Authorization: Bearer YOUR_PROVISIONING_SECRET" \
   -H "Content-Type: application/json" \
-  -d '{"identity":"research-agent","scopes":["status:read","tasks:submit","tasks:read"]}'
+  -d '{"identity":"research-agent","scopes":["status:read","tasks:submit","tasks:read"],"expiry_hours":168}'
 ```
 
-The response contains a one-time `mfai_...` token. Copy it directly into the
-AI's secret store. The database stores only its SHA-256 digest. Never put the
+The response contains a one-time `mfai_...` token. Credentials expire after
+168 hours by default; set `expiry_hours` between 1 and 720 when provisioning.
+Copy the token directly into the AI's secret store. The database stores only its SHA-256 digest. Never put the
 token in a prompt, source file, issue, workflow log, or Git commit. Revoke it
 immediately if exposed:
 
