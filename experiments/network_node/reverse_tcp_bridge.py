@@ -660,6 +660,8 @@ class BridgeController:
         self.result = threading.Event()
         self.result_record = {}
         self.route_count = 0
+        self.first_route_at = None
+        self.last_report_at = None
         self.closed = False
         self.done = threading.Event()
         self.connection_slots = threading.BoundedSemaphore(8)
@@ -786,6 +788,8 @@ class BridgeController:
             with self.lock:
                 if self.route_count >= 16:
                     raise PermissionError("controller route quota exceeded")
+                if self.first_route_at is None:
+                    self.first_route_at = time.monotonic()
                 self.route_count += 1
                 peer = self.muxes.get(target)
             if peer is None:
@@ -807,12 +811,28 @@ class BridgeController:
                 raise ValueError("invalid result digest")
             if not isinstance(count, int) or count <= 0 or count > 1 << 20:
                 raise ValueError("invalid result byte count")
+            request_count = metadata.get("request_bytes", count)
+            elapsed_ms = metadata.get("elapsed_ms")
+            if not isinstance(request_count, int) or request_count <= 0 or request_count > 1 << 20:
+                raise ValueError("invalid request byte count")
+            if elapsed_ms is not None and (
+                type(elapsed_ms) is not int or not 1 <= elapsed_ms <= 60000
+            ):
+                raise ValueError("invalid stream elapsed time")
             with self.lock:
                 if report_id in self.result_record:
                     raise PermissionError("duplicate route report")
-                self.result_record[report_id] = {
-                    "source": source, "bytes": count, "sha256": digest
+                self.last_report_at = time.monotonic()
+                record = {
+                    "source": source, "bytes": count, "request_bytes": request_count,
+                    "sha256": digest
                 }
+                if elapsed_ms is not None:
+                    record["elapsed_ms"] = elapsed_ms
+                    record["application_mib_s"] = round(
+                        (request_count + count) / (elapsed_ms / 1000.0) / (1024 * 1024), 3
+                    )
+                self.result_record[report_id] = record
                 report_count = len(self.result_record)
                 if report_count > self.expected_reports:
                     raise PermissionError("unexpected extra route report")
@@ -913,6 +933,7 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
                 payload = (b"MatrixFlow-remote-route:" + node_id.encode() +
                            b":" + str(index).encode() + b":" + bytes(range(256)) * 1024)
                 expected = payload.upper()
+                transfer_started = time.monotonic()
                 stream = mux.open_stream(
                     {"kind": "vport", "address": target_address,
                      "port": 19391}, timeout=25
@@ -935,19 +956,27 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
                     digest = hashlib.sha256(actual).hexdigest()
                     if actual != expected:
                         raise AssertionError("remote TCP response did not match expected bytes")
+                    elapsed_ms = max(1, round((time.monotonic() - transfer_started) * 1000))
                     report_id = f"{node_id}-{index}"
                     report = mux.open_stream(
                         {"kind": "report", "report_id": report_id, "result": "PASS",
-                         "bytes": len(actual), "sha256": digest}, timeout=10
+                         "bytes": len(actual), "request_bytes": len(payload),
+                         "elapsed_ms": elapsed_ms, "sha256": digest}, timeout=10
                     )
                     report.close()
                     if on_report_sent is not None:
                         on_report_sent(report_id)
+                    application_bytes = len(payload) + len(actual)
+                    stream_mib_s = application_bytes / (elapsed_ms / 1000.0) / (1024 * 1024)
                     print(json.dumps({"event": "REMOTE_WORKER_TCP_ROUTE_PASS",
                                       "report_id": report_id, "source": node_id,
-                                      "target": target_worker, "bytes": len(actual),
+                                      "target": target_worker, "request_bytes": len(payload),
+                                      "response_bytes": len(actual), "elapsed_ms": elapsed_ms,
+                                      "application_mib_s": round(stream_mib_s, 3),
                                       "sha256": digest}), flush=True)
-                    return {"report_id": report_id, "bytes": len(actual), "sha256": digest}
+                    return {"report_id": report_id, "bytes": len(actual),
+                            "request_bytes": len(payload), "elapsed_ms": elapsed_ms,
+                            "sha256": digest}
                 finally:
                     stream.close()
 
@@ -1005,6 +1034,28 @@ def controller_main(args):
             )
         time.sleep(0.5)
         print("REMOTE_TCP_ROUTE_PASS " + json.dumps(controller.result_record), flush=True)
+        request_bytes = sum(item.get("request_bytes", item["bytes"])
+                            for item in controller.result_record.values())
+        response_bytes = sum(item["bytes"] for item in controller.result_record.values())
+        wall_seconds = (
+            controller.last_report_at - controller.first_route_at
+            if controller.first_route_at is not None and controller.last_report_at is not None
+            else 0.0
+        )
+        total_application_bytes = request_bytes + response_bytes
+        bandwidth = {
+            "streams": len(controller.result_record),
+            "request_bytes": request_bytes,
+            "response_bytes": response_bytes,
+            "application_bytes_both_directions": total_application_bytes,
+            "wall_seconds": round(wall_seconds, 6),
+            "aggregate_application_mib_s": (
+                round(total_application_bytes / wall_seconds / (1024 * 1024), 3)
+                if wall_seconds > 0 else None
+            ),
+            "measurement": "controller-relayed TCP application goodput; request plus verified response bytes",
+        }
+        print("REMOTE_TCP_ROUTE_BANDWIDTH " + json.dumps(bandwidth), flush=True)
         return 0
     finally:
         controller.close()
