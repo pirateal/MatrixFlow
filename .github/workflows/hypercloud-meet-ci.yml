@@ -1,0 +1,53 @@
+name: HyperCloud Meet CI
+on:
+  push:
+    branches: [hypercloud-meet-v1]
+    paths: ['experiments/hypercloud_meet/**', '.github/workflows/hypercloud-meet-ci.yml']
+  pull_request:
+    paths: ['experiments/hypercloud_meet/**', '.github/workflows/hypercloud-meet-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: experiments/hypercloud_meet
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Compile
+        run: python -m py_compile app.py
+      - name: Guest access and room smoke test
+        run: |
+          python - <<'PY'
+          import os, tempfile
+          os.environ["MEET_DB"] = tempfile.mktemp(suffix=".sqlite3")
+          from fastapi.testclient import TestClient
+          from app import app
+          with TestClient(app) as c:
+              assert c.get("/api/health").json()["access"] == "open-guest"
+              assert c.get("/").status_code == 200
+              guest=c.post("/api/guest",json={})
+              assert guest.status_code == 200, guest.text
+              assert guest.json()["user"]["display_name"].startswith("Guest ")
+              assert c.get("/api/me").status_code == 200
+              assert c.get("/api/rooms").json()["rooms"][0]["id"] == "lobby"
+              assert c.post("/api/rooms",json={"name":"Open Room"}).status_code == 200
+              c2=TestClient(app)
+              assert c2.post("/api/guest",json={}).status_code == 200
+              assert c2.get("/api/rooms").status_code == 200
+          print("PASS: instant guest admission, session cookie, shared public rooms")
+          PY
