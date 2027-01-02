@@ -1,4 +1,4 @@
-name: MatrixFlow Project Assistant — CPU Runner + Cloudflare Dashboard
+name: MatrixFlow Project Assistant — Open 30-Minute CPU Session
 
 on:
   push:
@@ -17,7 +17,7 @@ on:
         default: "qwen2.5-coder:3b"
         type: string
       duration_minutes:
-        description: "How long to keep the dashboard session online (5-35 minutes)"
+        description: "Open public dashboard lifetime (5-35 minutes)"
         required: true
         default: "30"
         type: string
@@ -47,7 +47,7 @@ jobs:
           python -m py_compile experiments/agent_network/tool_calls.py
           python -m py_compile experiments/agent_network/tool_catalog.py
           python -m py_compile experiments/agent_network/public_tools.py
-      - name: Run task, policy and HTTP authentication tests
+      - name: Run assistant task, policy, rate-limit and API tests
         env:
           PYTHONPATH: experiments/agent_assistant:experiments/agent_network
         run: python -m unittest discover -s experiments/agent_assistant -p 'test_*.py' -v
@@ -57,8 +57,9 @@ jobs:
           from pathlib import Path
           import re
           page = Path("docs/assistant/index.html").read_text(encoding="utf-8")
-          assert "MATRIXFLOW / PROJECT ASSISTANT" in page
+          assert "OPEN PUBLIC TEST SESSION" in page
           assert "SpeechRecognition" in page and "speechSynthesis" in page
+          assert "accessToken" not in page
           scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
           assert len(scripts) == 1
           print(scripts[0])
@@ -68,37 +69,22 @@ jobs:
   launch:
     needs: qualify
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 42
     steps:
-      - name: Check that private dashboard access is configured
-        id: auth
-        env:
-          ASSISTANT_TOKEN: ${{ secrets.MATRIXFLOW_ASSISTANT_TOKEN }}
-        run: |
-          if [ -z "$ASSISTANT_TOKEN" ] || [ "${#ASSISTANT_TOKEN}" -lt 32 ]; then
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Dashboard not launched. Add a 32+ character MATRIXFLOW_ASSISTANT_TOKEN repository Actions secret."
-          else
-            echo "::add-mask::$ASSISTANT_TOKEN"
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Checkout MatrixFlow
-        if: steps.auth.outputs.enabled == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
-        if: steps.auth.outputs.enabled == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
       - name: Validate session configuration
-        if: steps.auth.outputs.enabled == 'true'
         env:
           MODEL_INPUT: ${{ inputs.model }}
           DURATION_INPUT: ${{ inputs.duration_minutes }}
         run: |
+          set -euo pipefail
           MODEL="${MODEL_INPUT:-qwen2.5-coder:3b}"
           DURATION="${DURATION_INPUT:-30}"
           [[ "$MODEL" =~ ^[A-Za-z0-9._:-]+$ ]] || { echo "Invalid model tag"; exit 1; }
@@ -108,13 +94,11 @@ jobs:
           echo "MATRIXFLOW_SESSION_MINUTES=$DURATION" >> "$GITHUB_ENV"
 
       - name: Install Ollama
-        if: steps.auth.outputs.enabled == 'true'
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           ollama --version
 
       - name: Start local CPU-only model runtime
-        if: steps.auth.outputs.enabled == 'true'
         env:
           CUDA_VISIBLE_DEVICES: "-1"
           HIP_VISIBLE_DEVICES: "-1"
@@ -142,23 +126,20 @@ jobs:
           echo "Ollama is running with GPU visibility disabled."
 
       - name: Install Cloudflare Tunnel client
-        if: steps.auth.outputs.enabled == 'true'
         run: |
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
           chmod +x "$RUNNER_TEMP/cloudflared"
           "$RUNNER_TEMP/cloudflared" --version
 
-      - name: Start authenticated MatrixFlow assistant and Cloudflare preview
-        if: steps.auth.outputs.enabled == 'true'
+      - name: Start open MatrixFlow assistant and Cloudflare Quick Tunnel
         env:
-          ASSISTANT_TOKEN: ${{ secrets.MATRIXFLOW_ASSISTANT_TOKEN }}
           OLLAMA_HOST: "http://127.0.0.1:11434"
+          MATRIXFLOW_ASSISTANT_PUBLIC_MODE: "1"
           PYTHONPATH: experiments/agent_assistant:experiments/agent_network
         shell: bash
         run: |
           set -euo pipefail
-          echo "::add-mask::$ASSISTANT_TOKEN"
-          MATRIXFLOW_ASSISTANT_TOKEN="$ASSISTANT_TOKEN" \
+          MATRIXFLOW_ASSISTANT_PUBLIC_MODE=1 \
             OLLAMA_HOST="$OLLAMA_HOST" \
             MATRIXFLOW_MODEL="$MATRIXFLOW_MODEL" \
             python experiments/agent_assistant/server.py \
@@ -170,10 +151,12 @@ jobs:
 
           READY=0
           for attempt in $(seq 1 45); do
-            if curl -fsS http://127.0.0.1:8080/api/v1/health >/dev/null; then READY=1; break; fi
+            if curl -fsS http://127.0.0.1:8080/api/v1/health > "$RUNNER_TEMP/assistant-health.json"; then READY=1; break; fi
             sleep 1
           done
           if [ "$READY" != "1" ]; then cat "$RUNNER_TEMP/assistant-server.log"; exit 1; fi
+          cat "$RUNNER_TEMP/assistant-health.json"
+          grep -q '"public_access":true' "$RUNNER_TEMP/assistant-health.json"
 
           "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
             > "$RUNNER_TEMP/assistant-tunnel.log" 2>&1 &
@@ -189,34 +172,25 @@ jobs:
           if [ -z "$DASH_URL" ]; then cat "$RUNNER_TEMP/assistant-tunnel.log"; exit 1; fi
 
           {
-            echo "## MatrixFlow Project Assistant is live"
+            echo "## MatrixFlow Project Assistant is live — no login"
             echo ""
-            echo "**Dashboard:** $DASH_URL"
+            echo "**OPEN DASHBOARD:** $DASH_URL"
             echo ""
-            echo "- Runner: GitHub-hosted Ubuntu 24.04"
-            echo "- Model: $MATRIXFLOW_MODEL (Ollama, GPU visibility disabled)"
-            echo "- Session: $MATRIXFLOW_SESSION_MINUTES minutes"
-            echo "- Access: enter the repository secret `MATRIXFLOW_ASSISTANT_TOKEN` in the dashboard. The token is not printed here."
-            echo "- Runtime: task planning, follow-up chat and allowlisted public read tools; no shell or project writes."
-            echo "- This is a temporary Cloudflare Quick Tunnel; the URL expires when this job ends."
+            echo "- Access: public, no login, no token."
+            echo "- Runner: GitHub-hosted Ubuntu 24.04."
+            echo "- Model: $MATRIXFLOW_MODEL (Ollama, GPU visibility disabled)."
+            echo "- Session: $MATRIXFLOW_SESSION_MINUTES minutes."
+            echo "- Safety: planning-only; no shell, project file writes or GitHub writes."
+            echo "- Limits: per-IP rate caps; maximum four task creations per 10 minutes and three queued/planning tasks globally."
+            echo "- Privacy: anyone with the link can read and submit tasks. Do not enter secrets or private project data."
+            echo "- This temporary Cloudflare Quick Tunnel expires when the runner ends."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY"
+          echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY $DASH_URL"
           sleep "$((MATRIXFLOW_SESSION_MINUTES * 60))"
 
-      - name: Explain skipped launch
-        if: steps.auth.outputs.enabled != 'true'
-        run: |
-          {
-            echo "## MatrixFlow assistant build passed; live launch is not enabled"
-            echo ""
-            echo "Add a repository Actions secret named `MATRIXFLOW_ASSISTANT_TOKEN` containing a random value of at least 32 characters, then run this workflow again."
-            echo "Generate one with: `python -c \"import secrets; print(secrets.token_urlsafe(32))`"
-            echo "Keep the generated value; enter it into the dashboard after launch. It is never written into the workflow summary."
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Stop local services
-        if: always() && steps.auth.outputs.enabled == 'true'
+        if: always()
         run: |
           for f in "$RUNNER_TEMP/assistant.pid" "$RUNNER_TEMP/tunnel.pid" "$RUNNER_TEMP/ollama.pid"; do
             if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
