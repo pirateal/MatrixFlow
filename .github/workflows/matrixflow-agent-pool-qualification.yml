@@ -10,6 +10,8 @@ on:
       - "experiments/agent_assistant/test_worker_*.py"
       - "docs/assistant/index.html"
       - ".github/workflows/matrixflow-agent-pool-qualification.yml"
+      - ".github/workflows/matrixflow-project-assistant.yml"
+      - ".github/workflows/matrixflow-remote-workers.yml"
   workflow_dispatch:
 
 permissions:
@@ -35,6 +37,12 @@ jobs:
         run: python -m unittest experiments.agent_assistant.test_worker_pool experiments.agent_assistant.test_worker_api experiments.agent_assistant.test_worker_daemon -v
       - name: Test full assistant regression suite
         run: python -m unittest discover -s experiments/agent_assistant -p 'test_*.py' -v
+      - name: Parse controller and worker workflow YAML
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |f| YAML.parse_file(f); puts "YAML_OK #{f}" }' \
+            .github/workflows/matrixflow-project-assistant.yml \
+            .github/workflows/matrixflow-remote-workers.yml \
+            .github/workflows/matrixflow-live-worker-qualification.yml
       - name: Validate remote terminal dashboard JavaScript
         run: |
           python - <<'PY' > "$RUNNER_TEMP/dashboard.js"
