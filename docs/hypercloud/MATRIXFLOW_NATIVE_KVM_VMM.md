@@ -236,3 +236,8 @@ Four static profile tests are included in `make test` to ensure the unit retains
 
 
 Latest full qualification including the optional systemd/seccomp service-profile tests is [run 53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985): both architecture jobs passed, including 11 control/client tests, four service-profile tests and three HyperCloud worker tests. Real KVM hardware jobs were skipped because matching self-hosted KVM runners were not registered.
+
+
+## ABI mutation-fuzz qualification — 2027-01-02
+
+A deterministic one-million-iteration byte-mutation regression now exercises the ABI header and memory-slot validators. The harness checks that every accepted mutated structure still satisfies all validator invariants and runs under AddressSanitizer and UndefinedBehaviorSanitizer as part of `make test`. The two-architecture CI qualification [53252361403](https://github.com/pirateal/MatrixFlow/actions/runs/53252361403) passed with this test included. This is deterministic mutation regression coverage, not coverage-guided fuzzing; hardware KVM execution remains pending.
