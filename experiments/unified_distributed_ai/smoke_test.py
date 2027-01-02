@@ -8,6 +8,7 @@ from .protocol import request_json,configure_server_tls
 from .memory_fabric import build_manifest,transfer_plan,verify_remote_chunk
 from .fp4_kernels import pack_nibbles,unpack_nibbles,add_packed,matmul as fp4_matmul
 from .scheduler import choose_worker
+from .adapters import llama_cpp_rpc_profile
 KEY="matrixflow-test-shared-key-000000000000000000000000"
 def free_port():
     s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
@@ -48,6 +49,9 @@ def run():
             restored=ControllerServer(("127.0.0.1",free_port()),KEY,state_db=state_db)
             assert len(restored.snapshot())==2
             restored.server_close()
+            rpc_profile=llama_cpp_rpc_profile(["10.0.0.2:50052","10.0.0.3:50052"],"/models/test.gguf")
+            assert rpc_profile["worker_command_template"][0]=="ggml-rpc-server"
+            assert rpc_profile["client_command"][0]=="llama-cli" and "--rpc" in rpc_profile["client_command"]
             packed_a=pack_nibbles([15,1,7,8,2]); packed_b=pack_nibbles([1,2,10,9,14])
             assert unpack_nibbles(add_packed(packed_a,packed_b,5),5)==[0,3,1,1,0]
             assert fp4_matmul([[1,2],[3,4]],[[5,6],[7,8]])==[[19,22],[43,50]]
@@ -91,7 +95,7 @@ def run():
                 raise AssertionError("unsigned request accepted")
             except urllib.error.HTTPError as exc:
                 assert exc.code==401
-            checks=["registration","durable_registry_restart","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel",
+            checks=["registration","durable_registry_restart","authenticated_dispatch","llama_cpp_rpc_adapter","fp4_vector","packed_fp4","fp4_matrix_kernel",
                     "cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route",
                     "distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification",
                     "mutual_tls" if tls else "hmac_authentication","unsigned_request_rejected"]
