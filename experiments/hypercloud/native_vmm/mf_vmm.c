@@ -14,17 +14,67 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-#define GUEST_MEM_SIZE 4096u
+#define GUEST_PAGE_SIZE 4096u
+#define GUEST_MEM_SIZE GUEST_PAGE_SIZE
+#define MAX_GUEST_MEMORY_SLOTS 32u
 #define PIO_PORT 0x00f1u
 #define PIO_VALUE 0x2au
+
+
+static bool memory_region_valid(uint32_t slot, uint64_t guest_phys_addr,
+                                uint64_t memory_size, uint64_t userspace_addr) {
+    if (slot >= MAX_GUEST_MEMORY_SLOTS || memory_size == 0) {
+        return false;
+    }
+    if ((guest_phys_addr % GUEST_PAGE_SIZE) != 0 ||
+        (memory_size % GUEST_PAGE_SIZE) != 0 ||
+        (userspace_addr % GUEST_PAGE_SIZE) != 0) {
+        return false;
+    }
+    if (guest_phys_addr > UINT64_MAX - memory_size ||
+        userspace_addr > UINT64_MAX - memory_size) {
+        return false;
+    }
+    return true;
+}
+
+static int register_memory_region(int vm_fd, uint32_t slot,
+                                  uint64_t guest_phys_addr, uint64_t memory_size,
+                                  void *userspace_addr) {
+    uint64_t host_addr = (uint64_t)(uintptr_t)userspace_addr;
+    if (!memory_region_valid(slot, guest_phys_addr, memory_size, host_addr)) {
+        errno = EINVAL;
+        return -1;
+    }
+    struct kvm_userspace_memory_region region = {
+        .slot = slot,
+        .guest_phys_addr = guest_phys_addr,
+        .memory_size = memory_size,
+        .userspace_addr = host_addr
+    };
+    return ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region);
+}
+
+static bool memory_region_self_test(void) {
+    return memory_region_valid(0, 0, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE) &&
+           !memory_region_valid(MAX_GUEST_MEMORY_SLOTS, 0, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE) &&
+           !memory_region_valid(0, 1, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE) &&
+           !memory_region_valid(0, 0, 0, GUEST_PAGE_SIZE) &&
+           !memory_region_valid(0, 0, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE + 1u) &&
+           !memory_region_valid(0, UINT64_MAX - 4095u, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE);
+}
 
 static void usage(const char *name) {
     fprintf(stderr, "Usage: %s --probe | --self-test | --run\n", name);
 }
 
 static int self_test(void) {
+    if (!memory_region_self_test()) {
+        fputs("MATRIXFLOW_NATIVE_VMM_SELF_TEST_FAIL memory_regions\n", stderr);
+        return 1;
+    }
 #if defined(__x86_64__)
-    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=x86_64 backend=kvm-api");
+    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=x86_64 backend=kvm-api memory_slots=validated");
 #elif defined(__aarch64__)
     puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=kvm-api");
 #else
@@ -92,13 +142,7 @@ static int run_guest(void) {
     const uint8_t guest_code[] = {0xb0, PIO_VALUE, 0xe6, PIO_PORT, 0xf4};
     memcpy(guest_mem, guest_code, sizeof(guest_code));
 
-    struct kvm_userspace_memory_region region = {
-        .slot = 0,
-        .guest_phys_addr = 0,
-        .memory_size = GUEST_MEM_SIZE,
-        .userspace_addr = (uint64_t)(uintptr_t)guest_mem
-    };
-    if (ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) {
+    if (register_memory_region(vm_fd, 0, 0, GUEST_MEM_SIZE, guest_mem) < 0) {
         perror("KVM_SET_USER_MEMORY_REGION");
         goto cleanup;
     }
@@ -241,11 +285,7 @@ static int run_guest(void) {
        targets the first byte beyond the single 4 KiB RAM slot. */
     const uint32_t guest_code[] = {0xd2800540u, 0xd2820001u, 0xf9000020u};
     memcpy(guest_mem, guest_code, sizeof(guest_code));
-    struct kvm_userspace_memory_region region = {
-        .slot = 0, .guest_phys_addr = 0, .memory_size = GUEST_MEM_SIZE,
-        .userspace_addr = (uint64_t)(uintptr_t)guest_mem
-    };
-    if (ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) {
+    if (register_memory_region(vm_fd, 0, 0, GUEST_MEM_SIZE, guest_mem) < 0) {
         perror("KVM_SET_USER_MEMORY_REGION");
         goto cleanup;
     }
