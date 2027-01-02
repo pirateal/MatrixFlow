@@ -45,12 +45,11 @@ Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs 
 
 ## Next milestones
 
-1. Implement ARM64 KVM vCPU setup and a minimal guest exception/exit test.
-2. Add memory-slot boundary tests, multiple PIO directions/sizes and controlled shutdown.
+1. Exercise additional vCPU error, interrupt and shutdown paths.
+2. Expand guest memory-slot lifecycle tests, including updates and removal.
 3. Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
 4. Define a stable MatrixFlow VMM control ABI and integrate through the existing typed VM worker boundary.
 5. Qualify on persistent physical x86-64 and ARM64 hosts with KVM enabled.
-
 
 ## First CI qualification — 2027-01-02
 
