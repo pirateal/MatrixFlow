@@ -24,13 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, parse_qs
 import ipaddress
 
 from protocol import TaskRequest
 from workspace import ProjectWorkspace, WorkspaceError
 from public_tools import PublicApiExecutor, PublicApiError
-from tool_catalog import TOOL_REGISTRY
+from tool_catalog import TOOL_REGISTRY\nfrom worker_pool import WorkerPool
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -756,6 +756,8 @@ def make_handler(
     started_at: float,
     agent: AgentService | None = None,
     public_mode: bool = False,
+    worker_pool: WorkerPool | None = None,
+    worker_token: str = "",
 ):
     rate_lock = threading.Lock()
     rate_buckets = defaultdict(deque)
@@ -838,6 +840,17 @@ def make_handler(
                 return False
             return True
 
+        def _worker_authorized(self) -> bool:
+            if not worker_token or len(worker_token) < 32:
+                self._error(503, "Worker registration is not enabled.")
+                return False
+            auth = self.headers.get("Authorization", "")
+            supplied = auth[7:] if auth.startswith("Bearer ") else ""
+            if not secrets.compare_digest(supplied.encode(), worker_token.encode()):
+                self._error(401, "Worker authentication failed.")
+                return False
+            return True
+
         def _body(self) -> dict:
             length_raw = self.headers.get("Content-Length", "0")
             try:
@@ -856,6 +869,20 @@ def make_handler(
             return data
 
         def do_GET(self):
+            path_only = self.path.split("?", 1)[0]
+            if path_only == "/api/v1/worker/claim":
+                if not self._worker_authorized():
+                    return
+                if worker_pool is None:
+                    self._error(503, "Worker pool is not configured.")
+                    return
+                worker_id = parse_qs(urlsplit(self.path).query).get("worker_id", [""])[0]
+                try:
+                    job = worker_pool.claim(worker_id)
+                    self._send(200, {"job": job})
+                except ValueError as exc:
+                    self._error(400, str(exc))
+                return
             if self.path.startswith("/preview/"):
                 if not public_mode and not self._authorized():
                     return
@@ -896,12 +923,33 @@ def make_handler(
             if self.path == "/api/v1/health":
                 self._send(200, {"ok": True, "service": "matrixflow-project-assistant",
                                  "authenticated_controls": bool(token) and not public_mode,
-                                 "public_access": bool(public_mode)})
+                                 "public_access": bool(public_mode),
+                                 "worker_pool_enabled": bool(worker_pool and worker_token)})
                 return
             if not self._authorized():
                 return
             if self.path == "/api/v1/status":
                 self._send(200, resource_snapshot(started_at, model, store))
+                return
+            if self.path == "/api/v1/agents":
+                self._send(200, {"agents": worker_pool.list_workers() if worker_pool else [],
+                                 "worker_pool_enabled": bool(worker_pool and worker_token)})
+                return
+            if path_only.startswith("/api/v1/agents/jobs/"):
+                job_id = path_only.rsplit("/", 1)[-1]
+                if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+                    self._error(404, "Agent job not found.")
+                    return
+                after = parse_qs(urlsplit(self.path).query).get("after", ["0"])[0]
+                try:
+                    snapshot = worker_pool.get_job(job_id, int(after)) if worker_pool else None
+                except ValueError:
+                    self._error(400, "Invalid chunk cursor.")
+                    return
+                if not snapshot:
+                    self._error(404, "Agent job not found.")
+                    return
+                self._send(200, {"job": snapshot})
                 return
             if self.path == "/api/v1/tasks":
                 self._send(200, {"tasks": store.list_tasks()})
@@ -926,10 +974,48 @@ def make_handler(
             self._error(404, "Not found.")
 
         def do_POST(self):
-            if not self._authorized():
+            worker_route = self.path.split("?", 1)[0].startswith("/api/v1/worker/")
+            if not (self._worker_authorized() if worker_route else self._authorized()):
                 return
             try:
                 data = self._body()
+                if worker_route:
+                    if worker_pool is None:
+                        self._error(503, "Worker pool is not configured.")
+                        return
+                    if self.path == "/api/v1/worker/register":
+                        result = worker_pool.register(data.get("worker_id"), data.get("role"), data.get("model"))
+                        self._send(201, {"agent": result})
+                        return
+                    if self.path == "/api/v1/worker/heartbeat":
+                        ok = worker_pool.heartbeat(data.get("worker_id"), data.get("job_id"))
+                        if not ok:
+                            self._error(409, "Worker or job lease was not found.")
+                        else:
+                            self._send(200, {"status": "ok"})
+                        return
+                    if self.path == "/api/v1/worker/chunk":
+                        result = worker_pool.append_chunk(data.get("worker_id"), data.get("job_id"), data.get("content"))
+                        self._send(200, result)
+                        return
+                    if self.path == "/api/v1/worker/complete":
+                        result = worker_pool.complete(data.get("worker_id"), data.get("job_id"), data.get("error"))
+                        self._send(200, result)
+                        return
+                    self._error(404, "Unknown worker endpoint.")
+                    return
+                if self.path == "/api/v1/agents/jobs":
+                    if worker_pool is None or not worker_token:
+                        self._error(503, "Remote worker pool is not enabled.")
+                        return
+                    if public_mode and not rate_allowed(self, "agent-job", 20, 60):
+                        self._error(429, "Agent terminal rate limit reached.")
+                        return
+                    prompt = bounded_text(data.get("prompt"), "prompt", 6000)
+                    worker_id = data.get("worker_id") or None
+                    result = worker_pool.create_job(prompt, worker_id)
+                    self._send(202, {"job": result})
+                    return
                 if self.path == "/api/v1/tasks":
                     if public_mode:
                         if not rate_allowed(self, "create-task", 4, 600):
@@ -1024,9 +1110,12 @@ def main(argv=None) -> int:
     started_at = time.monotonic()
     agent = AgentService(store, model)
     public_mode = os.environ.get("MATRIXFLOW_ASSISTANT_PUBLIC_MODE") == "1"
+    worker_token = os.environ.get("MATRIXFLOW_WORKER_TOKEN", "")
+    worker_pool = WorkerPool(args.database)
     httpd = ThreadingHTTPServer(
         (args.host, args.port),
-        make_handler(store, model, token, started_at, agent, public_mode=public_mode),
+        make_handler(store, model, token, started_at, agent, public_mode=public_mode,
+                     worker_pool=worker_pool, worker_token=worker_token),
     )
     httpd.daemon_threads = True
     agent.start()
@@ -1034,6 +1123,7 @@ def main(argv=None) -> int:
         "host": args.host, "port": args.port, "model": args.model,
         "token_configured": bool(token), "database": str(Path(args.database).resolve()),
         "execution_mode": "planning-only",
+        "worker_pool_enabled": bool(worker_token and len(worker_token) >= 32),
     })
     print("MATRIXFLOW_ASSISTANT_READY " + json.dumps({
         "port": args.port, "model": args.model, "token_configured": bool(token),
