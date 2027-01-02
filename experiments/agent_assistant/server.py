@@ -853,15 +853,27 @@ def make_handler(
         def do_GET(self):
             if self.path.startswith("/preview/"):
                 parts = self.path.split("?", 1)[0].strip("/").split("/")
-                if len(parts) < 2 or len(parts) > 3:
+                if len(parts) < 2 or len(parts) > 10:
                     self._error(404, "Preview not found.")
                     return
                 task_id = parts[1]
-                relative = parts[2] if len(parts) == 3 else "index.html"
+                relative = "/".join(parts[2:]) if len(parts) > 2 else "index.html"
                 try:
                     preview = ProjectWorkspace(str(Path(store.path).resolve().parent / "workspace"))
                     raw, mime = preview.read_preview(task_id, relative)
-                    self._send(200, raw, mime)
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Referrer-Policy", "no-referrer")
+                    self.send_header("Content-Security-Policy",
+                        "sandbox allow-scripts; default-src 'self' data: blob:; "
+                        "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                        "connect-src 'none'; img-src 'self' data: blob:; object-src 'none'; "
+                        "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+                    self.end_headers()
+                    self.wfile.write(raw)
                     return
                 except (WorkspaceError, FileNotFoundError, OSError):
                     self._error(404, "Preview file not found.")
