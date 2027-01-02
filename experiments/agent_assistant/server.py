@@ -754,6 +754,7 @@ def make_handler(
     model: OllamaClient,
     token: str,
     started_at: float,
+    agent: AgentService,
     public_mode: bool = False,
 ):
     rate_lock = threading.Lock()
@@ -1022,7 +1023,7 @@ def main(argv=None) -> int:
     public_mode = os.environ.get("MATRIXFLOW_ASSISTANT_PUBLIC_MODE") == "1"
     httpd = ThreadingHTTPServer(
         (args.host, args.port),
-        make_handler(store, model, token, started_at, public_mode=public_mode),
+        make_handler(store, model, token, started_at, agent, public_mode=public_mode),
     )
     httpd.daemon_threads = True
     agent.start()
