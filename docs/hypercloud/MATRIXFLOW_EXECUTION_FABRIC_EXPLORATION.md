@@ -131,6 +131,10 @@ Measure full block wall time and throughput. A faster LUT primitive is not a per
 
 ## Current implementation checkpoint
 
-The QEMU 8.2.2 TCG plugin profiler is now qualified on both Ubuntu host architectures. Detailed profile data and the next instruction-classification step are in `docs/hypercloud/MATRIXFLOW_TCG_GUEST_PROFILING.md`.
+The QEMU 8.2.2 TCG plugin profiler, including Capstone instruction disassembly, is qualified on both Ubuntu host architectures (run `53261579329`). The profile artifacts identify the dominant loop blocks for AArch64 and x86-64 guests; each is a mixed arithmetic/memory/branch block, so neither is dispatched wholesale.
 
-Next: extend the plugin with instruction disassembly metadata, classify the dominant loop block, and create a scalar-vs-MatrixFlow differential test for the exact eligible operation subset. Do not patch QEMU's hot execution path until that narrow test is exact. Reuse `experiments/emulator_overlay/`; do not create a duplicate FP4 evaluator or a second full emulator.
+A narrow 64-lane MatrixFlow differential harness reuses the existing FP4 adapter and validates the hot loop's pure arithmetic subgraph against scalar 64-bit semantics on x86-64 and ARM64 (run `53262136655`). The initial x86-64 run exposed an undefined high-bit shift in the adapter's `MOVI`; this was corrected and requalified.
+
+The Native VMM full software suite, including ASan/UBSan and ABI/protocol/control fuzzing, passed on both architectures (run `53262252958`). A bounded QEMU TCG Linux-user runner has also been added to provide an explicitly identified no-KVM guest-process fallback; it is not a full-system VM backend. Its live cross-architecture execution is being qualified in the current profile workflow.
+
+Remaining before a release candidate: finish live QEMU fallback qualification; add precise guest-state/flags/memory handling and TCG fallback boundaries for MatrixFlow; integrate a common workload across KVM and full-system TCG if full VM fallback is required; run lifecycle/resource/security review on a KVM-capable host; benchmark full end-to-end cost. The MatrixFlow arithmetic subgraph is currently a correctness prototype, not a QEMU execution handoff and not yet a performance win. Reuse `experiments/emulator_overlay/`; do not create a duplicate FP4 evaluator or a second full emulator.
