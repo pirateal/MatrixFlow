@@ -40,7 +40,8 @@ balances shard counts while respecting per-worker capacity.
   be transferred to worker content-addressed stores with integrity verification.
 
 ## Qualification
-The x86_64 and ARM64 workflow validates registration, authenticated dispatch, packed
+The x86_64 and ARM64 workflow validates registration and worker-to-controller plus
+controller-to-worker mutual TLS, authenticated dispatch, packed
 FP4 operations, matrix arithmetic, cross-worker pipeline, parallel expert placement,
 replica routing, model-shard placement, content-addressed transfer and remote digest
 verification. A separate CPU-only Ollama qualification loads Qwen2.5 0.5B on two
@@ -52,8 +53,11 @@ A real model-runtime adapter is still required for that final capacity objective
 
 ## Security
 HMAC-SHA256 canonical-body signatures, timestamp windows and nonce replay protection
-provide request authentication/integrity, not confidentiality. Deploy only on private
-trusted networks or behind mutually authenticated TLS. Public exposure, certificate
+provide request authentication/integrity, not confidentiality. The runtime now
+supports TLS server certificates and optional mandatory client certificates on both
+controller and worker services. Outbound HTTPS clients load CA/client identities from
+MF_TLS_CA, MF_TLS_CERT and MF_TLS_KEY. Deploy only on private trusted networks or
+behind mutually authenticated TLS. Public exposure, certificate
 rotation, durable leases, replicated registry state and controller election remain
 hardening tasks.
 
