@@ -39,6 +39,7 @@ static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
 static unsigned int mock_memory_region_count;
 static bool mock_memory_region_failure;
+static bool mock_bad_exit;
 
 static int mock_open(const char *path, int flags, ...) {
     (void)flags;
@@ -95,7 +96,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         if (mock_run_count++ == 0) {
             mock_run_area->exit_reason = KVM_EXIT_IO;
             mock_run_area->io.direction = KVM_EXIT_IO_OUT;
-            mock_run_area->io.port = 0x00f1u;
+            mock_run_area->io.port = mock_bad_exit ? 0x00f2u : 0x00f1u;
             mock_run_area->io.size = 1;
             mock_run_area->io.count = 1;
             mock_run_area->io.data_offset = sizeof(struct kvm_run);
@@ -108,7 +109,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         mock_run_area->mmio.phys_addr = 4096;
         mock_run_area->mmio.len = 8;
         mock_run_area->mmio.is_write = 1;
-        const uint64_t sentinel = 42;
+        const uint64_t sentinel = mock_bad_exit ? 43u : 42u;
         memcpy(mock_run_area->mmio.data, &sentinel, sizeof(sentinel));
         ++mock_run_count;
 #else
@@ -161,30 +162,55 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     return -1;
 }
 
-int main(void) {
+static int run_mock_case(bool bad_exit) {
+    mock_run_count = 0;
+    mock_memory_region_count = 0;
+    mock_memory_region_failure = false;
+    mock_bad_exit = bad_exit;
+
     char *args[] = {(char *)"mf-vmm", (char *)"--run", NULL};
     int rc = mf_vmm_program_main(2, args);
-    if (rc != 0) {
-        fprintf(stderr, "MATRIXFLOW_NATIVE_KVM_MOCK_FAIL rc=%d\n", rc);
-        return 1;
-    }
     if (mock_memory_region_failure || mock_memory_region_count != 2u) {
         fprintf(stderr, "Expected two valid discontiguous guest memory slots, got %u\n",
                 mock_memory_region_count);
         return 1;
     }
+
+    if (!bad_exit) {
+        if (rc != 0) {
+            fprintf(stderr, "MATRIXFLOW_NATIVE_KVM_MOCK_FAIL rc=%d\n", rc);
+            return 1;
+        }
 #if defined(__x86_64__)
-    if (mock_run_count != 2) {
-        fprintf(stderr, "Expected x86 KVM mock to observe two exits, got %u\n", mock_run_count);
-        return 1;
-    }
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2");
+        if (mock_run_count != 2) {
+            fprintf(stderr, "Expected x86 KVM mock to observe two exits, got %u\n", mock_run_count);
+            return 1;
+        }
 #elif defined(__aarch64__)
-    if (mock_run_count != 1) {
-        fprintf(stderr, "Expected ARM64 KVM mock to observe one exit, got %u\n", mock_run_count);
+        if (mock_run_count != 1) {
+            fprintf(stderr, "Expected ARM64 KVM mock to observe one exit, got %u\n", mock_run_count);
+            return 1;
+        }
+#endif
+    } else {
+        if (rc == 0 || mock_run_count != 1) {
+            fprintf(stderr, "Malformed guest exit was not rejected (rc=%d, runs=%u)\n",
+                    rc, mock_run_count);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int main(void) {
+    if (run_mock_case(false) != 0 || run_mock_case(true) != 0) {
+        puts("MATRIXFLOW_NATIVE_KVM_MOCK_FAIL");
         return 1;
     }
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2");
+#if defined(__x86_64__)
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected");
+#elif defined(__aarch64__)
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2 malformed_mmio=rejected");
 #endif
     return 0;
 }
