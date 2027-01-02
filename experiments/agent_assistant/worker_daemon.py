@@ -73,13 +73,16 @@ class RelayClient:
                 controller.post("/api/v1/worker/chunk",{
                   "worker_id":worker_id,"job_id":job_id,"content":"".join(buffer)})
             if chars==0: raise RuntimeError("Ollama returned an empty response")
-            result=controller.post("/api/v1/worker/complete",{
-              "worker_id":worker_id,"job_id":job_id})
             duration=final.get("eval_duration")
             count=final.get("eval_count")
             rate=count/(duration/1_000_000_000) if isinstance(count,(int,float)) and isinstance(duration,(int,float)) and duration>0 else None
-            print("\nJOB_COMPLETE",json.dumps({"job_id":job_id,"chars":chars,"tokens":count,
-              "tokens_per_second":round(rate,2) if rate else None,"elapsed_ms":round((time.monotonic()-started)*1000)}),flush=True)
+            metrics={"model":model,"tokens":count,"eval_duration_ns":duration,
+              "tokens_per_second":round(rate,2) if rate else None,
+              "time_to_first_token_ms":round((first-started)*1000) if first else None,
+              "elapsed_ms":round((time.monotonic()-started)*1000)}
+            result=controller.post("/api/v1/worker/complete",{
+              "worker_id":worker_id,"job_id":job_id,"metrics":metrics})
+            print("\nJOB_COMPLETE",json.dumps({"job_id":job_id,"chars":chars,**metrics}),flush=True)
             return result
         finally:
             stop.set(); keeper.join(timeout=2)
