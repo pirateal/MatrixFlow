@@ -31,7 +31,7 @@ Partial observation is simulated by erasing 25% or 50% of subject phase coordina
 | Graph entities | Samples | 2D shape | 6D shape |
 |---:|---:|---:|---:|
 | 128 | 4,096 | 64×64 | 4×4×4×4×4×4 |
-| 512 | 8,192 | 64×128 | 8×8×4×4×2×2 |
+| 512 | 8,192 | 64×128 | 8×8×4×4×4×2 |
 | 2,048 | 16,384 | 128×128 | 8×8×4×4×4×4 |
 
 Four CPU workers execute two deterministic seeds on x86-64 and ARM64. The aggregator compares discrete outcomes across architectures and emits JSON and Markdown.
