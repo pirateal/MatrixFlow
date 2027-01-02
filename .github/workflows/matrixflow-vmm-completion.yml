@@ -24,6 +24,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential clang python3
+          if [[ "$(uname -m)" != "aarch64" ]]; then
+            sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+          fi
       - name: Build MatrixFlow guest-block differential harness
         working-directory: experiments/hypercloud/tcg_profile
         run: |
@@ -35,13 +38,39 @@ jobs:
         run: |
           ./matrixflow-guest-block-differential --iterations 2000
           ./matrixflow-guest-block-differential --iterations 10000
+      - name: Build and run a real AArch64 guest arithmetic block
+        working-directory: experiments/hypercloud/tcg_profile
+        run: |
+          if [[ "$(uname -m)" == "aarch64" ]]; then
+            cc -O2 -std=c11 -Wall -Wextra -Werror -static \
+              matrixflow_aarch64_guest_block.c -o matrixflow-aarch64-guest
+            ./matrixflow-aarch64-guest | tee aarch64-guest.out
+          else
+            aarch64-linux-gnu-gcc -O2 -std=c11 -Wall -Wextra -Werror -static \
+              matrixflow_aarch64_guest_block.c -o matrixflow-aarch64-guest
+            qemu-aarch64 ./matrixflow-aarch64-guest | tee aarch64-guest.out
+          fi
+          grep -q '^MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=' aarch64-guest.out
       - name: Build and test transactional guest-state reference harness
         working-directory: experiments/hypercloud/tcg_profile
         run: |
           cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
             -DMATRIXFLOW_GUEST_STATE_TEST matrixflow_guest_state_txn.c \
             -o matrixflow-guest-state-txn-test
-          ./matrixflow-guest-state-txn-test
+          ./matrixflow-guest-state-txn-test | tee guest-state.out
+      - name: Compare real guest ISA result with MatrixFlow FP4 batch result
+        working-directory: experiments/hypercloud/tcg_profile
+        run: |
+          python3 - <<'PY'
+          import re
+          guest = open("aarch64-guest.out", encoding="utf-8").read()
+          host = open("guest-state.out", encoding="utf-8").read()
+          g = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", guest)
+          h = re.search(r"MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=([0-9a-f]+)", host)
+          assert g and h, (guest, host)
+          assert g.group(1) == h.group(1), (g.group(1), h.group(1))
+          print(f"MATRIXFLOW_REAL_GUEST_FP4_MATCH lanes=64 hash={g.group(1)}")
+          PY
       - name: Test explicit software guest fallback and TB eligibility policy
         working-directory: experiments/hypercloud/tcg_profile
         run: |
