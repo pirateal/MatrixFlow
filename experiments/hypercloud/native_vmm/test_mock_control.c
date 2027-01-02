@@ -42,6 +42,9 @@ static bool vm_fd_closed;
 static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
 static uintptr_t registered_host_addr;
+static int next_mock_vcpu_fd = 12;
+struct mock_vcpu_area { int fd; struct kvm_run *area; unsigned int run_count; };
+static struct mock_vcpu_area mock_vcpu_areas[MF_VMM_ABI_MAX_MEMORY_SLOTS];
 
 static int mock_open(const char *path, int flags, ...) {
     (void)flags;
@@ -58,12 +61,18 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     (void)fd;
     if (request == KVM_GET_API_VERSION) return KVM_API_VERSION;
     if (request == KVM_CREATE_VM) return 11;
-    if (request == KVM_CREATE_VCPU) return 12;
+    if (request == KVM_CREATE_VCPU) return next_mock_vcpu_fd++;
     if (request == KVM_GET_VCPU_MMAP_SIZE) return 8192;
     if (request == KVM_RUN) {
-        if (mock_run_area == NULL) { errno = EFAULT; return -1; }
+        struct mock_vcpu_area *vcpu_area = NULL;
+        for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i)
+            if (mock_vcpu_areas[i].fd == fd && mock_vcpu_areas[i].area != NULL) {
+                vcpu_area = &mock_vcpu_areas[i]; break;
+            }
+        if (vcpu_area == NULL) { errno = EFAULT; return -1; }
+        mock_run_area = vcpu_area->area;
 #if defined(__x86_64__)
-        if (mock_run_count++ == 0) {
+        if (vcpu_area->run_count++ == 0) {
             mock_run_area->exit_reason = KVM_EXIT_IO;
             mock_run_area->io.direction = KVM_EXIT_IO_OUT;
             mock_run_area->io.port = 0x00f1u;
@@ -79,8 +88,9 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         mock_run_area->mmio.is_write = 1;
         uint64_t value = 42;
         memcpy(mock_run_area->mmio.data, &value, sizeof(value));
-        ++mock_run_count;
+        ++vcpu_area->run_count;
 #endif
+        ++mock_run_count;
         return 0;
     }
     va_list ap;
@@ -137,13 +147,24 @@ static void *mock_mmap(void *addr, size_t length, int prot, int flags, int fd, o
         return MAP_FAILED;
     }
     memset(memory, 0, length);
-    if ((flags & MAP_SHARED) != 0 && fd == 12) mock_run_area = (struct kvm_run *)memory;
+    if ((flags & MAP_SHARED) != 0 && fd >= 12) {
+        size_t i;
+        for (i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i)
+            if (mock_vcpu_areas[i].area == NULL) break;
+        if (i == MF_VMM_ABI_MAX_MEMORY_SLOTS) { free(memory); errno = ENOSPC; return MAP_FAILED; }
+        mock_vcpu_areas[i].fd = fd;
+        mock_vcpu_areas[i].area = (struct kvm_run *)memory;
+        mock_vcpu_areas[i].run_count = 0;
+        mock_run_area = (struct kvm_run *)memory;
+    }
     return memory;
 }
 static int mock_munmap(void *addr, size_t length) {
     (void)length;
     ++unmap_calls;
     if (addr == (void *)mock_run_area) mock_run_area = NULL;
+    for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i)
+        if ((void *)mock_vcpu_areas[i].area == addr) memset(&mock_vcpu_areas[i], 0, sizeof(mock_vcpu_areas[i]));
     if (!vm_fd_closed && registered_host_addr == (uintptr_t)addr) {
         fprintf(stderr, "mock unmap of live registered backing %p\\n", addr);
         bad_region = true; /* never unmap memory still registered with live KVM */
@@ -287,6 +308,45 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region || total_guest_ram != 0) { fprintf(stderr, "phase3 run_area=%p bad=%d total=%llu\n", (void *)mock_run_area, bad_region, (unsigned long long)total_guest_ram); return 1; }
 
-    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 vcpu_cleanup=ok");
+    /* Exercise two independently managed vCPUs in one VM. */
+    vm_fd_closed = false;
+    request_init(&request, MF_VMM_ABI_CMD_VM_CREATE, 0, 0, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 || response.status != 0) return 1;
+    vm_id = response.value0;
+    request_init(&request, MF_VMM_ABI_CMD_RAM_ALLOC, vm_id, page, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 || response.status != 0) return 1;
+    token = response.value0;
+    slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, vm_id, 0, 0, page, token);
+    if (send_slot(&slot, 0) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_CREATE, vm_id, 0, 0);
+    if (send_request(&request, 0) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_CREATE, vm_id, 1, 0);
+    if (send_request(&request, 0) != 0) return 1;
+    if (send_request(&request, 0) == 0) return 1; /* duplicate ID 1 is rejected */
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_RUN, vm_id, 0, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 ||
+        response.status != 0 || response.value0 != 42) return 1;
+#if defined(__x86_64__)
+    if (response.value1 != 2) return 1;
+#elif defined(__aarch64__)
+    if (response.value1 != 1) return 1;
+#endif
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_RUN, vm_id, 1, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 ||
+        response.status != 0 || response.value0 != 42) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_RUN, vm_id, 1, 0);
+    if (send_request(&request, -EALREADY) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_STOP, vm_id, 0, 0);
+    if (send_request(&request, 0) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_STOP, vm_id, 1, 0);
+    if (send_request(&request, 0) != 0) return 1;
+    slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE, vm_id, 0, 0, 0, 0);
+    if (send_slot(&slot, 0) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_RAM_FREE, vm_id, token, 0);
+    if (send_request(&request, 0) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
+    if (send_request(&request, 0) != 0 || mock_run_area != NULL || total_guest_ram != 0) return 1;
+
+    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 multi_vcpu=2 vcpu_cleanup=ok");
     return 0;
 }
