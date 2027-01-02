@@ -40,6 +40,9 @@ jobs:
         run: |
           make clean all test
           file build/mf-vmm
+      - name: End-to-end control and guest qualification
+        working-directory: experiments/hypercloud/native_vmm
+        run: make e2e-test
       - name: Conditional hardware KVM guest test
         working-directory: experiments/hypercloud/native_vmm
         shell: bash
