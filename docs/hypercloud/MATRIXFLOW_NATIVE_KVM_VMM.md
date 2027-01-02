@@ -39,7 +39,7 @@ make test
 
 ## Qualification
 
-Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs deterministic tests on Ubuntu x86-64 and ARM64. Both architecture jobs attempt their native hardware guest test only when `/dev/kvm` is accessible. Otherwise the runtime test is explicitly skipped, not counted as a KVM pass.
+Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs deterministic tests on Ubuntu x86-64 and ARM64. `test_mock_kvm.c` substitutes a bounded KVM userspace interface and verifies the VMM ioctl lifecycle and guest-exit validation on both architectures without requiring the KVM device. Both architecture jobs additionally attempt their native hardware guest test only when `/dev/kvm` is accessible. The mocked test is not counted as hardware execution; unavailable hardware runtime is explicitly skipped.
 
 ## Next milestones
 
@@ -74,3 +74,10 @@ The ARM64 implementation now uses the KVM ARM vCPU lifecycle and one-register AB
 The qualification run after this implementation is [53244615356](https://github.com/pirateal/MatrixFlow/actions/runs/53244615356). Both architecture builds and deterministic tests passed. Runtime was skipped on x86-64 because opening `/dev/kvm` returned permission denied, and on ARM64 because `/dev/kvm` was absent. Thus ARM64 backend compilation is qualified, but guest execution remains unverified until a KVM-enabled ARM host is available.
 
 The updated two-architecture workflow, including conditional ARM64 runtime execution, passed on the final documented source revision in [run 53244704724](https://github.com/pirateal/MatrixFlow/actions/runs/53244704724). The AArch64 executable was built successfully, but runtime remained skipped because that runner had no `/dev/kvm`; x86-64 runtime remained skipped because access was denied.
+
+
+## Deterministic mocked-KVM qualification — 2027-01-02
+
+Added `experiments/hypercloud/native_vmm/test_mock_kvm.c`. It supplies controlled responses for KVM device open, VM/vCPU creation, memory registration, register setup, vCPU run exits and cleanup. The x86-64 test drives the VMM through PIO value 42 followed by HLT. The ARM64 test drives the VMM through the expected 64-bit MMIO write of value 42 at guest physical address 4096. This exercises the VMM control flow and exit validation without claiming that a hardware hypervisor ran.
+
+**Run:** [53244926744](https://github.com/pirateal/MatrixFlow/actions/runs/53244926744) — both x86-64 and ARM64 jobs passed strict compilation, self-tests and mocked KVM execution. The real KVM device tests were still skipped on both GitHub runners (x86-64 permission denied; ARM64 device absent).
