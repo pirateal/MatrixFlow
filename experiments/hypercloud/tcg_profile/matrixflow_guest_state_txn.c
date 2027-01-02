@@ -339,6 +339,7 @@ int main(void) {
             guest_lanes[lane].pc = UINT64_C(0x6000);
             guest_lanes[lane].regs[0] = test_rng(&seed);
             guest_lanes[lane].regs[1] = test_rng(&seed);
+            guest_lanes[lane].regs[2] = test_rng(&seed);
         }
         memcpy(guest_reference, guest_lanes, sizeof(guest_lanes));
         for (unsigned lane = 0; lane < LANES; ++lane)
@@ -351,8 +352,11 @@ int main(void) {
         for (unsigned lane = 0; lane < LANES; ++lane) {
             CHECK(memcmp(&guest_lanes[lane], &guest_reference[lane],
                          sizeof(guest_lanes[lane])) == 0);
-            hash ^= guest_lanes[lane].regs[2];
-            hash *= UINT64_C(1099511628211);
+            const unsigned out_regs[] = {0, 1, 3, 6};
+            for (unsigned k = 0; k < 4; ++k) {
+                hash ^= guest_lanes[lane].regs[out_regs[k]];
+                hash *= UINT64_C(1099511628211);
+            }
         }
         printf("MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=%016" PRIx64 "\n", hash);
     }
