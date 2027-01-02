@@ -27,3 +27,6 @@ The model's own statement that it completed a task is not treated as proof.
 ## Run
 Use GitHub Actions workflow **MatrixFlow Ollama Aider CPU Model Tournament** on
 branch `matrixflow-ollama-claude-code-cpu-bench-v1`.
+
+
+The harness invokes Aider with `--message-file task_prompt.txt` from each task directory. This keeps the prompt path local to the isolated task workspace and prevents cross-task file access.
