@@ -376,6 +376,9 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         partial_results.append({
             "dropout_fraction": dropout,
             "queries": len(records),
+            "correct_hits": sum(int(x["correct"]) for x in records),
+            "accepted_count": len(accepted),
+            "accepted_correct_hits": sum(int(x["correct"]) for x in accepted),
             "top1_accuracy": sum(int(x["correct"]) for x in records) / max(len(records), 1),
             "coverage": len(accepted) / max(len(records), 1),
             "selective_accuracy": (
@@ -426,6 +429,8 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         "entity_codebook_bytes": int(entities.nbytes),
         "unique_known": {
             "queries": len(known_results),
+            "correct_hits": sum(int(x["correct"]) for x in known_results),
+            "accepted_count": sum(int(x["accepted"]) for x in known_results),
             "top1_accuracy": avg_rate([x["correct"] for x in known_results]),
             "coverage": avg_rate([x["accepted"] for x in known_results]),
             "selective_accuracy": (
@@ -435,12 +440,15 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         },
         "unknown_queries": {
             "queries": len(unknown_results),
+            "false_accepts": sum(int(x["accepted"]) for x in unknown_results),
             "false_accept_rate": avg_rate([x["accepted"] for x in unknown_results]),
         },
         "conflict_channel": {
             "heldout_conflicts": len(conflict_results),
+            "conflict_detection_hits": sum(int(x) for x in conflict_detected),
             "conflict_detection_recall": avg_rate(conflict_detected),
             "clean_controls": len(clean_conflict_results),
+            "clean_false_alarms": sum(int(x) for x in clean_detected),
             "clean_false_alarm_rate": avg_rate(clean_detected),
             "balanced_accuracy": 0.5 * (
                 avg_rate(conflict_detected) + 1.0 - avg_rate(clean_detected)
@@ -457,6 +465,8 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
             str(length): {
                 "queries": sum(x["length"] == length for x in path_results),
                 "exact_paths": sum(x["exact_path"] for x in path_results if x["length"] == length),
+                "correct_hops": sum(x["correct_hops"] for x in path_results if x["length"] == length),
+                "total_hops": sum(x["total_hops"] for x in path_results if x["length"] == length),
                 "exact_path_accuracy": avg_rate([
                     x["exact_path"] for x in path_results if x["length"] == length
                 ]),
