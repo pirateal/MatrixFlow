@@ -1,0 +1,71 @@
+name: MatrixFlow Ollama Aider CPU Model Tournament
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-ollama-claude-code-cpu-bench-v1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ollama-aider-cpu-bench
+  cancel-in-progress: true
+
+jobs:
+  tournament:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: "16384"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "0"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record CPU runner hardware
+        run: |
+          mkdir -p aider-results
+          uname -a | tee aider-results/uname.txt
+          lscpu | tee aider-results/lscpu.txt
+          free -h | tee aider-results/memory.txt
+          df -h . | tee aider-results/disk.txt
+          if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi; else echo "No NVIDIA GPU runtime present"; fi | tee aider-results/gpu-check.txt
+          echo "CUDA_VISIBLE_DEVICES is deliberately empty."
+      - name: Install Ollama CPU runtime
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl enable ollama
+          sudo mkdir -p /etc/systemd/system/ollama.service.d
+          printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=16384"\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_MAX_LOADED_MODELS=1"\n' | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+          sudo systemctl daemon-reload
+          sudo systemctl restart ollama
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama --version | tee aider-results/ollama-version.txt
+          curl -fsS http://127.0.0.1:11434/api/version | tee aider-results/ollama-api-version.json
+      - name: Install Aider and test dependencies
+        run: |
+          python3 -m pip install --user --upgrade aider-chat pytest
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          aider --version | tee aider-results/aider-version.txt
+          python3 --version | tee aider-results/python-version.txt
+      - name: Run Ollama + Aider tournament
+        timeout-minutes: 210
+        env:
+          PATH: /home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
+          OLLAMA_API_BASE: http://127.0.0.1:11434
+          OLLAMA_API_KEY: ollama
+        run: python3 experiments/ollama_claude_code_cpu_bench/run_aider_tournament.py
+      - name: Upload Aider benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-aider-cpu-tournament
+          path: |
+            aider-results/
+            aider-work/
+          if-no-files-found: warn
+          retention-days: 14
