@@ -186,3 +186,31 @@ Each job provisions cloud-init and SSH, records OS/kernel/compiler identity, run
 - `docs/hypercloud/MATRIXFLOW_MULTI_OS_KVM_QUALIFICATION.md` — test matrix, pass criteria, interpretation and runtime/OS boundary.
 
 **Status at log entry:** implementation committed; execution results are pending. No distribution is marked passed until its individual GitHub Actions job completes and its artifacts are checked. This test validates Linux portability and guest compatibility; it does not yet install or benchmark the MatrixFlow runtime.
+
+
+## 2027-01-02 follow-up — Debian, Ubuntu and Fedora KVM guests all passed
+
+**Branch:** `matrixflow-multi-os-kvm-qualification-v1`  
+**Workflow:** [run 53274465455](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455)  
+**Result:** 3/3 OS jobs passed; each verified KVM, booted its official cloud image, completed cloud-init/SSH, ran CPU/memory/virtio filesystem tests and uploaded a report plus serial log.
+
+| Guest | Guest CPU events/s | Host CPU events/s | Guest memory write | Random read | Random write |
+|---|---:|---:|---:|---:|---:|
+| Debian 12 | 2,488.04 | 2,536.41 | 30,221.45 MiB/s | 246.33 MiB/s | 164.22 MiB/s |
+| Ubuntu 24.04.5 LTS | 2,473.58 | 2,551.01 | 29,497.46 MiB/s | 208.52 MiB/s | 139.01 MiB/s |
+| Fedora Linux 45 Cloud | 3,029.52 | 3,329.48 | 59,310.46 MiB/s | 6.65 MiB/s | 4.43 MiB/s |
+
+The Fedora runner was AMD EPYC 9V74; Debian and Ubuntu ran on Intel Xeon 6975P-C. Because these are separate shared hosts, this is an OS boot/compatibility pass, not a fair performance ranking. Fedora's much lower reported virtual-disk throughput should be investigated in repeated same-host tests before attributing it to Fedora.
+
+Artifacts:
+- [Debian report + serial log](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455/artifacts/18456530788)
+- [Ubuntu report + serial log](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455/artifacts/18455833108)
+- [Fedora report + serial log](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455/artifacts/18456171601)
+
+### Next step: native MatrixFlow worker portability
+
+Add a common CPU-only worker qualification that builds the existing MatrixFlow native runtime/worker in each guest, launches it as a process/service, runs the same deterministic task and validates identical outputs/checksums. Record OS/kernel/compiler and all runtime dependencies. This will establish whether MatrixFlow itself is portable across these Linux distributions, beyond the already-proven guest boot and standard sysbench tests.
+
+Do not start a custom MatrixFlow kernel yet. Keep Linux responsible for device drivers, memory management, process scheduling and networking while MatrixFlow provides the higher-level worker, execution, resource discovery and routing layer. FreeBSD and Windows can follow after Linux worker portability is established.
+
+**Not yet proven:** MatrixFlow runtime portability, guest-to-guest networking, persistent VM state, controller/worker recovery, or virtualization performance advantage. `main` remains untouched; no PR or merge created.
