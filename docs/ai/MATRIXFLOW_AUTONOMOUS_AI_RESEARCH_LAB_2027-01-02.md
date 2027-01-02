@@ -85,3 +85,6 @@ A second independent execution of the same four-model workflow also passed Qwen 
 - The model again used actual structured tool calls and produced the correct Python result and exact Wikipedia title.
 - This run generated more output (1,201 completion tokens versus 794 in the first pass) and took approximately 212.5 seconds, at 7.252 tokens/s versus 13.298 tokens/s in the first pass.
 - The correctness result is repeatable; throughput is not yet a stable benchmark. The extra generation and concurrent runner activity are confounding factors, so more controlled repetitions are needed before drawing performance conclusions.
+
+
+The first ALU workflow attempt exposed a runner bootstrap issue: the Ollama installer reports success but does not launch the daemon when systemd is unavailable on the hosted runner. The workflow now starts `ollama serve` directly when the local API is not ready. The corrected exhaustive ALU challenge is running at [53271357310](https://github.com/pirateal/MatrixFlow/actions/runs/53271357310); no ALU pass is claimed until the C source and all 1,280 output rows are independently checked.
