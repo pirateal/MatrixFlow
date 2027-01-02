@@ -1,0 +1,132 @@
+openapi: 3.1.0
+info:
+  title: MatrixFlow HyperCloud AI Compute API
+  version: 0.1.0
+  description: Scoped API for submitting bounded CPU tasks to ephemeral Ubuntu x86-64 and ARM64 workers.
+servers:
+  - url: https://YOUR-WORKER.workers.dev
+security:
+  - AiBearer: []
+paths:
+  /healthz:
+    get:
+      security: []
+      summary: Public deployment health check
+      responses:
+        '200':
+          description: Worker is responding
+  /v1/status:
+    get:
+      summary: Read capabilities for the authenticated AI identity
+      responses:
+        '200':
+          description: Service capabilities
+        '401':
+          description: Missing, invalid, disabled, or expired token
+        '403':
+          description: Missing status:read scope
+  /v1/tasks:
+    post:
+      summary: Submit an allowlisted CPU task
+      description: Requires tasks:submit. Maximum three active tasks per identity.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskSubmission'
+            examples:
+              healthCheck:
+                value:
+                  task_type: matrixflow.health_check
+                  architecture: x86_64
+                  payload: {}
+              fp4TruthTable:
+                value:
+                  task_type: matrixflow.fp4_truth_table
+                  architecture: aarch64
+                  payload: {}
+              matrixMultiply:
+                value:
+                  task_type: matrixflow.cpu_benchmark
+                  architecture: x86_64
+                  payload:
+                    benchmark: matrix_multiply
+                    iterations: 1
+                    size: 32
+      responses:
+        '202':
+          description: Task accepted and dispatched
+        '400':
+          description: Invalid or disallowed task request
+        '401':
+          description: Missing, invalid, disabled, or expired token
+        '403':
+          description: Missing tasks:submit scope
+        '413':
+          description: Request body exceeds 8 KiB
+        '429':
+          description: Identity has reached its active-task limit
+        '502':
+          description: Runner dispatch failed
+  /v1/tasks/{task_id}:
+    get:
+      summary: Read a task owned by the authenticated identity
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Current task state and result, if complete
+        '401':
+          description: Missing, invalid, disabled, or expired token
+        '403':
+          description: Missing tasks:read scope
+        '404':
+          description: Task not found or belongs to another identity
+components:
+  securitySchemes:
+    AiBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: mfai token
+  schemas:
+    TaskSubmission:
+      type: object
+      additionalProperties: false
+      required: [task_type, architecture, payload]
+      properties:
+        task_type:
+          type: string
+          enum:
+            - matrixflow.health_check
+            - matrixflow.fp4_truth_table
+            - matrixflow.cpu_benchmark
+        architecture:
+          type: string
+          enum: [x86_64, aarch64]
+        payload:
+          type: object
+          oneOf:
+            - type: object
+              additionalProperties: false
+              maxProperties: 0
+            - type: object
+              additionalProperties: false
+              required: [benchmark]
+              properties:
+                benchmark:
+                  type: string
+                  enum: [fp4_truth_table, matrix_multiply]
+                iterations:
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
+                size:
+                  type: integer
+                  minimum: 1
+                  maximum: 32
