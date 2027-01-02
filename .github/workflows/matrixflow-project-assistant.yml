@@ -188,20 +188,7 @@ jobs:
             echo "- This temporary Cloudflare Quick Tunnel expires when the runner ends."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "$(cat <<EOF
-## Open MatrixFlow Assistant — session live
-
-**Dashboard (no login):** $DASH_URL
-
-- GitHub Actions run: $GITHUB_RUN_ID
-- Model: $MATRIXFLOW_MODEL (CPU-only)
-- Session duration: $MATRIXFLOW_SESSION_MINUTES minutes
-- This URL is public. Anyone who obtains it can view and submit tasks. Do not enter secrets or private project data.
-- The assistant is planning-only and cannot run shell commands, modify files or push commits.
-
-The URL stops working when this runner session ends.
-EOF
-)"
+          gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Planning-only: no shell, project writes or GitHub writes."
           echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY $DASH_URL"
           sleep "$((MATRIXFLOW_SESSION_MINUTES * 60))"
 
