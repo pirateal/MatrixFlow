@@ -1,0 +1,274 @@
+name: HyperCloud AI Gateway Live Eight-Worker Session
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-ai-gateway-v1
+    paths:
+      - ".github/workflows/hypercloud-ai-gateway-eight-worker.yml"
+      - "experiments/hardware_pool/pool_fabric.py"
+      - "experiments/hardware_pool/hypercloud_api.py"
+      - "experiments/hardware_pool/hypercloud_mcp.py"
+      - "experiments/hardware_pool/pool_manager.py"
+      - "experiments/hardware_pool/worker.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-ai-gateway-temporary-session
+  cancel-in-progress: true
+
+jobs:
+  gateway-controller:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      PYTHONPATH: experiments/hardware_pool:experiments/network_node:experiments/distributed_storage
+      MATRIXFLOW_HYPERCLOUD_MCP_HOST: 127.0.0.1
+      MATRIXFLOW_HYPERCLOUD_MCP_PORT: "8766"
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-ai-gateway-v1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create persistent job-local state and private AI credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hypercloud/private"
+          export MATRIXFLOW_POOL_DB="$RUNNER_TEMP/hypercloud/pool.sqlite3"
+          MCP_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+          printf '%s\n' "$MCP_TOKEN" > "$RUNNER_TEMP/hypercloud/private/mcp-token.txt"
+          printf '%s\n' "$API_TOKEN" > "$RUNNER_TEMP/hypercloud/private/api-token.txt"
+          chmod 600 "$RUNNER_TEMP/hypercloud/private/"*.txt
+          export MATRIXFLOW_HYPERCLOUD_MCP_TOKEN="$MCP_TOKEN"
+          export MATRIXFLOW_HYPERCLOUD_API_TOKEN="$API_TOKEN"
+          {
+            echo "MATRIXFLOW_POOL_DB=$MATRIXFLOW_POOL_DB"
+            echo "MATRIXFLOW_HYPERCLOUD_MCP_TOKEN=$MCP_TOKEN"
+            echo "MATRIXFLOW_HYPERCLOUD_API_TOKEN=$API_TOKEN"
+          } >> "$GITHUB_ENV"
+          python -m py_compile experiments/hardware_pool/pool_fabric.py experiments/hardware_pool/hypercloud_api.py experiments/hardware_pool/hypercloud_mcp.py
+
+      - name: Start MCP gateway and install Cloudflare Tunnel
+        shell: bash
+        run: |
+          set -euo pipefail
+          nohup python experiments/hardware_pool/hypercloud_mcp.py --host 127.0.0.1 --port 8766 > "$RUNNER_TEMP/hypercloud/mcp.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/hypercloud/mcp.pid"
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8766/health >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:8766/health >/dev/null
+          curl --fail --silent --show-error --location https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+          cloudflared --version
+
+      - name: Create MCP and worker-control Cloudflare tunnels
+        shell: bash
+        run: |
+          set -euo pipefail
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8766 > "$RUNNER_TEMP/hypercloud/mcp-tunnel.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/hypercloud/mcp-tunnel.pid"
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8765 > "$RUNNER_TEMP/hypercloud/control-tunnel.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/hypercloud/control-tunnel.pid"
+          MCP_URL=""
+          CONTROL_URL=""
+          for attempt in $(seq 1 90); do
+            MCP_URL="$(grep -Eo 'https://[A-Za-z0-9-]+[.]trycloudflare[.]com' "$RUNNER_TEMP/hypercloud/mcp-tunnel.log" | head -n 1 || true)"
+            CONTROL_URL="$(grep -Eo 'https://[A-Za-z0-9-]+[.]trycloudflare[.]com' "$RUNNER_TEMP/hypercloud/control-tunnel.log" | head -n 1 || true)"
+            if [ -n "$MCP_URL" ] && [ -n "$CONTROL_URL" ] && curl --fail --silent "$MCP_URL/health" >/dev/null; then break; fi
+            sleep 2
+          done
+          if [ -z "$MCP_URL" ] || [ -z "$CONTROL_URL" ]; then
+            cat "$RUNNER_TEMP/hypercloud/mcp-tunnel.log"
+            cat "$RUNNER_TEMP/hypercloud/control-tunnel.log"
+            exit 1
+          fi
+          printf '%s\n' "$MCP_URL/mcp" > "$RUNNER_TEMP/hypercloud/private/endpoint.txt"
+          chmod 600 "$RUNNER_TEMP/hypercloud/private/endpoint.txt"
+          echo "MATRIXFLOW_PUBLIC_MCP_URL=$MCP_URL/mcp" >> "$GITHUB_ENV"
+          echo "MATRIXFLOW_CONTROL_WSS_URL=${CONTROL_URL/https:/wss:}/mfrpc" >> "$GITHUB_ENV"
+          {
+            echo "## HyperCloud AI Gateway — live eight-worker pool"
+            echo
+            echo "- **MCP endpoint:** `$MCP_URL/mcp`"
+            echo "- **Health:** `$MCP_URL/health`"
+            echo "- **Authentication:** Bearer token in private artifact `hypercloud-live-ai-login`."
+            echo "- **Workers:** four Ubuntu x86-64 and four Ubuntu ARM64 hosted runners."
+            echo "- **Lifetime:** up to 350 minutes; endpoint and workers stop when this workflow ends."
+            echo "- **Execution:** bounded MatrixFlow capabilities only; no shell or arbitrary code execution."
+            echo "- **Spending:** no cloud VM provisioning; uses public-repository GitHub-hosted runners and a temporary Cloudflare Quick Tunnel."
+            echo
+            echo "Configure a remote Streamable HTTP MCP server using this URL and the token from the private artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "MCP endpoint verified: $MCP_URL/mcp"
+
+      - name: Generate short-lived controller TLS certificate and start pool controller
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/hypercloud/controller.key" \
+            -out "$RUNNER_TEMP/hypercloud/controller.crt" \
+            -subj "/CN=matrixflow-hypercloud-ai-gateway" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/hypercloud/controller.key"
+          nohup python experiments/hardware_pool/pool_fabric.py controller \
+            --phase serve --serve-seconds 20000 \
+            --public-url "$MATRIXFLOW_CONTROL_WSS_URL" \
+            --tls-cert "$RUNNER_TEMP/hypercloud/controller.crt" \
+            --tls-key "$RUNNER_TEMP/hypercloud/controller.key" \
+            --database "$MATRIXFLOW_POOL_DB" \
+            --heartbeat-timeout 45 --lease-seconds 120 \
+            --timeout 240 > "$RUNNER_TEMP/hypercloud/controller.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/hypercloud/controller.pid"
+
+      - name: Wait for all eight workers and verify an AI-submitted FP4 task
+        env:
+          MATRIXFLOW_HYPERCLOUD_MCP_TOKEN: ${{ env.MATRIXFLOW_HYPERCLOUD_MCP_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, os, time, urllib.request
+          url = "http://127.0.0.1:8766/mcp"
+          token = os.environ["MATRIXFLOW_HYPERCLOUD_MCP_TOKEN"]
+          def call(name, arguments):
+              body = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                                 "params":{"name":name,"arguments":arguments}}).encode()
+              request = urllib.request.Request(url, data=body, method="POST", headers={
+                  "Authorization":"Bearer "+token, "Content-Type":"application/json",
+                  "Accept":"application/json"})
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  result = json.loads(response.read())["result"]
+              if result.get("isError"):
+                  raise RuntimeError(result["content"][0]["text"])
+              return result["structuredContent"]
+          deadline = time.monotonic() + 300
+          workers = []
+          while time.monotonic() < deadline:
+              workers = call("matrixflow_list_workers", {})["workers"]
+              if len(workers) == 8:
+                  break
+              time.sleep(3)
+          if len(workers) != 8:
+              raise TimeoutError(f"expected 8 online workers, found {len(workers)}")
+          payload = {"a":[(i*7+3)%16 for i in range(257)],
+                     "b":[(i*11+5)%16 for i in range(257)]}
+          values = [(a+b)&15 for a,b in zip(payload["a"],payload["b"])]
+          packed = bytes((values[i]<<4)|(values[i+1] if i+1<len(values) else 0)
+                         for i in range(0,len(values),2))
+          expected = hashlib.sha256(packed).hexdigest()
+          task = call("matrixflow_submit_task", {"capability":"fp4.vector_add","payload":payload})
+          task_id = task["task_id"]
+          deadline = time.monotonic() + 120
+          while time.monotonic() < deadline:
+              state = call("matrixflow_get_task", {"task_id":task_id})
+              if state["status"] == "completed":
+                  actual = state["result"]["output"]["sha256"]
+                  if actual != expected:
+                      raise AssertionError(f"FP4 digest mismatch: {actual} != {expected}")
+                  print("HYPERCLOUD_AI_MCP_E2E_PASS", json.dumps({
+                      "workers":len(workers),"task_id":task_id,"worker_id":state["worker_id"],
+                      "fp4_cells":len(values),"sha256":actual},sort_keys=True))
+                  break
+              if state["status"] == "failed":
+                  raise RuntimeError(state.get("error") or "FP4 task failed")
+              time.sleep(1)
+          else:
+              raise TimeoutError("MCP-submitted FP4 task did not complete")
+          PY
+          kill -0 "$(cat "$RUNNER_TEMP/hypercloud/controller.pid")"
+
+      - name: Upload private MCP endpoint and login
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypercloud-live-ai-login
+          path: |
+            ${{ runner.temp }}/hypercloud/private/mcp-token.txt
+            ${{ runner.temp }}/hypercloud/private/endpoint.txt
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Keep controller, gateway and tunnels alive
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20000); do
+            kill -0 "$(cat "$RUNNER_TEMP/hypercloud/mcp.pid")"
+            kill -0 "$(cat "$RUNNER_TEMP/hypercloud/controller.pid")"
+            kill -0 "$(cat "$RUNNER_TEMP/hypercloud/mcp-tunnel.pid")"
+            kill -0 "$(cat "$RUNNER_TEMP/hypercloud/control-tunnel.pid")"
+            sleep 1
+          done
+
+  workers:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker_id: pool-worker-1
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-2
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-3
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-4
+            runner: ubuntu-24.04
+          - worker_id: pool-worker-5
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-6
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-7
+            runner: ubuntu-24.04-arm
+          - worker_id: pool-worker-8
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+        with:
+          ref: matrixflow-hypercloud-ai-gateway-v1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record worker hardware
+        run: |
+          python experiments/hardware_pool/worker.py --worker-id "${{ matrix.worker_id }}" --inventory-only
+
+      - name: Join the live HyperCloud worker pool
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: experiments/hardware_pool:experiments/network_node:experiments/distributed_storage
+        run: |
+          python experiments/hardware_pool/pool_fabric.py worker \
+            --worker-id "${{ matrix.worker_id }}" \
+            --timeout 240 --duration 20000 --max-generations 1 \
+            --heartbeat-interval 2 --poll-interval 0.35
