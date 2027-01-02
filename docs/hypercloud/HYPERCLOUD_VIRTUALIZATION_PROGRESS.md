@@ -214,3 +214,34 @@ Add a common CPU-only worker qualification that builds the existing MatrixFlow n
 Do not start a custom MatrixFlow kernel yet. Keep Linux responsible for device drivers, memory management, process scheduling and networking while MatrixFlow provides the higher-level worker, execution, resource discovery and routing layer. FreeBSD and Windows can follow after Linux worker portability is established.
 
 **Not yet proven:** MatrixFlow runtime portability, guest-to-guest networking, persistent VM state, controller/worker recovery, or virtualization performance advantage. `main` remains untouched; no PR or merge created.
+
+
+## 2027-01-02 follow-up — MatrixFlow runtime passed inside all three KVM guest OSes
+
+**Branch:** `matrixflow-multi-os-kvm-qualification-v1`  
+**Workflow:** [run 53274889966](https://github.com/pirateal/MatrixFlow/actions/runs/53274889966)  
+**Result:** Debian 12, Ubuntu 24.04.5 LTS and Fedora Cloud 45 all passed the OS boot tests and the new in-guest MatrixFlow runtime qualification.
+
+### What ran inside each guest
+
+- Transferred the existing `experiments/hardware_pool/` worker runtime into the guest and ran 14 Python unit tests: 9 worker runtime tests plus 5 distributed compute tests. All passed.
+- Executed all 53 deterministic campaign tasks covering FP4 vector operations, INT32 GEMM, Mandelbrot tiles, SHA-256, memory scan, prime sieve, sort, Monte Carlo and the 16 LUT2 truth-table functions. Each output matched its reference result.
+- Compiled `experiments/cache_circuits/fp4_logic_fabric.c` inside the guest with GCC and strict warnings enabled (`-O2 -std=c11 -Wall -Wextra -Werror`).
+- Passed all 16 LUT2 functions, 1,024 exhaustive four-bit ALU cases and the MF4-0 CPU test.
+- Compared scalar-reference and 64-lane bit-sliced results at six input sizes. All six checksums matched in every guest, and the same checksums were observed across Debian, Ubuntu and Fedora.
+
+| Guest | Python tests | Native C compile | Correctness/checksum |
+|---|---:|---|---|
+| Debian 12 | 14/14 | pass | pass |
+| Ubuntu 24.04.5 | 14/14 | pass | pass |
+| Fedora Cloud 45 | 14/14 | pass | pass |
+
+Common checksum sequence (4 KiB through 4 MiB logical input): `849a6848dab6cfb1`, `6153e7a7b1dc5404`, `8b41890e4ebbf454`, `ea7459509914b950`, `1435eaa34c8406b5`, `e92963d144aa0a28`.
+
+Both `MATRIXFLOW_GUEST_RUNTIME_QUALIFICATION_PASS` and `MATRIXFLOW_NATIVE_FP4_C_QUALIFICATION_PASS` were emitted by each OS job. The full evidence is in the workflow job logs; per-OS artifacts contain the sysbench report and serial log.
+
+### Engineering decision
+
+The current Linux worker-runtime approach now has an end-to-end compatibility pass inside three separate KVM guest distributions, including a native C FP4 fabric build. There is no reason to begin a bespoke kernel at this stage. Keep Linux responsible for kernel, drivers, memory, process and device management; MatrixFlow remains the higher-level execution fabric and resource/task control plane.
+
+**Next step:** connect this already-tested worker runtime to the existing authenticated reverse-link/Mux transport inside the guest. Qualify worker registration, heartbeat, leased task dispatch, exact result return and reconnect using the existing transport—do not create a second network stack. Persistent disks, continuous guest services, cross-guest routing and controller failover remain unproven. `main` remains untouched; no PR or merge created.
