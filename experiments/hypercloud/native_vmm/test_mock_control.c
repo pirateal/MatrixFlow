@@ -279,7 +279,7 @@ int main(void) {
     if (response.value1 != 1 || mock_run_count != 1) return 1;
 #endif
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
-    if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region) return 1;
+    if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region || total_guest_ram != 0) return 1;
 
     puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 vcpu_cleanup=ok");
     return 0;
