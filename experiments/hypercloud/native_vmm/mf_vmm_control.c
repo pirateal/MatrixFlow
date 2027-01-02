@@ -86,7 +86,7 @@ static int kvm_run_bounded(int vcpu_fd, uint32_t timeout_ms) {
     ((void)(event), (void)(command), (void)(object_id), (void)(status))
 #else
 static void audit_event(const char *event, uint32_t command, uint64_t object_id, int status) {
-    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\\n",
+    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\n",
             event, command, (unsigned long long)object_id, status);
     fflush(stderr);
 }
