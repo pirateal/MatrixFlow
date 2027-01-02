@@ -1,0 +1,127 @@
+name: Archive access probe
+
+on:
+  push:
+    branches:
+      - matrixflow-archive-access-probe-20270102
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public archive APIs
+        run: |
+          python - <<'PY'
+          import json, time, urllib.parse, urllib.request, urllib.error
+          from pathlib import Path
+
+          ua = "MatrixFlow-ArchiveProbe/1.0 (GitHub Actions; public API connectivity test)"
+          tests = [
+              ("internet_archive_search",
+               "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode({
+                   "q": 'title:"The Adventures of Tom Sawyer"',
+                   "fl[]": ["identifier", "title"], "rows": 3, "page": 1, "output": "json"
+               }, doseq=True)),
+              ("wikipedia_search",
+               "https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+                   "action":"query", "list":"search", "srsearch":"Internet Archive",
+                   "srlimit":3, "format":"json"
+               })),
+              ("wikidata_search",
+               "https://www.wikidata.org/w/api.php?" + urllib.parse.urlencode({
+                   "action":"wbsearchentities", "search":"Internet Archive",
+                   "language":"en", "format":"json", "limit":3
+               })),
+              ("open_library_search",
+               "https://openlibrary.org/search.json?" + urllib.parse.urlencode({
+                   "title":"The Adventures of Tom Sawyer",
+                   "fields":"key,title,author_name,first_publish_year", "limit":3
+               })),
+              ("gutenberg_catalogue",
+               "https://gutendex.com/books/?" + urllib.parse.urlencode({"search":"Tom Sawyer"})),
+              ("google_books_search",
+               "https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode({
+                   "q":"intitle:The Adventures of Tom Sawyer", "maxResults":3
+               })),
+          ]
+
+          results = []
+          for name, url in tests:
+              item = {"service": name, "url": url}
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept":"application/json"})
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      raw = response.read(2_000_000)
+                      item["http_status"] = response.status
+                      item["content_type"] = response.headers.get("Content-Type")
+                      item["bytes_read"] = len(raw)
+                      try:
+                          data = json.loads(raw.decode("utf-8"))
+                          item["json_valid"] = True
+                          if name == "internet_archive_search":
+                              docs = data.get("response", {}).get("docs", [])
+                              item["records_found"] = data.get("response", {}).get("numFound", 0)
+                              item["sample_titles"] = [d.get("title") for d in docs]
+                              ids = [d.get("identifier") for d in docs if d.get("identifier")]
+                              if ids:
+                                  meta_url = "https://archive.org/metadata/" + urllib.parse.quote(ids[0])
+                                  meta_req = urllib.request.Request(meta_url, headers={"User-Agent":ua})
+                                  with urllib.request.urlopen(meta_req, timeout=20) as mr:
+                                      md = json.loads(mr.read(2_000_000).decode("utf-8"))
+                                      item["metadata_lookup_status"] = mr.status
+                                      item["metadata_identifier_match"] = md.get("metadata", {}).get("identifier") == ids[0]
+                          elif name == "wikipedia_search":
+                              hits = data.get("query", {}).get("search", [])
+                              item["records_found"] = len(hits)
+                              item["sample_titles"] = [h.get("title") for h in hits]
+                          elif name == "wikidata_search":
+                              hits = data.get("search", [])
+                              item["records_found"] = len(hits)
+                              item["sample_titles"] = [h.get("label") for h in hits]
+                          elif name == "open_library_search":
+                              hits = data.get("docs", [])
+                              item["records_found"] = data.get("numFound", 0)
+                              item["sample_titles"] = [h.get("title") for h in hits]
+                          elif name == "gutenberg_catalogue":
+                              hits = data.get("results", [])
+                              item["records_found"] = data.get("count", 0)
+                              item["sample_titles"] = [h.get("title") for h in hits]
+                          elif name == "google_books_search":
+                              hits = data.get("items", [])
+                              item["records_found"] = data.get("totalItems", 0)
+                              item["sample_titles"] = [h.get("volumeInfo", {}).get("title") for h in hits]
+                      except Exception as exc:
+                          item["json_valid"] = False
+                          item["parse_error"] = str(exc)
+                          item["body_preview"] = raw[:300].decode("utf-8", "replace")
+              except urllib.error.HTTPError as exc:
+                  item["http_status"] = exc.code
+                  item["error"] = str(exc)
+                  item["body_preview"] = exc.read(300).decode("utf-8", "replace")
+              except Exception as exc:
+                  item["error"] = repr(exc)
+              results.append(item)
+              time.sleep(1)
+
+          output = {
+              "test": "MatrixFlow public archive API access probe",
+              "runner": "GitHub Actions ubuntu-latest",
+              "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+              "results": results
+          }
+          Path("archive_probe_results.json").write_text(json.dumps(output, indent=2), encoding="utf-8")
+          for item in results:
+              print(json.dumps(item, ensure_ascii=False))
+          PY
+      - name: Upload probe results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-archive-probe-results
+          path: archive_probe_results.json
+          if-no-files-found: error
+          retention-days: 14
