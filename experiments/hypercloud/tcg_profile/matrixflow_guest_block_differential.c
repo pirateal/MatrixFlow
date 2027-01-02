@@ -28,12 +28,14 @@ int main(int argc, char **argv) {
     else if (argc != 1) return 2;
     if (iterations == 0 || iterations > 100000) return 2;
 
+    if (!check_luts() || !check_ops(1)) return 1;
+
     uint64_t seed = UINT64_C(0x91e10da5c79e7b1d);
     uint64_t in0[LANES], in2[LANES], inw0[LANES];
     uint64_t out0[LANES], out1[LANES], out3[LANES];
     uint64_t ref0[LANES], ref1[LANES], ref3[LANES];
     uint64_t mask8[LANES], seventeen[LANES];
-    mf_word64 x0, x2, w0, mask, add17, t0, t1, t2, t3, result;
+    mf_word64 x0, x2, w0, mask, add17, t0, t1, t2, t3;
     constant_word(mask8, UINT64_C(0xff));
     constant_word(seventeen, UINT64_C(17));
     pack64(&mask, mask8);
