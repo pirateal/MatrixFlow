@@ -52,8 +52,10 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
    - [x] Same-UID socket access, five-second client I/O deadlines, inode-checked socket cleanup, and kernel fd/mapping cleanup on process exit.
    - [x] Structured audit events for command success/failure, malformed sizes/truncated frames, peer rejection and accept errors (no guest payloads or backing tokens logged).
    - [x] Adversarial protocol tests for oversized declared lengths, invalid magic, unknown commands and post-rejection daemon recovery.
-   - [ ] Add coverage-guided fuzzing of the complete daemon socket/state-machine path.
-   - [x] Added a Clang libFuzzer target for ABI protocol headers and memory-slot fields, with ASan/UBSan and a 50,000-run smoke qualification on x86-64 and ARM64.
+   - [x] Add coverage-guided fuzzing of the control protocol request framing and command-dispatch path.
+   - [x] Added a Clang libFuzzer target that drives the actual `serve_client` socket parser/dispatcher through a socketpair, with KVM syscalls stubbed unavailable, ASan/UBSan and 100,000 runs per architecture.
+   - [x] Added a separate ABI header/memory-slot field validator fuzzer with ASan/UBSan and 50,000 runs per architecture.
+   - [ ] Extend fuzzing to the daemon accept loop, peer-credential checks, concurrent clients and longer stateful VM lifecycle sequences.
    - [x] Added a two-second wall-clock bound to every KVM_RUN ioctl. SIGALRM interrupts a stalled KVM_RUN and returns -ETIMEDOUT; the mock suite verifies a deliberately non-returning KVM_RUN is interrupted. The daemon is single-threaded and the timeout uses process-wide ITIMER_REAL.
    - [x] Added a deterministic one-million-iteration ABI header/memory-slot validator mutation regression, built and run with AddressSanitizer and UndefinedBehaviorSanitizer (`make abi-fuzz-test`). This checks that every accepted mutated structure still satisfies the validator invariants; it is a regression harness, not coverage-guided fuzzing and not a substitute for socket-state-machine fuzzing.
    - [x] Added optional systemd service profile using dedicated `matrixflow-vmm` account, `kvm` supplementary group, `/dev/kvm`-only device access, AF_UNIX-only sockets, systemd seccomp syscall filtering, and filesystem/process hardening; four static profile tests are part of `make test`.
@@ -163,3 +165,10 @@ The control service now bounds each `KVM_RUN` ioctl to two seconds. A temporary 
 Added `fuzz_protocol_libfuzzer.c`, a Clang libFuzzer entry point that mutates fixed-width ABI protocol headers and memory-slot fields under ASan/UBSan. The standard qualification runs 50,000 mutations per architecture. The successful two-architecture run [53253650180](https://github.com/pirateal/MatrixFlow/actions/runs/53253650180) reported libFuzzer coverage growth (x86-64: 15 coverage edges / 23 features; ARM64: 15 edges / 24 features), passed the mock timeout test, and completed the full CI jobs. This fuzzes ABI/frame validators, not the entire daemon socket/state machine; that broader fuzzing remains open.
 
 The workflow now also installs the service unit into the ephemeral runner and invokes `systemd-analyze verify` after creating the dedicated account/group and installing the control binary. This checks systemd's unit parser on both architectures; it does not activate the service, exercise /dev/kvm permissions, or replace real-host service deployment and runtime review.
+
+
+## Control socket dispatcher fuzz qualification — 2027-01-02
+
+Added `fuzz_control_server.c`, a coverage-guided libFuzzer harness that sends arbitrary bounded frames through the real `serve_client` read/validate/dispatch/response path over a Unix socketpair. KVM open/ioctl operations are stubbed unavailable; the harness asserts that every iteration leaves no VM or guest-RAM allocation behind. The workflow performs 100,000 mutations per architecture under ASan/UBSan. [Run 53253887165](https://github.com/pirateal/MatrixFlow/actions/runs/53253887165) passed on x86-64 and ARM64 with 48 coverage edges and 55 features reported by the dispatcher harness on each. Fuzzing of the outer accept loop, peer credentials, concurrent clients and longer stateful sequences remains future hardening.
+
+The same run passed the ABI validator fuzzer, two-second KVM_RUN timeout regression, all existing mocks and sanitizers, Python control/client and worker tests, systemd unit parser verification, and both architecture jobs. Optional physical KVM hardware jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
