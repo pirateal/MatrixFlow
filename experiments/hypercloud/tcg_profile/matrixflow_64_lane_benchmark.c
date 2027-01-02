@@ -21,6 +21,13 @@ static uint64_t hash_words(const uint64_t *v) {
     for(unsigned i=0;i<LANES;i++){h^=v[i];h*=UINT64_C(1099511628211);}
     return h;
 }
+/* Fused three-stage xorshift dataflow, with no per-op clears. */
+static void fused_xorshift64x64(const mf_word64 *in,mf_word64 *out) {
+    mf_word64 t1,t2;
+    for(unsigned i=0;i<64;i++) t1.bit[i]=gx(in->bit[i],i>=13?in->bit[i-13]:0);
+    for(unsigned i=0;i<64;i++) t2.bit[i]=gx(t1.bit[i],i+7<64?t1.bit[i+7]:0);
+    for(unsigned i=0;i<64;i++) out->bit[i]=gx(t2.bit[i],i>=17?t2.bit[i-17]:0);
+}
 int main(int argc,char **argv) {
     unsigned rounds=20000;
     if(argc==3 && strcmp(argv[1],"--rounds")==0) rounds=(unsigned)strtoul(argv[2],0,10);
@@ -48,6 +55,14 @@ int main(int argc,char **argv) {
         apply(MF_XOR,&t2,&t0,0,&x);
     }
     uint64_t fabric_ns=ns_now()-start;
+    mf_word64 fused_in,fused_out;
+    pack64(&fused_in,input);
+    start=ns_now();
+    for(unsigned r=0;r<rounds;r++) {
+        fused_xorshift64x64(&fused_in,&fused_out);
+        fused_in=fused_out;
+    }
+    uint64_t fused_ns=ns_now()-start;
     unpack64(&x,actual);
     /* Independent scalar reference from the same initial lane values. */
     for(unsigned i=0;i<LANES;i++) scalar[i]=input[i];
@@ -58,8 +73,9 @@ int main(int argc,char **argv) {
         fprintf(stderr,"LANE_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\n",i,actual[i],scalar[i]); return 1;
     }
     printf("MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=%u rounds=%u hash=%016" PRIx64 "\n",LANES,rounds,hash_words(actual));
-    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " bit_sliced_ns=%" PRIu64 " ratio=%.4f\n",
-      scalar_ns,fabric_ns,(double)scalar_ns/(double)fabric_ns);
+    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\\n",
+      scalar_ns,fabric_ns,fused_ns,(double)scalar_ns/(double)fabric_ns,
+      (double)scalar_ns/(double)fused_ns,(double)fabric_ns/(double)fused_ns);
     printf("MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1 cpu_parallelism=not_claimed\n");
     return 0;
 }
