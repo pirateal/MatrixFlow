@@ -57,7 +57,7 @@ class ControllerHandler(BaseHTTPRequestHandler):
         try:
             if self.path=="/v1/register": self.send_json(200,self.server.register(data)); return
             if self.path=="/v1/dispatch":
-                worker=choose_worker(self.server.snapshot(),required_memory=int(data.get("required_memory",0)),model_id=data.get("model_id"))
+                worker=choose_worker(self.server.snapshot(),required_memory=int(data.get("required_memory",0)),model_id=data.get("model_id"),required_cache_bytes=int(data.get("required_cache_bytes",0)))
                 self.server.reserve(worker["worker_id"])
                 try: result=request_json(worker["endpoint"].rstrip("/")+"/v1/execute",data["task"],key=self.server.key,timeout=int(data.get("timeout",60)))
                 finally: self.server.release(worker["worker_id"])
@@ -78,7 +78,7 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 if not stages or len(stages)>32: raise ValueError("pipeline requires 1..32 stages")
                 workers=self.server.snapshot(); value=data.get("values",[]); trace=[]
                 for stage in stages:
-                    worker=choose_worker(workers,required_memory=int(stage.get("required_memory",0)))
+                    worker=choose_worker(workers,required_memory=int(stage.get("required_memory",0)),required_cache_bytes=int(stage.get("required_cache_bytes",0)))
                     self.server.reserve(worker["worker_id"])
                     try:
                         payload={"op":"pipeline_stage","input":{"stage":stage["op"],"values":value,"factor":stage.get("factor",1),"bias":stage.get("bias",0)}}
@@ -91,6 +91,10 @@ class ControllerHandler(BaseHTTPRequestHandler):
             if self.path=="/v1/moe":
                 experts=data.get("experts",[]); values=data.get("values",[])
                 if not experts or len(experts)>128: raise ValueError("experts must contain 1..128 entries")
+                top_k=int(data.get("top_k",len(experts)))
+                if not 1<=top_k<=len(experts): raise ValueError("top_k must be between 1 and expert count")
+                scores=data.get("expert_scores",{})
+                experts=sorted(experts,key=lambda e:(-float(scores.get(str(e["expert_id"]),e.get("score",0))),str(e["expert_id"])))[:top_k]
                 futures={}
                 with ThreadPoolExecutor(max_workers=min(len(experts),32)) as pool:
                     for expert in experts:
@@ -105,7 +109,7 @@ class ControllerHandler(BaseHTTPRequestHandler):
                         finally: self.server.release(worker["worker_id"])
                         results.append({"expert_id":expert["expert_id"],"worker_id":worker["worker_id"],"values":response["result"]["values"],"elapsed_ms":response["elapsed_ms"]})
                 results.sort(key=lambda x:x["expert_id"])
-                self.send_json(200,{"strategy":"expert-parallel-reference","results":results}); return
+                self.send_json(200,{"strategy":"expert-parallel-reference","top_k":top_k,"selected_experts":[x["expert_id"] for x in results],"results":results}); return
             if self.path=="/v1/models/plan": self.send_json(200,plan_model(data["manifest"],self.server.snapshot())); return
             if self.path=="/v1/replicas":
                 model_id=data.get("model_id"); matches=[w for w in self.server.snapshot() if model_id in w.get("loaded_models",[])]
