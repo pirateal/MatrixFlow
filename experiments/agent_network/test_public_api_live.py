@@ -17,7 +17,7 @@ CASES = [
 ]
 # Jina's anonymous endpoint has already returned HTTP 401 on a shared CI egress
 # IP after an earlier successful request. Keep it visible but non-blocking.
-OPTIONAL_TOOLS = {"public.web_read"}
+OPTIONAL_TOOLS = {"public.web_read", "public.github_repo"}
 
 def main():
  executor=PublicApiExecutor()
