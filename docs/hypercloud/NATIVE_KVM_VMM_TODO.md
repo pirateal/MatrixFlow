@@ -6,7 +6,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 
 ## Current verified baseline
 
-Latest complete two-architecture CI: [run 53255753155](https://github.com/pirateal/MatrixFlow/actions/runs/53255753155) — success on x86-64 and ARM64. It includes stateful resource-lifecycle fuzzing and a live SO_PEERCRED rejection/recovery test. The optional physical-KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
+Latest complete two-architecture CI: [run 53255931815](https://github.com/pirateal/MatrixFlow/actions/runs/53255931815) — success on x86-64 and ARM64. It includes stateful resource-lifecycle fuzzing, live SO_PEERCRED rejection/recovery, and eight simultaneous authorized clients. The optional physical-KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
 
 - [x] Native C11 x86-64 and AArch64 KVM backends compile with strict warnings.
 - [x] Fixed guest execution paths exist: x86-64 PIO value 42 then HLT; AArch64 MMIO write value 42.
@@ -57,7 +57,8 @@ Latest complete two-architecture CI: [run 53255753155](https://github.com/pirate
    - [x] Add coverage-guided fuzzing of the control protocol request framing and command-dispatch path.
    - [x] Added a Clang libFuzzer target that drives the actual `serve_client` socket parser/dispatcher through a socketpair, with KVM syscalls stubbed unavailable, ASan/UBSan and 100,000 runs per architecture.
    - [x] Added a separate ABI header/memory-slot field validator fuzzer with ASan/UBSan and 50,000 runs per architecture.
-   - [ ] Extend coverage-guided fuzzing to the outer daemon accept loop and concurrent-client scheduling; the current daemon remains single-threaded.
+   - [ ] Extend coverage-guided fuzzing to the outer daemon accept loop; the current daemon remains single-threaded.
+   - [x] Add an eight-client simultaneous QUERY stress test against the live dedicated-account daemon; all clients receive valid responses after an unauthorized peer is rejected.
    - [x] Add stateful control-dispatch fuzz sequence for VM create → RAM allocate → memory-slot set → busy-free rejection → slot remove → RAM free → VM destroy, with fake KVM fd/ioctl responses and real VMM allocator/ownership logic under ASan/UBSan.
    - [x] Added a two-second wall-clock bound to every KVM_RUN ioctl. SIGALRM interrupts a stalled KVM_RUN and returns -ETIMEDOUT; the mock suite verifies a deliberately non-returning KVM_RUN is interrupted. The daemon is single-threaded and the timeout uses process-wide ITIMER_REAL.
    - [x] Added a deterministic one-million-iteration ABI header/memory-slot validator mutation regression, built and run with AddressSanitizer and UndefinedBehaviorSanitizer (`make abi-fuzz-test`). This checks that every accepted mutated structure still satisfies the validator invariants; it is a regression harness, not coverage-guided fuzzing and not a substitute for socket-state-machine fuzzing.
@@ -200,3 +201,10 @@ The control-dispatch libFuzzer harness now executes a successful stateful resour
 The dedicated-account service runtime smoke test now also temporarily makes the Unix socket world-connectable, attempts a QUERY from the unprivileged `nobody` account, verifies the peer-credential check closes the unauthorized connection, restores mode 0600, and verifies a valid same-UID QUERY succeeds afterward. This demonstrates SO_PEERCRED enforcement independently of filesystem socket permissions.
 
 [Run 53255753155](https://github.com/pirateal/MatrixFlow/actions/runs/53255753155) passed on Ubuntu x86-64 and ARM64 with these changes. The remaining items requiring external hosts are still real KVM execution and activation of the actual systemd unit under a running systemd manager. The accept-loop/concurrent-client fuzzing remains open.
+
+
+## Concurrent client accept-loop smoke test — 2027-01-02
+
+The dedicated-account runtime test now launches eight authorized QUERY clients concurrently against the single-threaded accept loop and asserts every client receives a valid response. This is an integration stress test, not coverage-guided fuzzing of accept/credential internals. The SO_PEERCRED unauthorized-UID rejection and subsequent authorized-client recovery are tested immediately before the concurrent cohort.
+
+[Run 53255931815](https://github.com/pirateal/MatrixFlow/actions/runs/53255931815) passed on both x86-64 and ARM64 with the stateful lifecycle fuzzer, peer-credential rejection test, and concurrent-client cohort. The remaining non-hardware software hardening item is coverage-guided fuzzing of the outer accept loop itself.
