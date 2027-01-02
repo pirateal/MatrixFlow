@@ -56,11 +56,13 @@ static void *mock_mmap(void *addr, size_t length, int prot, int flags, int fd, o
     (void)addr;
     (void)prot;
     (void)offset;
-    void *memory = calloc(1, length);
-    if (memory == NULL) {
+    void *memory = NULL;
+    size_t allocation_size = (length + 4095u) & ~(size_t)4095u;
+    if (posix_memalign(&memory, 4096u, allocation_size) != 0) {
         errno = ENOMEM;
         return MAP_FAILED;
     }
+    memset(memory, 0, allocation_size);
     if ((flags & MAP_SHARED) != 0 && fd == 12) {
         mock_run_area = (struct kvm_run *)memory;
     }
