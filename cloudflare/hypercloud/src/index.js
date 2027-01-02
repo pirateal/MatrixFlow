@@ -112,7 +112,10 @@ export default {
       if (!principal) return json({ error: "unauthorized" }, 401);
       if (principal.forbidden) return json({ error: "insufficient_scope" }, 403);
       let body;
-      try { body = await readJson(request, 8192); } catch { return json({ error: "invalid_json" }, 400); }
+      try { body = await readJson(request, 8192); } catch (error) {
+        return json({ error: error.message === "body_too_large" ? "request_too_large" : "invalid_json" },
+          error.message === "body_too_large" ? 413 : 400);
+      }
       if (!body || Object.keys(body).sort().join(",") !== "architecture,payload,task_type" ||
           !TASKS.has(body.task_type) || !ARCHES.has(body.architecture) || !validPayload(body.task_type, body.payload))
         return json({ error: "task_request_not_allowed" }, 400);
