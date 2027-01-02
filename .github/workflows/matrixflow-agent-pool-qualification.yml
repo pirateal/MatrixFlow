@@ -32,7 +32,7 @@ jobs:
           python -m py_compile experiments/agent_assistant/worker_pool.py
           python -m py_compile experiments/agent_assistant/worker_daemon.py
       - name: Test worker leases, streaming and HTTP API
-        run: python -m unittest experiments.agent_assistant.test_worker_pool experiments.agent_assistant.test_worker_api -v
+        run: python -m unittest experiments.agent_assistant.test_worker_pool experiments.agent_assistant.test_worker_api experiments.agent_assistant.test_worker_daemon -v
       - name: Test full assistant regression suite
         run: python -m unittest discover -s experiments/agent_assistant -p 'test_*.py' -v
       - name: Validate remote terminal dashboard JavaScript
