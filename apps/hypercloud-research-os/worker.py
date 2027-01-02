@@ -23,6 +23,8 @@ WORKER_TOKEN = os.getenv("WORKER_TOKEN", "")
 POLL_SECONDS = float(os.getenv("POLL_SECONDS", "5"))
 HEARTBEAT_SECONDS = float(os.getenv("HEARTBEAT_SECONDS", "25"))
 HTTP_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "1200"))
+MAX_TASKS = int(os.getenv("MAX_TASKS", "0"))
+IDLE_EXIT_SECONDS = int(os.getenv("IDLE_EXIT_SECONDS", "0"))
 
 
 def request_json(url, method="GET", payload=None, timeout=30):
@@ -102,15 +104,25 @@ def main():
     print("HyperCloud CPU worker", WORKER_ID, "model", MODEL, "control", CONTROL_URL, flush=True)
     register()
     print("registered", flush=True)
+    processed = 0
+    idle_since = time.time()
     while True:
         try:
             request_json(CONTROL_URL + "/api/workers/" + WORKER_ID + "/heartbeat", "POST", {})
             claimed = request_json(CONTROL_URL + "/api/workers/" + WORKER_ID + "/claim", "POST", {})
             task = claimed.get("task")
             if task:
+                idle_since = time.time()
                 print("claimed:", task["id"], task["title"], flush=True)
                 process(task)
+                processed += 1
+                if MAX_TASKS and processed >= MAX_TASKS:
+                    print("task limit reached", processed, flush=True)
+                    return
             else:
+                if IDLE_EXIT_SECONDS and time.time() - idle_since >= IDLE_EXIT_SECONDS:
+                    print("idle timeout reached; worker exiting", flush=True)
+                    return
                 time.sleep(POLL_SECONDS)
         except KeyboardInterrupt:
             print("stopping", flush=True)
