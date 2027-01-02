@@ -1,0 +1,56 @@
+name: MatrixFlow HyperCloud Warm Lab
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-warm-lab-v1
+    paths:
+      - "experiments/hypercloud/warm_lab.py"
+      - "experiments/hypercloud/test_warm_lab.py"
+      - ".github/workflows/matrixflow-hypercloud-warm-lab.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-hypercloud-warm-lab-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  warm-lab-tests:
+    name: warm-lab (\${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: \${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: experiments
+      MATRIXFLOW_WARM_LAB_ROOT: \${{ runner.temp }}/matrixflow-warm-lab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify CPU architecture
+        run: |
+          python - <<'PY'
+          import platform
+          print("machine:", platform.machine())
+          expected = "\${{ matrix.arch }}"
+          actual = platform.machine().lower()
+          if expected == "aarch64" and actual not in ("aarch64", "arm64"):
+              raise SystemExit(f"expected ARM64, got {actual}")
+          if expected == "x86_64" and actual not in ("x86_64", "amd64"):
+              raise SystemExit(f"expected x86-64, got {actual}")
+          PY
+      - name: Compile and run warm-lab tests
+        run: |
+          python -m py_compile experiments/hypercloud/warm_lab.py
+          python -m unittest -v experiments.hypercloud.test_warm_lab
