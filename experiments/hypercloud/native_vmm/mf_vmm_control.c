@@ -140,6 +140,7 @@ static int memory_slot_set(struct mf_vmm_abi_memory_slot *message) {
     for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i) {
         const struct managed_slot *other = &vm->slots[i];
         if (!other->active) continue;
+        if (other->token == message->backing_token) return -EEXIST;
         uint64_t other_end = other->gpa + other->size;
         if (message->guest_phys_addr < other_end && other->gpa < end) return -EEXIST;
     }
