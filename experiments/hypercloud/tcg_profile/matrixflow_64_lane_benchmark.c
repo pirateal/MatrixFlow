@@ -3,6 +3,11 @@
 #include "../../emulator_overlay/matrixflow_tcg_fp4_adapter.c"
 #undef main
 #include <time.h>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 static uint64_t next_value(uint64_t *state) {
     uint64_t x=*state; x^=x>>12; x^=x<<25; x^=x>>27;
@@ -21,6 +26,29 @@ static uint64_t hash_words(const uint64_t *v) {
     for(unsigned i=0;i<LANES;i++){h^=v[i];h*=UINT64_C(1099511628211);}
     return h;
 }
+/* Explicit host SIMD baseline: AVX2 on x86-64, NEON on AArch64. */
+static void simd_xorshift64x64(const uint64_t in[LANES],uint64_t out[LANES]) {
+#if defined(__AVX2__)
+    for(unsigned i=0;i<LANES;i+=4) {
+        __m256i x=_mm256_loadu_si256((const __m256i *)(const void *)(in+i));
+        x=_mm256_xor_si256(x,_mm256_slli_epi64(x,13));
+        x=_mm256_xor_si256(x,_mm256_srli_epi64(x,7));
+        x=_mm256_xor_si256(x,_mm256_slli_epi64(x,17));
+        _mm256_storeu_si256((__m256i *)(void *)(out+i),x);
+    }
+#elif defined(__aarch64__)
+    for(unsigned i=0;i<LANES;i+=2) {
+        uint64x2_t x=vld1q_u64(in+i);
+        x=veorq_u64(x,vshlq_n_u64(x,13));
+        x=veorq_u64(x,vshlq_n_u64(x,-7));
+        x=veorq_u64(x,vshlq_n_u64(x,17));
+        vst1q_u64(out+i,x);
+    }
+#else
+#error "This qualification requires AVX2 or AArch64 NEON"
+#endif
+}
+
 /* Fused three-stage xorshift dataflow, with no per-op clears. */
 static void fused_xorshift64x64(const mf_word64 *in,mf_word64 *out) {
     mf_word64 t1,t2;
@@ -55,6 +83,10 @@ int main(int argc,char **argv) {
         apply(MF_XOR,&t2,&t0,0,&x);
     }
     uint64_t fabric_ns=ns_now()-start;
+    uint64_t simd_values[LANES];
+    start=ns_now();
+    for(unsigned r=0;r<rounds;r++) simd_xorshift64x64(input,simd_values);
+    uint64_t simd_ns=ns_now()-start;
     mf_word64 fused_in,fused_out;
     pack64(&fused_in,input);
     start=ns_now();
@@ -77,10 +109,14 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<LANES;i++) if(actual[i]!=scalar[i]) {
         fprintf(stderr,"LANE_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\n",i,actual[i],scalar[i]); return 1;
     }
+    for(unsigned i=0;i<LANES;i++) if(simd_values[i]!=scalar[i]) {
+        fprintf(stderr,"SIMD_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\n",i,simd_values[i],scalar[i]); return 1;
+    }
     printf("MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=%u rounds=%u hash=%016" PRIx64 "\n",LANES,rounds,hash_words(actual));
-    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\n",
-      scalar_ns,fabric_ns,fused_ns,(double)scalar_ns/(double)fabric_ns,
-      (double)scalar_ns/(double)fused_ns,(double)fabric_ns/(double)fused_ns);
+    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " simd_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " simd_ratio=%.4f generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\\n",
+      scalar_ns,simd_ns,fabric_ns,fused_ns,(double)scalar_ns/(double)simd_ns,
+      (double)scalar_ns/(double)fabric_ns,(double)scalar_ns/(double)fused_ns,
+      (double)fabric_ns/(double)fused_ns);
     printf("MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1 cpu_parallelism=not_claimed\n");
     return 0;
 }
