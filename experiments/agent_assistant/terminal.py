@@ -24,10 +24,16 @@ def ask(url, model, history, timeout):
                 if first is None: first=time.monotonic()
                 chunks.append(part); print(part,end="",flush=True)
             if event.get("done"):
+                tokens=event.get("eval_count")
+                duration=event.get("eval_duration")
+                rate=(tokens/(duration/1_000_000_000)
+                      if isinstance(tokens,(int,float)) and isinstance(duration,(int,float)) and duration>0
+                      else None)
                 return "".join(chunks), {
                     "elapsed_ms":round((time.monotonic()-started)*1000),
                     "ttft_ms":round((first-started)*1000) if first else None,
-                    "tokens":event.get("eval_count"), "tokens_per_second":event.get("eval_rate")}
+                    "tokens":tokens, "eval_duration_ns":duration,
+                    "tokens_per_second":round(rate,2) if rate else None}
     raise RuntimeError("Ollama stream ended without a final response")
 
 def main():
