@@ -916,6 +916,10 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
         send_frame(ws, {"type": "hello", "node_id": node_id, "repo": repo,
                         "run_id": str(run_id), "github_token": github_token,
                         "proof": token_proof(github_token, nonce, node_id, str(run_id))})
+        # The controller deliberately sends the welcome only after every
+        # authorized worker is connected. Matrix jobs may be queued by hosted
+        # runner capacity, so do not use the short TLS-handshake timeout here.
+        ws.settimeout(min(180, timeout))
         welcome = recv_frame(ws)
         if welcome.get("type") != "welcome" or welcome.get("worker") != node_id:
             raise PermissionError("controller did not authorize worker session")
