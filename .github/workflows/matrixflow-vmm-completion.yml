@@ -51,11 +51,18 @@ jobs:
             qemu-aarch64 ./matrixflow-aarch64-guest | tee aarch64-guest.out
           fi
           grep -q '^MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=' aarch64-guest.out
+      - name: Decode real AArch64 instruction stream into typed operations
+        working-directory: experiments/hypercloud/tcg_profile
+        run: |
+          python3 matrixflow_guest_decode.py \
+            --input matrixflow_aarch64_guest_block.disasm \
+            --output matrixflow_guest_decoded_stream.h
       - name: Build and test transactional guest-state reference harness
         working-directory: experiments/hypercloud/tcg_profile
         run: |
           cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
-            -DMATRIXFLOW_GUEST_STATE_TEST matrixflow_guest_state_txn.c \
+            -DMATRIXFLOW_GUEST_STATE_TEST -DMATRIXFLOW_GUEST_DECODED_STREAM_TEST \
+            matrixflow_guest_state_txn.c \
             -o matrixflow-guest-state-txn-test
           ./matrixflow-guest-state-txn-test | tee guest-state.out
       - name: Compare real guest ISA result with MatrixFlow FP4 batch result
