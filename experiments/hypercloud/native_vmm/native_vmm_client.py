@@ -38,9 +38,9 @@ class NativeVmmClient:
             chunks.extend(part)
         return bytes(chunks)
 
-    def query(self) -> dict:
-        header = (MAGIC, VERSION, HEADER.size, REQUEST.size, CMD_QUERY, 0, 0)
-        message = REQUEST.pack(*header, 0, 0, 0)
+    def _request(self, command: int, object_id: int = 0, arg0: int = 0, arg1: int = 0):
+        header = (MAGIC, VERSION, HEADER.size, REQUEST.size, command, 0, 0)
+        message = REQUEST.pack(*header, object_id, arg0, arg1)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(self.timeout)
             sock.connect(self.socket_path)
@@ -54,6 +54,25 @@ class NativeVmmClient:
             raise NativeVmmError("invalid VMM ABI response header")
         if status >= (1 << 31):
             status -= (1 << 32)  # ABI status is signed int32_t.
+        return status, value0, value1
+
+    def query(self) -> dict:
+        status, capabilities, max_slots = self._request(CMD_QUERY)
         if status != 0:
             raise NativeVmmError(f"VMM query failed with status {status}")
-        return {"capabilities": value0, "max_memory_slots": value1}
+        return {"capabilities": capabilities, "max_memory_slots": max_slots}
+
+    def create_vm(self) -> int:
+        status, vm_id, _ = self._request(2)
+        if status != 0:
+            raise NativeVmmError(f"VM creation failed with status {status}")
+        if vm_id == 0:
+            raise NativeVmmError("VMM returned an invalid zero VM handle")
+        return vm_id
+
+    def destroy_vm(self, vm_id: int) -> None:
+        if not isinstance(vm_id, int) or vm_id <= 0 or vm_id >= (1 << 64):
+            raise ValueError("vm_id must be a non-zero uint64")
+        status, _, _ = self._request(3, vm_id)
+        if status != 0:
+            raise NativeVmmError(f"VM destruction failed with status {status}")
