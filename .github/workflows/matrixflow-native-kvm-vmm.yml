@@ -69,10 +69,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! systemctl show --property=Version >/dev/null 2>&1; then
+          manager_version="$(systemctl show --property=Version --value 2>/dev/null || true)"
+          if [[ -z "$manager_version" ]]; then
             echo "SYSTEMD_MANAGER_RUNTIME_SKIP: no reachable system manager on this hosted runner"
             exit 0
           fi
+          echo "SYSTEMD_MANAGER_VERSION=$manager_version"
           sudo systemctl daemon-reload
           sudo systemctl start matrixflow-native-vmm.service
           sudo systemctl is-active --quiet matrixflow-native-vmm.service
