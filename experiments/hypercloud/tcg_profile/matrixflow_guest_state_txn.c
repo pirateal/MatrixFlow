@@ -101,14 +101,14 @@ static int mf_guest_execute_transaction(mf_guest_state *state,
 int main(void) {
     mf_guest_state s = {0}, before;
     mf_guest_op good[] = {
-        {MF_G_MOVI, 0, 0, 0, 64, 0x1234},
-        {MF_G_MOVI, 1, 0, 0, 64, 17},
-        {MF_G_ADD, 2, 0, 1, 64, 0},
-        {MF_G_XOR, 3, 2, 1, 64, 0}
+        {MF_G_MOVI, 0, 0, 0, 64, 0x1234, 0},
+        {MF_G_MOVI, 1, 0, 0, 64, 17, 0},
+        {MF_G_ADD, 2, 0, 1, 64, 0, 0},
+        {MF_G_XOR, 3, 2, 1, 64, 0, 0}
     };
     mf_guest_op bad[] = {
-        {MF_G_MOVI, 4, 0, 0, 64, 99},
-        {(mf_guest_opcode)99, 5, 4, 1, 64, 0}
+        {MF_G_MOVI, 4, 0, 0, 64, 99, 0},
+        {(mf_guest_opcode)99, 5, 4, 1, 64, 0, 0}
     };
     s.isa = MF_GUEST_AARCH64; s.register_count = 31;
     s.pc = 0x1000; s.flags = UINT64_C(0xa0000000);
@@ -120,8 +120,8 @@ int main(void) {
     CHECK(memcmp(&s, &before, sizeof(s)) == 0);
 
     s.isa = MF_GUEST_X86_64; s.register_count = 16;
-    mf_guest_op x86_ok[] = {{MF_G_MOVI, 0, 0, 0, 32, 0xffffffff},
-                            {MF_G_MOV, 1, 0, 0, 64, 0}};
+    mf_guest_op x86_ok[] = {{MF_G_MOVI, 0, 0, 0, 32, 0xffffffff, 0},
+                            {MF_G_MOV, 1, 0, 0, 64, 0, 0}};
     CHECK(mf_guest_execute_transaction(&s, x86_ok, 2, 0x2008));
     CHECK(s.regs[0] == UINT64_C(0xffffffff) && s.regs[1] == UINT64_C(0xffffffff));
     before = s;
