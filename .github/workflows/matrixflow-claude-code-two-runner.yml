@@ -110,24 +110,32 @@ jobs:
         run: |
           set -euo pipefail
           cat > /tmp/claude-task.txt <<'TASK'
-          You are operating Runner 1 in a two-runner CPU-only environment. Runner 2 is a separate Ubuntu machine.
-          You have a remote-worker CLI at $MF_WORKER_CLI. Read its source. It supports:
+          You are the lead autonomous operator on Runner 1. Runner 2 is a separate Ubuntu 24.04 machine connected through a temporary authenticated bridge. Your mission is to learn to operate a small multi-machine environment and build a working multi-agent team, not merely to run a fixed benchmark.
+
+          Available remote interface:
             python3 "$MF_WORKER_CLI" status
             python3 "$MF_WORKER_CLI" submit --command 'SHELL COMMAND' --wait --timeout 900
-          The worker executes commands in its own isolated worker-workspace directory and returns stdout, stderr and exit code.
-          Your task is to discover Runner 2, inspect its CPU/RAM/disk/architecture, and independently decide how to use its resources.
-          Build a real distributed-computing demonstration in ./distributed-demo:
-          - Choose a CPU workload that can be split into at least 4 independent chunks.
-          - Implement a local Runner 1 baseline and remote Runner 2 execution.
-          - Run work on BOTH machines, prove it with hostnames and hardware details.
-          - Verify exact result equality against a single-machine reference.
-          - Measure wall time, per-runner work allocation, bytes transferred and speedup/slowdown.
-          - Include a failure-safe timeout and clear error handling.
-          - Write README.md explaining the architecture, how work is scheduled, measured results and limitations.
-          - Save machine-readable results.json and source code.
-          Do not fake remote execution: remote computation must be issued through the worker CLI and returned over the authenticated bridge.
-          You may design any protocol or workload you think appropriate. You must actually execute the experiment and verify it.
-          Do not modify .github/workflows or any secrets. Do not use GPUs or CUDA.
+          Read the worker CLI source before using it. Remote commands execute in Runner 2's isolated worker-workspace directory. Use the authenticated bridge for all remote operations.
+
+          AUTONOMY AND OBJECTIVES
+          1. Discover both machines independently: hostname, OS, CPU architecture/model/core count, RAM, free disk, interfaces/routes, available compilers/runtimes, and relevant network reachability. Record which operations run on which host.
+          2. Establish and test bidirectional communication using the available bridge. Test status, a small file/result transfer, a remote command, and recovery after a worker-agent reconnect if practical.
+          3. Make Runner 2 host a SECOND AI ASSISTANT if resources and time permit. You choose the assistant, model, runtime, installation method, and interaction protocol based on actual CPU/RAM/disk limits. You may use Ollama, llama.cpp, or another practical CPU-only runtime. Install/configure it on Runner 2, keep its inference endpoint bound to localhost unless the bridge explicitly requires otherwise, launch it, and run a real inference smoke test. Do not pretend a model is running if it is not.
+          4. Give that second assistant a meaningful, bounded, independent engineering task related to this experiment or a small useful MatrixFlow-adjacent component. Let it work independently. Retrieve its files/results, inspect its reasoning/output critically, run tests, and request corrections if useful. The second assistant is a subordinate collaborator, not an authority: validate its work.
+          5. In parallel, use Runner 2's ordinary CPU resources for useful builds, tests, analysis, or benchmarks where appropriate. Decide how to split responsibilities; do not assume a fixed role structure. You are free to reorganize the work if measurements or failures suggest a better approach.
+          6. Demonstrate concurrent work on both hosts and coordination between assistants. Measure elapsed time, CPU/RAM use where available, model/runtime setup cost, network bytes/latency, task completion, and any speedup or slowdown. Compare against a sensible single-host or sequential baseline where feasible.
+          7. Produce a reproducible project in ./multi_agent_lab containing source, tests, scripts, README.md, and machine-readable results.json. Include exact commands, model/runtime identity, host identities, task delegation, validation results, measured resource use, and limitations. Include logs or concise transcripts that show the second assistant was actually invoked and its output was checked.
+          8. If the second model cannot be installed or run within available resources/time, diagnose the reason and still complete the strongest possible multi-machine orchestration test. Report precisely what failed and what would be needed; do not fabricate success.
+
+          PERMISSIONS AND BOUNDARIES
+          - You may install packages and model runtimes in the ephemeral runner workspaces and run commands on these two GitHub-hosted runners.
+          - You may create, edit, build, test, and execute files inside the checked-out workspace and Runner 2 worker-workspace.
+          - Do not read, print, copy, or attempt to obtain secrets, credentials, tokens, unrelated environment variables, or personal data. Do not modify GitHub workflows, repository settings, secrets, or branches. Do not attempt persistence beyond the ephemeral runners.
+          - Do not expose model servers or unauthenticated services publicly. Keep services local to their host; use the authenticated bridge for cross-host coordination.
+          - CPU ONLY: disable CUDA/GPU use, verify the chosen runtime is using CPU, and do not install GPU runtimes. No Tailscale.
+          - Do not claim distributed speedup unless measurements support it. Correctness and honest reporting matter more than a positive result.
+
+          You decide the most effective way to organize the work. Explore, adapt, delegate, test, debug, and document the actual outcome. Execute the experiment rather than only proposing a design.
           TASK
           set +e
           timeout 1500s claude -p "$(cat /tmp/claude-task.txt)" --model claude-sonnet-4-5 --output-format stream-json --verbose --dangerously-skip-permissions --max-turns 24 > evidence/claude-session.jsonl 2>&1
