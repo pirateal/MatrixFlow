@@ -1,0 +1,4 @@
+add x0, x0, #17
+eor x1, x0, x1
+lsl x2, x1, #13
+asr x2, x2, #1
