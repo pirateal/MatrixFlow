@@ -103,7 +103,7 @@ jobs:
           PY
       - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
         run: |
-          python3 -m unittest -v experiments/hypercloud/tcg_profile/test_matrixflow_guest_runner.py
+          python3 experiments/hypercloud/tcg_profile/test_matrixflow_guest_runner.py
           python3 experiments/hypercloud/tcg_profile/matrixflow_guest_runner.py \
             --backend qemu-tcg-user \
             --qemu "tcg-profile-results/qemu/$GUEST_QEMU" \
