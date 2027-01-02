@@ -41,18 +41,21 @@ def execute(task):
     raise ValueError(f"unsupported operation: {op}")
 class WorkerServer(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,address,key,worker_id,controller=None,max_concurrency=4,locality_group="default"):
+    def __init__(self,address,key,worker_id,controller=None,max_concurrency=4,locality_group="default",advertise_endpoint=None):
         self.worker_id=worker_id; self.key=key; self.auth=Authenticator(key); self.controller=controller
         self.max_concurrency=max(1,int(max_concurrency)); self.locality_group=locality_group
+        self.advertise_endpoint=advertise_endpoint
         self.active=0; self.lock=threading.Lock(); self.loaded_models=[]; self.started=time.time()
         super().__init__(address,Handler)
     def info(self):
         total,free=memory()
-        return {"worker_id":self.worker_id,"state":"ready","architecture":platform.machine(),"platform":platform.platform(),
+        result={"worker_id":self.worker_id,"state":"ready","architecture":platform.machine(),"platform":platform.platform(),
                 "cpu_count":cpu_count(),"cpu_percent":0.0,"total_memory_bytes":total,"free_memory_bytes":free,
                 "active_tasks":self.active,"max_concurrency":self.max_concurrency,"loaded_models":self.loaded_models,
                 "locality_group":self.locality_group,"uptime_seconds":round(time.time()-self.started,2),
                 "backend":"cpu","cuda_visible_devices":os.environ.get("CUDA_VISIBLE_DEVICES","")}
+        if self.advertise_endpoint: result["endpoint"]=self.advertise_endpoint
+        return result
 class Handler(BaseHTTPRequestHandler):
     server:WorkerServer
     def log_message(self,*args): pass
@@ -86,10 +89,13 @@ def register_loop(server,controller,key):
         time.sleep(15)
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--host",default="0.0.0.0"); p.add_argument("--port",type=int,default=8766)
-    p.add_argument("--id",default=socket.gethostname()); p.add_argument("--controller"); p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY"))
-    p.add_argument("--max-concurrency",type=int,default=4); p.add_argument("--locality-group",default="default"); a=p.parse_args()
+    p.add_argument("--id",default=socket.gethostname()); p.add_argument("--controller"); p.add_argument("--advertise")
+    p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); p.add_argument("--max-concurrency",type=int,default=4)
+    p.add_argument("--locality-group",default="default"); a=p.parse_args()
     if not a.key: p.error("set MF_SHARED_KEY (minimum 24 characters)")
-    os.environ["CUDA_VISIBLE_DEVICES"]=""; s=WorkerServer((a.host,a.port),a.key,a.id,a.controller,a.max_concurrency,a.locality_group)
+    if a.controller and not a.advertise: p.error("--advertise http://REACHABLE_WORKER_ADDRESS:PORT is required with --controller")
+    os.environ["CUDA_VISIBLE_DEVICES"]=""
+    s=WorkerServer((a.host,a.port),a.key,a.id,a.controller,a.max_concurrency,a.locality_group,a.advertise)
     if a.controller: threading.Thread(target=register_loop,args=(s,a.controller,a.key),daemon=True).start()
     print(f"MatrixFlow CPU worker {a.id} listening on {a.host}:{a.port}",flush=True); s.serve_forever()
 if __name__=="__main__": main()
