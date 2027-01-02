@@ -7,11 +7,7 @@ on:
       - matrixflow-hypercloud-ai-gateway-v1
     paths:
       - ".github/workflows/hypercloud-ai-gateway-eight-worker.yml"
-      - "experiments/hardware_pool/pool_fabric.py"
-      - "experiments/hardware_pool/hypercloud_api.py"
-      - "experiments/hardware_pool/hypercloud_mcp.py"
-      - "experiments/hardware_pool/pool_manager.py"
-      - "experiments/hardware_pool/worker.py"
+      - "docs/hypercloud/AI_RESOURCE_GATEWAY.md"
 
 permissions:
   contents: read
@@ -22,6 +18,7 @@ concurrency:
 
 jobs:
   gateway-controller:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[start-hypercloud-gateway]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -32,6 +29,7 @@ jobs:
       PYTHONPATH: experiments/hardware_pool:experiments/network_node:experiments/distributed_storage
       MATRIXFLOW_HYPERCLOUD_MCP_HOST: 127.0.0.1
       MATRIXFLOW_HYPERCLOUD_MCP_PORT: "8766"
+      MATRIXFLOW_HYPERCLOUD_MCP_TOKEN: ${{ secrets.MATRIXFLOW_HYPERCLOUD_MCP_TOKEN }}
     steps:
       - name: Checkout MatrixFlow
         uses: actions/checkout@v4
@@ -108,7 +106,7 @@ jobs:
             echo
             echo "- **MCP endpoint:** `$MCP_URL/mcp`"
             echo "- **Health:** `$MCP_URL/health`"
-            echo "- **Authentication:** Bearer token in private artifact `hypercloud-live-ai-login`."
+            echo "- **Authentication:** use the same bearer token stored in repository secret `MATRIXFLOW_HYPERCLOUD_MCP_TOKEN`; the token is never published as an artifact."
             echo "- **Workers:** four Ubuntu x86-64 and four Ubuntu ARM64 hosted runners."
             echo "- **Lifetime:** up to 350 minutes; endpoint and workers stop when this workflow ends."
             echo "- **Execution:** bounded MatrixFlow capabilities only; no shell or arbitrary code execution."
@@ -199,13 +197,11 @@ jobs:
           PY
           kill -0 "$(cat "$RUNNER_TEMP/hypercloud/controller.pid")"
 
-      - name: Upload private MCP endpoint and login
+      - name: Publish non-secret endpoint URL
         uses: actions/upload-artifact@v4
         with:
-          name: hypercloud-live-ai-login
-          path: |
-            ${{ runner.temp }}/hypercloud/private/mcp-token.txt
-            ${{ runner.temp }}/hypercloud/private/endpoint.txt
+          name: hypercloud-live-ai-endpoint
+          path: ${{ runner.temp }}/hypercloud/private/endpoint.txt
           retention-days: 1
           if-no-files-found: error
 
@@ -222,6 +218,7 @@ jobs:
           done
 
   workers:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[start-hypercloud-gateway]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     permissions:
