@@ -1,0 +1,41 @@
+name: MatrixFlow KVM LLM Token Benchmark
+
+on:
+  push:
+    branches: [matrixflow-kvm-llm-token-benchmark-v1]
+    paths:
+      - "experiments/hypercloud/kvm_llm_token_benchmark.sh"
+      - ".github/workflows/matrixflow-kvm-llm-token-benchmark.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qwen3-4b-cpu-kvm:
+    name: Qwen3-4B CPU inference inside 64-vCPU 100-GiB KVM guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install KVM, cloud image and build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client curl
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+      - name: Run CPU-only LLM benchmark inside KVM guest
+        run: |
+          chmod +x experiments/hypercloud/kvm_llm_token_benchmark.sh
+          experiments/hypercloud/kvm_llm_token_benchmark.sh
+      - name: Upload token-speed evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-qwen3-4b-token-benchmark
+          path: |
+            matrixflow-kvm-llm-token-report.txt
+            ${{ runner.temp }}/matrixflow-kvm-llm-bench/serial.log
+          if-no-files-found: warn
+          retention-days: 14
