@@ -44,6 +44,7 @@ jobs:
           PYTHONPATH: experiments/agent_assistant:experiments/agent_network
         run: |
           python -m py_compile experiments/agent_assistant/server.py
+          python -m py_compile experiments/agent_assistant/workspace.py
           python -m py_compile experiments/agent_network/protocol.py
           python -m py_compile experiments/agent_network/tool_calls.py
           python -m py_compile experiments/agent_network/tool_catalog.py
@@ -136,7 +137,6 @@ jobs:
         env:
           OLLAMA_HOST: "http://127.0.0.1:11434"
           MATRIXFLOW_ASSISTANT_PUBLIC_MODE: "1"
-          GH_TOKEN: ${{ github.token }}
           PYTHONPATH: experiments/agent_assistant:experiments/agent_network
         shell: bash
         run: |
@@ -182,13 +182,13 @@ jobs:
             echo "- Runner: GitHub-hosted Ubuntu 24.04."
             echo "- Model: $MATRIXFLOW_MODEL (Ollama, GPU visibility disabled)."
             echo "- Session: $MATRIXFLOW_SESSION_MINUTES minutes."
-            echo "- Safety: planning-only; no shell, project file writes or GitHub writes."
+            echo "- Safety: bounded static HTML/CSS/JS workspace; no shell, outbound preview network or GitHub writes."
             echo "- Limits: per-IP rate caps; maximum four task creations per 10 minutes and three queued/planning tasks globally."
             echo "- Privacy: anyone with the link can read and submit tasks. Do not enter secrets or private project data."
             echo "- This temporary Cloudflare Quick Tunnel expires when the runner ends."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Planning-only: no shell, project writes or GitHub writes."
+          GH_TOKEN="${{ github.token }}" gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Includes bounded static project builder; no shell or GitHub writes."
           echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY $DASH_URL"
           sleep "$((MATRIXFLOW_SESSION_MINUTES * 60))"
 
