@@ -1,4 +1,7 @@
 name: MatrixFlow real-guest TCG profiling
+concurrency:
+  group: matrixflow-tcg-profile-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: [matrixflow-native-kvm-vmm-v1]
