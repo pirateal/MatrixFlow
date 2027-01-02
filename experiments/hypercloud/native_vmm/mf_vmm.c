@@ -16,6 +16,7 @@
 
 #define GUEST_PAGE_SIZE 4096u
 #define GUEST_MEM_SIZE GUEST_PAGE_SIZE
+#define GUEST_ARENA_SIZE (GUEST_MEM_SIZE * 3u)
 #define MAX_GUEST_MEMORY_SLOTS 32u
 #define PIO_PORT 0x00f1u
 #define PIO_VALUE 0x2au
@@ -131,7 +132,7 @@ static int run_guest(void) {
         goto cleanup;
     }
 
-    guest_mem = mmap(NULL, GUEST_MEM_SIZE, PROT_READ | PROT_WRITE,
+    guest_mem = mmap(NULL, GUEST_ARENA_SIZE, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (guest_mem == MAP_FAILED) {
         perror("mmap guest memory");
@@ -142,7 +143,9 @@ static int run_guest(void) {
     const uint8_t guest_code[] = {0xb0, PIO_VALUE, 0xe6, PIO_PORT, 0xf4};
     memcpy(guest_mem, guest_code, sizeof(guest_code));
 
-    if (register_memory_region(vm_fd, 0, 0, GUEST_MEM_SIZE, guest_mem) < 0) {
+    if (register_memory_region(vm_fd, 0, 0, GUEST_MEM_SIZE, guest_mem) < 0 ||
+        register_memory_region(vm_fd, 1, GUEST_MEM_SIZE * 2u, GUEST_MEM_SIZE,
+                               (uint8_t *)guest_mem + GUEST_MEM_SIZE * 2u) < 0) {
         perror("KVM_SET_USER_MEMORY_REGION");
         goto cleanup;
     }
@@ -235,7 +238,7 @@ cleanup:
         close(vcpu_fd);
     }
     if (guest_mem != MAP_FAILED) {
-        munmap(guest_mem, GUEST_MEM_SIZE);
+        munmap(guest_mem, GUEST_ARENA_SIZE);
     }
     if (vm_fd >= 0) {
         close(vm_fd);
@@ -285,7 +288,9 @@ static int run_guest(void) {
        targets the first byte beyond the single 4 KiB RAM slot. */
     const uint32_t guest_code[] = {0xd2800540u, 0xd2820001u, 0xf9000020u};
     memcpy(guest_mem, guest_code, sizeof(guest_code));
-    if (register_memory_region(vm_fd, 0, 0, GUEST_MEM_SIZE, guest_mem) < 0) {
+    if (register_memory_region(vm_fd, 0, 0, GUEST_MEM_SIZE, guest_mem) < 0 ||
+        register_memory_region(vm_fd, 1, GUEST_MEM_SIZE * 2u, GUEST_MEM_SIZE,
+                               (uint8_t *)guest_mem + GUEST_MEM_SIZE * 2u) < 0) {
         perror("KVM_SET_USER_MEMORY_REGION");
         goto cleanup;
     }
