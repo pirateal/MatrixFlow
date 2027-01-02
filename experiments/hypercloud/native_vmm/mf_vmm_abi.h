@@ -7,6 +7,8 @@
 #define MF_VMM_ABI_MAGIC 0x4d46564du
 #define MF_VMM_ABI_VERSION 1u
 #define MF_VMM_ABI_MAX_MEMORY_SLOTS 32u
+#define MF_VMM_ABI_MAX_BACKINGS 32u
+#define MF_VMM_ABI_MAX_GUEST_RAM_PER_VM (UINT64_C(256) * 1024u * 1024u)
 
 enum mf_vmm_abi_command {
     MF_VMM_ABI_CMD_HELLO = 1,
@@ -17,7 +19,9 @@ enum mf_vmm_abi_command {
     MF_VMM_ABI_CMD_VCPU_CREATE = 6,
     MF_VMM_ABI_CMD_VCPU_RUN = 7,
     MF_VMM_ABI_CMD_VCPU_STOP = 8,
-    MF_VMM_ABI_CMD_QUERY = 9
+    MF_VMM_ABI_CMD_QUERY = 9,
+    MF_VMM_ABI_CMD_RAM_ALLOC = 10,
+    MF_VMM_ABI_CMD_RAM_FREE = 11
 };
 
 enum mf_vmm_abi_capability {
@@ -51,6 +55,7 @@ struct mf_vmm_abi_request {
 /* backing_token is an opaque handle, never a process pointer. */
 struct mf_vmm_abi_memory_slot {
     struct mf_vmm_abi_header header;
+    uint64_t vm_id;
     uint32_t slot;
     uint32_t slot_flags;
     uint64_t guest_phys_addr;
@@ -114,7 +119,7 @@ static inline int mf_vmm_abi_memory_slot_valid(
                                  sizeof(*slot))) {
         return 0;
     }
-    if (slot->slot >= MF_VMM_ABI_MAX_MEMORY_SLOTS || slot->slot_flags != 0 ||
+    if (slot->vm_id == 0 || slot->slot >= MF_VMM_ABI_MAX_MEMORY_SLOTS || slot->slot_flags != 0 ||
         slot->backing_token == 0 || slot->memory_size == 0) {
         return 0;
     }
@@ -127,10 +132,10 @@ static inline int mf_vmm_abi_memory_slot_valid(
 
 _Static_assert(sizeof(struct mf_vmm_abi_header) == 24, "VMM ABI header layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_request) == 48, "VMM ABI request layout changed");
-_Static_assert(sizeof(struct mf_vmm_abi_memory_slot) == 56, "VMM ABI memory-slot layout changed");
+_Static_assert(sizeof(struct mf_vmm_abi_memory_slot) == 64, "VMM ABI memory-slot layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_vcpu) == 56, "VMM ABI vCPU layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_result) == 48, "VMM ABI result layout changed");
-_Static_assert(offsetof(struct mf_vmm_abi_memory_slot, guest_phys_addr) == 32,
+_Static_assert(offsetof(struct mf_vmm_abi_memory_slot, guest_phys_addr) == 40,
                "VMM ABI memory-slot GPA offset changed");
 _Static_assert(offsetof(struct mf_vmm_abi_vcpu, guest_pc) == 40,
                "VMM ABI vCPU PC offset changed");
