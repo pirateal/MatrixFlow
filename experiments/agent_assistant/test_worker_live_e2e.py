@@ -37,6 +37,7 @@ class LiveRemoteWorkerTest(unittest.TestCase):
                     if process.poll() is not None: self.fail("worker daemon exited before registration")
                     time.sleep(0.5)
                 else:self.fail("worker did not register within 60 seconds")
+                started=time.monotonic()
                 job=pool.create_job("Reply with exactly "+EXPECTED+" and nothing else.","live-agent-01")
                 deadline=time.monotonic()+300
                 snapshot=None
@@ -51,7 +52,7 @@ class LiveRemoteWorkerTest(unittest.TestCase):
                 print("MATRIXFLOW_REMOTE_WORKER_LIVE_PASS",{
                   "model":model,"worker_id":"live-agent-01",
                   "response_chars":len(snapshot["response"]),
-                  "elapsed_seconds":round(time.monotonic()- (time.monotonic()-(time.monotonic())),2)
+                  "elapsed_seconds":round(time.monotonic()-started,2)
                 })
             finally:
                 process.terminate()
