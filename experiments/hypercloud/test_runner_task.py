@@ -33,7 +33,7 @@ class RunnerTaskTests(unittest.TestCase):
         result = runner_task.execute("matrixflow.ca3d.partition_step", payload)
         self.assertEqual(result["core_cells"], 8)
         self.assertEqual(result["execution_device"], "CPU")
-        self.assertEqual(base64.b64decode(result["core_fp4_base64"]), b"\\x00" * 4)
+        self.assertEqual(base64.b64decode(result["core_fp4_base64"]), b"\x00" * 4)
 
     def test_ca3d_worker_rejects_oversized_or_malformed_payload(self):
         with self.assertRaises(ValueError):
