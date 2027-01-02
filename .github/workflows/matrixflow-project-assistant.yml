@@ -31,10 +31,6 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: matrixflow-project-assistant-live-session
-  cancel-in-progress: false
-
-concurrency:
   group: matrixflow-project-assistant-session
   cancel-in-progress: false
 
