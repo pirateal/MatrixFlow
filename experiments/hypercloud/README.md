@@ -170,7 +170,18 @@ shared bearer token. Do not publish port 8787 as-is.
 The public AI access architecture, security boundaries, Cloudflare Tunnel
 topology, per-AI identity model, and deployment prerequisites are documented in
 [HYPERCLOUD_PUBLIC_AI_ACCESS.md](../../docs/hypercloud/HYPERCLOUD_PUBLIC_AI_ACCESS.md).
-This is a design/preflight milestone only; no public hostname, tunnel, persistent
-host, SSH login, or AI credential has been deployed yet. A persistent Ubuntu
-host is required; disposable GitHub Actions runners are not suitable public
-Hypercloud hosts.
+This is a design/preflight milestone only; no public hostname, tunnel, SSH
+login, or AI credential has been deployed yet. The selected operating model is
+on-demand ephemeral GitHub-hosted runner sessions behind Cloudflare Tunnel,
+not a persistent server. Each session ends when its Actions job ends, and
+runner-local state is discarded. See the access design for the lifecycle and
+security requirements.
+
+### Runner hardware preflight
+
+Manually run
+`.github/workflows/matrixflow-hypercloud-runner-preflight.yml` from the Actions
+tab. It inventories Ubuntu 24.04 x86-64 and ARM64 runners, reports CPU, memory,
+disk, image and Python details, and verifies the architecture. It is manual-only,
+read-only, requires no secrets, and does not expose a tunnel or network service.
+
