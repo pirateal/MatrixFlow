@@ -26,7 +26,7 @@ OPCODES = {
     "NOP": "MF_G_NOP",
 }
 
-def extract(profile_path, output_path, minimum=8, limit=8):
+def extract(profile_path, output_path, minimum=8, limit=8, dispatch_config_path=None):
     rows = [json.loads(line) for line in
             Path(profile_path).read_text(encoding="utf-8").splitlines()
             if line.strip()]
@@ -59,6 +59,16 @@ def extract(profile_path, output_path, minimum=8, limit=8):
     resume_index = start_index + len(ops)
     resume_pc = (pc_value(insns[resume_index].get("pc"))
                  if resume_index < len(insns) else start_pc + 4 * len(ops))
+    insn_bytes = []
+    for instruction in insns[start_index:start_index + len(ops)]:
+        raw = instruction.get("bytes", "")
+        try:
+            value = bytes.fromhex(raw)
+        except ValueError:
+            raise SystemExit("invalid instruction byte metadata in live QEMU profile")
+        if len(value) != 4:
+            raise SystemExit("AArch64 dispatch requires exactly 4 bytes per instruction")
+        insn_bytes.append(int.from_bytes(value, "little"))
     lines = []
     for op in ops:
         lines.append("    {%s, %d, %d, %d, %d, UINT64_C(%d), %d}," % (
@@ -76,6 +86,18 @@ def extract(profile_path, output_path, minimum=8, limit=8):
               "#define MF_DECODED_GUEST_RESUME_PC UINT64_C(%d)\n"
               "#endif\n") % (tb_pc, start_pc, resume_pc)
     Path(output_path).write_text(header, encoding="utf-8")
+    if dispatch_config_path:
+        words = ", ".join("UINT32_C(0x%08x)" % word for word in insn_bytes)
+        config = ("/* Generated from live QEMU guest instruction bytes. */\\n"
+                  "#ifndef MATRIXFLOW_QEMU_DISPATCH_CONFIG_H\\n"
+                  "#define MATRIXFLOW_QEMU_DISPATCH_CONFIG_H\\n"
+                  "#define MF_QEMU_MATRIXFLOW_TB_PC UINT64_C(0x%x)\\n"
+                  "#define MF_QEMU_MATRIXFLOW_START_PC UINT64_C(0x%x)\\n"
+                  "#define MF_QEMU_MATRIXFLOW_RESUME_PC UINT64_C(0x%x)\\n"
+                  "#define MF_QEMU_MATRIXFLOW_EXPECTED_WORD_COUNT %d\\n"
+                  "static const uint32_t mf_qemu_matrixflow_expected_words[] = {%s};\\n"
+                  "#endif\\n") % (tb_pc, start_pc, resume_pc, len(insn_bytes), words)
+        Path(dispatch_config_path).write_text(config, encoding="utf-8")
     print("MATRIXFLOW_PROFILE_STREAM_PASS tb_pc=0x%x start_pc=0x%x resume_pc=0x%x executions=%d instructions=%d window=%d" %
           (tb_pc, start_pc, resume_pc, executions, len(ops), count))
     return row, {"start_index": start_index, "instruction_count": len(ops),
@@ -87,8 +109,10 @@ def main():
     ap.add_argument("--output", required=True)
     ap.add_argument("--minimum", type=int, default=8)
     ap.add_argument("--limit", type=int, default=8)
+    ap.add_argument("--dispatch-config")
     args = ap.parse_args()
-    extract(args.profile, args.output, args.minimum, args.limit)
+    extract(args.profile, args.output, args.minimum, args.limit,
+            args.dispatch_config)
 
 if __name__ == "__main__":
     main()
