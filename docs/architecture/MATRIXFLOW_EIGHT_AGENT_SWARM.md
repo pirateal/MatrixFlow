@@ -16,7 +16,7 @@ The initial matrix uses eight modest Ollama models to keep CPU RAM and download 
 
 ## Streaming terminal
 
-Run a local Ollama service, pull a model, then start:
+On Windows, install Ollama and Python, then double-click `experiments/agent_assistant/run_terminal.bat`. It starts Ollama if needed, pulls the default `qwen2.5-coder:3b` model, and opens the terminal. Set `MATRIXFLOW_MODEL` before launch to select another model. On Linux/macOS, run:
 
 ```bash
 python experiments/agent_assistant/terminal.py --model qwen2.5-coder:3b
