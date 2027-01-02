@@ -114,7 +114,7 @@ int main(int argc,char **argv) {
         fprintf(stderr,"SIMD_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\n",i,simd_values[i],scalar[i]); return 1;
     }
     printf("MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=%u rounds=%u hash=%016" PRIx64 "\n",LANES,rounds,hash_words(actual));
-    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " simd_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " simd_ratio=%.4f generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\\n",
+    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " simd_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " simd_ratio=%.4f generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\n",
       scalar_ns,simd_ns,fabric_ns,fused_ns,(double)scalar_ns/(double)simd_ns,
       (double)scalar_ns/(double)fabric_ns,(double)scalar_ns/(double)fused_ns,
       (double)fabric_ns/(double)fused_ns);
