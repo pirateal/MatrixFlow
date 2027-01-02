@@ -44,9 +44,9 @@ class CircuitTests(unittest.TestCase):
         original = make_full_adder()
         changed = original.reconfigured({"propagate": LUT_OR})
         self.assertEqual(original.evaluate({"a": 1, "b": 1, "cin": 0})["sum"], 0)
-        self.assertEqual(changed.evaluate({"a": 1, "b": 1, "cin": 0})["sum"], 0)
+        self.assertEqual(changed.evaluate({"a": 1, "b": 1, "cin": 0})["sum"], 1)
         self.assertEqual(original.evaluate({"a": 1, "b": 0, "cin": 0})["sum"], 1)
-        self.assertEqual(changed.evaluate({"a": 1, "b": 0, "cin": 0})["sum"], 0)
+        self.assertEqual(changed.evaluate({"a": 1, "b": 0, "cin": 0})["sum"], 1)
 
     def test_layout_does_not_change_logic(self):
         original = make_ripple_adder(8)
