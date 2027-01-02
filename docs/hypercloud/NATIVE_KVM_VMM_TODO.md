@@ -19,7 +19,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Fixed, bounded guest execution command through the control socket: VMM allocates RAM, registers the slot, creates/initializes a vCPU, runs the built-in architecture-specific guest, validates PIO/MMIO result, and tears resources down.
 - [x] VM teardown closes the KVM VM fd before releasing all owned host RAM mappings.
 - [x] Mock control-plane tests cover RAM, slot ownership, overlap/busy-free rejection, vCPU guest exits and cleanup on x86-64 and ARM64; ASan/UBSan pass.
-- [x] Python control/client tests (8) and HyperCloud worker tests (3) pass on both architectures in [run 53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311).
+- [x] Python control/client and worker tests pass on both architectures; the suite now includes managed vCPU wire encoding and multi-vCPU cleanup. See the latest successful runs in the branch Actions history.
 - [x] Control socket uses same-UID peer checks, bounded I/O waits, and inode-checked cleanup.
 - [ ] Physical KVM guest execution on x86-64 and ARM64: hosted GitHub runners do not expose usable `/dev/kvm`, so this remains unqualified.
 - [x] Added opt-in self-hosted KVM hardware workflow jobs for x86-64 and ARM64; actual qualification awaits registered trusted hosts.
@@ -34,9 +34,10 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
    - Implement SET/REMOVE over `KVM_SET_USER_MEMORY_REGION`.
    - Validate slot bounds, page alignment, GPA overflow, overlap, backing ownership, and duplicate slot use.
    - Keep backing memory alive until slot removal / VM destruction; reject free while a slot references it.
-3. [ ] **General vCPU lifecycle**
-   - The fixed demo command creates, initializes, runs, and closes a single vCPU; a reusable multi-vCPU create/run/stop/destroy API is still outstanding.
-   - Bound vCPU count and run exits; validate all KVM run-mapping offsets and exit payloads.
+3. [x] **Managed multi-vCPU lifecycle for the fixed guest**
+   - Added VM-scoped `VCPU_CREATE`, `VCPU_RUN`, and `VCPU_STOP` operations for up to 16 vCPUs per VM.
+   - Bound eight-exit execution; validate KVM run mapping and PIO/MMIO payloads; reject duplicate IDs and reruns; VM destruction cleans active vCPUs.
+   - Limitation: the API installs the fixed built-in guest; arbitrary guest code and caller-configurable register state remain unsupported.
 4. [x] **Control-plane guest execution**
    - Added `VM_RUN_DEMO` using VMM-owned memory and a VMM-created vCPU.
    - Returns structured result value and exit count; accepts no arbitrary guest code or host paths.
@@ -98,8 +99,8 @@ The backing allocator now enforces a 1 GiB process-wide guest RAM cap in additio
 - [x] Protocol regression tests verify oversized frame lengths do not cause unbounded reads/allocations, invalid magic is rejected, unknown commands return `-ENOTSUP`, and a valid QUERY succeeds after the rejected requests.
 - [x] E2E test always destroys a created VM in a `finally` block and asserts the architecture-specific guest exit count.
 - [x] Optional `workflow_dispatch` hardware jobs added for trusted self-hosted x86-64 and ARM64 KVM hosts; they require an accessible `/dev/kvm` and run both standalone and control-service guest execution.
-- [ ] General VM-scoped multi-vCPU create/run/stop/destroy API.
-- [ ] Physical hardware runs on both architectures.
+- [x] VM-scoped multi-vCPU create/run/stop/destroy API for the fixed demo guest (up to 16 vCPUs).
+- [ ] Physical hardware runs on both architectures, including the two-vCPU control E2E.
 - [ ] Seccomp profile and isolated unprivileged VMM worker process.
 
 
@@ -114,3 +115,6 @@ The backing allocator now enforces a 1 GiB process-wide guest RAM cap in additio
 - [x] QUERY advertises `MF_VMM_ABI_CAP_MANAGED_VCPU`.
 - [ ] Hardware E2E exercises two managed vCPUs on both real KVM architectures when self-hosted hosts are available.
 - [ ] General guest code loading and caller-configurable initial CPU state are deliberately outside this fixed-demo milestone.
+
+
+The latest code path now includes independently managed vCPUs in addition to the fixed `VM_RUN_DEMO` convenience operation. Hardware E2E tests create two vCPUs in one managed VM, run both, then stop them and release their shared RAM slot; VM-level teardown remains the final cleanup guard. The deterministic control mock also leaves a third vCPU active and verifies that VM destruction reclaims it and its registered RAM.
