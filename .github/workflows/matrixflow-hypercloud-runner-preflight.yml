@@ -1,6 +1,11 @@
 name: MatrixFlow HyperCloud Runner Preflight
 
 on:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - .github/workflows/matrixflow-hypercloud-runner-preflight.yml
   workflow_dispatch:
 
 permissions:
