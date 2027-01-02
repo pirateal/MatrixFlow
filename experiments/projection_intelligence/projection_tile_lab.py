@@ -177,7 +177,7 @@ def run_worker(shard_index: int, arch: str, output_dir: Path) -> dict:
             "tile_sizes": list(TILE_SIZES),
             "repeats_per_configuration": 3,
             "timing_statistic": "median",
-            "scratch_estimate": "80 bytes per tile cell, excluding FFT workspace and the two full field buffers",
+            "scratch_estimate": "128 bytes per tile cell, excluding FFT workspace and the two full field buffers",
             "full_mask_materialisation_avoided": True,
             "not_physical_optics": True,
         },
