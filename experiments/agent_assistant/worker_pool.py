@@ -31,7 +31,7 @@ class WorkerPool:
               job_id TEXT PRIMARY KEY, worker_id TEXT, prompt TEXT NOT NULL,
               status TEXT NOT NULL, response TEXT NOT NULL DEFAULT '', error TEXT,
               created_at TEXT NOT NULL, started_at TEXT, updated_at TEXT NOT NULL,
-              completed_at TEXT, lease_until REAL
+              completed_at TEXT, lease_until REAL, metrics_json TEXT
             );
             CREATE INDEX IF NOT EXISTS ix_pool_jobs_queue ON pool_jobs(status,created_at);
             CREATE TABLE IF NOT EXISTS pool_chunks(
@@ -40,6 +40,9 @@ class WorkerPool:
             );
             CREATE INDEX IF NOT EXISTS ix_pool_chunks_job ON pool_chunks(job_id,id);
             """)
+            columns={r["name"] for r in db.execute("PRAGMA table_info(pool_jobs)").fetchall()}
+            if "metrics_json" not in columns:
+                db.execute("ALTER TABLE pool_jobs ADD COLUMN metrics_json TEXT")
 
     def connect(self):
         db=sqlite3.connect(self.database, timeout=20)
@@ -170,13 +173,18 @@ class WorkerPool:
             count=db.execute("SELECT COUNT(*) AS n FROM pool_chunks WHERE job_id=?",(job_id,)).fetchone()["n"]
         return {"job_id":job_id,"chunk_count":count}
 
-    def complete(self, worker_id: str, job_id: str, error: str | None = None) -> dict:
+    def complete(self, worker_id: str, job_id: str, error: str | None = None,
+                 metrics: dict | None = None) -> dict:
         worker_id=self.valid_worker(worker_id)
+        if metrics is not None and not isinstance(metrics,dict):
+            raise ValueError("metrics must be an object")
+        metrics_json=json.dumps(metrics,ensure_ascii=False) if metrics is not None else None
+        if metrics_json and len(metrics_json)>8000: raise ValueError("metrics too large")
         with self.connect() as db:
             self._owned_running(db,worker_id,job_id)
             status="failed" if error else "complete"
-            db.execute("""UPDATE pool_jobs SET status=?,error=?,updated_at=?,completed_at=?,lease_until=NULL
-              WHERE job_id=?""",(status,str(error)[:1200] if error else None,now(),now(),job_id))
+            db.execute("""UPDATE pool_jobs SET status=?,error=?,metrics_json=?,updated_at=?,completed_at=?,lease_until=NULL
+              WHERE job_id=?""",(status,str(error)[:1200] if error else None,metrics_json,now(),now(),job_id))
             db.execute("UPDATE pool_workers SET status='online',current_job=NULL,last_seen=? WHERE worker_id=?",
                        (time.time(),worker_id))
             row=db.execute("SELECT response FROM pool_jobs WHERE job_id=?",(job_id,)).fetchone()
@@ -188,6 +196,8 @@ class WorkerPool:
             if not row:return None
             chunks=db.execute("SELECT id,content FROM pool_chunks WHERE job_id=? AND id>? ORDER BY id",
                               (job_id,max(0,int(after_chunk)))).fetchall()
+        try: metrics=json.loads(row["metrics_json"]) if row["metrics_json"] else None
+        except (ValueError,TypeError): metrics=None
         return {"job_id":row["job_id"],"worker_id":row["worker_id"],"status":row["status"],
-                "response":row["response"],"error":row["error"],"chunks":[dict(x) for x in chunks],
+                "response":row["response"],"error":row["error"],"metrics":metrics,"chunks":[dict(x) for x in chunks],
                 "created_at":row["created_at"],"updated_at":row["updated_at"]}
