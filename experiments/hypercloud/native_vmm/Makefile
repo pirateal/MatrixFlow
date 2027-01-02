@@ -60,7 +60,7 @@ service-test:
 	$(PYTHON) -m unittest -v test_native_vmm_service.py
 e2e-test: $(TARGET) $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
