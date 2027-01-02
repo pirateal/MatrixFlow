@@ -396,6 +396,7 @@ class OllamaClient:
         if not isinstance(value, dict):
             raise RuntimeError("model plan must be a JSON object")
         plan = validate_plan(value)
+        metrics["raw_model_output"] = raw[:12000]
         return plan, metrics
 
     def reply(self, history: list[dict]) -> tuple[str, dict]:
@@ -520,7 +521,9 @@ class AgentService:
             "provider": "Ollama local CPU",
             "prompt_chars": len(prompt),
             "prompt": prompt,
+            "system_prompt": SYSTEM_PLAN,
             "response_format": "JSON",
+            "execution_boundary": "no shell, project writes, or GitHub writes",
         })
         try:
             plan, metrics = self.model.plan(prompt)
@@ -563,7 +566,7 @@ class AgentService:
                 task_id,
                 "I've analysed the request and prepared a task breakdown. "
                 + plan["summary"]
-                + "\\nReview the subtasks, assumptions, questions, evidence and risks in the dashboard. "
+                + "\nReview the subtasks, assumptions, questions, evidence and risks in the dashboard. "
                 + "Nothing has been executed or changed.",
             )
         except Exception as exc:
@@ -587,6 +590,8 @@ class AgentService:
                 "provider": "Ollama local CPU",
                 "prompt_chars": len(message["content"]),
                 "prompt": message["content"],
+                "system_prompt": SYSTEM_CHAT,
+                "conversation_context": prompt_history,
             })
             answer, metrics = self.model.reply(prompt_history)
             self.store.event(task_id, "model.response", metrics)
