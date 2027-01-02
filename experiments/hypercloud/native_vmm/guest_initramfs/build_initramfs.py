@@ -5,8 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import stat
-import time
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 MAGIC = b"070701"
 EPOCH = 0
