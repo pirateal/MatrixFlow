@@ -55,15 +55,15 @@ Implemented operations:
 - `MEMORY_SLOT_SET` / `MEMORY_SLOT_REMOVE`: register and remove guest RAM with `KVM_SET_USER_MEMORY_REGION`, validating ownership, bounds, alignment, overlap and lifetime.
 - `VM_RUN_DEMO`: run the fixed built-in architecture-specific guest through a vCPU created by the control service, then validate its PIO/MMIO exit and tear down the temporary vCPU/RAM resources.
 
-Limits include 64 managed VMs, 32 backing allocations per VM and 256 MiB guest RAM per VM. A backing cannot be freed while registered in a memory slot. VM teardown closes the VM fd before unmapping its owned RAM. The service is single-client-at-a-time and this is a same-host IPC protocol, not a network transport.
+Limits include 64 managed VMs, 32 backing allocations per VM, 256 MiB guest RAM per VM and 1 GiB guest RAM process-wide. A backing cannot be freed while registered in a memory slot. VM teardown closes the VM fd before unmapping its owned RAM. The service is single-client-at-a-time and this is a same-host IPC protocol, not a network transport.
 
 The Python client exposes query, VM lifecycle, RAM, slot and fixed-demo execution methods. The HyperCloud worker has an explicit opt-in `native_vmm_run_demo_guest()`; normal worker create/restore/stop still use QEMU. The native path does not accept arbitrary guest code, disk images, host paths, mounts, or networking.
 
 ## VM-owned guest RAM and memory slots — 2027-01-02
 
-The local control service now owns guest RAM allocations. `RAM_ALLOC` takes a VM handle and page-multiple size and returns a VMM-generated opaque token; `RAM_FREE` releases that token only when no memory slot references it. No host virtual address crosses the ABI. The initial resource policy limits a VM to 32 backing allocations and 256 MiB total guest RAM.
+The local control service now owns guest RAM allocations. `RAM_ALLOC` takes a VM handle and page-multiple size and returns a VMM-generated opaque token; `RAM_FREE` releases that token only when no memory slot references it. No host virtual address crosses the ABI. The initial resource policy limits a VM to 32 backing allocations and 256 MiB per VM and 1 GiB total guest RAM across the VMM process.
 
-The memory-slot message is now VM-scoped and includes the opaque backing token. `MEMORY_SLOT_SET` validates the VM, token ownership, slot bounds, allocation length, page alignment, GPA overflow, duplicate slot use, and overlap with existing guest ranges before issuing `KVM_SET_USER_MEMORY_REGION`. `MEMORY_SLOT_REMOVE` unregisters the slot. A backing allocation cannot be freed while registered. VM destruction closes the KVM VM fd before releasing all backing mappings.
+The memory-slot message is now VM-scoped and includes the opaque backing token. `MEMORY_SLOT_SET` validates the VM, token ownership, slot bounds, allocation length, page alignment, GPA overflow, duplicate slot use, overlap with existing guest ranges, and repeated use of one backing token across slots before issuing `KVM_SET_USER_MEMORY_REGION`. `MEMORY_SLOT_REMOVE` unregisters the slot. A backing allocation cannot be freed while registered. VM destruction closes the KVM VM fd before releasing all backing mappings.
 
 The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. The capability-gated integration test exercises these operations on a KVM-enabled host. GitHub-hosted x86-64 and ARM64 runners still lack usable `/dev/kvm`, so the actual KVM memory-slot ioctls have not yet been hardware-qualified. The memory-control plane is now used by the fixed `VM_RUN_DEMO` control command described below; a reusable multi-vCPU lifecycle remains future work.
 
@@ -172,7 +172,7 @@ The RAM and memory-slot lifecycle uses VMM-allocated anonymous mappings and opaq
 
 `VM_RUN_DEMO` allocates a RAM page, registers it, creates/initializes one vCPU, maps the KVM run structure, and runs a fixed built-in guest. x86-64 must produce PIO value 42 and HLT; AArch64 must produce an MMIO write of 42. The vCPU, slot and RAM are cleaned up on completion or error. A reusable multi-vCPU lifecycle API is not implemented.
 
-**Latest two-architecture qualification:** [Run 53249866311](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311) passed on Ubuntu x86-64 and ARM64. Both jobs passed strict C11 compilation, KVM mock tests, ABI tests, the control service tests, the Python client wire-encoding tests, the end-to-end capability-gated test and HyperCloud worker integration tests. The mock-control guest path passed under ASan/UBSan. Both hosted runners reported no usable `/dev/kvm`, so actual hardware guest execution was explicitly skipped. This is strong code-path qualification, not hardware KVM qualification.
+**Latest two-architecture qualification:** [Run 53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53250297023) passed on Ubuntu x86-64 and ARM64. Both jobs passed strict C11 compilation, KVM mock tests, ABI tests, the control service tests, the Python client wire-encoding tests, the end-to-end capability-gated test and HyperCloud worker integration tests. The mock-control guest path passed under ASan/UBSan. Both hosted runners reported no usable `/dev/kvm`, so actual hardware guest execution was explicitly skipped. This is strong code-path qualification, not hardware KVM qualification.
 
 ## HyperCloud worker opt-in — 2027-01-02
 
