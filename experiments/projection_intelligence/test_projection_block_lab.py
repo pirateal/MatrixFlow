@@ -48,7 +48,7 @@ def test_full_field_block_projection_matches_global_projection() -> None:
 def test_block_bind_unbind_recovers_single_value() -> None:
     rng = np.random.default_rng(8103)
     shape, block = (8, 8, 8, 8), (4, 4, 4, 4)
-    key = phase_code(rng, shape)
+    key = block_phase_projection(phase_code(rng, shape), block)
     value = phase_code(rng, shape)
     memory = block_fft(key, block) * block_fft(value, block)
     recovered = block_ifft(memory * np.conj(block_fft(key, block)), shape, block)
