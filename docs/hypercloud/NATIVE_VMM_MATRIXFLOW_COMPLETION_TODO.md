@@ -46,7 +46,7 @@ A release candidate is complete when:
 
 ## Phase 2 — Complete a useful bounded software fallback
 
-- [ ] Decide and document the fallback contract: QEMU TCG is the reference software engine; MatrixFlow is an optional experimental executor, not a transparent replacement for QEMU.
+- [x] Decide and document the fallback contract: QEMU TCG is the reference software engine; MatrixFlow is an optional experimental executor, not a transparent replacement for QEMU.
 - [ ] Add an explicit backend capability response: `kvm`, `qemu-tcg`, `matrixflow-experimental`, or `unsupported`, with reason and version.
 - [x] Add a bounded Linux-user guest workload runner using QEMU TCG that does not require `/dev/kvm`; real cross-ISA guest workload already runs on both architectures. Full-system guest fallback remains out of scope for this user-mode runner.
 - [x] Verify fallback runner guest-visible output, exit status and deterministic checksum on both hosts; both cross-ISA directions passed in run 53262367644.
@@ -65,23 +65,23 @@ A release candidate is complete when:
 - [x] Preserve the two profile JSONL artifacts and publish the measured block summary in `MATRIXFLOW_GUEST_BLOCK_DIFFERENTIAL.md`.
 - [x] Identify the dominant loop block separately for each guest ISA; do not assume x86 and AArch64 instruction sequences match.
 - [ ] Record instruction mnemonic, operands, block inputs/outputs, flags read/written, memory accesses and possible exceptions.
-- [ ] Classify operations into: MatrixFlow-supported pure integer operations; operations requiring explicit state handling; and unsupported operations that must fall back to TCG.
+- [x] Add a fail-closed instruction eligibility policy; the real hot blocks are still rejected because their memory/control-flow/state effects exceed the verified subset.
 - [ ] Keep profile instrumentation out of performance benchmark runs.
 
 **Exit gate:** a reviewed block specification exists for at least one guest ISA, including exact semantics and fallback boundaries.
 
 ## Phase 4 — MatrixFlow differential execution prototype
 
-- [ ] Reuse the existing `experiments/emulator_overlay/` FP4 adapter and logic-fabric implementation; do not create a second FP4 evaluator.
+- [x] Reuse the existing `experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c` for the 64-lane guest-state batch path; no duplicate FP4 evaluator.
 - [ ] Pin the source commit and compile flags of every MatrixFlow prototype used in the comparison.
-- [ ] Implement a small architectural-state harness for the selected block: input registers, output registers, condition flags and relevant memory.
+- [x] Implement a bounded typed guest-state reference harness with registers, PC, preserved opaque flags and explicit ISA/width; memory and computed condition flags remain unsupported.
 - [x] Implement a scalar C reference for the selected arithmetic subgraph of the profiled loop (full block semantics remain unimplemented).
 - [x] Execute identical generated input states through scalar C and the existing MatrixFlow FP4 bit-sliced adapter in a 64-lane differential harness.
-- [ ] Extend differential coverage with explicit boundary/carry/borrow and signed/unsigned cases; deterministic randomized 14-operation preflight and selected-block random-lane coverage are implemented.
+- [x] Add 32/64-bit width, immediate operand, add/subtract, bitwise and signed arithmetic-shift cases to the 64-lane differential stream; unsupported-op batch rollback is tested (run `53264371107`).
 - [ ] Verify memory side effects and exception/fallback decisions, not just arithmetic outputs.
-- [x] Add x86-64 and ARM64 hosted runner qualification for the differential harness (run pending after initial compile-path correction).
+- [x] Qualify the guest-state scalar and FP4 64-lane differential harness on x86-64 and ARM64 (run `53264371107`).
 - [ ] Do not execute loads/stores, atomics, privileged instructions, syscalls, exceptions or helper calls in MatrixFlow until each has an explicit tested implementation.
-- [ ] Add a dispatcher that returns unsupported blocks to QEMU TCG without losing or partially applying architectural state.
+- [ ] Connect a QEMU-side decoder/dispatcher that returns unsupported blocks to TCG without losing or partially applying architectural state; the current C batch API is not wired into QEMU.
 
 **Exit gate:** exact state equivalence for the supported block subset, with deterministic fallback for every unsupported case.
 
@@ -150,3 +150,14 @@ A release candidate is complete when:
 - [ ] Implement a typed architectural-state ABI and transactional dispatch/rollback; the current eligibility label is not sufficient for execution.
 
 - [x] Added `matrixflow_guest_state_txn.c`: typed minimal guest-state reference and all-or-nothing transaction/rollback tests. Strict C11 x86-64 and ARM64 qualification passed in run `53263650960` (`MATRIXFLOW_GUEST_STATE_TXN_PASS`). This is not yet a QEMU state bridge or MatrixFlow execution backend.
+
+
+## Latest verified MatrixFlow execution progress (2027-01-02)
+
+- [x] Added conservative real-profile TB eligibility classifier and synthetic positive/negative tests. Real profile workflow run `53263615515` passed both host architectures; all 1,277 x86-64 guest TBs in that profile were correctly rejected to TCG, including the hottest loop block (3,999,999 executions). No unsafe whole-block dispatch is attempted.
+- [x] Added a typed guest-state transaction harness with explicit immediate/register operands, width checks, ISA validation, bounded register counts, and atomic rollback.
+- [x] Connected that typed stream to the existing FP4 bit-sliced adapter for 64-lane AArch64 execution. Every lane's full state was compared with scalar C, and a rejected batch was verified to leave all lanes unchanged.
+- [x] The FP4 guest-state batch and full Native VMM software qualification passed on x86-64 and ARM64 in run `53264371107`.
+- [ ] Run the updated real-profile workflow after the latest adapter changes; run `53264370983` is building pinned QEMU on both architectures.
+- [ ] Decode actual QEMU/Capstone guest instruction records into typed operations, then prove state equivalence before any QEMU dispatch integration.
+- [ ] Integrate the MatrixFlow batch API into QEMU with precise fallback; current typed streams are test-authored and do not originate from QEMU.
