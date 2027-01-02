@@ -1,0 +1,36 @@
+name: MatrixFlow HyperCloud AI Gateway Tests
+
+on:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - experiments/hypercloud/ai_gateway.py
+      - experiments/hypercloud/test_ai_gateway.py
+      - experiments/hypercloud/provision_ai_identity.py
+      - .github/workflows/matrixflow-hypercloud-ai-gateway-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-ai-gateway-tests
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact triggering commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "$GITHUB_SHA"
+          git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
+      - name: Run gateway authorization and isolation tests
+        working-directory: experiments/hypercloud
+        run: python3 -m unittest -v test_ai_gateway
