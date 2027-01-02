@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fixed, CPU-only task executor for the HyperCloud GitHub Actions runner."""
 from __future__ import annotations
-import json, os, platform, sys, time
+import json, os, platform, sys, time\nfrom pathlib import Path
 
 
 def fp4_truth_table():
@@ -50,6 +50,52 @@ def cpu_benchmark(payload):
                    "operations_per_second": operations / max(elapsed, 1e-12),
                    "execution_device": "CPU"})
     return result
+
+
+def hardware_inventory():
+    """Read bounded, read-only Linux CPU, memory, cache and ISA information."""
+    cpuinfo = {}
+    try:
+        for line in Path("/proc/cpuinfo").read_text(errors="replace").splitlines():
+            if ":" in line:
+                key, value = line.split(":", 1)
+                cpuinfo.setdefault(key.strip().lower(), value.strip())
+    except OSError:
+        pass
+    memory_total = None
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                memory_total = int(line.split()[1]) * 1024
+                break
+    except (OSError, ValueError, IndexError):
+        pass
+    caches = {}
+    cache_root = Path("/sys/devices/system/cpu/cpu0/cache")
+    try:
+        for index in cache_root.glob("index*"):
+            try:
+                level = (index / "level").read_text().strip()
+                size_text = (index / "size").read_text().strip().upper()
+                multiplier = 1024 * 1024 if size_text.endswith("M") else 1024 if size_text.endswith("K") else 1
+                size_bytes = int(size_text.rstrip("KM")) * multiplier
+                caches[level] = max(caches.get(level, 0), size_bytes)
+            except (OSError, ValueError):
+                continue
+    except OSError:
+        pass
+    flags = set(cpuinfo.get("flags", cpuinfo.get("features", "")).lower().split())
+    relevant = sorted(flags.intersection({
+        "sse4_2", "avx", "avx2", "avx512f", "avx512bw", "avx512_vnni",
+        "neon", "asimd", "sve", "sve2"
+    }))
+    return {
+        "cpu_model": cpuinfo.get("model name") or cpuinfo.get("model") or platform.processor() or "unknown",
+        "logical_cpus": os.cpu_count(),
+        "memory_total_bytes": memory_total,
+        "cache_bytes_by_level": caches,
+        "cpu_features": relevant,
+    }
 
 
 def execute(task_type, payload):
