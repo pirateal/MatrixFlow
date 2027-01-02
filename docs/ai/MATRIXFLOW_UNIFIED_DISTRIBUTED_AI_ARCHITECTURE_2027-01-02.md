@@ -24,7 +24,7 @@ execution. A single execution strategy is not imposed on every workload.
 
 ## Scheduling
 Filter unhealthy workers, insufficient free memory and exhausted concurrency first.
-Then score queue pressure, RTT, CPU load, memory pressure and model residency. Request
+Then score queue pressure, registration RTT estimate, CPU load, memory pressure, model residency and cache working-set fit. Request
 reservations make simultaneous requests visible to the scheduler. Shard placement
 balances shard counts while respecting per-worker capacity.
 
@@ -33,7 +33,7 @@ balances shard counts while respecting per-worker capacity.
 - Dense partitioning: use a proven external runtime's RPC/layer-split support; capacity
   objective. Cross-worker tensor parallelism is not enabled by default.
 - Pipeline: sequential stages move bounded activations between workers.
-- Expert parallel: selected expert work is dispatched concurrently and results
+- Expert parallel: gate scores select top-k expert work, which is dispatched concurrently and results
   returned to the caller. The included expert kernel is a reference workload, not a
   claim of full checkpoint integration.
 - Memory placement: immutable model shards receive explicit worker ownership and can
