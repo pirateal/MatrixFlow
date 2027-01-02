@@ -1,0 +1,80 @@
+name: MatrixFlow Ollama Claude Code CPU Model Tournament
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-ollama-claude-code-cpu-bench-v1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-ollama-claude-code-cpu-bench
+  cancel-in-progress: false
+
+jobs:
+  tournament:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: "8192"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "0"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record CPU runner hardware
+        run: |
+          mkdir -p model-results
+          uname -a | tee model-results/uname.txt
+          lscpu | tee model-results/lscpu.txt
+          free -h | tee model-results/memory.txt
+          df -h . | tee model-results/disk.txt
+          if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi; else echo "No NVIDIA GPU runtime present"; fi | tee model-results/gpu-check.txt
+          echo "CUDA_VISIBLE_DEVICES is deliberately empty; GitHub ubuntu-24.04 hosted runner is CPU-only."
+
+      - name: Install Ollama CPU runtime
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl enable ollama
+          sudo systemctl restart ollama
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break; sleep 2; done
+          ollama --version | tee model-results/ollama-version.txt
+          curl -fsS http://127.0.0.1:11434/api/version | tee model-results/ollama-api-version.json
+
+      - name: Install Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          claude --version | tee model-results/claude-code-version.txt
+
+      - name: Install benchmark dependencies
+        run: |
+          python3 -m pip install --user --upgrade pytest
+          python3 --version | tee model-results/python-version.txt
+          echo "Runner is intentionally single-model-at-a-time to avoid CPU/RAM contention."
+
+      - name: Run matched Ollama + Claude Code tournament
+        timeout-minutes: 205
+        env:
+          ANTHROPIC_AUTH_TOKEN: ollama
+          ANTHROPIC_API_KEY: ""
+          ANTHROPIC_BASE_URL: http://127.0.0.1:11434
+          PATH: /home/runner/.local/bin:/usr/local/bin:/usr/bin:/bin
+        run: |
+          python3 experiments/ollama_claude_code_cpu_bench/run_tournament.py
+
+      - name: Upload complete benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ollama-claude-code-cpu-tournament
+          path: |
+            model-results/
+            work/
+          if-no-files-found: warn
+          retention-days: 14
