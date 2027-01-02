@@ -55,6 +55,8 @@ jobs:
               handle.write("MATRIXFLOW_HYPERCLOUD_MCP_TOKEN=" + mcp + "\n")
               handle.write("MATRIXFLOW_HYPERCLOUD_API_TOKEN=" + api + "\n")
           PY
+          export MATRIXFLOW_HYPERCLOUD_MCP_TOKEN="$(cat "$RUNNER_TEMP/hypercloud/private/mcp-token.txt")"
+          export MATRIXFLOW_HYPERCLOUD_API_TOKEN="$(cat "$RUNNER_TEMP/hypercloud/private/api-token.txt")"
           python -m py_compile experiments/hardware_pool/hypercloud_api.py experiments/hardware_pool/hypercloud_mcp.py
           nohup python experiments/hardware_pool/hypercloud_mcp.py --host 127.0.0.1 --port 8766 > "$RUNNER_TEMP/hypercloud/mcp.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/hypercloud/mcp.pid"
