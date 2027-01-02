@@ -19,13 +19,17 @@ def plan_model(manifest,workers):
     if not isinstance(shards,list) or not shards: raise ValueError("manifest.shards must be non-empty")
     states=[dict(w) for w in workers if w.get("state")=="ready"]
     remaining={w["worker_id"]:int(w.get("free_memory_bytes",0)) for w in states}
-    placements=[]
+    assigned={w["worker_id"]:0 for w in states}; placements=[]
     for shard in sorted(shards,key=lambda s:int(s["size_bytes"]),reverse=True):
         size=int(shard["size_bytes"])
-        candidates=[w for w in states if remaining[w["worker_id"]]>=size]
+        candidates=[]
+        for worker in states:
+            if remaining[worker["worker_id"]]>=size:
+                candidate=dict(worker)
+                candidate["active_tasks"]=int(candidate.get("active_tasks",0))+assigned[worker["worker_id"]]
+                candidates.append(candidate)
         if not candidates: raise RuntimeError(f"insufficient distributed memory for shard {shard.get('shard_id')}")
         selected=choose_worker(candidates,required_memory=size,model_id=manifest.get("model_id"))
-        remaining[selected["worker_id"]]-=size
-        selected["active_tasks"]=int(selected.get("active_tasks",0))+1
-        placements.append({"shard_id":shard["shard_id"],"worker_id":selected["worker_id"],"size_bytes":size,"sha256":shard["sha256"]})
+        worker_id=selected["worker_id"]; remaining[worker_id]-=size; assigned[worker_id]+=1
+        placements.append({"shard_id":shard["shard_id"],"worker_id":worker_id,"size_bytes":size,"sha256":shard["sha256"]})
     return {"model_id":manifest["model_id"],"model_sha256":manifest["sha256"],"placements":placements,"total_weight_bytes":sum(x["size_bytes"] for x in placements)}
