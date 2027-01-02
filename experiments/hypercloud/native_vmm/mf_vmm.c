@@ -62,7 +62,9 @@ static bool memory_region_self_test(void) {
            !memory_region_valid(0, 1, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE) &&
            !memory_region_valid(0, 0, 0, GUEST_PAGE_SIZE) &&
            !memory_region_valid(0, 0, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE + 1u) &&
-           !memory_region_valid(0, UINT64_MAX - 4095u, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE);
+           memory_region_valid(MAX_GUEST_MEMORY_SLOTS - 1u, 0, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE) &&
+           !memory_region_valid(0, UINT64_MAX - 4095u, GUEST_PAGE_SIZE, GUEST_PAGE_SIZE) &&
+           !memory_region_valid(0, 0, GUEST_PAGE_SIZE, UINT64_MAX - 4095u);
 }
 
 static void usage(const char *name) {
