@@ -5,6 +5,7 @@ On a KVM-enabled host this exercises control QUERY -> VM create/destroy and
 the native fixed guest PIO/MMIO -> HLT/exit path. On hosted runners without
 usable /dev/kvm it verifies explicit, non-fabricated unavailability.
 """
+import os
 import pathlib
 import platform
 import subprocess
@@ -50,7 +51,7 @@ class NativeVmmEndToEndTests(unittest.TestCase):
 
                         # Qualify two independently managed vCPUs sharing a
                         # VMM-owned guest RAM slot in the same VM.
-                        page = __import__("os").sysconf("SC_PAGE_SIZE")
+                        page = os.sysconf("SC_PAGE_SIZE")
                         token = client.allocate_ram(vm_id, page)
                         slot_registered = False
                         created_vcpus = []
