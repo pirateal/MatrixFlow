@@ -32,7 +32,9 @@ class ProfileStreamTests(unittest.TestCase):
         self.assertIn("MF_G_EOR_LSL", header)
         self.assertIn("MF_G_EOR_LSR", header)
         self.assertIn("MF_G_AND", header)
-        self.assertEqual(header.count("UINT64_C("), 8)
+        self.assertEqual(header.count("UINT64_C("), 11)
+        self.assertIn("MF_DECODED_GUEST_START_PC UINT64_C(4195952)", header)
+        self.assertIn("MF_DECODED_GUEST_RESUME_PC UINT64_C(4195984)", header)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
