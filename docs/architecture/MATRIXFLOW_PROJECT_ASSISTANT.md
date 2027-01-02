@@ -7,7 +7,7 @@
 ## What this first milestone does
 
 - Starts a GitHub-hosted Ubuntu 24.04 runner.
-- Installs Ollama and runs a configurable local model on CPU (default: `qwen2.5-coder:3b`).
+- Installs Ollama and runs a configurable local model on CPU (default: `deepseek-coder:1.3b`).
 - Starts an anonymous, rate-limited MatrixFlow assistant API and serves `docs/assistant/index.html`.
 - Exposes the dashboard through a temporary Cloudflare Quick Tunnel with no login or access token.
 - Shows runner architecture, logical CPU count, load average, RAM, disk, model health, task queue and runner uptime.
@@ -48,7 +48,7 @@ For private or durable use later, add Cloudflare Access or another proper identi
 
 ## Model selection
 
-The workflow defaults to `qwen2.5-coder:3b` to keep the CPU memory/download footprint modest. Use **Run workflow** inputs to select another Ollama model tag, such as a locally validated model that fits within the GitHub runner's RAM. The workflow sets CUDA, ROCm and HIP visibility to disabled values; this is a CPU-only qualification path.
+The workflow defaults to `deepseek-coder:1.3b` to keep the CPU memory/download footprint modest. Use **Run workflow** inputs to select another Ollama model tag, such as a locally validated model that fits within the GitHub runner's RAM. The workflow sets CUDA, ROCm and HIP visibility to disabled values; this is a CPU-only qualification path.
 
 ## Local development
 
