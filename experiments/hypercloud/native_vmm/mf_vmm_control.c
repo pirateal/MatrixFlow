@@ -21,15 +21,18 @@
 #include "mf_vmm_abi.h"
 
 #define MAX_MANAGED_VMS 64u
+#define MAX_MANAGED_VCPUS 16u
 #define MAX_TOTAL_GUEST_RAM (UINT64_C(1024) * 1024u * 1024u)
 struct managed_backing { uint64_t token; uint64_t size; void *address; };
 struct managed_slot { bool active; uint32_t slot; uint64_t gpa; uint64_t size; uint64_t token; };
+struct managed_vcpu { bool active; bool completed; uint32_t id; int fd; void *run_area; size_t run_size; };
 struct managed_vm {
     uint64_t id;
     int kvm_fd;
     int vm_fd;
     struct managed_backing backings[MF_VMM_ABI_MAX_BACKINGS];
     struct managed_slot slots[MF_VMM_ABI_MAX_MEMORY_SLOTS];
+    struct managed_vcpu vcpus[MAX_MANAGED_VCPUS];
 };
 static struct managed_vm managed_vms[MAX_MANAGED_VMS];
 static uint64_t next_vm_id = 1;
@@ -84,6 +87,13 @@ static int vm_create(uint64_t *created_id) {
 static int vm_destroy(uint64_t id) {
     struct managed_vm *vm = find_vm(id);
     if (vm == NULL) return -ENOENT;
+    for (size_t i = 0; i < MAX_MANAGED_VCPUS; ++i) {
+        struct managed_vcpu *vcpu = &vm->vcpus[i];
+        if (!vcpu->active) continue;
+        if (vcpu->run_area != NULL) (void)munmap(vcpu->run_area, vcpu->run_size);
+        if (vcpu->fd >= 0) (void)close(vcpu->fd);
+        memset(vcpu, 0, sizeof(*vcpu));
+    }
     /* Closing the VM fd first removes all kernel references to userspace RAM. */
     close(vm->vm_fd);
     close(vm->kvm_fd);
@@ -186,6 +196,155 @@ static int memory_slot_remove(struct mf_vmm_abi_memory_slot *message) {
     region.guest_phys_addr = slot->gpa;
     if (ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) return -errno;
     memset(slot, 0, sizeof(*slot));
+    return 0;
+}
+
+static struct managed_vcpu *find_vcpu(struct managed_vm *vm, uint32_t id) {
+    if (id >= MAX_MANAGED_VCPUS) return NULL;
+    struct managed_vcpu *vcpu = &vm->vcpus[id];
+    return vcpu->active ? vcpu : NULL;
+}
+
+static int vcpu_stop(struct managed_vm *vm, uint32_t id) {
+    if (id >= MAX_MANAGED_VCPUS) return -EINVAL;
+    struct managed_vcpu *vcpu = find_vcpu(vm, id);
+    if (vcpu == NULL) return -ENOENT;
+    int status = 0;
+    if (vcpu->run_area != NULL && munmap(vcpu->run_area, vcpu->run_size) < 0)
+        status = -errno;
+    if (vcpu->fd >= 0 && close(vcpu->fd) < 0 && status == 0) status = -errno;
+    memset(vcpu, 0, sizeof(*vcpu));
+    return status;
+}
+
+static int vcpu_create(struct managed_vm *vm, uint32_t id) {
+    if (id >= MAX_MANAGED_VCPUS) return -EINVAL;
+    if (find_vcpu(vm, id) != NULL) return -EEXIST;
+    struct managed_slot *slot = &vm->slots[0];
+    if (!slot->active || slot->gpa != 0) return -EINVAL;
+    struct managed_backing *backing = find_backing(vm, slot->token);
+    if (backing == NULL || backing->size < slot->size) return -EINVAL;
+    long page_value = sysconf(_SC_PAGESIZE);
+    if (page_value <= 0) return -EINVAL;
+    uint64_t page = (uint64_t)page_value;
+    int fd = -1;
+    void *run_area = MAP_FAILED;
+    size_t run_size = 0;
+    int status = 0;
+#if defined(__x86_64__)
+    const uint8_t guest_code[] = {0xb0, 0x2a, 0xe6, 0xf1, 0xf4};
+    memcpy(backing->address, guest_code, sizeof(guest_code));
+    fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, id);
+    if (fd < 0) return -errno;
+    int mmap_size = ioctl(vm->kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
+    if (mmap_size < (int)sizeof(struct kvm_run)) { status = -EINVAL; goto create_cleanup; }
+    run_size = (size_t)mmap_size;
+    run_area = mmap(NULL, run_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (run_area == MAP_FAILED) { status = -errno; goto create_cleanup; }
+    struct kvm_sregs sregs;
+    if (ioctl(fd, KVM_GET_SREGS, &sregs) < 0) { status = -errno; goto create_cleanup; }
+    sregs.cs.base = 0;
+    sregs.cs.selector = 0;
+    if (ioctl(fd, KVM_SET_SREGS, &sregs) < 0) { status = -errno; goto create_cleanup; }
+    struct kvm_regs regs = {.rip = 0, .rflags = 0x2};
+    if (ioctl(fd, KVM_SET_REGS, &regs) < 0) { status = -errno; goto create_cleanup; }
+#elif defined(__aarch64__)
+    if (page > UINT16_MAX) return -EOPNOTSUPP;
+    struct kvm_vcpu_init init;
+    memset(&init, 0, sizeof(init));
+    if (ioctl(vm->kvm_fd, KVM_ARM_PREFERRED_TARGET, &init) < 0) return -errno;
+    fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, id);
+    if (fd < 0) return -errno;
+    if (ioctl(fd, KVM_ARM_VCPU_INIT, &init) < 0) { status = -errno; goto create_cleanup; }
+    int mmap_size = ioctl(vm->kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
+    if (mmap_size < (int)sizeof(struct kvm_run)) { status = -EINVAL; goto create_cleanup; }
+    run_size = (size_t)mmap_size;
+    run_area = mmap(NULL, run_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (run_area == MAP_FAILED) { status = -errno; goto create_cleanup; }
+    const uint32_t guest_code[] = {0xd2800540u,
+        (uint32_t)(0xd2800001u | ((uint32_t)page << 5)), 0xf9000020u};
+    memcpy(backing->address, guest_code, sizeof(guest_code));
+    const uint64_t reg_base = KVM_REG_ARM64 | KVM_REG_SIZE_U64 | KVM_REG_ARM_CORE;
+    uint64_t reg_value = 0;
+    struct kvm_one_reg reg = {.id = reg_base | KVM_REG_ARM_CORE_REG(regs.pc),
+                              .addr = (uint64_t)(uintptr_t)&reg_value};
+    if (ioctl(fd, KVM_SET_ONE_REG, &reg) < 0) { status = -errno; goto create_cleanup; }
+    reg_value = 0x3c5;
+    reg.id = reg_base | KVM_REG_ARM_CORE_REG(regs.pstate);
+    if (ioctl(fd, KVM_SET_ONE_REG, &reg) < 0) { status = -errno; goto create_cleanup; }
+    reg_value = 0;
+    reg.id = reg_base | KVM_REG_ARM_CORE_REG(regs.regs[0]);
+    if (ioctl(fd, KVM_SET_ONE_REG, &reg) < 0) { status = -errno; goto create_cleanup; }
+    reg.id = reg_base | KVM_REG_ARM_CORE_REG(regs.regs[1]);
+    if (ioctl(fd, KVM_SET_ONE_REG, &reg) < 0) { status = -errno; goto create_cleanup; }
+#else
+    (void)page;
+    return -ENOTSUP;
+#endif
+    vm->vcpus[id] = (struct managed_vcpu){
+        .active = true, .completed = false, .id = id, .fd = fd,
+        .run_area = run_area, .run_size = run_size
+    };
+    return 0;
+
+create_cleanup:
+    if (run_area != MAP_FAILED) (void)munmap(run_area, run_size);
+    if (fd >= 0) (void)close(fd);
+    return status;
+}
+
+static int vcpu_run(struct managed_vm *vm, uint32_t id,
+                    uint64_t *observed_value, uint64_t *observed_exits) {
+    struct managed_vcpu *vcpu = find_vcpu(vm, id);
+    if (vcpu == NULL) return -ENOENT;
+    if (vcpu->completed) return -EALREADY;
+    struct kvm_run *run = (struct kvm_run *)vcpu->run_area;
+    uint64_t value = 0, exits = 0;
+#if defined(__x86_64__)
+    bool saw_pio = false, saw_hlt = false;
+    for (unsigned int i = 0; i < 8; ++i) {
+        if (ioctl(vcpu->fd, KVM_RUN, 0) < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        ++exits;
+        if (run->exit_reason == KVM_EXIT_IO) {
+            if (run->io.direction != KVM_EXIT_IO_OUT || run->io.port != 0x00f1u ||
+                run->io.size != 1 || run->io.count != 1 ||
+                run->io.data_offset < sizeof(*run) ||
+                run->io.data_offset > vcpu->run_size - sizeof(uint8_t)) return -EPROTO;
+            value = *((uint8_t *)vcpu->run_area + run->io.data_offset);
+            if (value != 42) return -EIO;
+            saw_pio = true;
+        } else if (run->exit_reason == KVM_EXIT_HLT) {
+            saw_hlt = true;
+            break;
+        } else return -EPROTO;
+    }
+    if (!saw_pio || !saw_hlt) return -ETIMEDOUT;
+#elif defined(__aarch64__)
+    bool saw_mmio = false;
+    for (unsigned int i = 0; i < 8; ++i) {
+        if (ioctl(vcpu->fd, KVM_RUN, 0) < 0) {
+            if (errno == EINTR) continue;
+            return -errno;
+        }
+        ++exits;
+        if (run->exit_reason != KVM_EXIT_MMIO || run->mmio.phys_addr !=
+            (uint64_t)sysconf(_SC_PAGESIZE) || run->mmio.len != sizeof(uint64_t) ||
+            run->mmio.is_write != 1) return -EPROTO;
+        memcpy(&value, run->mmio.data, sizeof(value));
+        if (value != 42) return -EIO;
+        saw_mmio = true;
+        break;
+    }
+    if (!saw_mmio) return -ETIMEDOUT;
+#else
+    return -ENOTSUP;
+#endif
+    vcpu->completed = true;
+    *observed_value = value;
+    *observed_exits = exits;
     return 0;
 }
 
