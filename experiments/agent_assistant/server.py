@@ -154,6 +154,9 @@ class AssistantStore:
             CREATE INDEX IF NOT EXISTS ix_messages_pending ON messages(status, id);
             CREATE INDEX IF NOT EXISTS ix_events_task ON events(task_id, id);
             """)
+            task_columns = {row["name"] for row in con.execute("PRAGMA table_info(tasks)").fetchall()}
+            if "allow_public_tools" not in task_columns:
+                con.execute("ALTER TABLE tasks ADD COLUMN allow_public_tools INTEGER NOT NULL DEFAULT 0")
 
     def event(self, task_id: str | None, event: str, details: dict, level: str = "info"):
         with self.connect() as con:
