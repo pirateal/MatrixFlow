@@ -1,0 +1,94 @@
+name: MatrixFlow Projection Conflict PIL-004
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-v1]
+    paths:
+      - experiments/projection_conflict_pil004/**
+      - docs/PROJECTION_CONFLICT_PIL004.md
+      - docs/PROJECTION_CONFLICT_RESULTS_PIL004.md
+      - .github/workflows/matrixflow-projection-conflict-pil004.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_conflict_pil004/**
+      - docs/PROJECTION_CONFLICT_PIL004.md
+      - docs/PROJECTION_CONFLICT_RESULTS_PIL004.md
+      - .github/workflows/matrixflow-projection-conflict-pil004.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  projection-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Run PIL-004 numerical correctness tests
+        run: python experiments/projection_conflict_pil004/test_projection_conflict_lab.py
+      - name: Execute conflict-aware graph and multi-hop sweep
+        run: >-
+          python experiments/projection_conflict_pil004/projection_conflict_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --output-dir pil004-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pil004-${{ matrix.arch }}-${{ matrix.shard }}
+          path: pil004-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: projection-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pil004-*
+          path: pil004-results
+          merge-multiple: true
+      - name: Validate x86-64 and ARM64 and aggregate PIL-004
+        run: >-
+          python experiments/projection_conflict_pil004/aggregate_pil004_reports.py
+          --input-dir pil004-results
+          --output-dir pil004-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-conflict-pil004-summary
+          path: pil004-summary/*
+          if-no-files-found: error
+          retention-days: 30
