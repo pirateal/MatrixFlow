@@ -64,6 +64,7 @@ class CellularAutomaton3DTests(unittest.TestCase):
             self.assertEqual(result["execution_device"], "CPU")
             self.assertEqual(result["core_cells"], 64)
             observed = worker_result_to_block(coord, result, (4, 4, 4))
+            self.assertEqual(len(observed.core), 64)
             self.assertEqual(observed.core, local_next[coord].core)
 
     def test_invalid_partition_grid_rejected(self):
