@@ -10,9 +10,9 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Fixed guest execution paths exist: x86-64 PIO value 42 then HLT; AArch64 MMIO write value 42.
 - [x] Mock KVM tests cover guest exits, malformed exits, memory-slot validation and cleanup.
 - [x] Pointer-free versioned control ABI and same-UID Unix socket service.
-- [x] QUERY and empty VM descriptor create/destroy are implemented.
-- [x] Python client and HyperCloud worker descriptor wrappers exist.
-- [x] x86-64 and ARM64 CI passed on latest full qualification [53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53250297023).
+- [x] QUERY, VM lifecycle, VMM-owned RAM, memory slots and fixed guest execution are implemented.
+- [x] Python client and opt-in HyperCloud worker guest-execution wrapper exist.
+- [x] x86-64 and ARM64 CI passed on latest full qualification [53250444826](https://github.com/pirateal/MatrixFlow/actions/runs/53250444826).
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM, 1 GiB process-wide; bounded backing count).
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
@@ -22,6 +22,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Python control/client tests (8) and HyperCloud worker tests (3) pass on both architectures in [run 53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311).
 - [x] Control socket uses same-UID peer checks, bounded I/O waits, and inode-checked cleanup.
 - [ ] Physical KVM guest execution on x86-64 and ARM64: hosted GitHub runners do not expose usable `/dev/kvm`, so this remains unqualified.
+- [x] Added opt-in self-hosted KVM hardware workflow jobs for x86-64 and ARM64; actual qualification awaits registered trusted hosts.
 
 ## Ordered engineering work
 
@@ -48,7 +49,9 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 7. [ ] **Remaining security and operations**
    - [x] Bounded VM/backing counts, 256 MiB per-VM and 1 GiB process-wide guest RAM quotas.
    - [x] Same-UID socket access, five-second client I/O deadlines, inode-checked socket cleanup, and kernel fd/mapping cleanup on process exit.
-   - [ ] Add audit logging, protocol fuzzing/adversarial malformed-message coverage, and explicit vCPU wall-clock cancellation.
+   - [x] Structured audit events for command success/failure, malformed sizes/truncated frames, peer rejection and accept errors (no guest payloads or backing tokens logged).
+   - [x] Adversarial protocol tests for oversized declared lengths, invalid magic, unknown commands and post-rejection daemon recovery.
+   - [ ] Add broader coverage-guided protocol fuzzing and explicit vCPU wall-clock cancellation.
    - [ ] Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
    - Document that this prototype is not a production hypervisor and does not support untrusted guest images.
 
@@ -87,3 +90,14 @@ The worker now exposes `native_vmm_run_demo_guest()`, which creates a native VM 
 
 
 The backing allocator now enforces a 1 GiB process-wide guest RAM cap in addition to the 256 MiB per-VM cap. Slot registration rejects both overlapping GPA ranges and mapping the same backing token into multiple slots. Mock control tests verify these conditions and assert the process-wide quota accounting returns to zero after teardown.
+
+
+## Protocol and hardware workflow hardening — 2027-01-02
+
+- [x] Control service audit events and malformed-frame rejection.
+- [x] Protocol regression tests verify oversized frame lengths do not cause unbounded reads/allocations, invalid magic is rejected, unknown commands return `-ENOTSUP`, and a valid QUERY succeeds after the rejected requests.
+- [x] E2E test always destroys a created VM in a `finally` block and asserts the architecture-specific guest exit count.
+- [x] Optional `workflow_dispatch` hardware jobs added for trusted self-hosted x86-64 and ARM64 KVM hosts; they require an accessible `/dev/kvm` and run both standalone and control-service guest execution.
+- [ ] General VM-scoped multi-vCPU create/run/stop/destroy API.
+- [ ] Physical hardware runs on both architectures.
+- [ ] Seccomp profile and isolated unprivileged VMM worker process.
