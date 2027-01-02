@@ -81,7 +81,8 @@ static void run_reuse_case(int w,int h,int count,int profile,unsigned n,int tile
   auto moving=scene;for(size_t i=0;i<moving.size();++i){if((i%4)==0){moving[i].x=(moving[i].x+13+r*7)%std::max(1,w-moving[i].w);moving[i].y=(moving[i].y+9+r*5)%std::max(1,h-moving[i].h);}}
   reset_frame(reference);direct(moving,reference,n);uint64_t check=reference.checksum();
   reset_frame(frame);auto a=Clock::now();rebuild_bins(moving,frame,bins);double rb=std::chrono::duration<double,std::milli>(Clock::now()-a).count();
-  row=tile_order(bins,false);morton=tile_order(bins,true);
+  // The tile grid is fixed for this renderer instance. Reuse the precomputed
+  // traversal orders across moving frames; only primitive-to-tile bins change.
   reset_frame(frame);double rt=render_order(moving,frame,bins,row,pool);if(frame.checksum()!=check)std::exit(13);
   reset_frame(frame);double mt=render_order(moving,frame,bins,morton,pool);if(frame.checksum()!=check)std::exit(14);
   if(r){rebuild_ms.push_back(rb);row_ms.push_back(rt);morton_ms.push_back(mt);}
