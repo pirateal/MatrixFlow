@@ -1,0 +1,59 @@
+name: MatrixFlow Remote Worker Relay Diagnostic
+
+on:
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - ".github/workflows/matrixflow-worker-relay-diagnostic.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/controller
+          run-id: 53255316406
+          github-token: ${{ github.token }}
+      - name: Diagnose authenticated worker registration and relay
+        env:
+          CONTROLLER_FILE: ${{ runner.temp }}/controller/matrixflow-worker-connection.json
+        run: |
+          python - <<'PY'
+          import json,os,urllib.request,urllib.error
+          with open(os.environ["CONTROLLER_FILE"],encoding="utf-8") as f: c=json.load(f)
+          url=c["controller_url"].rstrip("/")
+          token=c["worker_token"]
+          body=json.dumps({"worker_id":"diagnostic-01","role":"relay diagnostic","model":"test-only"}).encode()
+          req=urllib.request.Request(url+"/api/v1/worker/register",data=body,method="POST",
+            headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req,timeout=15) as response:
+                  result=json.load(response)
+                  agent=result.get("agent",{})
+                  session=agent.get("session_token","")
+                  print("REGISTER_HTTP",response.status,"AGENT",agent.get("worker_id"),
+                        "SESSION_TOKEN_ISSUED",bool(session))
+          except urllib.error.HTTPError as exc:
+              print("REGISTER_HTTP",exc.code,"BODY",exc.read(1500).decode("utf-8","replace"))
+              raise
+          req=urllib.request.Request(url+"/api/v1/worker/claim?worker_id=diagnostic-01",
+            headers={"Authorization":"Bearer "+session,"Accept":"application/json"})
+          try:
+              with urllib.request.urlopen(req,timeout=15) as response:
+                  print("SESSION_CLAIM_HTTP",response.status,response.read(1000).decode("utf-8","replace"))
+          except urllib.error.HTTPError as exc:
+              print("SESSION_CLAIM_HTTP",exc.code,"BODY",exc.read(1500).decode("utf-8","replace"))
+              raise
+          req=urllib.request.Request(url+"/api/v1/agents",headers={"Accept":"application/json"})
+          with urllib.request.urlopen(req,timeout=15) as response:
+              data=json.load(response)
+              print("DASHBOARD_AGENT_LIST_HTTP",response.status,"AGENTS",len(data.get("agents",[])))
+          print("MATRIXFLOW_RELAY_DIAGNOSTIC_PASS")
+          PY
