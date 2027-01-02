@@ -28,8 +28,32 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Compile portable 64-lane FP4 implementation
-        run: gcc -O3 -std=c11 -Wall -Wextra -Werror experiments/fp4_sha256d/fp4_sha256d.c -o fp4_sha256d
+      - name: Compile and test portable 64-lane FP4 bit-sliced implementation
+        run: |
+          gcc -O3 -std=c11 -Wall -Wextra -Werror experiments/fp4_sha256d/fp4_sha256d.c -o fp4_sha256d
+          ./fp4_sha256d --self-test
 
-      - name: Run finite correctness tests
-        run: ./fp4_sha256d --self-test
+      - name: Compile and test 128-bit word-batched FP4 implementation
+        run: |
+          gcc -O3 -std=c11 -Wall -Wextra -Werror -DMF_VECTOR_BYTES=16 experiments/fp4_sha256d/fp4_sha256d_wordvec.c -o fp4_sha256d_word128
+          ./fp4_sha256d_word128 --self-test
+
+      - name: Compile and test AVX2 word-batched FP4 implementation when supported
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          if grep -qw avx2 /proc/cpuinfo; then
+            gcc -O3 -mavx2 -std=c11 -Wall -Wextra -Werror -DMF_VECTOR_BYTES=32 experiments/fp4_sha256d/fp4_sha256d_wordvec.c -o fp4_sha256d_word256
+            ./fp4_sha256d_word256 --self-test
+          else
+            echo "AVX2 not exposed by this runner; skipped."
+          fi
+
+      - name: Compile and test AVX-512 word-batched FP4 implementation when supported
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          if grep -qw avx512f /proc/cpuinfo; then
+            gcc -O3 -mavx512f -std=c11 -Wall -Wextra -Werror -DMF_VECTOR_BYTES=64 experiments/fp4_sha256d/fp4_sha256d_wordvec.c -o fp4_sha256d_word512
+            ./fp4_sha256d_word512 --self-test
+          else
+            echo "AVX-512F not exposed by this runner; skipped."
+          fi
