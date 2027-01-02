@@ -86,7 +86,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     if (request == KVM_GET_API_VERSION) return KVM_API_VERSION;
     if (request == KVM_CREATE_VM) return 11;
     if (request == KVM_CREATE_VCPU) return 12;
-    if (request == KVM_GET_VCPU_MMAP_SIZE) return 8192;
+    if (request == KVM_GET_VCPU_MMAP_SIZE) return mock_bad_exit == 3u ? 1 : 8192;
     if (request == KVM_RUN) {
         if (mock_run_area == NULL) {
             errno = EFAULT;
@@ -204,14 +204,14 @@ static int run_mock_case(unsigned int bad_exit) {
 }
 
 int main(void) {
-    if (run_mock_case(0u) != 0 || run_mock_case(1u) != 0 || run_mock_case(2u) != 0) {
+    if (run_mock_case(0u) != 0 || run_mock_case(1u) != 0 || run_mock_case(2u) != 0 || run_mock_case(3u) != 0) {
         puts("MATRIXFLOW_NATIVE_KVM_MOCK_FAIL");
         return 1;
     }
 #if defined(__x86_64__)
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected invalid_offset=rejected");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected invalid_offset=rejected undersized_mapping=rejected");
 #elif defined(__aarch64__)
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2 malformed_mmio=rejected invalid_width=rejected");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2 malformed_mmio=rejected invalid_width=rejected undersized_mapping=rejected");
 #endif
     return 0;
 }
