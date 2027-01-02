@@ -12,7 +12,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Pointer-free versioned control ABI and same-UID Unix socket service.
 - [x] QUERY, VM lifecycle, VMM-owned RAM, memory slots and fixed guest execution are implemented.
 - [x] Python client exposes RAM, slots, fixed guest execution and managed vCPU lifecycle; opt-in HyperCloud worker guest-execution wrapper exists.
-- [x] x86-64 and ARM64 CI passed on latest full qualification [53250444826](https://github.com/pirateal/MatrixFlow/actions/runs/53250444826).
+- [x] x86-64 and ARM64 CI passed on latest full qualification [53251327944](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944).
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM, 1 GiB process-wide; bounded backing count).
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
@@ -87,7 +87,7 @@ The worker now exposes `native_vmm_run_demo_guest()`, which creates a native VM 
 
 ## Latest CI result — 2027-01-02
 
-[Run 53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311) completed successfully on both Ubuntu x86-64 and ARM64. Strict compilation, original KVM mocks, ABI tests, control-plane RAM/slot/vCPU mocks, sanitized control mocks, eight Python control/client tests, the capability-gated end-to-end test, and three HyperCloud worker tests all passed. The only skipped portion is real KVM hardware execution because neither hosted runner exposes a usable `/dev/kvm`.
+[Run 53250297023](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311) completed successfully on both Ubuntu x86-64 and ARM64. Strict compilation, original KVM mocks, ABI tests, control-plane RAM/slot/vCPU mocks, sanitized control mocks, eleven Python control/client tests, the capability-gated end-to-end test, and three HyperCloud worker tests all passed. The only skipped portion is real KVM hardware execution because neither hosted runner exposes a usable `/dev/kvm`.
 
 
 The backing allocator now enforces a 1 GiB process-wide guest RAM cap in addition to the 256 MiB per-VM cap. Slot registration rejects both overlapping GPA ranges and mapping the same backing token into multiple slots. Mock control tests verify these conditions and assert the process-wide quota accounting returns to zero after teardown.
@@ -118,3 +118,8 @@ The backing allocator now enforces a 1 GiB process-wide guest RAM cap in additio
 
 
 The latest code path now includes independently managed vCPUs in addition to the fixed `VM_RUN_DEMO` convenience operation. Hardware E2E tests create two vCPUs in one managed VM, run both, then stop them and release their shared RAM slot; VM-level teardown remains the final cleanup guard. The deterministic control mock also leaves a third vCPU active and verifies that VM destruction reclaims it and its registered RAM.
+
+
+## Latest successful two-architecture qualification
+
+[Run 53251327944](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944) passed on Ubuntu x86-64 and ARM64 after adding the managed multi-vCPU API, active-vCPU teardown checks, randomized protocol-header robustness test, and audit events. Each architecture passed strict builds, KVM mocks and sanitized mocks, 11 Python control/client tests, the capability-gated end-to-end harness, and three HyperCloud worker tests. Both optional self-hosted hardware jobs were skipped because no matching KVM-labeled self-hosted runners were registered for this run. No physical KVM guest execution is claimed.
