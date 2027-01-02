@@ -3,7 +3,11 @@
 #include <fcntl.h>
 #include <linux/kvm.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#if defined(__aarch64__)
+#include <asm/kvm.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -22,7 +26,7 @@ static int self_test(void) {
 #if defined(__x86_64__)
     puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=x86_64 backend=kvm-api");
 #elif defined(__aarch64__)
-    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=not-yet-implemented");
+    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=kvm-api");
 #else
     puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=unsupported backend=not-yet-implemented");
 #endif
@@ -195,6 +199,136 @@ cleanup:
     if (kvm_fd >= 0) {
         close(kvm_fd);
     }
+    return result;
+}
+#endif
+
+
+#if defined(__aarch64__)
+static int set_arm64_reg(int vcpu_fd, uint64_t id, uint64_t value) {
+    struct kvm_one_reg reg = {.id = id, .addr = (uint64_t)(uintptr_t)&value};
+    return ioctl(vcpu_fd, KVM_SET_ONE_REG, &reg);
+}
+
+static int run_guest(void) {
+    int kvm_fd = -1, vm_fd = -1, vcpu_fd = -1, result = 1;
+    void *guest_mem = MAP_FAILED, *run_area = MAP_FAILED;
+    size_t run_size = 0;
+
+    kvm_fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (kvm_fd < 0) {
+        fprintf(stderr, "KVM_UNAVAILABLE: %s\n", strerror(errno));
+        return 77;
+    }
+    if (ioctl(kvm_fd, KVM_GET_API_VERSION, 0) != KVM_API_VERSION) {
+        fprintf(stderr, "KVM_UNAVAILABLE: incompatible KVM API\n");
+        goto cleanup;
+    }
+    vm_fd = ioctl(kvm_fd, KVM_CREATE_VM, 0);
+    if (vm_fd < 0) {
+        perror("KVM_CREATE_VM");
+        goto cleanup;
+    }
+
+    guest_mem = mmap(NULL, GUEST_MEM_SIZE, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (guest_mem == MAP_FAILED) {
+        perror("mmap guest memory");
+        goto cleanup;
+    }
+
+    /* MOV X0,#42; MOV X1,#0x1000; STR X0,[X1]. The final store
+       targets the first byte beyond the single 4 KiB RAM slot. */
+    const uint32_t guest_code[] = {0xd2800540u, 0xd2820001u, 0xf9000020u};
+    memcpy(guest_mem, guest_code, sizeof(guest_code));
+    struct kvm_userspace_memory_region region = {
+        .slot = 0, .guest_phys_addr = 0, .memory_size = GUEST_MEM_SIZE,
+        .userspace_addr = (uint64_t)(uintptr_t)guest_mem
+    };
+    if (ioctl(vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) {
+        perror("KVM_SET_USER_MEMORY_REGION");
+        goto cleanup;
+    }
+
+    struct kvm_vcpu_init init;
+    memset(&init, 0, sizeof(init));
+    if (ioctl(vm_fd, KVM_ARM_PREFERRED_TARGET, &init) < 0) {
+        perror("KVM_ARM_PREFERRED_TARGET");
+        goto cleanup;
+    }
+    vcpu_fd = ioctl(vm_fd, KVM_CREATE_VCPU, 0);
+    if (vcpu_fd < 0) {
+        perror("KVM_CREATE_VCPU");
+        goto cleanup;
+    }
+    if (ioctl(vcpu_fd, KVM_ARM_VCPU_INIT, &init) < 0) {
+        perror("KVM_ARM_VCPU_INIT");
+        goto cleanup;
+    }
+
+    int mmap_size = ioctl(kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
+    if (mmap_size <= 0) {
+        perror("KVM_GET_VCPU_MMAP_SIZE");
+        goto cleanup;
+    }
+    run_size = (size_t)mmap_size;
+    run_area = mmap(NULL, run_size, PROT_READ | PROT_WRITE, MAP_SHARED, vcpu_fd, 0);
+    if (run_area == MAP_FAILED) {
+        perror("mmap kvm_run");
+        goto cleanup;
+    }
+
+    const uint64_t reg_base = KVM_REG_ARM64 | KVM_REG_SIZE_U64 | KVM_REG_ARM_CORE;
+    if (set_arm64_reg(vcpu_fd, reg_base | KVM_REG_ARM_CORE_REG(regs.pc), 0) < 0 ||
+        set_arm64_reg(vcpu_fd, reg_base | KVM_REG_ARM_CORE_REG(regs.pstate), 0x3c5) < 0 ||
+        set_arm64_reg(vcpu_fd, reg_base | KVM_REG_ARM_CORE_REG(regs.regs[0]), 0) < 0 ||
+        set_arm64_reg(vcpu_fd, reg_base | KVM_REG_ARM_CORE_REG(regs.regs[1]), 0) < 0) {
+        perror("KVM_SET_ONE_REG");
+        goto cleanup;
+    }
+
+    struct kvm_run *run = (struct kvm_run *)run_area;
+    bool saw_mmio = false;
+    for (unsigned int exits = 0; exits < 8; ++exits) {
+        if (ioctl(vcpu_fd, KVM_RUN, 0) < 0) {
+            if (errno == EINTR) continue;
+            perror("KVM_RUN");
+            goto cleanup;
+        }
+        if (run->exit_reason == KVM_EXIT_MMIO) {
+            uint64_t value = 0;
+            if (run->mmio.phys_addr != GUEST_MEM_SIZE ||
+                run->mmio.len != sizeof(value) ||
+                run->mmio.is_write != 1) {
+                fprintf(stderr, "Unexpected ARM64 guest MMIO exit\n");
+                goto cleanup;
+            }
+            memcpy(&value, run->mmio.data, sizeof(value));
+            if (value != 42) {
+                fprintf(stderr, "ARM64 guest MMIO value mismatch: %llu\n",
+                        (unsigned long long)value);
+                goto cleanup;
+            }
+            saw_mmio = true;
+            break;
+        }
+        fprintf(stderr, "Unexpected ARM64 KVM exit reason: %u\n", run->exit_reason);
+        goto cleanup;
+    }
+
+    if (saw_mmio) {
+        puts("MATRIXFLOW_NATIVE_KVM_GUEST_PASS arch=aarch64 mmio=42");
+        result = 0;
+    } else {
+        fprintf(stderr, "ARM64 guest did not complete expected MMIO sequence\n");
+    }
+
+cleanup:
+    if (run_area != MAP_FAILED) munmap(run_area, run_size);
+    if (vcpu_fd >= 0) close(vcpu_fd);
+    if (guest_mem != MAP_FAILED) munmap(guest_mem, GUEST_MEM_SIZE);
+    if (vm_fd >= 0) close(vm_fd);
+    if (kvm_fd >= 0) close(kvm_fd);
     return result;
 }
 #endif
