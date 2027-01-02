@@ -326,5 +326,82 @@ class NativeVmmControlTests(unittest.TestCase):
             finally:
                 self.stop_server(proc)
 
+
+    def test_python_client_encodes_bounded_guest_ram_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "ram-write.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            server.listen(1)
+            observed = []
+            def serve():
+                conn, _ = server.accept()
+                with conn:
+                    raw = bytearray()
+                    expected_size = 56 + 4096
+                    while len(raw) < expected_size:
+                        part = conn.recv(expected_size - len(raw))
+                        if not part:
+                            raise AssertionError("client closed before full RAM-write frame")
+                        raw.extend(part)
+                    observed.append(bytes(raw))
+                    conn.sendall(RESULT.pack(MAGIC, VERSION, 24, RESULT.size,
+                                             13, 0, 0, 0, 0, 5, 0))
+            thread = threading.Thread(target=serve)
+            thread.start()
+            payload = b"guest"
+            try:
+                written = NativeVmmClient(str(path)).write_ram(77, 99, 4096, payload)
+            finally:
+                thread.join(timeout=3)
+                server.close()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(written, len(payload))
+            frame = observed[0]
+            fields = struct.unpack("=IHHIIIIQQQII", frame[:56])
+            self.assertEqual(fields, (MAGIC, VERSION, 24, 4152, 13, 0, 0,
+                                      77, 99, 4096, len(payload), 0))
+            self.assertEqual(frame[56:56 + len(payload)], payload)
+            self.assertEqual(frame[56 + len(payload):], bytes(4096 - len(payload)))
+
+    def test_python_client_load_ram_chunks_and_advances_offsets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "ram-load.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            server.listen(3)
+            observed = []
+            def serve():
+                for _ in range(3):
+                    conn, _ = server.accept()
+                    with conn:
+                        raw = bytearray()
+                        expected_size = 56 + 4096
+                        while len(raw) < expected_size:
+                            part = conn.recv(expected_size - len(raw))
+                            if not part:
+                                raise AssertionError("client closed before full RAM chunk")
+                            raw.extend(part)
+                        frame = bytes(raw)
+                        fields = struct.unpack("=IHHIIIIQQQII", frame[:56])
+                        observed.append((fields[9], fields[10], frame[56:56 + fields[10]]))
+                        conn.sendall(RESULT.pack(MAGIC, VERSION, 24, RESULT.size,
+                                                 13, 0, 0, 0, 0, fields[10], 0))
+            thread = threading.Thread(target=serve)
+            thread.start()
+            payload = bytes((index % 251 for index in range(8193)))
+            try:
+                loaded = NativeVmmClient(str(path)).load_ram(77, 99, 123, payload)
+            finally:
+                thread.join(timeout=3)
+                server.close()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(loaded, len(payload))
+            self.assertEqual(observed, [
+                (123, 4096, payload[:4096]),
+                (4219, 4096, payload[4096:8192]),
+                (8315, 1, payload[8192:]),
+            ])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
