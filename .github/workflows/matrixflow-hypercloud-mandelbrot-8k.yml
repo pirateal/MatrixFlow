@@ -45,9 +45,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-mandelbrot-8k-shard-${{ matrix.index }}
-          path: |
-            artifacts/mandelbrot8k/escape-${{ matrix.index }}.npy
-            artifacts/mandelbrot8k/worker-${{ matrix.index }}.json
+          path: artifacts/mandelbrot8k/
           retention-days: 3
 
   assemble:
