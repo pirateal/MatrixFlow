@@ -21,7 +21,7 @@ class NativeVmmServiceProfileTests(unittest.TestCase):
         text = UNIT.read_text()
         self.assertIn("NoNewPrivileges=yes", text)
         self.assertIn("SystemCallArchitectures=native", text)
-        self.assertIn("SystemCallFilter=@system-service @network-io ioctl", text)
+        self.assertIn("SystemCallFilter=@system-service @network-io ioctl getitimer setitimer", text)
         self.assertIn("SystemCallErrorNumber=EPERM", text)
 
     def test_service_restricts_devices_filesystem_and_network(self):
