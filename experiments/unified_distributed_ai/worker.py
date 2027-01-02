@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse,base64,hashlib,json,os,platform,re,socket,threading,time,tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from .protocol import Authenticator,canonical,request_json
+from .protocol import Authenticator,canonical,request_json,configure_server_tls
 from .fp4_kernels import matmul as fp4_matmul
 _SHA=re.compile(r"^[0-9a-f]{64}$")
 def memory():
@@ -151,12 +151,13 @@ def main():
     p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); p.add_argument("--max-concurrency",type=int,default=4)
     p.add_argument("--locality-group",default="default"); p.add_argument("--inference-backend",choices=("ollama","openai"))
     p.add_argument("--inference-endpoint"); p.add_argument("--model",action="append",default=[])
-    p.add_argument("--storage-dir",default=".matrixflow-worker-data"); a=p.parse_args()
+    p.add_argument("--storage-dir",default=".matrixflow-worker-data"); p.add_argument("--tls-cert"); p.add_argument("--tls-key"); p.add_argument("--client-ca"); a=p.parse_args()
     if not a.key: p.error("set MF_SHARED_KEY (minimum 24 characters)")
-    if a.controller and not a.advertise: p.error("--advertise http://REACHABLE_WORKER_ADDRESS:PORT is required with --controller")
+    if a.controller and not a.advertise: p.error("--advertise http(s)://REACHABLE_WORKER_ADDRESS:PORT is required with --controller")
     if a.inference_backend and not a.inference_endpoint: p.error("--inference-endpoint is required with --inference-backend")
     os.environ["CUDA_VISIBLE_DEVICES"]=""
     s=WorkerServer((a.host,a.port),a.key,a.id,a.controller,a.max_concurrency,a.locality_group,a.advertise,a.inference_backend,a.inference_endpoint,a.model,a.storage_dir)
+    if a.tls_cert or a.tls_key: configure_server_tls(s,a.tls_cert,a.tls_key,a.client_ca)
     if a.controller: threading.Thread(target=register_loop,args=(s,a.controller,a.key),daemon=True).start()
     print(f"MatrixFlow CPU worker {a.id} listening on {a.host}:{a.port}",flush=True); s.serve_forever()
 if __name__=="__main__": main()
