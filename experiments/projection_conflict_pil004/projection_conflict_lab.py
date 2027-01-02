@@ -91,18 +91,21 @@ def unbind(memory: np.ndarray, key: np.ndarray) -> np.ndarray:
     return local_transform_inverse(intermediate).astype(np.complex64)
 
 
-def candidate_scores(query: np.ndarray, candidates: np.ndarray) -> np.ndarray:
+def candidate_scores(query: np.ndarray, candidates: np.ndarray,
+                     candidate_conjugates: np.ndarray | None = None) -> np.ndarray:
     q = np.asarray(query, dtype=np.complex64).ravel()
-    matrix = np.asarray(candidates, dtype=np.complex64)
-    scores = np.abs(matrix.conj() @ q)
+    matrix = (np.asarray(candidates, dtype=np.complex64).conj()
+              if candidate_conjugates is None else candidate_conjugates)
+    scores = np.abs(matrix @ q)
     return (scores / (np.linalg.norm(q) + 1e-15)).astype(np.float64)
 
 
 def decode(memory: np.ndarray, subject: np.ndarray, role: np.ndarray,
-           candidates: np.ndarray) -> tuple[int, float, float]:
+           candidates: np.ndarray,
+           candidate_conjugates: np.ndarray | None = None) -> tuple[int, float, float]:
     key = compose_key(subject.reshape(role.shape), role)
     recovered = unbind(memory, key)
-    scores = candidate_scores(recovered, candidates)
+    scores = candidate_scores(recovered, candidates, candidate_conjugates)
     order = np.argpartition(scores, -2)[-2:]
     order = order[np.argsort(scores[order])]
     best, second = int(order[-1]), int(order[-2])
@@ -180,6 +183,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
     phase = rng.uniform(-np.pi, np.pi, size=(size, d)).astype(np.float32)
     entities = (np.exp(1j * phase).astype(np.complex64) / np.sqrt(d))
     roles = np.asarray([_unit_code(rng, shape) for _ in range(RELATIONS)])
+    entity_conjugates = entities.conj()
 
     # Each relation is a permutation over nodes. A path's composite mapping is
     # never stored; the final target is obtained only by iterative edge retrieval.
@@ -287,13 +291,13 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         ]
         rng.shuffle(available)
         cut = max(2, min(12, len(available) // 4))
-        known_cal.extend(decode(memories[rel], entities[i], roles[rel].reshape(shape), entities)[1:]
+        known_cal.extend(decode(memories[rel], entities[i], roles[rel], entities, entity_conjugates)[1:]
                           for i in available[:cut])
         known_eval.extend((rel, int(i)) for i in available[cut:cut + cut])
         for _ in range(cut):
             unknown = _unit_code(rng, shape).ravel()
             unknown_cal.append(decode(
-                memories[rel], unknown, roles[rel], entities
+                memories[rel], unknown, roles[rel], entities, entity_conjugates
             )[1:])
 
     open_threshold = calibrate_score_margin(known_cal, unknown_cal)
@@ -364,7 +368,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
                 query *= keep.astype(np.float32)
                 query /= np.sqrt(max(float(keep.mean()), 1.0 / d))
             pred, score, margin = decode(
-                memories[rel], query, roles[rel], entities
+                memories[rel], query, roles[rel], entities, entity_conjugates
             )
             accepted = (score >= open_threshold["score_threshold"]
                         and margin >= open_threshold["margin_threshold"])
@@ -396,7 +400,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         decoded_nodes = [current]
         for rel in path["relations"]:
             current, _, _ = decode(
-                memories[rel], entities[current], roles[rel], entities
+                memories[rel], entities[current], roles[rel], entities, entity_conjugates
             )
             decoded_nodes.append(current)
         expected = path["expected_nodes"]
