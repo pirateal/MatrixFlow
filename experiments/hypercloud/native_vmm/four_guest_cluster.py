@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Minimal stdlib-only bidirectional KVM cluster qualification harness.
+"""Run real MatrixFlow FP4 matrix-tile tasks across four KVM guests.
 
-Node 0 is the controller. Nodes 1-3 expose TCP worker services and send
-completion receipts back to node 0 over a second TCP connection.
+Node 0 is the controller. Nodes 1-3 run the existing MatrixFlow WorkerRuntime
+and compute.fp4_vector kernel. Each worker sends a separate callback to node 0.
 """
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import json
 import socket
@@ -16,20 +15,38 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from worker import WorkerRuntime
 
 CALLBACK_HOST = "0.0.0.0"
 CALLBACK_PORT = 9200
 WORKER_PORT = 9100
-MAX_LINE = 5 * 1024 * 1024
+MAX_LINE = 65536
+MATRIX_SIDE = 1024
+TOTAL_CELLS = MATRIX_SIDE * MATRIX_SIDE
 
 
-def calculate(payload: bytes, rounds: int) -> tuple[str, str, int]:
-    input_sha = hashlib.sha256(payload).hexdigest()
-    digest = hashlib.sha256(payload).digest()
-    prefix = payload[:4096]
-    for _ in range(rounds):
-        digest = hashlib.sha256(digest + prefix).digest()
-    return input_sha, digest.hex(), sum(payload)
+def independent_fp4_reference(length: int, seed: int) -> dict:
+    """Independent controller-side reference for modular FP4 addition."""
+    packed = bytearray((length + 1) // 2)
+    total = carries = 0
+    for i in range(length):
+        a = (i * 17 + seed * 3 + (i >> 4)) & 15
+        b = (i * 29 + seed * 7 + (i >> 3)) & 15
+        value = (a + b) & 15
+        carries += int(a + b > 15)
+        total += value
+        if i & 1:
+            packed[i >> 1] |= value
+        else:
+            packed[i >> 1] = value << 4
+    return {
+        "operation": "add",
+        "cells": length,
+        "sha256": hashlib.sha256(packed).hexdigest(),
+        "sum": total,
+        "carry_count": carries,
+        "packed_bytes": len(packed),
+    }
 
 
 class CallbackState:
@@ -41,7 +58,10 @@ class CallbackState:
 
     def add(self, item: dict) -> None:
         with self.lock:
-            self.receipts[item["worker_id"]] = item
+            worker_id = item.get("worker_id")
+            if worker_id in self.receipts:
+                raise ValueError(f"duplicate callback from {worker_id}")
+            self.receipts[worker_id] = item
             if len(self.receipts) >= self.expected:
                 self.event.set()
 
@@ -72,22 +92,14 @@ class WorkerHandler(socketserver.StreamRequestHandler):
         if not raw:
             return
         request = json.loads(raw)
-        payload = base64.b64decode(request["payload_b64"], validate=True)
-        input_sha, work_digest, byte_sum = calculate(payload, int(request["rounds"]))
-        result = {
-            "task_id": request["task_id"],
-            "worker_id": self.server.worker_id,
-            "payload_bytes": len(payload),
-            "rounds": int(request["rounds"]),
-            "input_sha256": input_sha,
-            "work_digest": work_digest,
-            "byte_sum": byte_sum,
-        }
+        task = request["task"]
+        result = self.server.runtime.execute(task)
+        result["worker_id"] = self.server.worker_id
         self.wfile.write((json.dumps(result, sort_keys=True) + "\n").encode())
 
         callback = (json.dumps(result, sort_keys=True) + "\n").encode()
         last_error = None
-        for attempt in range(20):
+        for _ in range(20):
             try:
                 with socket.create_connection((self.server.controller, CALLBACK_PORT), timeout=4) as conn:
                     conn.sendall(callback)
@@ -107,14 +119,16 @@ class WorkerServer(socketserver.ThreadingTCPServer):
     def __init__(self, address, worker_id, controller):
         self.worker_id = worker_id
         self.controller = controller
+        self.runtime = WorkerRuntime(worker_id)
         super().__init__(address, WorkerHandler)
 
 
 def run_worker(args):
     server = WorkerServer(("0.0.0.0", WORKER_PORT), args.worker_id, args.controller)
     print(json.dumps({
-        "event": "worker_ready",
+        "event": "matrixflow_worker_ready",
         "worker_id": args.worker_id,
+        "capabilities": server.runtime.capabilities,
         "listen": f"0.0.0.0:{WORKER_PORT}",
         "controller_callback": f"{args.controller}:{CALLBACK_PORT}",
     }), flush=True)
@@ -125,49 +139,61 @@ def run_controller(args):
     workers = [x.strip() for x in args.workers.split(",") if x.strip()]
     if len(workers) != 3:
         raise SystemExit("expected exactly three worker addresses for the four-guest test")
+
+    # Three contiguous row bands cover the 1024x1024 logical matrix exactly.
+    row_counts = (341, 341, 342)
+    assert sum(row_counts) == MATRIX_SIDE
+    tasks = []
+    row_start = 0
+    for index, rows in enumerate(row_counts, start=1):
+        seed = 1700 + index
+        length = rows * MATRIX_SIDE
+        tasks.append({
+            "task_id": f"matrixflow-fp4-tile-{index}",
+            "protocol_version": 1,
+            "capability": "compute.fp4_vector",
+            "payload": {"length": length, "seed": seed, "operation": "add"},
+            "tile": {"row_start": row_start, "rows": rows, "columns": MATRIX_SIDE},
+        })
+        row_start += rows
+
     state = CallbackState(len(workers))
     callback_server = CallbackServer((CALLBACK_HOST, CALLBACK_PORT), state)
-    callback_thread = threading.Thread(target=callback_server.serve_forever, daemon=True)
-    callback_thread.start()
-
-    payload_size = args.payload_mib * 1024 * 1024
-    rounds = args.rounds
+    threading.Thread(target=callback_server.serve_forever, daemon=True).start()
     started = time.perf_counter()
 
     def dispatch(index: int, host: str):
-        payload = bytes(((offset * 31 + index * 17) & 0xFF) for offset in range(payload_size))
-        task_id = f"matrixflow-task-{index}"
-        request = {
-            "task_id": task_id,
-            "rounds": rounds,
-            "payload_b64": base64.b64encode(payload).decode("ascii"),
-        }
+        task = tasks[index]
+        request = {"task": task}
         with socket.create_connection((host, WORKER_PORT), timeout=30) as conn:
-            conn.settimeout(90)
-            conn.sendall((json.dumps(request) + "\n").encode())
+            conn.settimeout(120)
+            conn.sendall((json.dumps(request, separators=(",", ":")) + "\n").encode())
             raw = conn.makefile("rb").readline(MAX_LINE)
         response = json.loads(raw)
-        expected = calculate(payload, rounds)
-        expected_worker = f"worker-{index}"
+        expected_worker = f"worker-{index + 1}"
+        expected_output = independent_fp4_reference(
+            task["payload"]["length"], task["payload"]["seed"]
+        )
         passed = (
-            response.get("task_id") == task_id
+            response.get("task_id") == task["task_id"]
             and response.get("worker_id") == expected_worker
-            and response.get("payload_bytes") == payload_size
-            and response.get("input_sha256") == expected[0]
-            and response.get("work_digest") == expected[1]
-            and response.get("byte_sum") == expected[2]
+            and response.get("status") == "success"
+            and response.get("output") == expected_output
         )
         return {
             "host": host,
-            "expected_worker": expected_worker,
+            "worker_id": expected_worker,
+            "tile": task["tile"],
+            "task": task,
             "response": response,
-            "local_checksum_validation": passed,
+            "reference_output": expected_output,
+            "reference_match": passed,
         }
 
     results = []
     try:
         with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = [pool.submit(dispatch, i + 1, host) for i, host in enumerate(workers)]
+            futures = [pool.submit(dispatch, i, host) for i, host in enumerate(workers)]
             for future in as_completed(futures):
                 results.append(future.result())
 
@@ -176,19 +202,43 @@ def run_controller(args):
 
         receipts = state.receipts
         for item in results:
-            worker_id = item["expected_worker"]
+            worker_id = item["worker_id"]
             item["callback_received"] = worker_id in receipts
             item["callback_matches_response"] = receipts.get(worker_id) == item["response"]
 
+        ordered = sorted(results, key=lambda x: x["tile"]["row_start"])
+        total_cells = sum(x["response"].get("output", {}).get("cells", 0) for x in ordered)
+        total_sum = sum(x["response"].get("output", {}).get("sum", 0) for x in ordered)
+        total_carries = sum(x["response"].get("output", {}).get("carry_count", 0) for x in ordered)
+        manifest = [
+            {
+                "worker_id": x["worker_id"],
+                "row_start": x["tile"]["row_start"],
+                "rows": x["tile"]["rows"],
+                "columns": x["tile"]["columns"],
+                "cells": x["response"]["output"]["cells"],
+                "sha256": x["response"]["output"]["sha256"],
+            }
+            for x in ordered
+        ]
+        combined_digest = hashlib.sha256(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
         elapsed = time.perf_counter() - started
-        passed = all(
-            item["local_checksum_validation"]
-            and item["callback_received"]
-            and item["callback_matches_response"]
-            for item in results
+        passed = (
+            total_cells == TOTAL_CELLS
+            and sum(x["tile"]["rows"] for x in ordered) == MATRIX_SIDE
+            and all(
+                x["reference_match"]
+                and x["callback_received"]
+                and x["callback_matches_response"]
+                for x in ordered
+            )
         )
         report = {
-            "test": "MatrixFlow four-guest KVM private-LAN cluster",
+            "test": "MatrixFlow distributed FP4 matrix-tile addition across four KVM guests",
+            "matrix": {"rows": MATRIX_SIDE, "columns": MATRIX_SIDE, "fp4_cells": TOTAL_CELLS},
+            "operation": "elementwise modular FP4 addition (4-bit result, carry counted separately)",
             "topology": {
                 "controller": "10.203.0.10",
                 "workers": workers,
@@ -197,13 +247,28 @@ def run_controller(args):
                 "guest_vcpus": 1,
                 "guest_ram_mib": 1024,
             },
-            "transport": "TCP over QEMU tap interfaces attached to Linux bridge",
+            "runtime": "experiments/hardware_pool/worker.py + compute_benchmarks.py",
+            "transport": "TCP over QEMU TAP interfaces attached to Linux bridge",
             "directionality": "controller-to-worker task plus worker-to-controller callback",
-            "payload_mib_per_worker": args.payload_mib,
-            "hash_rounds_per_worker": rounds,
+            "worker_count": len(results),
+            "total_fp4_cells": total_cells,
+            "aggregate_sum": total_sum,
+            "aggregate_carry_count": total_carries,
+            "combined_tile_manifest_sha256": combined_digest,
             "elapsed_seconds": round(elapsed, 6),
-            "workers": sorted(results, key=lambda x: x["expected_worker"]),
-            "callback_receipts": sorted(receipts),
+            "tiles": [
+                {
+                    "worker_id": x["worker_id"],
+                    "tile": x["tile"],
+                    "compute_seconds": x["response"].get("compute_seconds"),
+                    "work_units": x["response"].get("work_units"),
+                    "sha256": x["response"].get("output", {}).get("sha256"),
+                    "reference_match": x["reference_match"],
+                    "callback_received": x["callback_received"],
+                    "callback_matches_response": x["callback_matches_response"],
+                }
+                for x in ordered
+            ],
             "passed": passed,
         }
         print(json.dumps(report, indent=2, sort_keys=True), flush=True)
@@ -222,8 +287,6 @@ def main():
     worker.add_argument("--controller", required=True)
     controller = sub.add_parser("controller")
     controller.add_argument("--workers", required=True)
-    controller.add_argument("--payload-mib", type=int, default=1)
-    controller.add_argument("--rounds", type=int, default=32)
     args = parser.parse_args()
     if args.mode == "worker":
         run_worker(args)
