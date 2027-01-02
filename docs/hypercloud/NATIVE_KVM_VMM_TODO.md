@@ -12,7 +12,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Pointer-free versioned control ABI and same-UID Unix socket service.
 - [x] QUERY, VM lifecycle, VMM-owned RAM, memory slots and fixed guest execution are implemented.
 - [x] Python client exposes RAM, slots, fixed guest execution and managed vCPU lifecycle; opt-in HyperCloud worker guest-execution wrapper exists.
-- [x] x86-64 and ARM64 CI passed on latest full qualification [53251491502](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944).
+- [x] x86-64 and ARM64 CI passed on latest full qualification [53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944).
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM, 1 GiB process-wide; bounded backing count).
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
@@ -127,7 +127,7 @@ The latest code path now includes independently managed vCPUs in addition to the
 [Run 53251327944](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944) passed on Ubuntu x86-64 and ARM64 after adding the managed multi-vCPU API, active-vCPU teardown checks, randomized protocol-header robustness test, and audit events. Each architecture passed strict builds, KVM mocks and sanitized mocks, 11 Python control/client tests, the capability-gated end-to-end harness, and three HyperCloud worker tests. Both optional self-hosted hardware jobs were skipped because no matching KVM-labeled self-hosted runners were registered for this run. No physical KVM guest execution is claimed.
 
 
-The managed-vCPU boundary test now explicitly verifies that ID 16 is rejected (the valid range is 0–15). The latest run [53251491502](https://github.com/pirateal/MatrixFlow/actions/runs/53251491502) passed on both architectures with this test included.
+The managed-vCPU boundary test now explicitly verifies that ID 16 is rejected (the valid range is 0–15). The latest run [53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985) passed on both architectures with this test included.
 
 
 ## Unprivileged service and seccomp profile
@@ -135,3 +135,8 @@ The managed-vCPU boundary test now explicitly verifies that ID 16 is rejected (t
 - [x] Added `matrixflow-native-vmm.service` with dedicated `matrixflow-vmm` account, `kvm` group access, device cgroup allowlist for `/dev/kvm`, AF_UNIX-only networking, `NoNewPrivileges`, and systemd seccomp `SystemCallFilter`.
 - [x] Added static tests for account, device, syscall and filesystem restrictions; wired into `make test`.
 - [ ] Install/validate against actual systemd on both target architectures. This profile is not activated by CI and does not replace a security review.
+
+
+## Latest full CI including systemd hardening profile
+
+[Run 53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985) passed on x86-64 and ARM64. Each architecture passed the native build, KVM mock and ASan/UBSan suites, 11 control/client protocol tests, four systemd/seccomp profile tests, the capability-gated E2E test, and three HyperCloud worker tests. The optional real-hardware jobs were skipped because no KVM-labeled self-hosted runners were registered. No physical KVM execution is claimed.
