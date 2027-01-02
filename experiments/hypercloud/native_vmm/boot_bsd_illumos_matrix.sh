@@ -146,7 +146,7 @@ fi
   "${SSH[@]}" "uname -a; (cat /etc/release 2>/dev/null || true); (freebsd-version -kru 2>/dev/null || true)"
   echo "--- MatrixFlow guest prerequisites ---"
   if [[ "$OS_FAMILY" == "freebsd" ]]; then
-    "${SSH[@]}" "command -v python3 >/dev/null 2>&1 || pkg install -y python3"
+    "${SSH[@]}" "command -v python3 >/dev/null 2>&1 || sudo pkg install -y python3"
   else
     "${SSH[@]}" "command -v python3 >/dev/null 2>&1 || pkg install -y runtime/python-311"
   fi
