@@ -29,6 +29,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Run HyperCloud Worker route tests
+        working-directory: cloudflare/hypercloud
+        run: npm test
       - name: Validate Worker JavaScript syntax
         run: node --check cloudflare/hypercloud/src/index.js
       - name: Validate deployment script syntax
