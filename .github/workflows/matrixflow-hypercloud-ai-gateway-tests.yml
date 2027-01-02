@@ -8,6 +8,8 @@ on:
       - experiments/hypercloud/ai_gateway.py
       - experiments/hypercloud/test_ai_gateway.py
       - experiments/hypercloud/provision_ai_identity.py
+      - experiments/hypercloud/runner_task.py
+      - experiments/hypercloud/test_runner_task.py
       - .github/workflows/matrixflow-hypercloud-ai-gateway-tests.yml
   workflow_dispatch:
 
@@ -33,4 +35,4 @@ jobs:
           git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
       - name: Run gateway authorization and isolation tests
         working-directory: experiments/hypercloud
-        run: python3 -m unittest -v test_ai_gateway
+        run: python3 -m unittest -v test_ai_gateway test_runner_task
