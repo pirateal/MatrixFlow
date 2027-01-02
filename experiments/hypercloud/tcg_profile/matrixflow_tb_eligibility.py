@@ -65,7 +65,7 @@ def classify_block(arch, row):
             "all-instructions-within-conservative-subset" if not rejected
             else "one-or-more-instructions-require-tcg",
             "supported": supported, "rejected": rejected,
-            "typed_ops": typed_ops}
+            "typed_ops": typed_ops if not rejected else []}
 
 def main():
     ap = argparse.ArgumentParser()
