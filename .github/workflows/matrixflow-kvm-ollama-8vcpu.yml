@@ -1,0 +1,122 @@
+name: MatrixFlow KVM Ollama 8-vCPU inference benchmark
+on:
+  push:
+    branches: [matrixflow-kvm-resource-scaling-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-ollama-8vcpu.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ollama:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Host inventory and KVM setup
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          lscpu
+          free -h
+          cat /sys/fs/cgroup/cpu.max || true
+          sudo chmod a+rw /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+      - name: Boot 8-vCPU guest and benchmark Ollama
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/mf-kvm-ollama"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 30G
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          cat > user-data <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $(cat guest_key.pub)
+          ssh_pwauth: false
+          package_update: true
+          packages: [python3, curl, ca-certificates]
+          runcmd:
+            - [ bash, -lc, "touch /var/tmp/mf-kvm-ollama-ready" ]
+          EOF
+          printf 'instance-id: mf-kvm-ollama-8\nlocal-hostname: mf-kvm-ollama\n' > meta-data
+          cloud-localds seed.iso user-data meta-data
+          qemu-system-x86_64 -name mf-kvm-ollama-8 -machine q35,accel=kvm -cpu host -smp 8,sockets=1,cores=8,threads=1 -m 8192 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=net0 -display none -serial file:serial.log -monitor none -daemonize -pidfile qemu.pid
+          cleanup() { if [[ -s qemu.pid ]]; then kill "$(cat qemu.pid)" 2>/dev/null || true; fi; }
+          trap cleanup EXIT
+          SSH="ssh -i $ROOT/guest_key -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5"
+          ready=0
+          for attempt in $(seq 1 180); do
+            if $SSH ubuntu@127.0.0.1 "test -f /var/tmp/mf-kvm-ollama-ready" >/dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          if [[ "$ready" != 1 ]]; then tail -n 160 serial.log || true; exit 1; fi
+          $SSH ubuntu@127.0.0.1 "lscpu; free -h; nproc"
+          $SSH ubuntu@127.0.0.1 "curl -fsSL https://ollama.com/install.sh | sh"
+          $SSH ubuntu@127.0.0.1 "sudo systemctl enable --now ollama"
+          $SSH ubuntu@127.0.0.1 "ollama pull qwen2.5:3b"
+          cat > benchmark.py <<'PY'
+          import json,time,urllib.request
+          url="http://127.0.0.1:11434/api/generate"
+          prompt=("Explain how a distributed CPU computing system schedules independent tasks across "
+                  "worker processes. Discuss task queues, load balancing, memory locality, network overhead, "
+                  "fault recovery, and benchmarking throughput. Give a detailed technical explanation.")
+          def run(threads,n):
+              body={"model":"qwen2.5:3b","prompt":prompt,"stream":False,"keep_alive":"15m",
+                    "options":{"num_thread":threads,"num_ctx":2048,"num_predict":n,"temperature":0,"seed":42}}
+              req=urllib.request.Request(url,data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
+              t=time.monotonic()
+              with urllib.request.urlopen(req,timeout=900) as r: out=json.loads(r.read())
+              elapsed=time.monotonic()-t
+              count=out.get("eval_count",0); ns=out.get("eval_duration",0)
+              pc=out.get("prompt_eval_count",0); pns=out.get("prompt_eval_duration",0)
+              return {"threads":threads,"elapsed_s":round(elapsed,3),"generated_tokens":count,
+                      "generation_tok_s":round(count/(ns/1e9),3) if ns else None,
+                      "prompt_tokens":pc,"prompt_tok_s":round(pc/(pns/1e9),3) if pns else None}
+          print(json.dumps({"warmup":run(4,24)}),flush=True)
+          for th in (4,8):
+              for rep in range(1,4):
+                  x=run(th,128); x["repetition"]=rep
+                  print(json.dumps(x),flush=True)
+          PY
+          scp -i "$ROOT/guest_key" -P 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null benchmark.py ubuntu@127.0.0.1:/tmp/benchmark.py
+          $SSH ubuntu@127.0.0.1 "python3 /tmp/benchmark.py" > benchmark-results.jsonl &
+          BENCH_PID=$!
+          python3 - "$(cat qemu.pid)" "$BENCH_PID" <<'PY'
+          import os,sys,time,json
+          qpid=int(sys.argv[1]); bench=int(sys.argv[2]); hz=os.sysconf("SC_CLK_TCK")
+          def ticks():
+              s=open(f"/proc/{qpid}/stat").read(); a=s[s.rfind(")")+2:].split()
+              return int(a[11])+int(a[12])
+          t=time.monotonic(); c=ticks()
+          while True:
+              try: os.kill(bench,0)
+              except ProcessLookupError: break
+              time.sleep(.5)
+          dt=time.monotonic()-t; dc=(ticks()-c)/hz
+          print("HOST_QEMU_CPU_ACCOUNTING "+json.dumps({"qemu_cpu_s":round(dc,3),"wall_s":round(dt,3),"effective_host_cores":round(dc/dt,2)}))
+          PY
+          wait "$BENCH_PID"
+          cat benchmark-results.jsonl
+          $SSH ubuntu@127.0.0.1 "ollama ps; systemctl is-active ollama; nproc"
+          $SSH ubuntu@127.0.0.1 "sudo journalctl -u ollama -n 60 --no-pager" || true
+          cp serial.log "$GITHUB_WORKSPACE/kvm-ollama-serial.log"
+          cp benchmark-results.jsonl "$GITHUB_WORKSPACE/kvm-ollama-benchmark-results.jsonl"
+          echo "MATRIXFLOW_KVM_OLLAMA_BENCHMARK_PASS vcpus=8 model=qwen2.5:3b"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-kvm-ollama-8vcpu-results
+          path: |
+            kvm-ollama-serial.log
+            kvm-ollama-benchmark-results.jsonl
+          if-no-files-found: warn
+          retention-days: 30
