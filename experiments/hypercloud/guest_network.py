@@ -68,7 +68,7 @@ def qemu_network_args(profile, architecture):
         for item in network["services"]
     )
     device = "virtio-net-pci" if architecture == "x86_64" else "virtio-net-device"
-    return ["-netdev", f"user,id=net0,{services}", "-device", f"{device},netdev=net0"]
+    return ["-netdev", f"user,id=net0,restrict=on,{services}", "-device", f"{device},netdev=net0"]
 
 
 def reserve_loopback_port():
