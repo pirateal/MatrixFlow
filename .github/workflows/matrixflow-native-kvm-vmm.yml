@@ -65,6 +65,23 @@ jobs:
           sudo install -D -m 0755 experiments/hypercloud/native_vmm/build/mf-vmm-control /usr/local/libexec/matrixflow/mf-vmm-control
           sudo install -m 0644 experiments/hypercloud/native_vmm/matrixflow-native-vmm.service /etc/systemd/system/matrixflow-native-vmm.service
           sudo systemd-analyze verify /etc/systemd/system/matrixflow-native-vmm.service
+      - name: Activate and validate service under systemd when manager is available
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! systemctl show --property=Version >/dev/null 2>&1; then
+            echo "SYSTEMD_MANAGER_RUNTIME_SKIP: no reachable system manager on this hosted runner"
+            exit 0
+          fi
+          sudo systemctl daemon-reload
+          sudo systemctl start matrixflow-native-vmm.service
+          sudo systemctl is-active --quiet matrixflow-native-vmm.service
+          test -S /run/matrixflow-vmm/control.sock
+          test "$(stat -c '%a' /run/matrixflow-vmm/control.sock)" = "600"
+          sudo runuser -u matrixflow-vmm -- python3 -c 'import socket,struct; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect("/run/matrixflow-vmm/control.sock"); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=s.recv(48); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[10]==32 and r[9] & 64; print("MATRIXFLOW_VMM_SYSTEMD_MANAGER_RUNTIME_PASS")'
+          sudo systemctl stop matrixflow-native-vmm.service
+          sudo systemctl is-active --quiet matrixflow-native-vmm.service && exit 1 || true
+          test ! -e /run/matrixflow-vmm/control.sock
       - name: Smoke-test dedicated-account control service runtime
         shell: bash
         run: |
