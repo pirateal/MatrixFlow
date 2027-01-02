@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/matrixflow-kvm-four-guest-cluster.yml"
       - "experiments/hypercloud/native_vmm/four_guest_cluster.py"
+      - "experiments/hypercloud/native_vmm/fp4_native_tile.c"
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
   workflow_dispatch:
 
 permissions:
@@ -158,6 +160,56 @@ jobs:
             octet=$((10+n))
             "${SSH[@]}" "ubuntu@10.203.0.$octet" "tail -n 20 /home/ubuntu/worker.log" || true
           done
+          for n in 1 2 3; do
+            octet=$((10+n))
+            ip="10.203.0.$octet"
+            scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              "$GITHUB_WORKSPACE/experiments/cache_circuits/fp4_logic_fabric.c" \
+              "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/fp4_native_tile.c" \
+              "ubuntu@$ip:/home/ubuntu/"
+            "${SSH[@]}" "ubuntu@$ip" "gcc -O2 -std=c11 -Wall -Wextra -Werror -o /home/ubuntu/fp4_native_tile /home/ubuntu/fp4_native_tile.c"
+          done
+          python3 - <<'PY' | tee "$ROOT/native-fp4-report.json"
+          import json, subprocess
+          root = "$ROOT"
+          key = root + "/guest_key"
+          workers = [("worker-1", "10.203.0.11", 341, 1701),
+                     ("worker-2", "10.203.0.12", 341, 1702),
+                     ("worker-3", "10.203.0.13", 342, 1703)]
+          ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                 "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5"]
+          rows = []
+          for name, host, tile_rows, seed in workers:
+              cells = tile_rows * 1024
+              raw = subprocess.check_output(ssh + [f"ubuntu@{host}", f"/home/ubuntu/fp4_native_tile {cells} {seed}"], text=True, timeout=120).strip()
+              got = json.loads(raw)
+              h = 1469598103934665603
+              total = carries = 0
+              pending = None
+              for i in range(cells):
+                  a = (i * 17 + seed * 3 + (i >> 4)) & 15
+                  b = (i * 29 + seed * 7 + (i >> 3)) & 15
+                  v = (a + b) & 15
+                  total += v
+                  carries += int(a + b > 15)
+                  if i % 2 == 0: pending = v << 4
+                  else:
+                      h ^= pending | v
+                      h = (h * 1099511628211) & ((1 << 64) - 1)
+              if cells % 2:
+                  h ^= pending
+                  h = (h * 1099511628211) & ((1 << 64) - 1)
+              expected = {"cells": cells, "seed": seed, "sum": total, "carry_count": carries, "packed_fnv1a64": f"{h:016x}"}
+              rows.append({"worker": name, "host": host, "rows": tile_rows, "cells": cells,
+                           "native_result": got, "reference": expected, "passed": got == expected})
+          report = {"test": "distributed native C FP4 LUT2 fabric tile execution",
+                    "source": "experiments/cache_circuits/fp4_logic_fabric.c",
+                    "workers": rows, "total_cells": sum(x["cells"] for x in rows),
+                    "passed": all(x["passed"] for x in rows)}
+          print(json.dumps(report, indent=2, sort_keys=True))
+          if not report["passed"]: raise SystemExit(1)
+          PY
+          echo "MATRIXFLOW_NATIVE_C_FP4_FABRIC_PASS workers=3 total_cells=1048576"
           echo "MATRIXFLOW_FOUR_GUEST_CLUSTER_PASS nodes=4 workers=3 transport=private-bridge bidirectional=verified"
           cp "$ROOT/cluster-report.json" "$GITHUB_WORKSPACE/matrixflow-four-guest-cluster-report.json"
           cp "$ROOT"/serial-*.log "$GITHUB_WORKSPACE/" 2>/dev/null || true
