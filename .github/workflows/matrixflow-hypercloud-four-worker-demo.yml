@@ -1,0 +1,253 @@
+name: MatrixFlow HyperCloud Four-Worker CPU Network, FP4 and Mandelbrot Recovery Demo
+
+on:
+  push:
+    branches:
+      - matrixflow-hypercloud-foundation-v1
+    paths:
+      - 'experiments/network_node/mandelbrot_overlay.py'
+      - 'experiments/network_node/mandelbrot_overlay_test.py'
+      - 'experiments/network_node/native_fractal.py'
+      - 'experiments/network_node/native_fractal.c'
+      - 'experiments/cache_circuits/fp4_logic_fabric.c'
+      - 'experiments/cache_circuits/DISTRIBUTED_FP4_OVERLAY.md'
+      - 'experiments/network_node/fp4_distributed_overlay.py'
+      - 'experiments/network_node/fp4_distributed_overlay_test.py'
+      - 'experiments/network_node/tun_mux_overlay.py'
+      - 'experiments/network_node/tun_mux_overlay_test.py'
+      - 'experiments/network_node/tun_mux_overlay_integration_test.py'
+      - 'experiments/network_node/reverse_tcp_bridge.py'
+      - 'experiments/network_node/tcp_mux.py'
+      - 'experiments/network_node/secure_tls_stream.py'
+      - '.github/workflows/matrixflow-hypercloud-four-worker-demo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-secure-mandelbrot-overlay-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile secure overlay and tile worker
+        run: |
+          python -m py_compile experiments/network_node/secure_tls_stream.py experiments/network_node/tcp_mux.py experiments/network_node/reverse_tcp_bridge.py experiments/network_node/ingress_watchdog.py experiments/network_node/native_fractal.py experiments/network_node/ingress_watchdog.py experiments/network_node/ingress_watchdog_test.py experiments/network_node/ingress_watchdog_tls_integration_test.py experiments/network_node/mandelbrot_overlay.py experiments/network_node/fp4_distributed_overlay.py experiments/network_node/tun_mux_overlay.py
+      - name: Verify native FP4 LUT, ALU and local shard service
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fp4-preflight"
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            experiments/cache_circuits/fp4_logic_fabric.c \
+            -o "$RUNNER_TEMP/fp4-preflight/fp4_logic_fabric"
+          "$RUNNER_TEMP/fp4-preflight/fp4_logic_fabric" --target-ms 5 --repeats 3 \
+            | tee "$RUNNER_TEMP/fp4-preflight/fp4-logic.jsonl"
+          grep -q '"test":"16_LUT2_functions_and_exhaustive_4bit_ALU".*"status":"PASS"' \
+            "$RUNNER_TEMP/fp4-preflight/fp4-logic.jsonl"
+          grep -q '"core":"MF4-0".*"status":"PASS"' \
+            "$RUNNER_TEMP/fp4-preflight/fp4-logic.jsonl"
+          python experiments/network_node/fp4_distributed_overlay_test.py
+      - name: Run TLS, mux, rendezvous, routing and Mandelbrot tests
+        run: |
+          python experiments/network_node/secure_tls_stream_test.py
+          python experiments/network_node/tcp_mux_test.py
+          python experiments/network_node/reverse_tcp_bridge_integration_test.py
+          python experiments/network_node/reverse_tcp_bridge_resilience_test.py
+          python experiments/network_node/tun_mux_overlay_test.py
+          python experiments/network_node/tun_mux_overlay_integration_test.py
+          python experiments/network_node/ingress_watchdog_test.py
+          python experiments/network_node/ingress_watchdog_tls_integration_test.py
+          python experiments/network_node/mandelbrot_overlay_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create per-run pinned TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/matrixflow-controller.key" \
+            -out "$RUNNER_TEMP/matrixflow-controller.crt" \
+            -subj "/CN=matrixflow-mandelbrot-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/matrixflow-controller.key"
+          chmod 644 "$RUNNER_TEMP/matrixflow-controller.crt"
+      - name: Install Cloudflare temporary ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+      - name: Supervise authenticated ingress and run distributed FP4
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATE_FILE="$RUNNER_TEMP/matrixflow-fp4-ingress-state.json"
+          WATCHDOG_LOG="$RUNNER_TEMP/matrixflow-fp4-ingress-watchdog.log"
+          python -u experiments/network_node/ingress_watchdog.py pinggy \
+            --local-port 8766 \
+            --state-file "$STATE_FILE" \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --startup-timeout 90 \
+            --health-timeout 60 \
+            --health-interval 1 \
+            --health-check-interval 15 \
+            --health-check-timeout 12 \
+            --restart-delay 2 \
+            --max-restarts 2 \
+            --fallback-provider cloudflare \
+            > "$WATCHDOG_LOG" 2>&1 &
+          WATCHDOG_PID=$!
+          cleanup() {
+            kill "$WATCHDOG_PID" 2>/dev/null || true
+            wait "$WATCHDOG_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/matrixflow-controller.key"
+          }
+          trap cleanup EXIT
+
+          # Pinggy TCP is the primary rendezvous path because this run's
+          # Quick Tunnel hostname repeatedly failed DNS propagation. The
+          # watchdog requires a real public WebSocket upgrade and the pinned
+          # inner TLS certificate before writing READY state. Cloudflare is
+          # retained as a bounded fallback provider.
+          python experiments/network_node/tun_mux_overlay.py controller \
+            --bind 127.0.0.1 --port 8766 \
+            --workers worker-01,worker-02,worker-03,worker-04 \
+            --public-url-file "$STATE_FILE" \
+            --relay-url-timeout 300 --relay-failure-window 4 \
+            --tls-cert "$RUNNER_TEMP/matrixflow-controller.crt" \
+            --tls-key "$RUNNER_TEMP/matrixflow-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" --branch "$GITHUB_REF_NAME" --head-sha "$GITHUB_SHA" \
+            --issue-number 557 --timeout 300 --fp4-timeout 240 --mandelbrot-timeout 240 --max-generations 2 --recovery-timeout 180
+
+          echo "MATRIXFLOW_FP4_INGRESS_WATCHDOG_LOG_TAIL"
+          tail -n 120 "$WATCHDOG_LOG"
+
+  workers:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node_id: worker-01
+            virtual_ip: 10.239.0.11/24
+            probe_delay: 15
+          - node_id: worker-02
+            virtual_ip: 10.239.0.12/24
+            probe_delay: 30
+          - node_id: worker-03
+            virtual_ip: 10.239.0.13/24
+            probe_delay: 0
+          - node_id: worker-04
+            virtual_ip: 10.239.0.14/24
+            probe_delay: 45
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MATRIXFLOW_MANDELBROT_WIDTH: "1920"
+      MATRIXFLOW_MANDELBROT_HEIGHT: "1080"
+      MATRIXFLOW_MANDELBROT_MAX_ITER: "254"
+      MATRIXFLOW_MANDELBROT_BACKEND: "native"
+      MATRIXFLOW_MANDELBROT_TRANSPORT: "mux_stream"
+      MATRIXFLOW_MANDELBROT_SCHEDULER: "static"
+      MATRIXFLOW_MANDELBROT_BATCH_SIZE: "4"
+      MATRIXFLOW_MANDELBROT_LOCAL_SLOTS: "2"
+      MATRIXFLOW_MANDELBROT_REMOTE_SLOTS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build native FP4 fabric and shard service
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            experiments/cache_circuits/fp4_logic_fabric.c \
+            -o "$RUNNER_TEMP/fp4_logic_fabric"
+          "$RUNNER_TEMP/fp4_logic_fabric" --target-ms 5 --repeats 3 \
+            > "$RUNNER_TEMP/fp4-logic.jsonl"
+          cc -O3 -std=c11 -fPIC -shared -DMATRIXFLOW_FP4_LIBRARY \
+            -Wno-unused-function experiments/cache_circuits/fp4_logic_fabric.c \
+            -o "$GITHUB_WORKSPACE/experiments/cache_circuits/libmatrixflow_fp4.so"
+          python -m py_compile experiments/network_node/fp4_distributed_overlay.py
+      - name: Create TUN and run worker-side tile service
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVICE=mftun0
+          cleanup() { sudo ip link del "$DEVICE" 2>/dev/null || true; }
+          trap cleanup EXIT
+          sudo modprobe tun || true
+          test -c /dev/net/tun
+          sudo ip tuntap add dev "$DEVICE" mode tun
+          sudo ip link set dev "$DEVICE" mtu 1400 up
+          sudo ip address add "${{ matrix.virtual_ip }}" dev "$DEVICE"
+          PYTHON="$(command -v python)"
+          export MATRIXFLOW_MANDELBROT_OUTPUT="$RUNNER_TEMP/matrixflow-mandelbrot.png"
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT,MATRIXFLOW_MANDELBROT_BACKEND,MATRIXFLOW_MANDELBROT_TRANSPORT,MATRIXFLOW_MANDELBROT_SCHEDULER,MATRIXFLOW_MANDELBROT_BATCH_SIZE,MATRIXFLOW_MANDELBROT_LOCAL_SLOTS,MATRIXFLOW_MANDELBROT_REMOTE_SLOTS \
+            "$PYTHON" experiments/network_node/tun_capability_probe.py --device "$DEVICE" \
+            --expected-address "${{ matrix.virtual_ip }}" --expected-mtu 1400
+          sudo --preserve-env=GITHUB_TOKEN,GITHUB_REPOSITORY,GITHUB_RUN_ID,GITHUB_REF_NAME,GITHUB_SHA,MATRIXFLOW_MANDELBROT_WIDTH,MATRIXFLOW_MANDELBROT_HEIGHT,MATRIXFLOW_MANDELBROT_MAX_ITER,MATRIXFLOW_MANDELBROT_OUTPUT,MATRIXFLOW_MANDELBROT_BACKEND,MATRIXFLOW_MANDELBROT_TRANSPORT,MATRIXFLOW_MANDELBROT_SCHEDULER,MATRIXFLOW_MANDELBROT_BATCH_SIZE,MATRIXFLOW_MANDELBROT_LOCAL_SLOTS,MATRIXFLOW_MANDELBROT_REMOTE_SLOTS \
+            "$PYTHON" experiments/network_node/tun_mux_overlay.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --virtual-ip "${{ matrix.virtual_ip }}" \
+            --issue-number 557 --timeout 300 --test-timeout 60 \
+            --probe-delay "${{ matrix.probe_delay }}" \
+            --allow-plain-ws \
+            --fp4-test --fp4-library "$GITHUB_WORKSPACE/experiments/cache_circuits/libmatrixflow_fp4.so" \
+            --mandelbrot-test \
+            --max-generations 2 --recovery-timeout 180 \
+            --inject-disconnect-delay 45 ${{ matrix.node_id == 'worker-01' && '--inject-disconnect-after-report' || '' }}
+      - name: Upload distributed FP4 report from coordinator
+        if: always() && matrix.node_id == 'worker-01'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-distributed-fp4-${{ github.run_id }}
+          path: reports/fp4-distributed-overlay.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload verified Mandelbrot image
+        if: always() && matrix.node_id == 'worker-01'
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-mandelbrot-${{ github.run_id }}
+          path: ${{ runner.temp }}/matrixflow-mandelbrot.png
+          if-no-files-found: warn
+          retention-days: 7
+
