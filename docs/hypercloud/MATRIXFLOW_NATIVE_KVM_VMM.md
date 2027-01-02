@@ -178,3 +178,23 @@ The RAM and memory-slot lifecycle uses VMM-allocated anonymous mappings and opaq
 
 `VmWorkerExecutor.native_vmm_run_demo_guest()` now exposes the fixed control-managed demo to the HyperCloud worker. It creates a native VM, runs the fixed guest through the local VMM control service, and destroys the VM after success; on guest failure it attempts teardown before propagating the error. Focused worker tests cover success, failure cleanup, and an unconfigured endpoint. QEMU remains the default for normal worker operations until real hardware KVM qualification is complete.
 
+
+
+## Audit and protocol hardening — 2027-01-02
+
+The control daemon now emits structured, bounded audit events to stderr for accepted commands, rejected commands, malformed message sizes, truncated frames, peer-credential failures and accept errors. Events include command ID, opaque VM ID and status; they do not log guest memory, tokens, paths or payload contents.
+
+The protocol test suite sends an attacker-controlled oversized structure length, a correctly sized request with an invalid magic value, and an unknown command. It verifies the daemon rejects malformed frames without waiting for the declared oversized body, returns protocol errors where a complete frame is available, and remains responsive to a subsequent valid QUERY.
+
+The hardware E2E test now destroys its VM in a `finally` block, including when guest execution or an assertion fails, and checks the expected architecture-specific exit count.
+
+## Real KVM hardware runner setup
+
+Hosted GitHub runners do not expose `/dev/kvm`. The workflow now has opt-in hardware jobs. To use them, register trusted Linux KVM hosts as repository self-hosted runners with these labels:
+
+- x86-64: `self-hosted, linux, x64, kvm`
+- ARM64: `self-hosted, linux, ARM64, kvm`
+
+The runner service account must be able to read and write `/dev/kvm`. In Actions, run **MatrixFlow Native KVM VMM** using `workflow_dispatch` and set `run_kvm_hardware=true`. Each available architecture job checks the KVM device, builds and runs all tests, executes the standalone native guest, and executes the Python-to-control-service-to-guest path. Do not register untrusted or shared public repositories on these hosts; self-hosted runners execute repository code with the runner account's permissions.
+
+The workflow support is implemented, but physical hardware qualification remains pending until both architecture-specific KVM hosts are actually registered and the jobs complete successfully.
