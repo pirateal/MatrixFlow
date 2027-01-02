@@ -199,7 +199,7 @@ jobs:
           dispatched = open("tcg-profile-results/matrixflow-qemu-dispatch.stdout", encoding="utf-8").read()
           b = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", baseline)
           d = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", dispatched)
-          marker = re.search(r"MATRIXFLOW_QEMU_FP4_DISPATCH start_pc=0x([0-9a-f]+) resume_pc=0x([0-9a-f]+) ops=(\\d+) lanes=(\\d+)", dispatched)
+          marker = re.search(r"MATRIXFLOW_QEMU_FP4_DISPATCH start_pc=0x([0-9a-f]+) resume_pc=0x([0-9a-f]+) ops=(\d+) lanes=(\d+)", dispatched)
           assert b and d and b.group(1) == d.group(1), (baseline, dispatched)
           assert marker and marker.group(3) == "8" and marker.group(4) == "64", dispatched
           print(f"MATRIXFLOW_QEMU_MIDTB_DISPATCH_PASS hash={d.group(1)} start_pc=0x{marker.group(1)} resume_pc=0x{marker.group(2)}")
