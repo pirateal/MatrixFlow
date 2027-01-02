@@ -50,11 +50,12 @@ class HyperCloudApiTests(unittest.TestCase):
 
     def test_private_resources_require_bearer_token(self):
         self.assertEqual(self.request("/v1/resources")[0], 401)
+        self.assertEqual(self.request("/v1/resources", token="wrong-token")[0], 401)
         status, data = self.request("/v1/resources", token=self.token)
         self.assertEqual(status, 200)
         self.assertEqual(data["workers"], [])
 
-    def test_task_submission_is_authenticated_and_bounded(self):
+    def test_task_submission_and_polling(self):
         body = {"capability": "fp4.vector_add", "payload": {"a": [1, 2], "b": [3, 4]}}
         self.assertEqual(self.request("/v1/tasks", "POST", body)[0], 401)
         status, data = self.request("/v1/tasks", "POST", body, self.token)
@@ -75,20 +76,26 @@ class HyperCloudApiTests(unittest.TestCase):
         status, _ = self.request("/v1/tasks", "POST",
             {"capability": "system.inspect", "requirements": {"host": "127.0.0.1"}},
             self.token)
-        self.assertEqual(status, 401)
-        status, _ = self.request("/v1/tasks", "POST",
-            {"capability": "system.inspect", "requirements": {"host": "127.0.0.1"}},
-            self.token)
-        self.assertEqual(status, 401)
+        self.assertEqual(status, 400)
         status, _ = self.request("/v1/tasks", "POST",
             {"capability": "system.inspect", "requirements": {"architecture": "x86_64"}},
             self.token)
-        self.assertEqual(status, 401)
-        status, data = self.request("/v1/tasks", "POST",
-            {"capability": "system.inspect", "requirements": {"host": "127.0.0.1"}},
+        self.assertEqual(status, 202)
+
+    def test_invalid_architecture_and_retry_count_are_rejected(self):
+        status, _ = self.request("/v1/tasks", "POST",
+            {"capability": "system.inspect", "requirements": {"architecture": "windows"}},
             self.token)
-        self.assertEqual(status, 401 if status == 401 else 400)
-        self.assertIn(status, (400, 401))
+        self.assertEqual(status, 400)
+        status, _ = self.request("/v1/tasks", "POST",
+            {"capability": "system.inspect", "max_attempts": 99},
+            self.token)
+        self.assertEqual(status, 400)
+
+    def test_unknown_task_returns_404(self):
+        status, data = self.request("/v1/tasks/not-a-task", token=self.token)
+        self.assertEqual(status, 404)
+        self.assertEqual(data["error"], "task_not_found")
 
 
 if __name__ == "__main__":
