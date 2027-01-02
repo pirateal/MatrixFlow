@@ -17,20 +17,12 @@
  <div><div class="brand">◈ MATRIXFLOW / PROJECT ASSISTANT</div><div class="tag">CPU-first agent · transparent task planning · observable tools</div></div>
  <div class="row"><span id="runnerStatus" class="status">CONNECTING</span><span id="agentStatus" class="status">AGENT UNKNOWN</span></div>
 </header>
-<section id="gate" class="card gate stack">
- <div class="eyebrow">Private control session</div>
- <h1 style="margin:0">Connect to your assistant</h1>
- <p class="muted">Enter the dashboard access token stored in the MatrixFlow GitHub Actions secret <b>MATRIXFLOW_ASSISTANT_TOKEN</b>. The token remains in this browser tab only.</p>
- <input id="accessToken" class="field" type="password" autocomplete="current-password" placeholder="Dashboard access token">
- <button id="connectBtn" class="btn primary">Connect securely</button>
- <div id="gateError" class="warn tiny"></div>
- <div class="notice">The public Cloudflare preview URL alone cannot create tasks or read project data. API access requires this token.</div>
-</section>
-<main id="app" class="shell hidden">
+<main id="app" class="shell">
  <div class="hero">
   <div><div class="eyebrow">Live agent interview and workbench</div><h1>Give it a task. Watch how it thinks.</h1><div class="muted">Every model request, planned step, public lookup and result is recorded below. The current build is planning-only: no shell, project writes or GitHub mutations.</div></div>
   <div class="row"><span class="chip">Ollama · CPU only</span><span class="chip">No hidden shell access</span><button id="refreshBtn" class="btn ghost">↻ Refresh</button></div>
  </div>
+ <div class="notice" style="margin:12px 0 14px"><b>OPEN PUBLIC TEST SESSION — NO LOGIN.</b> Anyone with this web address can view tasks and submit prompts while the runner is online. Do not enter passwords, API keys, personal information, private source code or confidential project details. This first build cannot run shell commands, change files or push commits. The link is temporary and the session ends automatically.</div>
  <div class="grid resources">
   <div class="card"><div class="label">Runner CPU</div><div class="metric" id="cpuCount">—</div><div class="muted tiny" id="cpuLoad">Load average —</div></div>
   <div class="card"><div class="label">Memory</div><div class="metric" id="memoryUsed">—</div><div class="muted tiny" id="memoryTotal">—</div><div class="bar"><i id="memoryBar"></i></div></div>
@@ -94,7 +86,6 @@
 <script>
 (() => {
  const $ = id => document.getElementById(id);
- let token = sessionStorage.getItem("mf_assistant_token") || "";
  let selectedTask = null;
  let currentTask = null;
  let lastSpokenMessageId = null;
@@ -102,7 +93,7 @@
  let recognition = null;
  let lastEventCount = 0;
  const api = async (path, options={}) => {
-  const headers = Object.assign({"Content-Type":"application/json","Authorization":"Bearer "+token},options.headers||{});
+  const headers = Object.assign({"Content-Type":"application/json"},options.headers||{});
   const response = await fetch(path,Object.assign({},options,{headers,cache:"no-store"}));
   const data = await response.json().catch(()=>({error:"Invalid server response"}));
   if(!response.ok) throw new Error(data.error || ("HTTP "+response.status));
@@ -111,20 +102,7 @@
  const fmtBytes = n => n==null ? "—" : (n/1024**3).toFixed(1)+" GB";
  const fmtDuration = n => {n=Math.max(0,Number(n)||0);const h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=Math.floor(n%60);return h+"h "+m+"m "+s+"s"};
  const el = (tag,cls,text) => {const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n};
- function showApp(){ $("gate").classList.add("hidden");$("app").classList.remove("hidden"); }
- async function connect(){
-  token=$("accessToken").value.trim();
-  if(!token){$("gateError").textContent="Enter your access token.";return;}
-  try{
-   await api("/api/v1/status");
-   sessionStorage.setItem("mf_assistant_token",token);
-   $("gateError").textContent="";
-   showApp();
-   await refreshAll();
-   if(pollHandle)clearInterval(pollHandle);
-   pollHandle=setInterval(refreshAll,2500);
-  }catch(e){$("gateError").textContent=e.message;token="";}
- }
+ function showApp(){ $("app").classList.remove("hidden"); }
  function clearChildren(node){while(node.firstChild)node.removeChild(node.firstChild)}
  function renderResources(s){
   const r=s.runner||{},m=r.memory||{},d=r.disk||{},model=s.model||{};
@@ -230,7 +208,6 @@
   }catch(e){
    $("runnerStatus").textContent="CONNECTION ERROR";
    $("runnerStatus").className="status bad";
-   if(e.message.includes("token")||e.message.includes("401"))logout(e.message);
   }
  }
  async function selectTask(id){selectedTask=id;await loadTask(id);const tasklist=await api("/api/v1/tasks");renderTaskList(tasklist.tasks||[])}
@@ -269,10 +246,6 @@
   try{await api("/api/v1/tasks/"+selectedTask+"/cancel",{method:"POST",body:"{}"});await refreshAll();}
   catch(e){alert(e.message)}
  }
- function logout(message="Disconnected."){
-  token="";sessionStorage.removeItem("mf_assistant_token");$("app").classList.add("hidden");$("gate").classList.remove("hidden");$("gateError").textContent=message;
-  if(pollHandle)clearInterval(pollHandle);
- }
  function say(text){
   if(!("speechSynthesis" in window)){ $("voiceState").textContent="Text-to-speech unavailable";return;}
   window.speechSynthesis.cancel();
@@ -298,8 +271,6 @@
   recognition.onend=()=>{$("voiceState").textContent="Voice idle"};
   try{recognition.start()}catch(e){$("voiceState").textContent=e.message}
  }
- $("connectBtn").onclick=connect;
- $("accessToken").addEventListener("keydown",e=>{if(e.key==="Enter")connect()});
  $("refreshBtn").onclick=refreshAll;
  $("submitTask").onclick=createTask;
  $("newTaskBtn").onclick=()=>$("newPrompt").focus();
@@ -311,7 +282,9 @@
  $("stopVoiceBtn").onclick=()=>{if(recognition)recognition.stop();if("speechSynthesis"in window)window.speechSynthesis.cancel();$("voiceState").textContent="Voice stopped"};
  $("ttsToggle").onchange=()=>{if(!$("ttsToggle").checked&&"speechSynthesis"in window)window.speechSynthesis.cancel()};
  $("verboseToggle").onchange=()=>{if(selectedTask)loadTask(selectedTask)};
- if(token){$("accessToken").value=token;connect()}
+ showApp();
+ refreshAll();
+ pollHandle=setInterval(refreshAll,2500);
 })();
 </script>
 </body>
