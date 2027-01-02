@@ -102,18 +102,7 @@ jobs:
             sudo journalctl -u matrixflow-native-vmm.service -n 80 --no-pager || true
             exit 1
           fi
-          if ! sudo bash -c 'test -S /run/matrixflow-vmm/control.sock'; then
-            echo "SYSTEMD_MANAGER_CONTROL_SOCKET_MISSING"
-            sudo systemctl status matrixflow-native-vmm.service --no-pager || true
-            sudo journalctl -u matrixflow-native-vmm.service -n 80 --no-pager || true
-            sudo ls -la /run/matrixflow-vmm || true
-            exit 1
-          fi
-          socket_mode="$(sudo bash -c 'stat -c %a /run/matrixflow-vmm/control.sock')"
-          if [[ "$socket_mode" != "600" ]]; then
-            echo "SYSTEMD_MANAGER_SOCKET_MODE_INVALID mode=$socket_mode"
-            exit 1
-          fi
+          sudo python3 -c 'import os,stat; s=os.stat("/run/matrixflow-vmm/control.sock"); assert stat.S_ISSOCK(s.st_mode), "control endpoint is not a socket"; assert stat.S_IMODE(s.st_mode)==0o600, "control socket mode is not 0600"; print("MATRIXFLOW_VMM_SYSTEMD_SOCKET_PASS mode=0600")'
           sudo runuser -u matrixflow-vmm -- python3 -c 'import socket,struct; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect("/run/matrixflow-vmm/control.sock"); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=s.recv(48); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[3]==48 and r[9] & 64; print("MATRIXFLOW_VMM_SYSTEMD_MANAGER_RUNTIME_PASS")'
           sudo systemctl stop matrixflow-native-vmm.service
           sudo systemctl is-active --quiet matrixflow-native-vmm.service && exit 1 || true
