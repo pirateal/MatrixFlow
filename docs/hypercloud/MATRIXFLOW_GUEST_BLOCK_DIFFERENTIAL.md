@@ -1,0 +1,55 @@
+# MatrixFlow hot guest-block differential prototype
+
+Date: 2027-01-02
+Branch: `matrixflow-native-kvm-vmm-v1`
+
+## Evidence from the completed Capstone-enabled QEMU profile
+
+Workflow [53261579329](https://github.com/pirateal/MatrixFlow/actions/runs/53261579329) passed on x86-64 and ARM64. The downloadable profile artifacts are:
+
+- x86-64 host / AArch64 guest: `matrixflow-tcg-profile-ubuntu-24.04`
+- ARM64 host / x86-64 guest: `matrixflow-tcg-profile-ubuntu-24.04-arm`
+
+Both guest programs returned checksum `12129079218313585676`. The profile recorded 1,059 translated blocks / 4,047,452 block executions for the AArch64 guest and 1,282 translated blocks / 4,053,743 block executions for the x86-64 guest. All instruction disassembly strings in the artifacts are non-empty.
+
+The dominant loop block executed 3,999,999 times on each guest ISA.
+
+### Dominant AArch64 guest block (PC 0x400670)
+
+The block contains 17 instructions. Its dataflow includes a xorshift sequence, byte masks, indexed loads/stores, integer additions, compare and conditional branch. Memory operations mean the entire block is not eligible for the initial MatrixFlow prototype.
+
+### Dominant x86-64 guest block (PC 0x4017a0)
+
+The block contains 22 instructions. It likewise contains xorshift operations, byte extraction, additions, indexed memory updates, compare and conditional branch. It is not eligible as a whole for the first MatrixFlow prototype.
+
+## Selected initial MatrixFlow subgraph
+
+The first executor deliberately handles only the pure integer arithmetic subgraph:
+
+- `x0 ^= x0 << 13`
+- `x0 ^= x0 >> 7`
+- `x1 = ((w0 & 0xff) + 17) & 0xff`
+- `x0 ^= x0 << 17`
+- `x3 = x0 ^ x2`
+
+This subgraph uses the existing `experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c` implementation. It is not a new FP4 evaluator. The harness keeps the values bit-sliced across the sequence, and compares all three outputs against scalar 64-bit reference semantics across 64 independent lanes.
+
+The harness does not yet implement the guest block's loads/stores, architectural flags, branch, exceptions or PC advancement. Therefore it is a differential test of a real profiled block's arithmetic subgraph, **not** a complete guest instruction-block executor and not a QEMU/KVM integration.
+
+## Reproduction
+
+From the repository root:
+
+```sh
+cd experiments/hypercloud/tcg_profile
+cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
+  -o matrixflow-guest-block-differential matrixflow_guest_block_differential.c
+./matrixflow-guest-block-differential --iterations 2000
+./matrixflow-guest-block-differential --iterations 10000
+```
+
+Each iteration validates 64 lane states. The test is run on both x86-64 and ARM64 GitHub-hosted runners. The full Native VMM software qualification is run in the same workflow.
+
+## Interpretation
+
+A passing test establishes exact bit-vector output equivalence for the selected arithmetic subgraph on the tested host architectures. It does not establish end-to-end speedup, complete guest architectural-state equivalence, or transparent fallback. Packing, unpacking, dispatch and memory/flag handling must be included in subsequent integration and benchmark work.
