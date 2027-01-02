@@ -81,23 +81,34 @@ jobs:
           set -Eeuo pipefail
           LOG="$RUNNER_TEMP/matrixflow-cloudflared.log"
           curl -kfsS --max-time 10 https://127.0.0.1:9090/ -o /dev/null
-          cloudflared tunnel --no-autoupdate --url https://127.0.0.1:9090 \
-            --no-tls-verify --logfile "$LOG" &
-          echo $! > "$RUNNER_TEMP/matrixflow-cloudflared.pid"
           TUNNEL_URL=""
-          for attempt in $(seq 1 90); do
-            if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null; then
-              echo "::error::Cloudflare connector exited."
-              tail -n 100 "$LOG" || true
-              exit 1
+          for provisioning_attempt in 1 2 3 4; do
+            rm -f "$LOG"
+            cloudflared tunnel --no-autoupdate --url https://127.0.0.1:9090 \
+              --no-tls-verify --logfile "$LOG" &
+            echo $! > "$RUNNER_TEMP/matrixflow-cloudflared.pid"
+            for attempt in $(seq 1 30); do
+              if [[ -f "$LOG" ]]; then
+                TUNNEL_URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$LOG" | head -n1 || true)"
+              fi
+              if [[ -n "$TUNNEL_URL" ]]; then break; fi
+              if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            if [[ -n "$TUNNEL_URL" ]] && kill -0 "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null; then
+              break
             fi
-            TUNNEL_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -n1 || true)"
-            if [[ -n "$TUNNEL_URL" ]]; then break; fi
-            sleep 2
+            kill "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null || true
+            wait "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null || true
+            if [[ "$provisioning_attempt" -lt 4 ]]; then
+              delay=$((provisioning_attempt * 45))
+              echo "Quick Tunnel provisioning did not succeed; retrying in ${delay}s."
+              sleep "$delay"
+            fi
           done
           if [[ -z "$TUNNEL_URL" ]]; then
-            echo "::error::No Quick Tunnel URL was issued."
-            tail -n 100 "$LOG" || true
+            echo "::error::Cloudflare Quick Tunnel could not be provisioned after retries."
+            [[ ! -f "$LOG" ]] || tail -n 100 "$LOG" || true
             exit 1
           fi
           echo "Quick Tunnel URL issued: $TUNNEL_URL"
