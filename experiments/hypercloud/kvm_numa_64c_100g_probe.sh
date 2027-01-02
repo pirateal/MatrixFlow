@@ -22,8 +22,6 @@ cleanup_qemu() {
   fi
 }
 
-# Starts a paused QEMU system and checks the guest-visible virtual hardware via QMP.
-# No guest code runs and no guest RAM pages are deliberately touched.
 probe_qemu() {
   local label="$1" binary="$2" machine="$3" cpu="$4" cpus="$5" memory="$6" accel="$7" numa="$8"
   local sock="$ROOT/$label.qmp" pidfile="$ROOT/$label.pid" logfile="$ROOT/$label.log"
@@ -32,10 +30,14 @@ probe_qemu() {
     -display none -monitor none -serial none -nodefaults -no-reboot -S
     -qmp "unix:$sock,server=on,wait=off" -pidfile "$pidfile" -daemonize)
   if [[ "$numa" == "four-node" ]]; then
-    cmd+=(-numa node,nodeid=0,cpus=0-15,mem=25G
-          -numa node,nodeid=1,cpus=16-31,mem=25G
-          -numa node,nodeid=2,cpus=32-47,mem=25G
-          -numa node,nodeid=3,cpus=48-63,mem=25G)
+    cmd+=(-object memory-backend-ram,id=ram0,size=25G
+          -object memory-backend-ram,id=ram1,size=25G
+          -object memory-backend-ram,id=ram2,size=25G
+          -object memory-backend-ram,id=ram3,size=25G
+          -numa node,nodeid=0,cpus=0-15,memdev=ram0
+          -numa node,nodeid=1,cpus=16-31,memdev=ram1
+          -numa node,nodeid=2,cpus=32-47,memdev=ram2
+          -numa node,nodeid=3,cpus=48-63,memdev=ram3)
   fi
   log "START label=$label command=$binary machine=$machine cpu=$cpu smp=$cpus memory=$memory accel=$accel numa=$numa"
   if ! sudo "${cmd[@]}" >"$logfile" 2>&1; then
@@ -55,14 +57,14 @@ probe_qemu() {
     return 1
   fi
   if ! sudo python3 - "$sock" "$label" "$cpus" "$memory" "$numa" >>"$REPORT" 2>&1 <<'PY'
-import json, socket, sys, time
+import json, socket, sys
 path, label, expected_cpus, memory, numa = sys.argv[1:]
 expected_cpus = int(expected_cpus)
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 s.settimeout(5)
 s.connect(path)
 f = s.makefile("rwb", buffering=0)
-greeting = json.loads(f.readline())
+json.loads(f.readline())
 def qmp(command, arguments=None):
     request = {"execute": command}
     if arguments is not None:
@@ -113,8 +115,6 @@ log "host_cpu_count=$(nproc)"
 log "host_mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
 log "qemu_version=$(qemu-system-x86_64 --version | head -n1)"
 
-# First try the actual KVM backend. A failure is recorded distinctly; it is not silently
-# re-labelled as hardware KVM success. TCG then checks the same virtual topology.
 KVM_PASS=0
 if [[ -c /dev/kvm ]] && sudo test -r /dev/kvm && sudo test -w /dev/kvm; then
   if probe_qemu x86_64-kvm-64c-100g qemu-system-x86_64 q35 host 64 100G kvm four-node; then
@@ -130,7 +130,6 @@ if [[ "$KVM_PASS" != 1 ]]; then
   probe_qemu x86_64-tcg-64c-100g qemu-system-x86_64 q35 max 64 100G tcg,thread=single four-node
 fi
 
-# Cross-architecture system-emulator probes: machine creation only, no OS boot.
 probe_qemu arm64-tcg-smoke qemu-system-aarch64 virt max 4 512M tcg none
 probe_qemu riscv64-tcg-smoke qemu-system-riscv64 virt rv64 4 512M tcg none
 
