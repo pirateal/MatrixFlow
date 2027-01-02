@@ -1,0 +1,88 @@
+name: MatrixFlow Projection Capacity and Phase Precision Hypercluster
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-v1]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL002.md
+      - .github/workflows/matrixflow-projection-capacity.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL002.md
+      - .github/workflows/matrixflow-projection-capacity.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  capacity-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Run PIL-002 correctness tests
+        run: python experiments/projection_intelligence/test_projection_capacity_lab.py
+      - name: Execute capacity and precision sweep
+        run: >-
+          python experiments/projection_intelligence/projection_capacity_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --output-dir capacity-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capacity-${{ matrix.arch }}-${{ matrix.shard }}
+          path: capacity-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: capacity-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: capacity-*
+          path: capacity-results
+          merge-multiple: true
+      - name: Validate cross-architecture results and aggregate
+        run: >-
+          python experiments/projection_intelligence/aggregate_capacity_reports.py
+          --input-dir capacity-results
+          --output-dir capacity-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-capacity-summary
+          path: capacity-summary/*
+          if-no-files-found: error
+          retention-days: 30
