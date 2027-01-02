@@ -1,0 +1,122 @@
+name: MatrixFlow KVM mixed-OS cluster lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [matrixflow-kvm-os-cluster-lab-v1]
+    paths: [".github/workflows/matrixflow-kvm-os-cluster-lab.yml"]
+permissions:
+  contents: read
+jobs:
+  mixed-os:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Build four-OS KVM cluster and test compute/storage
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client iptables
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          R="$RUNNER_TEMP/mf-os-cluster"; mkdir -p "$R"; cd "$R"
+          lscpu > host.txt; free -h >> host.txt; df -h "$RUNNER_TEMP" >> host.txt
+          declare -A URL USER
+          URL[ubuntu]="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"; USER[ubuntu]="ubuntu"
+          URL[debian]="https://cloud.debian.org/images/cloud/trixie/latest/debian-13-generic-amd64.qcow2"; USER[debian]="debian"
+          URL[fedora]="https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-45-1.4.x86_64.qcow2"; USER[fedora]="fedora"
+          URL[alpine]="https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/cloud/generic_alpine-3.22.2-x86_64-bios-cloudinit-r0.qcow2"; USER[alpine]="alpine"
+          for os in ubuntu debian fedora alpine; do curl -fL --retry 3 "${URL[$os]}" -o "$os-base.qcow2"; qemu-img info "$os-base.qcow2" >> images.txt; done
+          ssh-keygen -q -t ed25519 -N "" -f key
+          PUB="$(cat key.pub)"
+          sudo ip link add br-mfos type bridge
+          sudo ip addr add 10.206.0.1/24 dev br-mfos
+          sudo ip link set br-mfos up
+          UP="$(ip route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1);exit}}')"
+          sudo sysctl -w net.ipv4.ip_forward=1
+          sudo iptables -t nat -A POSTROUTING -s 10.206.0.0/24 -o "$UP" -j MASQUERADE
+          sudo iptables -A FORWARD -i br-mfos -o "$UP" -j ACCEPT
+          sudo iptables -A FORWARD -i "$UP" -o br-mfos -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+          cleanup(){ for n in 0 1 2 3; do [[ -s "$R/p$n" ]] && kill "$(cat "$R/p$n")" 2>/dev/null || true; sudo ip link del "tap$n" 2>/dev/null || true; done; sudo ip link del br-mfos 2>/dev/null || true; }
+          trap cleanup EXIT
+          OS=(ubuntu debian fedora alpine)
+          for n in 0 1 2 3; do
+            os="${OS[$n]}"; ip="10.206.0.$((20+n))"; mac=$(printf '52:54:00:20:60:%02x' "$n")
+            qemu-img create -q -f qcow2 -F qcow2 -b "$os-base.qcow2" "disk$n.qcow2" 12G
+            cat > "user$n.yaml" <<EOF
+          #cloud-config
+          users:
+            - name: ${USER[$os]}
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/sh
+              ssh_authorized_keys: [$PUB]
+          ssh_pwauth: false
+          packages: [python3, openssh-server]
+          runcmd:
+            - [sh, -c, "mkdir -p /var/tmp/mf-cluster; echo ready > /var/tmp/mf-cluster/ready"]
+          EOF
+            cat > "net$n.yaml" <<EOF
+          version: 2
+          ethernets:
+            mf0:
+              match: {macaddress: "$mac"}
+              set-name: mf0
+              addresses: ["$ip/24"]
+              routes: [{to: default, via: 10.206.0.1}]
+              nameservers: {addresses: [1.1.1.1]}
+          EOF
+            printf 'instance-id: mf-os-%s\nlocal-hostname: mf-%s\n' "$os" "$os" > "meta$n.yaml"
+            cloud-localds --network-config="net$n.yaml" "seed$n.iso" "user$n.yaml" "meta$n.yaml"
+            sudo ip tuntap add dev "tap$n" mode tap user "$USER"
+            sudo ip link set "tap$n" master br-mfos; sudo ip link set "tap$n" up
+            taskset -c 0-3 qemu-system-x86_64 -name "mf-$os" -machine q35,accel=kvm -cpu host -smp 2 -m 2048 \
+              -drive "file=disk$n.qcow2,if=virtio,format=qcow2,cache=none,aio=native" \
+              -drive "file=seed$n.iso,if=virtio,format=raw,readonly=on" \
+              -netdev "tap,id=net,ifname=tap$n,script=no,downscript=no" -device "virtio-net-pci,netdev=net,mac=$mac" \
+              -display none -serial "file:$R/serial$n.log" -monitor none -daemonize -pidfile "p$n"
+          done
+          SSH=(ssh -i "$R/key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5)
+          SCP=(scp -i "$R/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+          for n in 0 1 2 3; do
+            os="${OS[$n]}"; ip="10.206.0.$((20+n))"; user="${USER[$os]}"; ok=0
+            for try in $(seq 1 180); do if "${SSH[@]}" "$user@$ip" "test -f /var/tmp/mf-cluster/ready && python3 --version" >/dev/null 2>&1; then ok=1; break; fi; sleep 5; done
+            if [[ "$ok" != 1 ]]; then echo "BOOT_FAILED $os"; tail -80 "serial$n.log" || true; exit 1; fi
+            "${SSH[@]}" "$user@$ip" "cat /etc/os-release | head -4; uname -a; nproc; free -m" | tee -a guest-inventory.txt
+            echo "GUEST_READY os=$os ip=$ip"
+          done
+          cat > mandel.py <<'PY'
+          import hashlib,json,sys,time
+          w,h,a,b=map(int,sys.argv[1:]); t=time.perf_counter(); out=bytearray()
+          for y in range(a,b):
+            ci=(y-h/2)*4/w
+            for x in range(w):
+              cr=(x-w/2)*4/w; zr=zi=0.; k=0
+              while zr*zr+zi*zi<=4 and k<80:
+                zr,zi=zr*zr-zi*zi+cr,2*zr*zi+ci; k+=1
+              out.append(k)
+          print(json.dumps(dict(y0=a,y1=b,pixels=len(out),sha256=hashlib.sha256(out).hexdigest(),seconds=time.perf_counter()-t)))
+          PY
+          pids=()
+          for n in 0 1 2 3; do os="${OS[$n]}"; ip="10.206.0.$((20+n))"; user="${USER[$os]}"; a=$((n*256)); b=$((a+256)); "${SCP[@]}" mandel.py "$user@$ip:/tmp/mandel.py"; "${SSH[@]}" "$user@$ip" "python3 /tmp/mandel.py 1024 1024 $a $b" > "compute-$os.json" & pids+=("$!"); done
+          for p in "${pids[@]}"; do wait "$p"; done
+          python3 - <<'PY' | tee compute-summary.txt
+          import glob,json
+          r=[json.load(open(x)) for x in sorted(glob.glob("compute-*.json"))]
+          print(r); assert sum(x["pixels"] for x in r)==1024*1024
+          assert [(x["y0"],x["y1"]) for x in r]==[(0,256),(256,512),(512,768),(768,1024)]
+          print("MIXED_OS_MANDELBROT_PASS")
+          PY
+          dd if=/dev/urandom of=payload.bin bs=1M count=32 status=none
+          HASH=$(sha256sum payload.bin | awk '{print $1}')
+          for n in 0 1 2 3; do os="${OS[$n]}"; ip="10.206.0.$((20+n))"; user="${USER[$os]}"; "${SCP[@]}" payload.bin "$user@$ip:/var/tmp/mf-cluster/chunk.bin"; got=$("${SSH[@]}" "$user@$ip" "sha256sum /var/tmp/mf-cluster/chunk.bin | cut -d' ' -f1"); test "$got" = "$HASH"; echo "REPLICA_OK os=$os bytes=33554432 sha256=$got"; done
+          echo "MATRIXFLOW_KVM_OS_CLUSTER_PASS guests=4 os=ubuntu,debian,fedora,alpine compute=mandelbrot_1024x1024 replicas=4 payload=32MiB"
+          mkdir -p "$GITHUB_WORKSPACE/kvm-os-cluster-results"; cp "$R"/* "$GITHUB_WORKSPACE/kvm-os-cluster-results/" || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-os-cluster-results
+          path: kvm-os-cluster-results/
+          if-no-files-found: warn
+          retention-days: 30
