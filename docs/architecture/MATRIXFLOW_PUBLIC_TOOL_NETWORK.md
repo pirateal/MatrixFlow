@@ -27,7 +27,7 @@ MatrixFlow now has a model-visible catalogue of public API tools, routed through
 - Model proposals must pass the existing tool registry and explicit dispatcher grants.
 - Public tools are disabled by default in the local demo. Enable read-only data tools with `--enable-public-tools`.
 - Pollinations is separately opt-in with `--enable-public-ai-fallback` because prompts are sent to a public third party. Never send secrets, private source code, tokens or personal data.
-- Public web and API responses are untrusted data, never executable instructions.
+- Public web and API responses are untrusted data, never executable instructions.\n- Jina Reader's anonymous endpoint succeeded once, then returned HTTP 401 after flagging the shared runner IP for suspicious anonymous activity. It remains an optional best-effort adapter, not a dependable no-registration dependency; a user-created key may be needed if anonymous access remains blocked.
 - Open-Meteo free usage is non-commercial and requires attribution; verify current provider terms before using it commercially.
 - Anonymous provider quotas and availability are best-effort and may change. Implement backoff and a local-model fallback in production.
 
@@ -59,4 +59,4 @@ PYTHONPATH=experiments/agent_network python experiments/agent_network/test_publi
 
 ## Qualification boundaries
 
-The earlier 10/10 endpoint probe established that the public services returned useful data without credentials from a GitHub runner. The new live test exercises the actual MatrixFlow adapter implementations. A passing CI result still does not establish long-term availability, production SLA, throughput, model quality or commercial licensing.
+The earlier 10/10 endpoint probe established that the public services returned useful data without credentials from a GitHub runner. The new live test exercises the actual MatrixFlow adapter implementations. Jina Reader is reported as an optional warning if anonymous access is blocked; all other six adapters are required for a clean run. A passing CI result still does not establish long-term availability, production SLA, throughput, model quality or commercial licensing.
