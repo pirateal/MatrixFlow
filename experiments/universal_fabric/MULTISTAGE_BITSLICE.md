@@ -27,3 +27,18 @@ The benchmark result is hardware/compiler dependent. It is not evidence of
 general application speedup, cache residency, or superiority to ordinary
 native arithmetic. The next useful extension is a larger circuit with
 fan-out and reusable intermediate signals, then x86/ARM comparison.
+
+## CI result — run 53263095513
+
+Both Ubuntu CPU jobs passed, using Python 3.11 and 3.12 environments.
+
+The multi-stage test passed in both jobs:
+- Exhaustive 131,072-case validation.
+- 640,000 randomized lane additions.
+- Matching aggregate checksum: 66,993,981.
+
+The same benchmark produced different results on the two hosted-runner jobs:
+- Python 3.11 job: scalar 16,561 ns, bit-sliced 17,893 ns (0.926×; bit-sliced slower).
+- Python 3.12 job: scalar 72,585 ns, bit-sliced 52,826 ns (1.374×; bit-sliced faster).
+
+These are single-run measurements on shared hosted runners, not repeatable performance evidence. The disagreement is itself important: this small circuit does not yet establish a stable speed advantage. Repeat trials on controlled x86 and ARM hosts are needed before drawing performance conclusions.
