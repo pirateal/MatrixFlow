@@ -148,8 +148,8 @@ static inline int mf_vmm_abi_memory_slot_valid(
 _Static_assert(sizeof(struct mf_vmm_abi_header) == 24, "VMM ABI header layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_request) == 48, "VMM ABI request layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_memory_slot) == 64, "VMM ABI memory-slot layout changed");
-_Static_assert(sizeof(struct mf_vmm_abi_ram_write) == 4160, "VMM ABI RAM-write layout changed");
-_Static_assert(offsetof(struct mf_vmm_abi_ram_write, data) == 64,
+_Static_assert(sizeof(struct mf_vmm_abi_ram_write) == 4152, "VMM ABI RAM-write layout changed");
+_Static_assert(offsetof(struct mf_vmm_abi_ram_write, data) == 56,
                "VMM ABI RAM-write payload offset changed");
 _Static_assert(sizeof(struct mf_vmm_abi_vcpu) == 56, "VMM ABI vCPU layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_result) == 48, "VMM ABI result layout changed");
