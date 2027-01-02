@@ -151,6 +151,7 @@ jobs:
           python3 experiments/hypercloud/tcg_profile/matrixflow_profile_stream.py \
             --profile tcg-profile-results/hot-prefix-profile.jsonl \
             --output tcg-profile-results/matrixflow_guest_decoded_stream.h \
+            --dispatch-config tcg-profile-results/matrixflow_qemu_dispatch_config.h \
             --minimum 8 --limit 8 \
             | tee tcg-profile-results/profile-stream.stdout
           cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
