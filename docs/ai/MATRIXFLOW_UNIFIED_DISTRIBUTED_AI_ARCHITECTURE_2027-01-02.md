@@ -39,7 +39,9 @@ balances shard counts while respecting per-worker capacity.
 - Memory placement: immutable model shards receive explicit worker ownership and can
   be transferred to worker content-addressed stores with integrity verification.
 
-## Qualification — run 53276165477
+## Qualification
+
+### Latest run: 53276165477
 
 [GitHub Actions run 53276165477](https://github.com/pirateal/MatrixFlow/actions/runs/53276165477) completed successfully:
 - Ubuntu x86_64: compile and full mutual-TLS two-worker fabric qualification passed.
@@ -57,7 +59,7 @@ GitHub-hosted runner. Earlier runs varied from 0.838x to 1.167x. These are small
 plumbing measurements on two model processes sharing one physical host, not proof of
 a stable distributed speedup. A multi-runner benchmark is still required.
 
-## Qualification
+### Coverage and limits
 The x86_64 and ARM64 workflow validates registration and worker-to-controller plus
 controller-to-worker mutual TLS, authenticated dispatch, packed
 FP4 operations, matrix arithmetic, cross-worker pipeline, parallel expert placement,
