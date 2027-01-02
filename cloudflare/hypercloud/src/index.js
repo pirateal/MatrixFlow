@@ -57,7 +57,7 @@ async function dispatchTask(env, task) {
   const response = await fetch("https://api.github.com/repos/" + REPO + "/actions/workflows/" + WORKFLOW + "/dispatches", {
     method: "POST", headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json",
       "x-github-api-version": "2022-11-28", "content-type": "application/json", "user-agent": "MatrixFlow-HyperCloud" },
-    body: JSON.stringify({ ref: "matrixflow-hypercloud-virtualization-v1", inputs: {
+    body: JSON.stringify({ ref: "main", inputs: {
       task_id: task.task_id, task_type: task.task_type, architecture: task.architecture,
       task_payload: JSON.stringify(task.payload)
     }})
@@ -98,9 +98,9 @@ export default {
         task_type: body.task_type, architecture: body.architecture, payload: body.payload };
       await env.DB.prepare("INSERT INTO tasks(task_id,identity,task_type,architecture,payload_json,state) VALUES(?,?,?,?,?,'queued')")
         .bind(task.task_id, task.identity, task.task_type, task.architecture, JSON.stringify(task.payload)).run();
+      await env.DB.prepare("UPDATE tasks SET state='running', updated_at=CURRENT_TIMESTAMP WHERE task_id=?").bind(task.task_id).run();
       try {
         await dispatchTask(env, task);
-        await env.DB.prepare("UPDATE tasks SET state='running', updated_at=CURRENT_TIMESTAMP WHERE task_id=?").bind(task.task_id).run();
       } catch (error) {
         await env.DB.prepare("UPDATE tasks SET state='failed', result_json=?, updated_at=CURRENT_TIMESTAMP WHERE task_id=?")
           .bind(JSON.stringify({ error: String(error).slice(0, 180) }), task.task_id).run();
