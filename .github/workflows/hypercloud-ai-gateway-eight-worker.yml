@@ -141,8 +141,6 @@ jobs:
           echo $! > "$RUNNER_TEMP/hypercloud/controller.pid"
 
       - name: Wait for all eight workers and verify an AI-submitted FP4 task
-        env:
-          MATRIXFLOW_HYPERCLOUD_MCP_TOKEN: ${{ env.MATRIXFLOW_HYPERCLOUD_MCP_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
