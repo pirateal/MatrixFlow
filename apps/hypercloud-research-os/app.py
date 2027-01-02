@@ -1,7 +1,7 @@
 import os, json, sqlite3, time, uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -23,6 +23,11 @@ def db():
         raise
     finally:
         c.close()
+
+def require_worker_auth(token):
+    expected = os.getenv('WORKER_TOKEN')
+    if expected and token != expected:
+        raise HTTPException(401, 'invalid worker token')
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -86,7 +91,8 @@ def create_task(x:TaskIn):
     return {"id":ident,"status":"queued"}
 
 @app.post("/api/workers/register")
-def register_worker(x:WorkerIn):
+def register_worker(x:WorkerIn, token: str | None = Header(default=None, alias='X-Worker-Token')):
+    require_worker_auth(token)
     with db() as c:
         c.execute("""INSERT INTO workers(id,name,architecture,capabilities,status,last_seen) VALUES(?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,architecture=excluded.architecture,capabilities=excluded.capabilities,status='online',last_seen=excluded.last_seen""",(x.id,x.name,x.architecture,json.dumps(x.capabilities),"online",time.time()))
@@ -94,14 +100,18 @@ def register_worker(x:WorkerIn):
     return {"ok":True,"worker_id":x.id}
 
 @app.post("/api/workers/{worker_id}/heartbeat")
-def heartbeat(worker_id:str):
+def heartbeat(worker_id:str, token: str | None = Header(default=None, alias='X-Worker-Token')):
+    require_worker_auth(token)
     with db() as c:
-        cur=c.execute("UPDATE workers SET last_seen=?,status='online' WHERE id=?",(time.time(),worker_id))
+        stamp=time.time()
+        cur=c.execute("UPDATE workers SET last_seen=?,status=CASE WHEN current_task IS NULL THEN 'online' ELSE 'busy' END WHERE id=?",(stamp,worker_id))
+        c.execute("UPDATE tasks SET lease_until=?,updated_at=? WHERE id=(SELECT current_task FROM workers WHERE id=?) AND status='running' AND worker_id=?",(stamp+180,now(),worker_id,worker_id))
         if cur.rowcount==0: raise HTTPException(404,"worker not registered")
     return {"ok":True}
 
 @app.post("/api/workers/{worker_id}/claim")
-def claim(worker_id:str):
+def claim(worker_id:str, token: str | None = Header(default=None, alias='X-Worker-Token')):
+    require_worker_auth(token)
     stamp=time.time()
     with db() as c:
         w=c.execute("SELECT * FROM workers WHERE id=?",(worker_id,)).fetchone()
@@ -116,7 +126,8 @@ def claim(worker_id:str):
         return {"task":dict(c.execute("SELECT * FROM tasks WHERE id=?",(task["id"],)).fetchone())}
 
 @app.post("/api/tasks/{task_id}/complete")
-def complete(task_id:str,x:CompleteIn):
+def complete(task_id:str,x:CompleteIn, token: str | None = Header(default=None, alias='X-Worker-Token')):
+    require_worker_auth(token)
     with db() as c:
         t=c.execute("SELECT * FROM tasks WHERE id=?",(task_id,)).fetchone()
         if not t: raise HTTPException(404,"task not found")
