@@ -754,7 +754,7 @@ def make_handler(
     model: OllamaClient,
     token: str,
     started_at: float,
-    agent: AgentService,
+    agent: AgentService | None = None,
     public_mode: bool = False,
 ):
     rate_lock = threading.Lock()
@@ -961,6 +961,9 @@ def make_handler(
                         return
                     if not store.get_task(task_id):
                         self._error(404, "Task not found.")
+                        return
+                    if agent is None:
+                        self._error(503, "Project builder is not configured.")
                         return
                     store.event(task_id, "workspace.build_requested", {"prompt": prompt})
                     if not agent.build_project(task_id, prompt):
