@@ -60,7 +60,8 @@ def test_global_and_local_relation_operators_are_distinct_and_finite() -> None:
     )
     local_key = relation_key(
         subject, 0, "axis_local",
-        dataset["global_relations"], dataset["local_kernels"]
+        dataset["global_relations"], dataset["local_kernels"],
+        dataset["local_feedback_masks"]
     )
     assert np.isfinite(global_key).all()
     assert np.isfinite(local_key).all()
