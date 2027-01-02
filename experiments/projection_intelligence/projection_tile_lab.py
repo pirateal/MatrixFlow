@@ -141,7 +141,7 @@ def run_worker(shard_index: int, arch: str, output_dir: Path) -> dict:
                 "max_abs_output_error": max_abs_error,
                 "median_seconds": tiled_seconds,
                 "speed_ratio_vs_full": full_seconds / max(tiled_seconds, 1e-15),
-                "estimated_tile_scratch_bytes": int(effective_tile * 80),
+                "estimated_tile_scratch_bytes": int(effective_tile * 128),
             })
 
         axis_vector_bytes = int(sum(v.nbytes for pair in factors for v in pair))
