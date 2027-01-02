@@ -132,6 +132,8 @@ static int memory_slot_set(struct mf_vmm_abi_memory_slot *message) {
     struct managed_backing *backing = find_backing(vm, message->backing_token);
     if (backing == NULL) return -ENOENT;
     if (message->memory_size > backing->size) return -EINVAL;
+    uint64_t host_address = (uint64_t)(uintptr_t)backing->address;
+    if (host_address > UINT64_MAX - message->memory_size) return -EOVERFLOW;
     if (vm->slots[message->slot].active) return -EEXIST;
     uint64_t end = message->guest_phys_addr + message->memory_size;
     for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i) {
