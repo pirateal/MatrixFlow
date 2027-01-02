@@ -130,11 +130,13 @@ def main() -> int:
                         "mean_best_score_floor": sum(x["confidence_calibration"]["best_score_floor"] for x in items) / 2,
                         "mean_margin_floor": sum(x["confidence_calibration"]["margin_floor"] for x in items) / 2,
                     },
-                    "mean_elapsed_seconds": sum(x["elapsed_seconds"] for report in reports
-                                                for x in report["results"]
-                                                if x["dimension"] == dimension
-                                                and x["topology"] == topology
-                                                and x["method"] == method) / 2,
+                    "mean_worker_seconds": sum(
+                        report["elapsed_seconds"] for report in reports
+                        if any(
+                            x["dimension"] == dimension and x["topology"] == topology
+                            and x["method"] == method for x in report["results"]
+                        )
+                    ) / 2,
                 })
 
     summary = {
@@ -183,7 +185,7 @@ def main() -> int:
     for x in aggregates:
         lines.append(
             f"| {x['dimension']:,} | {x['topology']} | {x['method']} | "
-            f"{x['unknown']['coverage'] and x['unknown']['abstained'] / max(x['unknown']['queries'],1):.1%} | "
+            f"{x['unknown']['abstained'] / max(x['unknown']['queries'],1):.1%} | "
             f"{x['contradictory']['abstained'] / max(x['contradictory']['queries'],1):.1%} |"
         )
     lines += [
@@ -210,7 +212,7 @@ def main() -> int:
         lines.append(
             f"| {x['dimension']:,} | {x['topology']} | {x['method']} | "
             f"{x['association_field_bytes']:,} | {x['entity_codebook_bytes']:,} | "
-            f"{x['local_kernel_bytes']:,} | {x['mean_elapsed_seconds']:.2f} |"
+            f"{x['local_kernel_bytes']:,} | {x['mean_worker_seconds']:.2f} |"
         )
     lines += [
         "",
