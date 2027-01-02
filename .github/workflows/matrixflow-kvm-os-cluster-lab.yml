@@ -120,3 +120,5 @@ jobs:
           path: kvm-os-cluster-results/
           if-no-files-found: warn
           retention-days: 30
+
+# Trigger validation run after initial workflow publication.
