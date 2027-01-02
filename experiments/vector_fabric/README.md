@@ -124,3 +124,27 @@ Pool construction took about 0.192 ms on the x86-64 runner and 0.147 ms on ARM64
 - This remains a local multi-thread benchmark, not a distributed-rendering result. It does not include network transfer, serialization, remote scheduling, or result collection.
 
 Next engineering step: retain/reuse tile-bin storage across frames, then benchmark static versus changing scenes and cache-oriented tile traversal. After those local costs are understood, build a four-worker distributed prototype with full end-to-end timing rather than assuming network scaling.
+
+
+## Stage 4: frame and bin-storage reuse; tile traversal order
+
+The persistent-pool benchmark now also exercises changing frames. It moves a deterministic quarter of the primitives between frames, clears and reuses the same framebuffer allocation, clears and refills existing tile-list vectors without discarding their capacity, and validates row-major and Morton/Z-order traversals against the direct renderer's exact checksum on every frame.
+
+The additional `REUSE` CSV rows report bin rebuild time and pool render time separately, plus their sum. Tile-order construction is outside the render timing because the order depends only on the fixed tile grid and can be precomputed for a renderer instance. Frame clearing is also separate from tile execution; the current numbers should therefore be read as bin-rebuild plus tile-render cost, not full application frame latency.
+
+GitHub Actions run [53233346193](https://github.com/pirateal/MatrixFlow/actions/runs/53233346193) passed on both Ubuntu x86-64 and ARM64. All direct-vs-tile checksum checks passed across the moving-frame sequence.
+
+Representative 4K results, four workers (milliseconds):
+
+| Scene | Platform | Tile | Bin rebuild | Row-major pool | Morton pool |
+|---|---|---:|---:|---:|---:|
+| Sparse | x86-64 | 256 | 0.036 | 1.020 | 1.095 |
+| Sparse | ARM64 | 256 | 0.027 | 0.581 | 0.585 |
+| Medium | x86-64 | 256 | 0.050 | 8.556 | 8.280 |
+| Medium | ARM64 | 256 | 0.036 | 3.954 | 3.806 |
+| Large / overlapping | x86-64 | 256 | 0.058 | 12.581 | 12.287 |
+| Large / overlapping | ARM64 | 256 | 0.041 | 6.022 | 5.907 |
+
+Morton order was slightly better in some medium/dense cases, nearly neutral in others, and worse for the sparse x86-64 case. These differences are small enough that more repetitions and less noisy dedicated hardware are needed before choosing it as a default. Row-major remains the simple baseline.
+
+The reusable-list approach does show that rebuilding bins for these 3,000-primitive 4K scenes costs only about 0.03–0.10 ms on these runners. That is small relative to raster time in medium and dense scenes, so further bin-builder complexity is not justified yet. This is not a network/distributed result, and the benchmark does not include display/presentation costs.
