@@ -2,7 +2,7 @@
 # Read-only preflight for a trusted remote MatrixFlow Native KVM lab host.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 VMM_BIN="${MF_VMM_BIN:-$ROOT/experiments/hypercloud/native_vmm/build/mf-vmm}"
 fail=0
 report() { printf '%-24s %s\n' "$1" "$2"; }
