@@ -183,7 +183,7 @@ a maximum dimension of 32. Workloads are CPU-only.
 - GitHub-hosted runners are ephemeral; each task starts a new runner.
 - This is not an always-on server and does not provide a persistent shell.
 - Task results are stored in D1; runner local files do not persist.
-- The initial API exposes only the three fixed task types above, not arbitrary
+- Health checks return live runner CPU model, logical CPU count, host memory total, cache sizes, and selected ISA flags. This is hardware inventory from the runner that executed the health check, not a live reservation or guarantee of currently free resources.\n- The initial API exposes only the three fixed task types above, not arbitrary
   Python, arbitrary shell commands, general model serving, CUDA, or the full
   MatrixFlow fabric.
 - External AI identities are isolated from one another at the API/task layer.
