@@ -11,10 +11,11 @@ inference engines retain model semantics.
 Set the same high-entropy key on every node (at least 24 characters). Keep ports on a
 trusted private network; HMAC authenticates requests but does not encrypt them.
 
-Controller:
+Controller (with mutual TLS):
 \`\`\`bash
 export MF_SHARED_KEY='replace-with-a-random-secret-of-at-least-32-characters'
-python -m experiments.unified_distributed_ai.controller --host 0.0.0.0 --port 8765
+export MF_TLS_CA=/etc/matrixflow/ca.crt MF_TLS_CERT=/etc/matrixflow/controller.crt MF_TLS_KEY=/etc/matrixflow/controller.key
+python -m experiments.unified_distributed_ai.controller --host 0.0.0.0 --port 8765 --tls-cert /etc/matrixflow/controller.crt --tls-key /etc/matrixflow/controller.key --client-ca /etc/matrixflow/ca.crt
 \`\`\`
 
 Worker with a local Ollama CPU model:
@@ -77,7 +78,9 @@ experts from arbitrary third-party checkpoints.
 ## CPU-only and security
 Workers clear CUDA visibility and built-in kernels are CPU-only. Control-plane code
 supports x86_64 and aarch64; performance equivalence is not assumed. Use a private
-network or mutually authenticated TLS for untrusted networks. HMAC provides request
+network or mutually authenticated TLS for untrusted networks. Configure server-side
+TLS with --tls-cert, --tls-key and --client-ca; set MF_TLS_CA, MF_TLS_CERT and
+MF_TLS_KEY for outbound HTTPS calls. HMAC provides request
 authentication and integrity, not confidentiality. Do not expose worker RPC ports
 publicly. Durable leases, encrypted transport, controller election and
 checkpoint-aware expert extraction remain hardening/integration work.
