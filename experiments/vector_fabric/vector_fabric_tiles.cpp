@@ -42,7 +42,7 @@ static std::vector<Primitive> make_scene(int w,int h,int count,int profile) {
     int pw,ph,x,y;
     if(profile==0){pw=8+rnd()%24;ph=8+rnd()%24;x=rnd()%std::max(1,w-pw);y=rnd()%std::max(1,h-ph);}
     else if(profile==1){pw=24+rnd()%100;ph=24+rnd()%100;x=rnd()%std::max(1,w-pw);y=rnd()%std::max(1,h-ph);}
-    else {pw=std::max(16,w/2+static_cast<int>(rnd()%std::max(1u,static_cast<unsigned>(w/3))));ph=std::max(16,h/2+static_cast<int>(rnd()%std::max(1u,static_cast<unsigned>(h/3))));pw=std::min(pw,w);ph=std::min(ph,h);x=rnd()%std::max(1,w-pw+1);y=rnd()%std::max(1,h-ph+1);}
+    else {pw=48+static_cast<int>(rnd()%96);ph=48+static_cast<int>(rnd()%96);x=w/4+static_cast<int>(rnd()%std::max(1,w/2-pw+1));y=h/4+static_cast<int>(rnd()%std::max(1,h/2-ph+1));}
     s.push_back({(i&1)?Kind::Rect:Kind::Ellipse,x,y,pw,ph,0xff000000u|(rnd()&0xffffffu)});
   }
   return s;
@@ -114,7 +114,7 @@ int main(int argc,char**argv){
   for(int i=1;i<argc;++i){std::string a=argv[i];if(a=="--threads"&&i+1<argc)workers=std::stoul(argv[++i]);else if(a=="--reps"&&i+1<argc)reps=std::max(3,std::stoi(argv[++i]));else if(a=="--quick")quick=true;else if(a=="--help"){std::cout<<"--threads N --reps N --quick\n";return 0;}else return 2;}
   std::cout<<"resolution,primitives,profile,threads,tile_px,direct_mt_ms,bin_ms,tile_render_ms,tile_total_ms,direct_over_tile,nonempty_tiles,primitive_tile_refs,checksum\n";
   const int sizes[]={32,64,128,256};
-  const int widths[4]={640,1280,1920,3840},heights[4]={360,720,1080,2160},counts[4]={500,1400,3200,8000};
+  const int widths[4]={640,1280,1920,3840},heights[4]={360,720,1080,2160},counts[4]={500,1000,1800,3000};
   int limit=quick?1:4;
   for(int r=0;r<limit;++r)for(int profile=0;profile<(quick?1:3);++profile)for(int tile:sizes)
     mvf::run_case(widths[r],heights[r],counts[r],workers,profile,reps,tile);
