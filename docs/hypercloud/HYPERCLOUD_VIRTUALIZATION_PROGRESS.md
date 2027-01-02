@@ -99,3 +99,68 @@ This is not KVM acceleration or persistent VM hosting. Hosted-runner KVM remains
 ### Next engineering step
 
 Implement typed restore-from-replica commands. A restore must be pinned to a worker that actually holds a verified replica, enforce matching guest architecture and an installed allowlisted kernel/initramfs image, create a new VM identity, verify the restored disk before QEMU start, and update VM inventory only after guest startup succeeds. Then qualify source-worker loss during replication and controller restart during restore. Guest networking remains disabled.
+
+## 2027-01-02 follow-up — full Debian 12 guest booted with hardware KVM
+
+**Branch:** `matrixflow-linux-kvm-guest-benchmark-v1`  
+**Workflow:** [MatrixFlow Linux KVM Guest Boot and Benchmarks](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-linux-kvm-guest.yml)  
+**Successful run:** [53273686257](https://github.com/pirateal/MatrixFlow/actions/runs/53273686257)  
+**Artifact:** `matrixflow-linux-kvm-guest-report` (uploaded successfully)  
+**Result:** all workflow steps passed, including KVM verification, Debian boot, guest provisioning, SSH access, benchmarks, report/serial-log upload and cleanup.
+
+### What is now proven
+
+A complete Debian 12 x86-64 cloud guest boots under QEMU with **hardware KVM acceleration** on a GitHub-hosted Ubuntu 24.04 x86-64 runner. The guest has its own Linux 6.1 kernel, root filesystem, systemd userspace, SSH service and user account. The workflow verifies the KVM backend and fails rather than silently falling back to TCG.
+
+Configuration:
+- Host runner CPU: AMD EPYC 9V74 80-Core Processor.
+- Guest CPU: AMD EPYC 9V74 80-Core Processor, exposed through KVM.
+- Guest allocation: 2 vCPUs, 2 GiB RAM, 8 GiB qcow2 virtual disk.
+- Virtual devices: virtio block and virtio network.
+- Networking: QEMU user-mode network with SSH forwarded to host loopback.
+- Guest packages: OpenSSH, sysbench and build-essential.
+- The guest was provisioned, accessed over SSH, benchmarked and shut down by the workflow.
+
+### Successful run 53273686257 — measured results
+
+| Test | Guest | Host |
+|---|---:|---:|
+| sysbench CPU, 2 threads, 15 s | 3,297.86 events/s | 3,335.21 events/s |
+| sysbench memory write | 58,331.87 MiB/s | not measured |
+| virtio disk random read | 82.58 MiB/s | not measured |
+| virtio disk random write | 55.05 MiB/s | not measured |
+| virtio disk random reads/s | 5,285.03 | not measured |
+| virtio disk random writes/s | 3,523.35 | not measured |
+
+The guest CPU result was approximately **98.9% of the host result** in this single paired run (about 1.1% lower). This indicates low measured overhead for this particular CPU microbenchmark, not that the guest is faster than the host or than a GitHub runner. The host is the GitHub-hosted runner; KVM is running on that same runner. More repeated, controlled runs are required before making general performance claims.
+
+The memory figure is the sysbench write test's reported throughput, not a validated DRAM bandwidth measurement. Disk figures are guest-side virtio/qcow2 measurements and should not be treated as bare-metal storage performance.
+
+### Fix found during qualification
+
+The first successful boot/benchmark run (53273307652) completed the guest tests but failed artifact upload because QEMU created the serial log as root. The harness was changed to run as the runner user and elevate only QEMU, set serial-log permissions for artifact collection, and make PID cleanup more defensive. The follow-up run 53273686257 passed the artifact upload and cleanup steps. Its report and serial log were both uploaded.
+
+### Why retain this execution model
+
+The KVM guest is valuable as a **managed, isolated Linux execution environment**, not as a faster replacement for the underlying runner CPU. Compared with running arbitrary benchmark commands directly on a shared CI host, a guest can provide:
+- A separately booted Linux kernel and userspace with a controlled OS image.
+- A defined virtual CPU, memory, disk and network device configuration.
+- A guest boundary for testing isolation, service deployment and OS-level behavior.
+- A reproducible image that can later be versioned, cloned, checkpointed and restored when persistent storage is added.
+- A practical host for MatrixFlow runtime installation, compilation, services and worker agents.
+- A foundation for multiple guest workers with independent OS environments and controlled virtual networking.
+
+**Important current limitation:** this CI guest is temporary. Its qcow2 image, SSH key and guest state are created in the workflow's temporary workspace and are discarded when the job ends. Persistent disks, restart/recovery, externally reachable management, multi-guest scheduling and production security hardening are not yet implemented or qualified. The successful test demonstrates a usable Debian VM during the job, not yet a persistent always-on server.
+
+### Updated project decision and next work
+
+Promote the QEMU+KVM Debian guest path to the preferred near-term Linux worker prototype, while retaining the existing native MatrixFlow VMM as a separate lower-level development track. Do not replace ordinary runner execution or claim a speed advantage based on this test.
+
+Next:
+1. Add a reproducible guest image build and versioning path.
+2. Implement persistent qcow2 storage and safe lifecycle/recovery across runner/job restarts.
+3. Install/build the existing MatrixFlow C runtime and selected CPU-only workloads inside the guest.
+4. Compare native-host and KVM-guest conventional workloads, then MatrixFlow workloads, using repeated trials, identical inputs, checksums and full end-to-end overhead.
+5. Add controlled guest-to-guest networking and multiple guest workers after single-guest persistence and isolation are qualified.
+
+No changes to `main`; no PR or merge created.
