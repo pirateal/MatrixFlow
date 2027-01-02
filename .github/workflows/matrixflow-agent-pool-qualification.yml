@@ -61,7 +61,7 @@ jobs:
 
   reattach:
     name: "Reattach ${{ matrix.agent.id }} · ${{ matrix.agent.role }}"
-    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Reattach eight workers to live controller' }}
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Reattach eight workers with curl user agent' }}
     needs: qualify
     runs-on: ubuntu-24.04
     timeout-minutes: 42
