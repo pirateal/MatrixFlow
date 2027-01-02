@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# MatrixFlow CPU-only KVM guest token-throughput qualification.
 
 ROOT="${RUNNER_TEMP:-/tmp}/matrixflow-kvm-llm-bench"
 mkdir -p "$ROOT"
