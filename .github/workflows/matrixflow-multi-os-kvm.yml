@@ -5,6 +5,9 @@ on:
     branches: [matrixflow-multi-os-kvm-qualification-v1]
     paths:
       - "experiments/hypercloud/native_vmm/boot_linux_matrix.sh"
+      - "experiments/hardware_pool/**"
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
+      - "docs/hardware/MATRIXFLOW_HARDWARE_POOL_WORKER_RUNTIME.md"
       - ".github/workflows/matrixflow-multi-os-kvm.yml"
   workflow_dispatch:
 
