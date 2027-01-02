@@ -270,7 +270,10 @@
    const job=data.job;
    for(const chunk of job.chunks||[]){$("agentOutput").textContent+=chunk.content;remoteChunkCursor=chunk.id;}
    $("agentOutput").scrollTop=$("agentOutput").scrollHeight;
-   $("agentJobState").textContent=job.status+(job.error?" · "+job.error:"");
+   const m=job.metrics||{};
+   const speed=m.tokens_per_second?" · "+m.tokens_per_second+" tok/s":"";
+   const ttft=m.time_to_first_token_ms?" · first token "+m.time_to_first_token_ms+" ms":"";
+   $("agentJobState").textContent=job.status+(m.model?" · "+m.model:"")+speed+ttft+(job.error?" · "+job.error:"");
    if(job.status==="complete"||job.status==="failed"){
     remoteJobBusy=false;$("sendAgentPrompt").disabled=false;activeRemoteJob=null;refreshAgents();return;
    }
