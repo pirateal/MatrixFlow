@@ -14,7 +14,7 @@ import sys
 # AArch64 flag-setting forms (ADDS/SUBS/ANDS, etc.) are excluded.
 PURE = {
     "x86_64": {"mov", "movabs", "nop"},
-    "aarch64": {"mov", "mvn", "add", "sub", "eor", "and", "orr",
+    "aarch64": {"mov", "add", "sub", "eor", "and", "orr",
                 "lsl", "lsr", "asr", "nop"},
 }
 
