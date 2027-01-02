@@ -49,3 +49,61 @@ jobs:
         with:
           name: unified-ai-fabric-arm64
           path: experiments/unified_distributed_ai/
+  real-ollama-replicas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      MF_SHARED_KEY: "github-actions-matrixflow-test-key-000000000000"
+      MF_MODEL: "qwen2.5:0.5b"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          mkdir -p /tmp/ollama-models-a
+          OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=/tmp/ollama-models-a ollama serve >/tmp/ollama-a.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+      - name: Pull small CPU model and prepare independent replica stores
+        run: |
+          OLLAMA_HOST=127.0.0.1:11434 OLLAMA_MODELS=/tmp/ollama-models-a ollama pull "$MF_MODEL"
+          mkdir -p /tmp/ollama-models-b
+          cp -al /tmp/ollama-models-a/. /tmp/ollama-models-b/
+          OLLAMA_HOST=127.0.0.1:11435 OLLAMA_MODELS=/tmp/ollama-models-b ollama serve >/tmp/ollama-b.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11435/api/tags >/dev/null && break
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11435/api/tags >/dev/null
+      - name: Start MatrixFlow controller and two independent model replicas
+        run: |
+          python -m experiments.unified_distributed_ai.controller --host 127.0.0.1 --port 8765 >/tmp/mf-controller.log 2>&1 &
+          python -m experiments.unified_distributed_ai.worker --id replica-a --host 127.0.0.1 --port 8766 \
+            --controller http://127.0.0.1:8765 --advertise http://127.0.0.1:8766 \
+            --inference-backend ollama --inference-endpoint http://127.0.0.1:11434 --model "$MF_MODEL" >/tmp/mf-worker-a.log 2>&1 &
+          python -m experiments.unified_distributed_ai.worker --id replica-b --host 127.0.0.1 --port 8767 \
+            --controller http://127.0.0.1:8765 --advertise http://127.0.0.1:8767 \
+            --inference-backend ollama --inference-endpoint http://127.0.0.1:11435 --model "$MF_MODEL" >/tmp/mf-worker-b.log 2>&1 &
+          sleep 5
+      - name: Run concurrent real-model replica inference
+        run: python -m experiments.unified_distributed_ai.real_model_smoke
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-ai-real-ollama-replicas
+          path: |
+            /tmp/ollama-a.log
+            /tmp/ollama-b.log
+            /tmp/mf-controller.log
+            /tmp/mf-worker-a.log
+            /tmp/mf-worker-b.log
+          if-no-files-found: ignore
