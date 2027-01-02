@@ -1,4 +1,7 @@
 name: MatrixFlow VMM completion qualification
+concurrency:
+  group: matrixflow-vmm-completion-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: [matrixflow-native-kvm-vmm-v1]
