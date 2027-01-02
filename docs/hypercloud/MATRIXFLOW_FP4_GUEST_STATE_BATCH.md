@@ -18,9 +18,9 @@ All 64 guest states are copied to a private candidate array. Each operation is e
 
 Completion workflow run `53264371107` passed on both `ubuntu-24.04` and `ubuntu-24.04-arm`.
 
-A stronger differential test executes the same four-instruction AArch64 arithmetic block as real guest machine code. On x86-64, the AArch64 guest is cross-compiled and executed through QEMU user-mode TCG; on ARM64, the same guest source is compiled and executed natively. Both guest runs are compared with the MatrixFlow FP4 64-lane batch using the same 64 deterministic input pairs.
+A stronger differential test executes the eight-instruction pure arithmetic prefix from the profiled AArch64 hot loop as real guest machine code. On x86-64, the AArch64 guest is cross-compiled and executed through QEMU user-mode TCG; on ARM64, the same guest source is compiled and executed natively. Both guest runs are compared with the MatrixFlow FP4 64-lane batch using the same 64 deterministic input pairs.
 
-The real-guest differential passed on both host architectures in run `53264956294`. The guest and MatrixFlow FP4 batch both produced hash `5d5ab3822cdb2683`, with marker `MATRIXFLOW_REAL_GUEST_FP4_MATCH lanes=64`. This proves equivalence for this exact AArch64 instruction sequence and test inputs; it does not prove general AArch64 execution or a QEMU dispatch handoff.
+The real-guest differential passed on both host architectures in run `53265889446`. The guest and MatrixFlow FP4 batch both produced hash `749148c5fb084bec`, with marker `MATRIXFLOW_REAL_GUEST_FP4_MATCH lanes=64`. The sequence includes shifted-register EOR (LSL/LSR), immediate AND/ADD, 32-bit W-register zero-extension, and register EOR. This proves equivalence for this exact AArch64 instruction sequence and test inputs; it does not prove general AArch64 execution or a QEMU dispatch handoff.
 
 The batch test also compares every register, PC, flags field, ISA and register-count field in all 64 states against 64 independent scalar-reference executions. An unsupported operation after a valid operation verifies whole-batch rollback.
 
@@ -28,7 +28,7 @@ The batch test also compares every register, PC, flags field, ISA and register-c
 
 This is real execution through the existing MatrixFlow FP4 bit-sliced adapter for a typed AArch64 guest-operation stream, and a real AArch64 guest instruction sequence has been independently executed under QEMU TCG and native ARM64 for differential validation.
 
-It is still not a QEMU translated-block dispatcher. The four-instruction test stream is now decoded from a Capstone-style disassembly fixture into a generated C typed-op array before the FP4 batch test. The fixture is kept in lockstep with the real guest assembly and its output matches QEMU/native guest execution. The stream is not yet extracted from QEMU's live translated-block IR or decoded from instruction bytes. The tested state model omits memory, condition-code computation, branch targets, exception delivery, privileged state, syscalls, vector registers, and device effects. x86-64 arithmetic remains rejected because RFLAGS semantics are not implemented.
+It is still not a QEMU translated-block dispatcher. The eight-instruction test stream is decoded from a Capstone-style disassembly fixture into a generated C typed-op array before the FP4 batch test. The fixture matches the pure arithmetic prefix observed at the start of the real hot translated block. The fixture is kept in lockstep with the real guest assembly and its output matches QEMU/native guest execution. The stream is not yet extracted from QEMU's live translated-block IR or decoded from instruction bytes. The tested state model omits memory, condition-code computation, branch targets, exception delivery, privileged state, syscalls, vector registers, and device effects. x86-64 arithmetic remains rejected because RFLAGS semantics are not implemented.
 
 ## Next gates
 
