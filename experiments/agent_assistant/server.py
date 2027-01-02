@@ -128,6 +128,7 @@ class AssistantStore:
                 prompt TEXT NOT NULL,
                 status TEXT NOT NULL,
                 plan_json TEXT,
+                allow_public_tools INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 error TEXT
@@ -174,7 +175,8 @@ class AssistantStore:
                 "INSERT INTO messages(task_id,role,content,status,created_at) VALUES(?,?,?,?,?)",
                 (task_id, "user", prompt, "complete", now),
             )
-        self.event(task_id, "task.created", {"title": title, "prompt": prompt, "status": "queued"})
+        self.event(task_id, "task.created", {"title": title, "prompt": prompt, "status": "queued",
+                                             "allow_public_tools": allow_public_tools})
         return self.get_task(task_id)
 
     def get_task(self, task_id: str) -> dict | None:
@@ -532,6 +534,17 @@ class AgentService:
             for index, request in enumerate(plan["tool_requests"]):
                 name = request["name"]
                 args = request["arguments"]
+                if not task.get("allow_public_tools", 0):
+                    result = {
+                        "name": name, "status": "skipped_permission",
+                        "reason": "Public read tools were not enabled for this task.",
+                    }
+                    results.append(result)
+                    self.store.event(task_id, "tool.skipped", {
+                        "name": name, "arguments": args,
+                        "reason": "The owner did not opt this task into external public services.",
+                    }, "warning")
+                    continue
                 self.store.event(task_id, "tool.started", {
                     "index": index, "name": name, "arguments": args, "reason": request["reason"],
                     "policy": "read-only allowlist",
@@ -770,7 +783,10 @@ def make_handler(store: AssistantStore, model: OllamaClient, token: str, started
                 data = self._body()
                 if self.path == "/api/v1/tasks":
                     prompt = bounded_text(data.get("prompt"), "prompt", MAX_TASK_TEXT)
-                    task = store.create_task(prompt)
+                    allow_public_tools = data.get("allow_public_tools", False)
+                    if not isinstance(allow_public_tools, bool):
+                        raise ValueError("allow_public_tools must be a boolean")
+                    task = store.create_task(prompt, allow_public_tools=allow_public_tools)
                     self._send(201, {"task": task})
                     return
                 parts = self.path.strip("/").split("/")
