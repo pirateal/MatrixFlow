@@ -67,6 +67,18 @@ class NativeVmmControlTests(unittest.TestCase):
                 else:
                     vm_id = client.create_vm()
                     self.assertGreater(vm_id, 0)
+                    page = os.sysconf("SC_PAGE_SIZE")
+                    token = client.allocate_ram(vm_id, page)
+                    self.assertGreater(token, 0)
+                    client.set_memory_slot(vm_id, 0, 0, page, token)
+                    with self.assertRaisesRegex(NativeVmmError, "status -17"):
+                        client.set_memory_slot(vm_id, 0, page * 2, page, token)
+                    with self.assertRaisesRegex(NativeVmmError, "status -16"):
+                        client.free_ram(vm_id, token)
+                    client.remove_memory_slot(vm_id, 0)
+                    client.free_ram(vm_id, token)
+                    with self.assertRaisesRegex(NativeVmmError, "status -2"):
+                        client.free_ram(vm_id, token)
                     client.destroy_vm(vm_id)
                     with self.assertRaisesRegex(NativeVmmError, "status -2"):
                         client.destroy_vm(vm_id)
