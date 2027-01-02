@@ -217,3 +217,8 @@ The daemon's single-client accept path is now isolated as `accept_one_client()`,
 The dedicated-account integration test separately proves rejection of a different UID when filesystem permissions are temporarily relaxed, successful service recovery for the authorized UID, and eight concurrent authorized QUERY clients.
 
 [Run 53256151139](https://github.com/pirateal/MatrixFlow/actions/runs/53256151139) passed on Ubuntu x86-64 and ARM64. Coverage-guided accept-path fuzzing, stateful resource lifecycle, peer-credential rejection, and concurrent-client integration are now qualified in hosted CI. Physical KVM guest execution and actual systemd-unit activation remain external-host qualification items.
+
+
+## Prototype security boundary documented — 2027-01-02
+
+The main technical guide now explicitly states that this is an experimental prototype, not a production hypervisor; only the fixed built-in demo guest is supported; arbitrary/untrusted guest images and caller-supplied code are not supported; and the single-threaded process-wide KVM_RUN timeout must be redesigned before multithreaded operation. It also distinguishes hosted static/process-level checks from actual systemd sandbox enforcement and physical KVM qualification.
