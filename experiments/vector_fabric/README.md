@@ -148,3 +148,10 @@ Representative 4K results, four workers (milliseconds):
 Morton order was slightly better in some medium/dense cases, nearly neutral in others, and worse for the sparse x86-64 case. These differences are small enough that more repetitions and less noisy dedicated hardware are needed before choosing it as a default. Row-major remains the simple baseline.
 
 The reusable-list approach does show that rebuilding bins for these 3,000-primitive 4K scenes costs only about 0.03–0.10 ms on these runners. That is small relative to raster time in medium and dense scenes, so further bin-builder complexity is not justified yet. This is not a network/distributed result, and the benchmark does not include display/presentation costs.
+
+
+### Traversal-order reuse correction (2027-01-02)
+
+The moving-frame benchmark now constructs row-major and Morton tile-order arrays once per fixed tile grid, before entering the frame loop. Earlier versions rebuilt those arrays for every frame even though the README described them as precomputable. The order vectors are now genuinely reused; only primitive-to-tile membership is rebuilt as the scene moves. This removes repeated sorting/setup from the experiment and keeps the timed render path focused on tile execution.
+
+The four-computer stage is next. It will use the existing authenticated MatrixFlow worker overlay rather than treating four processes on one host as four computers. Its report must separate command encoding, dispatch/queue delay, network transfer, remote render time, result transfer, and composition, with exact framebuffer checksums against the local baseline. No distributed speedup is claimed until that end-to-end test passes.
