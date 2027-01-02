@@ -1,0 +1,74 @@
+name: MatrixFlow Multi-OS KVM Guest Qualification
+
+on:
+  push:
+    branches: [matrixflow-multi-os-kvm-qualification-v1]
+    paths:
+      - "experiments/hypercloud/native_vmm/boot_linux_matrix.sh"
+      - ".github/workflows/matrixflow-multi-os-kvm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guest-os:
+    name: ${{ matrix.os.label }} on hardware KVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - label: Debian 12
+            name: debian-12
+            image_url: https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2
+            user: debian
+            group: sudo
+            service: ssh
+          - label: Ubuntu 24.04 LTS
+            name: ubuntu-2404
+            image_url: https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img
+            user: ubuntu
+            group: sudo
+            service: ssh
+          - label: Fedora Cloud 45
+            name: fedora-45
+            image_url: https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2
+            image_sha256: 50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0
+            user: fedora
+            group: wheel
+            service: sshd
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host virtualization and benchmark tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client sysbench
+      - name: Verify hardware KVM
+        run: |
+          ls -l /dev/kvm
+          sudo test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          qemu-system-x86_64 --version
+      - name: Boot guest, provision and benchmark
+        env:
+          OS_NAME: ${{ matrix.os.name }}
+          OS_IMAGE_URL: ${{ matrix.os.image_url }}
+          OS_IMAGE_SHA256: ${{ matrix.os.image_sha256 }}
+          OS_USER: ${{ matrix.os.user }}
+          OS_GROUP: ${{ matrix.os.group }}
+          OS_SERVICE: ${{ matrix.os.service }}
+        run: |
+          chmod +x experiments/hypercloud/native_vmm/boot_linux_matrix.sh
+          experiments/hypercloud/native_vmm/boot_linux_matrix.sh
+      - name: Upload OS-specific report and serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-${{ matrix.os.name }}-kvm-report
+          path: |
+            matrixflow-os-${{ matrix.os.name }}-report.txt
+            ${{ runner.temp }}/matrixflow-os-${{ matrix.os.name }}/serial.log
+          if-no-files-found: warn
