@@ -72,7 +72,7 @@ jobs:
           suffix="$RANDOM-$RANDOM"
           socket_path="/tmp/matrixflow-vmm-smoke-$suffix.sock"
           log_path="/tmp/matrixflow-vmm-smoke-$suffix.log"
-          runuser -u matrixflow-vmm -- /usr/local/libexec/matrixflow/mf-vmm-control --serve "$socket_path" >"$log_path" 2>&1 &
+          sudo runuser -u matrixflow-vmm -- /usr/local/libexec/matrixflow/mf-vmm-control --serve "$socket_path" >"$log_path" 2>&1 &
           runuser_pid=$!
           server_pid=""
           cleanup() {
@@ -87,7 +87,7 @@ jobs:
           done
           if [[ ! -S "$socket_path" ]]; then cat "$log_path"; exit 1; fi
           test "$(stat -c '%a' "$socket_path")" = "600"
-          server_pid="$(pgrep -u matrixflow-vmm -x mf-vmm-control | head -n1 || true)"
+          server_pid="$(sudo pgrep -u matrixflow-vmm -x mf-vmm-control | head -n1 || true)"
           if [[ -z "$server_pid" ]]; then cat "$log_path"; exit 1; fi
           sudo -u matrixflow-vmm -- python3 -c 'import sys; sys.path.insert(0, "experiments/hypercloud/native_vmm"); from native_vmm_client import NativeVmmClient; q=NativeVmmClient(sys.argv[1]).query(); assert q["max_memory_slots"] == 32 and q["capabilities"] & (1 << 6); print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
           sudo kill -TERM "$server_pid"
