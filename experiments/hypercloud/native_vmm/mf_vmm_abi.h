@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 #define MF_VMM_ABI_MAGIC 0x4d46564du
-#define MF_VMM_ABI_VERSION 1u
+#define MF_VMM_ABI_VERSION 2u
 #define MF_VMM_ABI_MAX_MEMORY_SLOTS 32u
 #define MF_VMM_ABI_MAX_BACKINGS 32u
 #define MF_VMM_ABI_MAX_GUEST_RAM_PER_VM (UINT64_C(256) * 1024u * 1024u)
