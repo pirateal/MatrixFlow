@@ -37,7 +37,15 @@ The corrected workflow passed as [run 53267390815](https://github.com/pirateal/M
 
 The first attempt exposed an authorization integration mismatch: the existing GitHub-token validator requires worker job names beginning with `workers (`, while the initial workflow used a different matrix job name. The workflow job name was corrected to include the required prefix. The corrected run authenticated all eight workers successfully.
 
-This run proves an eight-worker, cross-architecture, controller-relayed TCP fabric. It does **not** measure a sustainable bandwidth ceiling: the bridge test has no per-stream timing instrumentation, and the payload set is a small correctness probe. It also does not prove direct peer-to-peer transport or guest VM networking.
+This run proves an eight-worker, cross-architecture, controller-relayed TCP fabric. It does not prove direct peer-to-peer transport or guest VM networking.
+
+### Bandwidth instrumentation and current measurement state
+
+The bridge now records request bytes, verified response bytes and per-stream elapsed time. The controller measures wall time from the first routed stream opening to the final report and calculates aggregate application goodput as request plus response bytes divided by that wall time. This measures the controller-relayed path, including the temporary Cloudflare tunnel and MuxTunnel overhead; it is not a physical NIC line-rate measurement.
+
+The local four-worker preflight measured 16,777,808 application bytes in 2.035165 seconds, or 7.862 MiB/s. This is a same-runner local integration baseline, **not** the bandwidth between independent cloud runners.
+
+The next independent eight-worker, one-MiB-per-stream bandwidth run is queued as [run 53268208831](https://github.com/pirateal/MatrixFlow/actions/runs/53268208831). Its result must be read from the controller's `REMOTE_TCP_ROUTE_BANDWIDTH` record before reporting an eight-worker network bandwidth figure. Until then, the only verified remote result is connectivity and payload integrity, not a sustained bandwidth number.
 
 ## VM networking integration design
 
