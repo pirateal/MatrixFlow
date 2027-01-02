@@ -30,7 +30,7 @@ FIELD_SHAPES = {
         "6d": (4, 4, 4, 4, 4, 4),
     },
 }
-METHODS = ("global_phase", "axis_local", "axis_local_feedback")
+METHODS = ("global_phase", "axis_local", "axis_local_feedback", "axis_local_factorized")
 RELATION_COUNT = 4
 ENTITY_COUNT = 64
 DISTRACTOR_COUNT = 32
@@ -109,10 +109,60 @@ def axis_local_feedback(field: np.ndarray,
     return state
 
 
+
+def make_factorized_feedback_factors(
+    rng: np.random.Generator, shape: tuple[int, ...]
+) -> list[tuple[list[np.ndarray], list[np.ndarray]]]:
+    """Store heterogeneous local masks as products of per-axis phase vectors."""
+    factors = []
+    for _ in range(RELATION_COUNT):
+        left = [
+            np.exp(1j * rng.uniform(-np.pi, np.pi, size=axis_len)).astype(np.complex64)
+            for axis_len in shape
+        ]
+        right = [
+            np.exp(1j * rng.uniform(-np.pi, np.pi, size=axis_len)).astype(np.complex64)
+            for axis_len in shape
+        ]
+        factors.append((left, right))
+    return factors
+
+
+def expand_factorized_mask(vectors: list[np.ndarray],
+                           shape: tuple[int, ...]) -> np.ndarray:
+    mask = np.ones(shape, dtype=np.complex64)
+    for axis, vector in enumerate(vectors):
+        view_shape = [1] * len(shape)
+        view_shape[axis] = len(vector)
+        mask *= vector.reshape(view_shape)
+    return mask
+
+
+def axis_local_factorized_feedback(
+    field: np.ndarray,
+    factors: tuple[list[np.ndarray], list[np.ndarray]],
+    axis: int,
+    iterations: int = 2,
+) -> np.ndarray:
+    """Local feedback using a rank-1 factorised complex mask per neighbour."""
+    left_factors, right_factors = factors
+    left_mask = expand_factorized_mask(left_factors, field.shape)
+    right_mask = expand_factorized_mask(right_factors, field.shape)
+    state = field.astype(np.complex64, copy=True)
+    for _ in range(iterations):
+        neighbours = (
+            0.42 * left_mask * np.roll(state, 1, axis=axis)
+            + 0.30 * right_mask * np.roll(state, -1, axis=axis)
+        )
+        state = phase_projection(state + neighbours)
+    return state
+
+
 def relation_key(subject: np.ndarray, relation_id: int, method: str,
                  global_relations: list[np.ndarray],
                  local_kernels: list[np.ndarray],
-                 local_feedback_masks: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
+                 local_feedback_masks: list[tuple[np.ndarray, np.ndarray]],
+                 factorized_feedback: list[tuple[list[np.ndarray], list[np.ndarray]]]) -> np.ndarray:
     if method == "global_phase":
         return global_bind(subject, global_relations[relation_id])
     if method == "axis_local":
@@ -121,6 +171,9 @@ def relation_key(subject: np.ndarray, relation_id: int, method: str,
     if method == "axis_local_feedback":
         axis = relation_id % subject.ndim
         return axis_local_feedback(subject, local_feedback_masks[relation_id], axis)
+    if method == "axis_local_factorized":
+        axis = relation_id % subject.ndim
+        return axis_local_factorized_feedback(subject, factorized_feedback[relation_id], axis)
     raise ValueError(f"unknown method: {method}")
 
 
@@ -154,6 +207,7 @@ def build_dataset(rng: np.random.Generator, shape: tuple[int, ...]) -> dict:
         for relation_id in range(RELATION_COUNT)
     ]
     local_feedback_masks = make_local_feedback_masks(rng, shape)
+    factorized_feedback = make_factorized_feedback_factors(rng, shape)
 
     facts: list[tuple[int, int, int]] = []
     contradictory_pairs: set[tuple[int, int]] = set()
@@ -171,6 +225,7 @@ def build_dataset(rng: np.random.Generator, shape: tuple[int, ...]) -> dict:
         "global_relations": global_relations,
         "local_kernels": local_kernels,
         "local_feedback_masks": local_feedback_masks,
+        "factorized_feedback": factorized_feedback,
         "facts": facts,
         "contradictory_pairs": contradictory_pairs,
     }
@@ -185,7 +240,7 @@ def build_memory(dataset: dict, method: str) -> tuple[np.ndarray, dict]:
         key = relation_key(
             entities[subject_id], relation_id, method,
             dataset["global_relations"], dataset["local_kernels"],
-            dataset["local_feedback_masks"]
+            dataset["local_feedback_masks"], dataset["factorized_feedback"]
         )
         key_cache[(subject_id, relation_id)] = key
         memory_spectrum += (
@@ -232,7 +287,7 @@ def evaluate_method(dataset: dict, method: str, rng: np.random.Generator) -> dic
             key = relation_key(
                 query_subject.astype(np.complex64), relation_id, method,
                 dataset["global_relations"], dataset["local_kernels"],
-                dataset["local_feedback_masks"]
+                dataset["local_feedback_masks"], dataset["factorized_feedback"]
             )
             predicted, best, margin = retrieve(memory_spectrum, key, candidate_matrix)
             output.append({
@@ -304,7 +359,12 @@ def evaluate_method(dataset: dict, method: str, rng: np.random.Generator) -> dic
         "local_kernel_bytes": int(
             sum(x.nbytes for x in dataset["local_kernels"]) if method == "axis_local"
             else sum(left.nbytes + right.nbytes for left, right in dataset["local_feedback_masks"])
-            if method == "axis_local_feedback" else 0
+            if method == "axis_local_feedback"
+            else sum(
+                vector.nbytes
+                for left, right in dataset["factorized_feedback"]
+                for vector in (left + right)
+            ) if method == "axis_local_factorized" else 0
         ),
         "fact_count": len(dataset["facts"]),
         "known_pair_count": len(known_queries),
@@ -360,6 +420,7 @@ def run_worker(shard_index: int, arch: str, output_dir: Path) -> dict:
             "global_phase": "global circular-convolution relation binding",
             "axis_local": "relation-specific invertible three-tap coupling along one tensor axis, followed by associative superposition",
             "axis_local_feedback": "two iterations of spatially heterogeneous nearest-neighbour coupling on one tensor axis, with phase-manifold projection after each iteration",
+            "axis_local_factorized": "two iterations of axis-local neighbour coupling using rank-1 products of per-axis phase vectors, with phase-manifold projection after each iteration",
             "fact_types": [
                 "single-target known relation",
                 "equal-support contradictory relation",
