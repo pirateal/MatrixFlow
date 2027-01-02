@@ -532,7 +532,7 @@ static int write_full(int fd, const void *buffer, size_t length) {
     return 0;
 }
 static uint64_t capabilities(void) {
-    uint64_t caps = MF_VMM_ABI_CAP_MEMORY_SLOTS;
+    uint64_t caps = MF_VMM_ABI_CAP_MEMORY_SLOTS | MF_VMM_ABI_CAP_MANAGED_VCPU;
 #if defined(__x86_64__)
     caps |= MF_VMM_ABI_CAP_X86_64 | MF_VMM_ABI_CAP_PIO;
 #elif defined(__aarch64__)
