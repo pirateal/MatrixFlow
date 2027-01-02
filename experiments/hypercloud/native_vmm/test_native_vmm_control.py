@@ -64,7 +64,8 @@ class NativeVmmControlTests(unittest.TestCase):
                     sock.connect(str(path))
                     sock.sendall(request)
                     response = RESULT.unpack(NativeVmmClient._recv_exact(sock, RESULT.size))
-                self.assertEqual(response[7], -95)  # Linux ENOTSUP
+                status = response[7] - (1 << 32) if response[7] >= (1 << 31) else response[7]
+                self.assertEqual(status, -95)  # Linux ENOTSUP
             finally:
                 self.stop_server(proc)
 
