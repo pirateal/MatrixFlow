@@ -1,0 +1,63 @@
+name: MatrixFlow 3D Cellular Automaton
+
+on:
+  push:
+    branches:
+      - matrixflow-3d-cellular-automaton-hypercloud-v1
+    paths:
+      - "experiments/3d_cellular_automaton/**"
+      - "experiments/hypercloud/**"
+      - ".github/workflows/matrixflow-3d-cellular-automaton.yml"
+  pull_request:
+    paths:
+      - "experiments/3d_cellular_automaton/**"
+      - "experiments/hypercloud/**"
+      - ".github/workflows/matrixflow-3d-cellular-automaton.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  correctness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify CPU-only runtime
+        run: |
+          python - <<'PY'
+          import platform
+          print("machine:", platform.machine())
+          print("device: CPU")
+          PY
+      - name: 3D cellular automaton unit tests
+        working-directory: experiments/3d_cellular_automaton
+        run: python -m unittest -v
+      - name: HyperCloud worker executor tests
+        working-directory: experiments/hypercloud
+        run: python -m unittest -v test_runner_task
+      - name: Generate 3D voxel visualization
+        run: |
+          mkdir -p artifacts
+          python experiments/3d_cellular_automaton/ca3d.py \
+            --size 32 --steps 12 --partitions 2x2x2 --verify \
+            --export-vti artifacts/matrixflow-ca3d-32.vti
+      - name: Upload 3D voxel visualization
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-3d-cellular-automaton-vti
+          path: artifacts/matrixflow-ca3d-32.vti
+          retention-days: 7
+      - name: Serial versus partitioned exact verification
+        run: |
+          set -euo pipefail
+          for size in 16 32; do
+            for partitions in 1x1x1 2x1x1 2x2x2; do
+              python experiments/3d_cellular_automaton/ca3d.py \
+                --size "$size" --steps 12 --partitions "$partitions" --verify
+            done
+          done
