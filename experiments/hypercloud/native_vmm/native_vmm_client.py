@@ -52,6 +52,8 @@ class NativeVmmClient:
                 or struct_size != RESULT.size or command != CMD_QUERY
                 or flags != 0 or reserved != 0 or result_reserved != 0):
             raise NativeVmmError("invalid VMM ABI response header")
+        if status >= (1 << 31):
+            status -= (1 << 32)  # ABI status is signed int32_t.
         if status != 0:
             raise NativeVmmError(f"VMM query failed with status {status}")
         return {"capabilities": value0, "max_memory_slots": value1}
