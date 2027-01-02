@@ -19,6 +19,18 @@ class AArch64DecodeTests(unittest.TestCase):
         self.assertEqual(decode_aarch64("asr w4, w5, #31")["width"], 32)
         self.assertIsNone(decode_aarch64("lsr x0, x1, #64"))
 
+    def test_shifted_register_eor_forms_from_hot_loop(self):
+        for text, opcode, amount in [
+            ("eor x0, x0, x0, lsl #13", "EOR_LSL", 13),
+            ("eor x0, x0, x0, lsr #7", "EOR_LSR", 7),
+            ("eor x0, x0, x0, lsl #17", "EOR_LSL", 17),
+        ]:
+            decoded = decode_aarch64(text)
+            self.assertEqual((decoded["opcode"], decoded["immediate"]),
+                             (opcode, amount))
+            self.assertEqual((decoded["dst"], decoded["src_a"], decoded["src_b"]),
+                             (0, 0, 0))
+
     def test_special_registers_and_unknown_effects_fail_closed(self):
         for text in ("mov x29, sp", "mov x0, xzr", "adds x0, x1, x2",
                      "ldr x0, [x1]", "b.ne #0x400100", "mvn x0, x1",
