@@ -53,7 +53,7 @@ def run():
             plan=request_json(base+"/v1/models/plan",{"manifest":manifest},key=KEY)
             assert len(plan["placements"])==2 and len({x["worker_id"] for x in plan["placements"]})==2
             with tempfile.TemporaryDirectory() as source_dir:
-                source=Path(source_dir)/"weights.bin"; source.write_bytes(b"matrixflow-distributed-weight-shard-test")
+                source=Path(source_dir)/"weights.bin"; source.write_bytes(b"matrixflow-distributed-weight-shard-test"*4)
                 transfer_manifest=build_manifest("tiny-weight-test",[source],shard_bytes=8)
                 transfer_placement=__import__("experiments.unified_distributed_ai.scheduler",fromlist=["plan_model"]).plan_model(transfer_manifest,request_json(base+"/v1/workers")["workers"])
                 assert len({x["worker_id"] for x in transfer_placement["placements"]})==2
