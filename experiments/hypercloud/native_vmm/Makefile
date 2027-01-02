@@ -12,7 +12,7 @@ CONTROL_MOCK_SANITIZED_TARGET := build/test-mock-control-sanitized
 ABI_FUZZ_TARGET := build/fuzz-abi
 PROTOCOL_FUZZ_TARGET := build/fuzz-protocol
 CONTROL_FUZZ_TARGET := build/fuzz-control-server
-.PHONY: all test probe mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
+.PHONY: all test probe guest-initramfs-test guest-initramfs mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -71,6 +71,11 @@ test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test protocol-fuzz
 	@./$(TARGET) --probe
 probe: $(TARGET)
 	./$(TARGET) --probe
+guest-initramfs-test:
+	cd guest_initramfs && $(PYTHON) -m unittest -v test_build_initramfs.py
+guest-initramfs:
+	test -x "$(BUSYBOX)"
+	$(PYTHON) guest_initramfs/build_initramfs.py --busybox "$(BUSYBOX)" --output build/matrixflow-guest-initramfs.cpio
 kvm-smoke: $(TARGET)
 	./$(TARGET) --run
 clean:
