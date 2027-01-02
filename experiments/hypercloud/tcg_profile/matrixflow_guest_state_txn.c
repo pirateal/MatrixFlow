@@ -188,6 +188,12 @@ static int mf_guest_execute_transaction(mf_guest_state *state,
 }
 
 #ifdef MATRIXFLOW_GUEST_STATE_TEST
+static uint64_t test_rng(uint64_t *state) {
+    uint64_t x = *state;
+    x ^= x >> 12; x ^= x << 25; x ^= x >> 27;
+    *state = x;
+    return x * UINT64_C(2685821657736338717);
+}
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line=%d: %s\n", __LINE__, #x); return 1; } } while (0)
 int main(void) {
     mf_guest_state s = {0}, before;
@@ -234,7 +240,50 @@ int main(void) {
     CHECK(!mf_guest_execute_transaction(&s, good, 4, 0x4000));
     s.register_count = 31;
     CHECK(s.pc == before.pc && s.regs[2] == before.regs[2]);
+    {
+        mf_guest_state lanes[LANES], reference[LANES], before_lanes[LANES];
+        uint64_t seed = UINT64_C(0x7f4a7c159e3779b9);
+        mf_guest_op stream[] = {
+            {MF_G_MOVI, 0, 0, 0, 32, UINT64_C(0x80000005), 0},
+            {MF_G_ADD, 1, 0, 0, 32, 17, 1},
+            {MF_G_XOR, 2, 1, 0, 32, 0, 0},
+            {MF_G_SUB, 3, 1, 0, 32, 5, 1},
+            {MF_G_AND, 4, 3, 0, 32, 0xff, 1},
+            {MF_G_OR, 5, 4, 0, 32, 0x100, 1},
+            {MF_G_ASR, 6, 0, 0, 32, 1, 0},
+            {MF_G_SHL, 7, 5, 0, 32, 3, 0},
+            {MF_G_ADD, 10, 8, 9, 64, 0, 0},
+            {MF_G_XOR, 11, 10, 8, 64, 0, 0}
+        };
+        for (unsigned lane = 0; lane < LANES; ++lane) {
+            memset(&lanes[lane], 0, sizeof(lanes[lane]));
+            lanes[lane].isa = MF_GUEST_AARCH64;
+            lanes[lane].register_count = 31;
+            lanes[lane].pc = UINT64_C(0x5000);
+            lanes[lane].flags = test_rng(&seed);
+            for (unsigned reg = 8; reg < 31; ++reg)
+                lanes[lane].regs[reg] = test_rng(&seed);
+        }
+        memcpy(reference, lanes, sizeof(lanes));
+        for (unsigned lane = 0; lane < LANES; ++lane)
+            CHECK(mf_guest_execute_transaction(&reference[lane], stream,
+                                                sizeof(stream)/sizeof(stream[0]),
+                                                UINT64_C(0x5040)));
+        CHECK(mf_guest_execute_fp4_batch(lanes, stream,
+                                         sizeof(stream)/sizeof(stream[0]),
+                                         UINT64_C(0x5040)));
+        for (unsigned lane = 0; lane < LANES; ++lane)
+            CHECK(memcmp(&lanes[lane], &reference[lane], sizeof(lanes[lane])) == 0);
+        memcpy(before_lanes, lanes, sizeof(lanes));
+        mf_guest_op rejected[] = {
+            {MF_G_MOVI, 12, 0, 0, 64, 77, 0},
+            {(mf_guest_opcode)99, 13, 0, 0, 64, 0, 0}
+        };
+        CHECK(!mf_guest_execute_fp4_batch(lanes, rejected, 2, UINT64_C(0x5080)));
+        CHECK(memcmp(lanes, before_lanes, sizeof(lanes)) == 0);
+    }
     puts("MATRIXFLOW_GUEST_STATE_TXN_PASS commit=atomic reject=rollback flags=preserved immediate=checked");
+    puts("MATRIXFLOW_GUEST_STATE_FP4_BATCH_PASS lanes=64 differential=scalar exact=state");
     return 0;
 }
 #endif
