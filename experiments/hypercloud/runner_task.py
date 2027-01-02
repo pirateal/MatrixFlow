@@ -53,15 +53,32 @@ def cpu_benchmark(payload):
 
 
 def execute(task_type, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("payload_must_be_object")
+    if task_type in {"matrixflow.health_check", "matrixflow.fp4_truth_table"}:
+        if payload:
+            raise ValueError("payload_not_allowed_for_task_type")
+    elif task_type == "matrixflow.cpu_benchmark":
+        if set(payload) - {"benchmark", "iterations", "size"}:
+            raise ValueError("unsupported_benchmark_fields")
+        if payload.get("benchmark") not in {"fp4_truth_table", "matrix_multiply"}:
+            raise ValueError("benchmark_not_allowed")
+        iterations, size = payload.get("iterations", 1), payload.get("size", 32)
+        if type(iterations) is not int or not 1 <= iterations <= 10000:
+            raise ValueError("iterations_out_of_range")
+        if type(size) is not int or not 1 <= size <= 32:
+            raise ValueError("size_out_of_range")
+        if payload["benchmark"] == "matrix_multiply" and iterations > 3:
+            raise ValueError("matrix_multiply_iteration_limit")
+    else:
+        raise ValueError("task_type_not_allowed")
     if task_type == "matrixflow.health_check":
         return {"ok": True, "platform": platform.platform(), "machine": platform.machine(),
                 "processor": platform.processor(), "logical_cpus": os.cpu_count(),
                 "python": platform.python_version(), "execution_device": "CPU"}
     if task_type == "matrixflow.fp4_truth_table":
         return fp4_truth_table()
-    if task_type == "matrixflow.cpu_benchmark":
-        return cpu_benchmark(payload)
-    raise ValueError("task_type_not_allowed")
+    return cpu_benchmark(payload)
 
 
 def main():
