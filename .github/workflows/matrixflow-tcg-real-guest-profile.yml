@@ -19,33 +19,41 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install QEMU TCG and opposite-architecture cross compiler
+      - name: Install QEMU build dependencies and opposite-architecture cross compiler
         run: |
           sudo apt-get update
+          sudo apt-get install -y build-essential git meson ninja-build pkg-config \
+            libglib2.0-dev libpixman-1-dev python3 python3-venv curl
           if [ "$(uname -m)" = x86_64 ]; then
             CROSS=gcc-aarch64-linux-gnu
             GUEST=qemu-aarch64
+            TARGET=aarch64-linux-user
           elif [ "$(uname -m)" = aarch64 ]; then
             CROSS=gcc-x86-64-linux-gnu
             GUEST=qemu-x86_64
+            TARGET=x86_64-linux-user
           else
             echo "Unsupported host architecture: $(uname -m)" >&2
             exit 1
           fi
-          sudo apt-get install -y qemu-user "${CROSS}" libglib2.0-dev curl
+          sudo apt-get install -y "${CROSS}"
           echo "GUEST_QEMU=${GUEST}" >> "$GITHUB_ENV"
-          echo "CROSS_COMPILER=${CROSS}" >> "$GITHUB_ENV"
-      - name: Fetch pinned QEMU plugin API header
+          echo "QEMU_TARGET=${TARGET}" >> "$GITHUB_ENV"
+      - name: Build QEMU user-mode TCG with plugin support
         run: |
-          mkdir -p tcg-profile-results/include
-          curl --fail --silent --show-error --location \
-            https://raw.githubusercontent.com/qemu/qemu/v8.2.2/include/qemu/qemu-plugin.h \
-            -o tcg-profile-results/include/qemu-plugin.h
-          test -s tcg-profile-results/include/qemu-plugin.h
+          git clone --depth 1 --branch v8.2.2 https://gitlab.com/qemu-project/qemu.git qemu-src
+          mkdir qemu-build
+          cd qemu-build
+          ../qemu-src/configure --target-list="$QEMU_TARGET" --enable-plugins \
+            --disable-system --disable-tools --disable-docs --disable-guest-agent \
+            --disable-werror
+          ninja -j2
+          install -D "$GUEST_QEMU" "$GITHUB_WORKSPACE/tcg-profile-results/qemu/$GUEST_QEMU"
+          echo "QEMU_PLUGIN_HEADER=$GITHUB_WORKSPACE/qemu-src/include/qemu/qemu-plugin.h" >> "$GITHUB_ENV"
       - name: Compile host plugin and static guest workload
         run: |
           cc -O2 -std=c11 -Wall -Wextra -Werror -fPIC -shared -pthread \
-            -I tcg-profile-results/include \
+            -I qemu-src/include/qemu \
             $(pkg-config --cflags glib-2.0) \
             experiments/hypercloud/tcg_profile/matrixflow_tcg_profile.c \
             -o tcg-profile-results/matrixflow-tcg-profile.so
@@ -62,7 +70,7 @@ jobs:
       - name: Run opposite-architecture guest through QEMU TCG plugin
         run: |
           export MATRIXFLOW_TCG_PROFILE_OUT="$PWD/tcg-profile-results/profile.jsonl"
-          "$GUEST_QEMU" -plugin "$PWD/tcg-profile-results/matrixflow-tcg-profile.so" \
+          "tcg-profile-results/qemu/$GUEST_QEMU" -plugin "$PWD/tcg-profile-results/matrixflow-tcg-profile.so" \
             "$PWD/tcg-profile-results/guest-workload" \
             | tee tcg-profile-results/guest.stdout
           grep -q '^MATRIXFLOW_GUEST_OK rounds=4000000 checksum=' tcg-profile-results/guest.stdout
