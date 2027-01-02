@@ -288,5 +288,43 @@ class NativeVmmControlTests(unittest.TestCase):
             with self.assertRaises((OSError, NativeVmmError)):
                 NativeVmmClient(str(pathlib.Path(tmp) / "missing.sock")).query()
 
+
+    def test_server_handles_fragmented_request_and_truncated_disconnect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "vmm.sock"
+            proc = self.start_server(path)
+            try:
+                query = REQUEST.pack(MAGIC, VERSION, HEADER.size, REQUEST.size,
+                                     9, 0, 0, 0, 0, 0)
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(2)
+                    sock.connect(str(path))
+                    for byte in query:
+                        sock.sendall(bytes((byte,)))
+                    raw = bytearray()
+                    while len(raw) < RESULT.size:
+                        part = sock.recv(7)
+                        if not part:
+                            break
+                        raw.extend(part)
+                self.assertEqual(len(raw), RESULT.size)
+                fields = RESULT.unpack(raw)
+                self.assertEqual(fields[4], 9)
+                self.assertEqual(fields[7], 0)
+                self.assertEqual(fields[10], 32)
+
+                # A peer that disconnects halfway through a fixed-size frame
+                # must not terminate or wedge the single-client daemon.
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.settimeout(2)
+                    sock.connect(str(path))
+                    sock.sendall(query[:HEADER.size + 3])
+                    sock.shutdown(socket.SHUT_WR)
+                    self.assertEqual(sock.recv(RESULT.size), b"")
+                self.assertIsNone(proc.poll())
+                self.assertEqual(NativeVmmClient(str(path)).query()["max_memory_slots"], 32)
+            finally:
+                self.stop_server(proc)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
