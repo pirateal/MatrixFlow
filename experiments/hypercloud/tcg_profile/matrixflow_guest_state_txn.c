@@ -282,6 +282,40 @@ int main(void) {
         CHECK(!mf_guest_execute_fp4_batch(lanes, rejected, 2, UINT64_C(0x5080)));
         CHECK(memcmp(lanes, before_lanes, sizeof(lanes)) == 0);
     }
+    {
+        mf_guest_state guest_lanes[LANES], guest_reference[LANES];
+        uint64_t seed = UINT64_C(0x4d465f4755455354);
+        uint64_t hash = UINT64_C(1469598103934665603);
+        mf_guest_op guest_ops[] = {
+            {MF_G_ADD, 0, 0, 0, 64, 17, 1},
+            {MF_G_XOR, 1, 0, 1, 64, 0, 0},
+            {MF_G_SHL, 2, 1, 0, 64, 13, 0},
+            {MF_G_ASR, 2, 2, 0, 64, 1, 0}
+        };
+        for (unsigned lane = 0; lane < LANES; ++lane) {
+            memset(&guest_lanes[lane], 0, sizeof(guest_lanes[lane]));
+            guest_lanes[lane].isa = MF_GUEST_AARCH64;
+            guest_lanes[lane].register_count = 31;
+            guest_lanes[lane].pc = UINT64_C(0x6000);
+            guest_lanes[lane].regs[0] = test_rng(&seed);
+            guest_lanes[lane].regs[1] = test_rng(&seed);
+        }
+        memcpy(guest_reference, guest_lanes, sizeof(guest_lanes));
+        for (unsigned lane = 0; lane < LANES; ++lane)
+            CHECK(mf_guest_execute_transaction(&guest_reference[lane], guest_ops,
+                                                sizeof(guest_ops)/sizeof(guest_ops[0]),
+                                                UINT64_C(0x6010)));
+        CHECK(mf_guest_execute_fp4_batch(guest_lanes, guest_ops,
+                                         sizeof(guest_ops)/sizeof(guest_ops[0]),
+                                         UINT64_C(0x6010)));
+        for (unsigned lane = 0; lane < LANES; ++lane) {
+            CHECK(memcmp(&guest_lanes[lane], &guest_reference[lane],
+                         sizeof(guest_lanes[lane])) == 0);
+            hash ^= guest_lanes[lane].regs[2];
+            hash *= UINT64_C(1099511628211);
+        }
+        printf("MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=%016" PRIx64 "\\n", hash);
+    }
     puts("MATRIXFLOW_GUEST_STATE_TXN_PASS commit=atomic reject=rollback flags=preserved immediate=checked");
     puts("MATRIXFLOW_GUEST_STATE_FP4_BATCH_PASS lanes=64 differential=scalar exact=state");
     return 0;
