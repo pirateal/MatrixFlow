@@ -81,7 +81,7 @@ jobs:
           set -Eeuo pipefail
           LOG="$RUNNER_TEMP/matrixflow-cloudflared.log"
           cloudflared tunnel --no-autoupdate --url https://127.0.0.1:9090 \
-            --no-tls-verify --logfile "$LOG" run &
+            --no-tls-verify --logfile "$LOG" &
           echo $! > "$RUNNER_TEMP/matrixflow-cloudflared.pid"
           TUNNEL_URL=""
           for attempt in $(seq 1 90); do
