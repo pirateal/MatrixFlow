@@ -38,6 +38,8 @@ jobs:
           PYTHONPATH: experiments/agent_assistant:experiments/agent_network
         run: |
           python -m py_compile experiments/agent_assistant/server.py
+          python -m py_compile experiments/agent_assistant/worker_pool.py
+          python -m py_compile experiments/agent_assistant/worker_daemon.py
           python -m py_compile experiments/agent_assistant/workspace.py
           python -m py_compile experiments/agent_network/protocol.py
           python -m py_compile experiments/agent_network/tool_calls.py
@@ -135,7 +137,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          MATRIXFLOW_ASSISTANT_PUBLIC_MODE=1 \
+          WORKER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(36))')"
+          echo "::add-mask::$WORKER_TOKEN"
+          MATRIXFLOW_WORKER_TOKEN="$WORKER_TOKEN" \
+            MATRIXFLOW_ASSISTANT_PUBLIC_MODE=1 \
             OLLAMA_HOST="$OLLAMA_HOST" \
             MATRIXFLOW_MODEL="$MATRIXFLOW_MODEL" \
             python experiments/agent_assistant/server.py \
@@ -213,6 +218,12 @@ jobs:
             echo "- Limits: per-IP rate caps; maximum four task creations per 10 minutes and three queued/planning tasks globally."
             echo "- Privacy: anyone with the link can read and submit tasks. Do not enter secrets or private project data."
             echo "- This temporary Cloudflare Quick Tunnel expires when the runner ends."
+            echo ""
+            echo "### Remote worker pool"
+            echo "- Worker workflow: `.github/workflows/matrixflow-remote-workers.yml` (Run workflow)."
+            echo "- Controller URL input: $DASH_URL"
+            echo "- Worker enrolment token (copy into the worker workflow input): `$WORKER_TOKEN`"
+            echo "- The token is masked from runner logs. Treat it as a temporary credential; anyone holding it can attach workers."
           } >> "$GITHUB_STEP_SUMMARY"
 
           GH_TOKEN="${{ github.token }}" gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Includes bounded static project builder; no shell or GitHub writes."
