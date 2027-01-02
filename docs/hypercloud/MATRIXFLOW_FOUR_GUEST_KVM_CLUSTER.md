@@ -68,3 +68,24 @@ The harness now imports the existing `experiments/hardware_pool/worker.py` runti
 Each worker runs the existing allowlisted `compute.fp4_vector` modular FP4 addition kernel on its contiguous tile. The controller independently generates expected FP4 values and validates each tile's packed-output SHA-256, sum and carry count. It also verifies the worker identity and the separate callback receipt. The controller combines ordered tile metadata into a manifest digest and checks that all tile row counts and cell counts cover the logical matrix exactly.
 
 This is a distributed FP4 matrix-tile experiment, not yet a distributed native-C FP4 fabric or an FP4 matrix multiplication. The first networking qualification is complete; the new actual FP4 execution run is pending. Record its run ID, per-worker timings, tile digests and final correctness result here only after the workflow completes.
+
+
+## Distributed FP4 execution — first pass
+
+Workflow run [53279534834](https://github.com/pirateal/MatrixFlow/actions/runs/53279534834) completed successfully on commit `0fe80ca1d9f40c0d96b9973c83d466c74a1f52fe`.
+
+- Four Ubuntu 24.04 KVM guests booted; three worker services announced readiness.
+- All 1,048,576 FP4 cells of the logical 1024×1024 matrix were covered exactly once by three row tiles.
+- Each worker executed the existing allowlisted `compute.fp4_vector` FP4 modular-add kernel from `experiments/hardware_pool/compute_benchmarks.py`, through `experiments/hardware_pool/worker.py`.
+- Independent controller-side reference matched all three worker outputs exactly.
+- All three separate worker-to-controller callback receipts arrived and matched their task responses.
+- Combined aggregate sum: `7,864,320`; carry count: `491,520`.
+- Controller-observed elapsed time for dispatch, compute, reference checks and callbacks: `0.634078 s`.
+- Worker kernel timings: worker-1 `0.308684 s`; worker-2 `0.310359 s`; worker-3 `0.143629 s`.
+- Per-tile SHA-256:
+  - worker-1: `c26dbc53ce9e9e1755db1e4f1d91224c0cfe1f515990cdf25dab9a7b8fc33a07`
+  - worker-2: `e075ab196560116bdd94c3ccba3fcdb446af4908556455cccc6ef30a9d7366ac`
+  - worker-3: `f5c0bf999a4e0a0f2658f62cd4964c86720c51ec49a66ee8a4053756da71a69e`
+- Final harness report: `passed: true`.
+
+This qualifies distributed execution of the existing Python FP4 vector kernel across three KVM worker guests. It is not native C fabric execution and does not establish a performance advantage: the four guests share one hosted physical machine. A follow-up run adds a sequential same-kernel baseline on the controller guest so kernel-only scaling can be compared with the same task partition; the report explicitly labels this as a shared-host virtual comparison.
