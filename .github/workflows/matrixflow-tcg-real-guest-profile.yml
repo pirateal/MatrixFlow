@@ -101,6 +101,17 @@ jobs:
                   "instructions": [i["disasm"] for i in row["instructions"]]
               }, sort_keys=True))
           PY
+      - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
+        run: |
+          python3 -m unittest -v experiments/hypercloud/tcg_profile/test_matrixflow_guest_runner.py
+          python3 experiments/hypercloud/tcg_profile/matrixflow_guest_runner.py \
+            --backend qemu-tcg-user \
+            --qemu "tcg-profile-results/qemu/$GUEST_QEMU" \
+            --guest tcg-profile-results/guest-workload \
+            | tee tcg-profile-results/fallback.stdout
+          grep -q '^MATRIXFLOW_GUEST_OK rounds=4000000 checksum=' tcg-profile-results/fallback.stdout
+          grep -q '"backend": "qemu-tcg-user"' tcg-profile-results/fallback.stdout
+          grep -q '"kvm_used": false' tcg-profile-results/fallback.stdout
       - uses: actions/upload-artifact@v4
         if: always()
         with:
