@@ -35,7 +35,7 @@ make test
 - No TCG implementation in this C prototype; existing QEMU TCG tests remain the fallback.
 - No modules, sysctls, bridges, ports, privileged containers or host settings are changed.
 - Fixed built-in guest bytes only; no untrusted image, arbitrary QEMU flags, shell, host mounts or network devices.
-- One vCPU and 4 KiB guest RAM; trusted CI experiments only.
+- One vCPU and two discontiguous 4 KiB guest RAM slots (with one unmapped page between them); trusted CI experiments only.
 
 ## Qualification
 
@@ -88,3 +88,10 @@ Added `experiments/hypercloud/native_vmm/test_mock_kvm.c`. It supplies controlle
 The native VMM now registers two discontiguous 4 KiB guest RAM slots: slot 0 at guest physical address 0 and slot 1 at address 8192. The page at address 4096 remains unmapped, which is intentional for the ARM64 guest's MMIO-exit demonstration. Host backing storage is a three-page arena; only the two RAM pages are registered. A shared validator rejects invalid slot indices, zero or unaligned regions, unaligned host addresses and address-range overflow before issuing `KVM_SET_USER_MEMORY_REGION`.
 
 The mocked KVM harness now verifies both registrations, including slot number, guest address, page size and host alignment. It confirms the guest-exit tests still pass on x86-64 and ARM64. **Run:** [53245415517](https://github.com/pirateal/MatrixFlow/actions/runs/53245415517) — both jobs passed; real hardware KVM remained unavailable on the GitHub runners.
+
+
+## Negative-exit and multi-slot qualification — 2027-01-02
+
+The mock harness now runs both valid and deliberately malformed guest-exit cases. On x86-64 it changes the expected PIO port and verifies the VMM rejects the exit. On ARM64 it changes the MMIO payload from 42 to 43 and verifies the VMM rejects the write. Both cases also assert that the two discontiguous memory slots were registered with the expected guest addresses, page size and aligned host backing. The memory-region self-test covers the slot limit, page alignment, zero-sized regions and guest/host address overflow.
+
+**Run:** [53245569116](https://github.com/pirateal/MatrixFlow/actions/runs/53245569116) — both architecture jobs passed, including the expected rejection cases. Hardware KVM remained unavailable in the runner environment.
