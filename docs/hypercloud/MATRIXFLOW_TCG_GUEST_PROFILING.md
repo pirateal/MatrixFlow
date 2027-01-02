@@ -58,3 +58,9 @@ The first attempt used Ubuntu's packaged `qemu-user`; that binary did not includ
 ## Next step
 
 Extend the plugin to capture per-instruction disassembly (or instruction bytes with a versioned decoder) for the hottest TBs. Classify the hot loop's operations and side effects, then build a version-pinned differential harness comparing the existing MatrixFlow FP4 operation subset against scalar guest-state semantics. Keep unsupported operations on TCG. Only after exact state equivalence is established should we prototype an execution handoff.
+
+## Explicit no-KVM fallback runner
+
+The workflow now also invokes the same deterministic guest ELF through `experiments/hypercloud/tcg_profile/matrixflow_guest_runner.py`. This wrapper explicitly identifies the backend as `qemu-tcg-user`, labels its scope `linux-user-process`, reports `kvm_used=false`, and propagates the guest exit code. The wrapper's unit tests and the live QEMU invocation are part of the current cross-architecture workflow.
+
+This provides a bounded guest-process fallback on hosts without `/dev/kvm`; it is not a full-system VM fallback and does not boot a guest kernel. See `MATRIXFLOW_GUEST_BLOCK_DIFFERENTIAL.md` for the boundary between this runner, Native KVM and the experimental MatrixFlow arithmetic subgraph.
