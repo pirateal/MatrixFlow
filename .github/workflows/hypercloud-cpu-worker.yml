@@ -1,0 +1,44 @@
+name: HyperCloud CPU research worker
+on:
+  push:
+    branches: [matrixflow-hypercloud-research-os-v1]
+    paths:
+      - 'apps/hypercloud-research-os/worker.py'
+      - '.github/workflows/hypercloud-cpu-worker.yml'
+permissions:
+  contents: read
+concurrency:
+  group: hypercloud-cpu-worker
+  cancel-in-progress: false
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Ollama CPU runtime
+        run: curl -fsSL https://ollama.com/install.sh | sh
+      - name: Start Ollama
+        run: |
+          nohup ollama serve > /tmp/ollama.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/ollama.log
+          exit 1
+      - name: Pull CPU research model
+        run: ollama pull qwen2.5-coder:3b
+      - name: Process queued research tasks
+        working-directory: apps/hypercloud-research-os
+        env:
+          HYPERCLOUD_URL: https://research-os-production.up.railway.app
+          OLLAMA_URL: http://127.0.0.1:11434
+          OLLAMA_MODEL: qwen2.5-coder:3b
+          MAX_TASKS: '3'
+          IDLE_EXIT_SECONDS: '120'
+          OLLAMA_TIMEOUT: '1200'
+        run: python worker.py
