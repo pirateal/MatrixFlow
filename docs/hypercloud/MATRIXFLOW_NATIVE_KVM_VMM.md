@@ -61,6 +61,17 @@ The memory-slot message is now VM-scoped and includes the opaque backing token. 
 
 The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. The capability-gated integration test exercises these operations on a KVM-enabled host. GitHub-hosted x86-64 and ARM64 runners still lack usable `/dev/kvm`, so the actual KVM memory-slot ioctls have not yet been hardware-qualified. This milestone is the memory-control plane; vCPU creation and execution through the same control service remain the next implementation step.
 
+## Control-managed guest execution — 2027-01-02
+
+The control ABI now includes `VM_RUN_DEMO`. On a KVM-enabled host, the C service executes the fixed demonstration guest inside the VM object created through that same control socket. It allocates one page of VMM-owned RAM, registers guest physical address zero, creates and initializes a vCPU, maps the KVM run structure, runs the guest with a bounded exit loop, validates the expected architecture-specific exit, unregisters the slot, releases the backing, and closes the vCPU.
+
+- x86-64: validates PIO OUT to port `0xF1` carrying value 42, followed by HLT.
+- AArch64: validates a 64-bit MMIO write of value 42 to the first unmapped guest physical page.
+- The Python client exposes `run_demo_guest(vm_id)` and validates the returned value and exit count.
+- The end-to-end test now uses the managed VM/control socket path rather than a separate standalone VM.
+
+This is a bounded fixed guest only. It does not accept arbitrary guest code, disk images, host paths, or guest networking. A reusable multi-vCPU lifecycle API remains future work. The complete control → VM → RAM → vCPU → guest exit path is implemented in code, but actual hardware execution remains unqualified because GitHub-hosted runners have no usable `/dev/kvm`.
+
 ## Next milestones
 
 1. Extend the owned VM object with guest-memory backing allocations and validated memory-slot set/remove commands, including rollback on every partial failure.
