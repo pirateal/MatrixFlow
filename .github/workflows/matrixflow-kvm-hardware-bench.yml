@@ -86,7 +86,7 @@ jobs:
             -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5201-:5201 \
             -device virtio-net-pci,netdev=net0 \
             -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
-          cleanup() { sudo kill "$(sudo cat "$ROOT/qemu.pid")" 2>/dev/null || true; }
+          cleanup() { sudo kill "$(sudo cat "$ROOT/qemu.pid")" 2>/dev/null || true; sudo chown -R "$USER":"$USER" "$ROOT" 2>/dev/null || true; }
           trap cleanup EXIT
           SSH=(ssh -i guest_key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4 ubuntu@127.0.0.1)
           ready=0
