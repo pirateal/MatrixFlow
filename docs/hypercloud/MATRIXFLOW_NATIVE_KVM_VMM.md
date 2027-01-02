@@ -265,3 +265,6 @@ The two-architecture CI now creates the dedicated service account and KVM group,
 
 
 Latest full x86-64 and ARM64 CI after the dedicated-account runtime smoke test: [run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811), success on both architectures. Optional hardware jobs remained skipped because no trusted self-hosted KVM-labelled runners were available.
+
+
+The service seccomp allowlist explicitly includes `getitimer` and `setitimer`, required by the bounded KVM_RUN wall-clock cancellation path, in addition to the system-service, network-I/O and ioctl syscall groups. Static service-profile tests enforce these entries.
