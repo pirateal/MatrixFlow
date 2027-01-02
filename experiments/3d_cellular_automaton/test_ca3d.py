@@ -1,11 +1,13 @@
 import unittest
 from pathlib import Path
+import tempfile
+import xml.etree.ElementTree as ET
 import sys
 
 from ca3d import (
     initialize, run_partitioned, step_reference, split_blocks,
     step_partitioned, assemble_blocks, pack_fp4 as runner_pack_fp4, unpack_fp4,
-    build_worker_payload, worker_result_to_block,
+    build_worker_payload, worker_result_to_block, write_vti,
 )
 
 
@@ -22,6 +24,20 @@ class CellularAutomaton3DTests(unittest.TestCase):
         histogram = [final.count(value) for value in range(16)]
         self.assertEqual(sum(histogram), len(final))
         self.assertTrue(all(count >= 0 for count in histogram))
+
+    def test_vti_export_contains_full_voxel_volume(self):
+        dims = (4, 4, 4)
+        cells = initialize(*dims, seed=19)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ca3d.vti"
+            write_vti(str(path), cells, dims)
+            root = ET.parse(path).getroot()
+            piece = root.find(".//Piece")
+            self.assertEqual(piece.attrib["Extent"], "0 4 0 4 0 4")
+            data = root.find(".//DataArray")
+            values = [int(value) for value in (data.text or "").split()]
+            self.assertEqual(len(values), 64)
+            self.assertEqual(values, list(cells))
 
     def test_zero_steps_preserves_state(self):
         initial = initialize(8, 8, 8, seed=7)
