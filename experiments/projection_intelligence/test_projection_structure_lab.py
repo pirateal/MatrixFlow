@@ -61,7 +61,7 @@ def test_global_and_local_relation_operators_are_distinct_and_finite() -> None:
     local_key = relation_key(
         subject, 0, "axis_local",
         dataset["global_relations"], dataset["local_kernels"],
-        dataset["local_feedback_masks"]
+        dataset["local_feedback_masks"], dataset["factorized_feedback"]
     )
     assert np.isfinite(global_key).all()
     assert np.isfinite(local_key).all()
@@ -133,4 +133,4 @@ if __name__ == "__main__":
              if name.startswith("test_") and callable(fn)]
     for fn in tests:
         fn()
-    print(f"{len(tests)} PIL-003 structural tests passed.")
+    print(f"{len(tests)} PIL-004 projection-structure tests passed.")
