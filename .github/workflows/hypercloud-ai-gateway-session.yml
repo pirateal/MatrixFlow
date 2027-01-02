@@ -107,13 +107,17 @@ jobs:
             echo
             echo "Configure a remote Streamable HTTP MCP server using the endpoint and private token. Never publish the token."
           } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$URL/mcp" > "$RUNNER_TEMP/hypercloud/private/endpoint.txt"
+          chmod 600 "$RUNNER_TEMP/hypercloud/private/endpoint.txt"
           echo "Verified temporary HyperCloud MCP endpoint: $URL/mcp"
 
       - name: Upload private MCP login
         uses: actions/upload-artifact@v4
         with:
           name: hypercloud-mcp-login
-          path: ${{ runner.temp }}/hypercloud/private/mcp-token.txt
+          path: |
+            ${{ runner.temp }}/hypercloud/private/mcp-token.txt
+            ${{ runner.temp }}/hypercloud/private/endpoint.txt
           retention-days: 1
           if-no-files-found: error
 
