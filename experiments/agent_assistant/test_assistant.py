@@ -125,7 +125,7 @@ class AgentServiceTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_task_plan_records_model_and_safe_tool_trace(self):
-        task = self.store.create_task("Research matrix computation and propose a plan.")
+        task = self.store.create_task("Research matrix computation and propose a plan.", allow_public_tools=True)
         claimed = self.store.claim_task()
         model = OllamaClient("http://127.0.0.1:11434", "fake-model")
         service = AgentService(self.store, model)
@@ -155,6 +155,27 @@ class AgentServiceTests(unittest.TestCase):
         self.assertEqual(len(messages), 2)
         self.assertIn("Research matrix", messages[0]["content"])
         self.assertIn("prepared a task breakdown", messages[1]["content"])
+
+    def test_task_without_public_tool_consent_skips_model_tool_requests(self):
+        task = self.store.create_task("Research private project details.")
+        claimed = self.store.claim_task()
+        model = OllamaClient("http://127.0.0.1:11434", "fake-model")
+        service = AgentService(self.store, model)
+        plan = good_plan()
+        plan["tool_requests"] = [{
+            "name": "public.research_search",
+            "arguments": {"query": "matrix computation"},
+            "reason": "Possible background context.",
+        }]
+        with patch.object(model, "plan", return_value=(validate_plan(plan), {
+            "provider": "Ollama (local CPU)", "model": "fake-model", "elapsed_ms": 12,
+            "response_chars": 500,
+        })), patch("server.PublicApiExecutor.execute") as execute:
+            service._process_task(claimed)
+        self.assertEqual(execute.call_count, 0)
+        result = self.store.get_task(task["id"])
+        self.assertEqual(result["plan"]["tool_results"][0]["status"], "skipped_permission")
+        self.assertIn("tool.skipped", [e["event"] for e in self.store.events(task["id"])])
 
     def test_invalid_model_plan_fails_task_honestly(self):
         task = self.store.create_task("Build a task breakdown.")
