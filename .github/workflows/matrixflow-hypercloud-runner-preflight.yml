@@ -1,0 +1,69 @@
+name: MatrixFlow HyperCloud Runner Preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-runner-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: Inventory ${{ matrix.architecture }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: x86_64
+            runner: ubuntu-24.04
+            expected_arch: x86_64
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+            expected_arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Inspect ephemeral runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== MatrixFlow HyperCloud runner preflight ==="
+          echo "Architecture target: ${{ matrix.architecture }}"
+          echo "GitHub runner: ${{ runner.name }}"
+          echo "OS: ${{ runner.os }}"
+          echo "Image OS: ${{ runner.image.os }}"
+          echo "Image version: ${{ runner.image.version }}"
+          echo
+          echo "=== Host ==="
+          uname -a
+          printf 'machine_arch='
+          uname -m
+          printf 'logical_cpus='
+          getconf _NPROCESSORS_ONLN
+          printf 'memory_kib='
+          awk '/MemTotal/ {print $2}' /proc/meminfo
+          printf 'root_filesystem='
+          df -h / | awk 'NR==2 {print $2 " total, " $4 " available"}'
+          echo
+          echo "=== CPU ==="
+          lscpu
+          echo
+          echo "=== Python ==="
+          python3 --version
+          python3 - <<'PY'
+          import os, platform, sys
+          print("python_executable=", sys.executable)
+          print("python_architecture=", platform.machine())
+          print("os_cpu_count=", os.cpu_count())
+          PY
+          actual_arch="$(uname -m)"
+          expected_arch="${{ matrix.expected_arch }}"
+          if [[ "$actual_arch" != "$expected_arch" ]]; then
+            echo "Architecture mismatch: expected $expected_arch, got $actual_arch" >&2
+            exit 1
+          fi
+          echo
+          echo "PREFLIGHT_RESULT=PASS"
