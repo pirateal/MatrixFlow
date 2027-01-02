@@ -6,7 +6,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 
 ## Current verified baseline
 
-Latest complete two-architecture CI: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530) — success on x86-64 and ARM64. The optional physical-KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
+Latest complete two-architecture CI: [run 53255753155](https://github.com/pirateal/MatrixFlow/actions/runs/53255753155) — success on x86-64 and ARM64. It includes stateful resource-lifecycle fuzzing and a live SO_PEERCRED rejection/recovery test. The optional physical-KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
 
 - [x] Native C11 x86-64 and AArch64 KVM backends compile with strict warnings.
 - [x] Fixed guest execution paths exist: x86-64 PIO value 42 then HLT; AArch64 MMIO write value 42.
@@ -57,12 +57,13 @@ Latest complete two-architecture CI: [run 53254750530](https://github.com/pirate
    - [x] Add coverage-guided fuzzing of the control protocol request framing and command-dispatch path.
    - [x] Added a Clang libFuzzer target that drives the actual `serve_client` socket parser/dispatcher through a socketpair, with KVM syscalls stubbed unavailable, ASan/UBSan and 100,000 runs per architecture.
    - [x] Added a separate ABI header/memory-slot field validator fuzzer with ASan/UBSan and 50,000 runs per architecture.
-   - [ ] Extend fuzzing to the daemon accept loop, peer-credential checks, concurrent clients and longer stateful VM lifecycle sequences.
+   - [ ] Extend coverage-guided fuzzing to the outer daemon accept loop and concurrent-client scheduling; the current daemon remains single-threaded.
+   - [x] Add stateful control-dispatch fuzz sequence for VM create → RAM allocate → memory-slot set → busy-free rejection → slot remove → RAM free → VM destroy, with fake KVM fd/ioctl responses and real VMM allocator/ownership logic under ASan/UBSan.
    - [x] Added a two-second wall-clock bound to every KVM_RUN ioctl. SIGALRM interrupts a stalled KVM_RUN and returns -ETIMEDOUT; the mock suite verifies a deliberately non-returning KVM_RUN is interrupted. The daemon is single-threaded and the timeout uses process-wide ITIMER_REAL.
    - [x] Added a deterministic one-million-iteration ABI header/memory-slot validator mutation regression, built and run with AddressSanitizer and UndefinedBehaviorSanitizer (`make abi-fuzz-test`). This checks that every accepted mutated structure still satisfies the validator invariants; it is a regression harness, not coverage-guided fuzzing and not a substitute for socket-state-machine fuzzing.
    - [x] Added optional systemd service profile using dedicated `matrixflow-vmm` account, `kvm` supplementary group, `/dev/kvm`-only device access, AF_UNIX-only sockets, systemd seccomp syscall filtering, and filesystem/process hardening; four static profile tests are part of `make test`.
    - [x] Added CI installation of the unit and `systemd-analyze verify` syntax validation on both architecture runners.
-   - [x] Added an unprivileged dedicated-account runtime smoke test on both architectures: launch the control daemon as `matrixflow-vmm`, verify mode-0600 socket ownership, issue QUERY from the same UID, and verify graceful SIGTERM socket cleanup.
+   - [x] Added an unprivileged dedicated-account runtime smoke test on both architectures: launch the control daemon as `matrixflow-vmm`, verify mode-0600 socket ownership, issue QUERY from the same UID, temporarily relax socket mode to prove a different UID is rejected by SO_PEERCRED, verify the daemon serves the legitimate UID again, and verify graceful SIGTERM socket cleanup.
    - [ ] Install and activate the actual systemd unit on real target hosts, then validate the systemd sandbox/device policy at runtime; hosted CI does not boot a systemd service manager or expose KVM. Do not accept arbitrary guest content until deployment and security review are complete.
    - Document that this prototype is not a production hypervisor and does not support untrusted guest images.
 
@@ -190,3 +191,12 @@ The CI workflow now installs the built control binary and service unit, creates 
 The hardened service seccomp allowlist explicitly permits `getitimer` and `setitimer` for the KVM_RUN wall-clock deadline handler; static profile tests assert both entries. The latest workflow will re-run systemd unit parser validation with this tightened allowlist.
 
 The latest CI run also verifies that the hardened service seccomp allowlist explicitly permits the `getitimer` and `setitimer` calls used by vCPU run deadlines: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530), both architecture jobs successful.
+
+
+## Stateful resource-lifecycle fuzzing and peer-credential runtime test — 2027-01-02
+
+The control-dispatch libFuzzer harness now executes a successful stateful resource lifecycle on every mutation iteration. Its fake KVM shim permits VM creation and memory-slot ioctls without requiring /dev/kvm; the actual dispatcher, VMM RAM allocator, opaque backing-token ownership, slot registration/removal, busy-free protection, and VM teardown run unchanged. Each iteration asserts that guest RAM accounting returns to zero and no VM remains registered. Arbitrary fuzzed frames are then sent through the same socketpair dispatch path. The harness runs 100,000 mutations per architecture under ASan/UBSan.
+
+The dedicated-account service runtime smoke test now also temporarily makes the Unix socket world-connectable, attempts a QUERY from the unprivileged `nobody` account, verifies the peer-credential check closes the unauthorized connection, restores mode 0600, and verifies a valid same-UID QUERY succeeds afterward. This demonstrates SO_PEERCRED enforcement independently of filesystem socket permissions.
+
+[Run 53255753155](https://github.com/pirateal/MatrixFlow/actions/runs/53255753155) passed on Ubuntu x86-64 and ARM64 with these changes. The remaining items requiring external hosts are still real KVM execution and activation of the actual systemd unit under a running systemd manager. The accept-loop/concurrent-client fuzzing remains open.
