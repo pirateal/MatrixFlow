@@ -14,6 +14,10 @@ class RunnerTaskTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["execution_device"], "CPU")
         self.assertGreaterEqual(result["logical_cpus"], 1)
+        self.assertIn("cpu_model", result)
+        self.assertIn("memory_total_bytes", result)
+        self.assertIn("cache_bytes_by_level", result)
+        self.assertIn("cpu_features", result)
 
     def test_cpu_benchmark(self):
         result = runner_task.execute("matrixflow.cpu_benchmark", {
