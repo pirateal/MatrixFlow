@@ -6,6 +6,7 @@ from .controller import ControllerServer
 from .worker import WorkerServer
 from .protocol import request_json
 from .memory_fabric import build_manifest,transfer_plan,verify_remote_chunk
+from .fp4_kernels import pack_nibbles,unpack_nibbles,add_packed,matmul as fp4_matmul
 KEY="matrixflow-test-shared-key-000000000000000000000000"
 def free_port():
     s=socket.socket(); s.bind(("127.0.0.1",0)); p=s.getsockname()[1]; s.close(); return p
@@ -32,6 +33,11 @@ def run():
                 info["free_memory_bytes"]=8*1024**3; info["total_memory_bytes"]=16*1024**3
                 request_json(base+"/v1/register",info,key=KEY); worker_records.append(info)
             assert len(request_json(base+"/v1/workers")["workers"])==2
+            packed_a=pack_nibbles([15,1,7,8,2]); packed_b=pack_nibbles([1,2,10,9,14])
+            assert unpack_nibbles(add_packed(packed_a,packed_b,5),5)==[0,3,1,1,0]
+            assert fp4_matmul([[1,2],[3,4]],[[5,6],[7,8]])==[[19,22],[43,50]]
+            fp4=request_json(base+"/v1/dispatch",{"task":{"op":"fp4_matmul","input":{"a":[[1,2],[3,4]],"b":[[5,6],[7,8]]}}},key=KEY)
+            assert fp4["result"]["result"]["c"]==[[19,22],[43,50]]
             r=request_json(base+"/v1/dispatch",{"task":{"op":"fp4_add","input":{"a":[15,1,7],"b":[1,2,10]}}},key=KEY)
             assert r["result"]["result"]["values"]==[0,3,1]
             p=request_json(base+"/v1/pipeline",{"values":[-2,1,3],"stages":[{"op":"scale","factor":2},{"op":"relu"},{"op":"bias","bias":1}]},key=KEY)
@@ -58,7 +64,7 @@ def run():
             req=urllib.request.Request(base+"/v1/register",data=b"{}",headers={"Content-Type":"application/json"})
             try: urllib.request.urlopen(req,timeout=3); raise AssertionError("unsigned request accepted")
             except urllib.error.HTTPError as exc: assert exc.code==401
-            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","cross_worker_pipeline","parallel_expert_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
+            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel","cross_worker_pipeline","parallel_expert_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
         finally:
             for server in [c,mock]+workers: server.shutdown(); server.server_close()
 if __name__=="__main__": run()
