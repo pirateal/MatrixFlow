@@ -1,0 +1,26 @@
+name: HyperCloud AI Runner Unit Tests
+
+on:
+  push:
+    branches:
+      - hypercloud-ai-runner-mainline-pr
+    paths:
+      - experiments/hypercloud/runner_task.py
+      - experiments/hypercloud/test_runner_task.py
+      - .github/workflows/hypercloud-ai-runner-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run fixed CPU executor tests
+        working-directory: experiments/hypercloud
+        run: python3 -m unittest -v test_runner_task
