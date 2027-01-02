@@ -7,6 +7,13 @@ const json = (value, status = 200) => new Response(JSON.stringify(value), {
 });
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 const enc = (s) => new TextEncoder().encode(s);
+async function readJson(request, maxBytes) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes) throw new Error("body_too_large");
+  const text = await request.text();
+  if (enc(text).length > maxBytes) throw new Error("body_too_large");
+  return JSON.parse(text);
+}
 async function sha256(s) {
   const digest = await crypto.subtle.digest("SHA-256", enc(s));
   return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -89,7 +96,7 @@ export default {
       if (!env.CALLBACK_SECRET || request.headers.get("authorization") !== "Bearer " + env.CALLBACK_SECRET)
         return json({ error: "unauthorized" }, 401);
       let body;
-      try { body = await request.json(); } catch { return json({ error: "invalid_json" }, 400); }
+      try { body = await readJson(request, 65536); } catch (error) { return json({ error: error.message === "body_too_large" ? "request_too_large" : "invalid_json" }, error.message === "body_too_large" ? 413 : 400); }
       if (!body || typeof body.task_id !== "string" || !/^[a-f0-9-]{36}$/.test(body.task_id) ||
           !["succeeded", "failed"].includes(body.state) || !body.result || typeof body.result !== "object")
         return json({ error: "invalid_result" }, 400);
@@ -105,7 +112,7 @@ export default {
       if (!principal) return json({ error: "unauthorized" }, 401);
       if (principal.forbidden) return json({ error: "insufficient_scope" }, 403);
       let body;
-      try { body = await request.json(); } catch { return json({ error: "invalid_json" }, 400); }
+      try { body = await readJson(request, 8192); } catch { return json({ error: "invalid_json" }, 400); }
       if (!body || Object.keys(body).sort().join(",") !== "architecture,payload,task_type" ||
           !TASKS.has(body.task_type) || !ARCHES.has(body.architecture) || !validPayload(body.task_type, body.payload))
         return json({ error: "task_request_not_allowed" }, 400);
@@ -151,7 +158,7 @@ export default {
       if (!env.PROVISIONING_SECRET || request.headers.get("authorization") !== "Bearer " + env.PROVISIONING_SECRET)
         return json({ error: "unauthorized" }, 401);
       let body;
-      try { body = await request.json(); } catch { return json({ error: "invalid_json" }, 400); }
+      try { body = await readJson(request, 8192); } catch { return json({ error: "invalid_json" }, 400); }
       if (!body || typeof body.identity !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(body.identity))
         return json({ error: "invalid_identity" }, 400);
       const allowed = ["status:read", "tasks:submit", "tasks:read"];
