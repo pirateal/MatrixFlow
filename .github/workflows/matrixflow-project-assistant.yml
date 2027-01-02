@@ -1,8 +1,12 @@
 name: MatrixFlow Project Assistant — Open 30-Minute CPU Session
 
 on:
-  # Launching a live public session is an explicit action. Code pushes must not
-  # start a replacement session and terminate the one currently being used.
+  # Launching a live public session is normally explicit. A single dedicated
+  # sentinel path is also used for this one-time end-to-end swarm launch.
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - "experiments/agent_assistant/launch/EIGHT_AGENT_SESSION"
   workflow_dispatch:
     inputs:
       model:
@@ -238,10 +242,12 @@ jobs:
 
           GH_TOKEN="${{ github.token }}" gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Includes bounded static project builder; no shell or GitHub writes."
           python - "$RUNNER_TEMP/matrixflow-worker-connection.json" "$DASH_URL" "$WORKER_TOKEN" <<'PY'
-          import json,sys,time
+          import json,os,sys,time
           path,url,token=sys.argv[1:]
+          duration=int(os.environ.get("MATRIXFLOW_SESSION_MINUTES","30"))
           with open(path,"w",encoding="utf-8") as f:
-              json.dump({"controller_url":url,"worker_token":token,"created_at":time.time()},f)
+              json.dump({"controller_url":url,"worker_token":token,"created_at":time.time(),
+                         "expires_at":time.time()+duration*60},f)
           PY
           echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY $DASH_URL"
 
@@ -265,3 +271,108 @@ jobs:
           for f in "$RUNNER_TEMP/assistant.pid" "$RUNNER_TEMP/tunnel.pid" "$RUNNER_TEMP/ollama.pid"; do
             if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
           done
+
+  worker:
+    name: "Remote ${{ matrix.agent.id }} · ${{ matrix.agent.role }}"
+    if: ${{ github.event_name == 'push' || inputs.enable_swarm == true }}
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        agent:
+          - { id: "agent-01", role: "systems architect", model: "qwen2.5-coder:3b" }
+          - { id: "agent-02", role: "performance engineer", model: "deepseek-coder:1.3b" }
+          - { id: "agent-03", role: "Python implementation specialist", model: "phi3:mini" }
+          - { id: "agent-04", role: "distributed systems specialist", model: "llama3.2:3b" }
+          - { id: "agent-05", role: "security reviewer", model: "granite3.1-dense:2b" }
+          - { id: "agent-06", role: "testing and QA engineer", model: "qwen2.5:1.5b" }
+          - { id: "agent-07", role: "user interface engineer", model: "gemma2:2b" }
+          - { id: "agent-08", role: "independent critic", model: "smollm2:1.7b" }
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      HIP_VISIBLE_DEVICES: "-1"
+      ROCR_VISIBLE_DEVICES: "-1"
+      OLLAMA_HOST: "http://127.0.0.1:11434"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "15m"
+      MATRIXFLOW_WORKER_ID: ${{ matrix.agent.id }}
+      MATRIXFLOW_WORKER_ROLE: ${{ matrix.agent.role }}
+      SWARM_MODEL: ${{ matrix.agent.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and warm the CPU-only specialist model
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull "$SWARM_MODEL"
+          curl -fsS http://127.0.0.1:11434/api/chat -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$SWARM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply CPU_READY\"}],\"stream\":false}" >/dev/null
+      - name: Wait for the live controller connection artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os,time,urllib.request
+          url="https://api.github.com/repos/%s/actions/runs/%s/artifacts"%(os.environ["GH_REPOSITORY"],os.environ["GH_RUN_ID"])
+          headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"}
+          for attempt in range(180):
+              req=urllib.request.Request(url,headers=headers)
+              with urllib.request.urlopen(req,timeout=15) as response: data=json.load(response)
+              found=next((a for a in data.get("artifacts",[]) if a.get("name")=="matrixflow-controller-worker-connection" and not a.get("expired")),None)
+              if found:
+                  print("MATRIXFLOW_CONTROLLER_ARTIFACT_READY",found["id"])
+                  break
+              time.sleep(5)
+          else:
+              raise SystemExit("Controller connection artifact did not appear within 15 minutes.")
+          PY
+      - name: Download the temporary controller connection
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/matrixflow-controller-connection
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Configure authenticated worker connection
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/matrixflow-controller-connection/matrixflow-worker-connection.json" <<'PY'
+          import json,os,sys,time
+          with open(sys.argv[1],encoding="utf-8") as f: data=json.load(f)
+          token=data["worker_token"]; url=data["controller_url"]
+          remaining=int((float(data["expires_at"])-time.time())/60)
+          if remaining<1: raise SystemExit("Controller session has already expired.")
+          print("::add-mask::"+token)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write("MATRIXFLOW_CONTROLLER_URL="+url+"\n")
+              f.write("MATRIXFLOW_WORKER_TOKEN="+token+"\n")
+              f.write("WORKER_MINUTES="+str(min(35,remaining))+"\n")
+          print("WORKER_CONNECTION_CONFIGURED",{"controller":url,"remaining_minutes":remaining})
+          PY
+      - name: Register and serve remote jobs over authenticated HTTPS
+        run: |
+          set -euo pipefail
+          python experiments/agent_assistant/worker_daemon.py \
+            --url "$MATRIXFLOW_CONTROLLER_URL" \
+            --worker-id "$MATRIXFLOW_WORKER_ID" \
+            --role "$MATRIXFLOW_WORKER_ROLE" \
+            --model "$SWARM_MODEL" \
+            --minutes "$WORKER_MINUTES"
