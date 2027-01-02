@@ -13,12 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-autonomous-ai-capability-lab-\${{ github.ref }}
+  group: matrixflow-autonomous-ai-capability-lab-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   capability:
-    name: "\${{ matrix.model }} / CPU-only / tool-use"
+    name: "${{ matrix.model }} / CPU-only / tool-use"
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -35,7 +35,7 @@ jobs:
           - model: smollm2:1.7b
             label: smollm2-17b
     env:
-      MODEL: \${{ matrix.model }}
+      MODEL: ${{ matrix.model }}
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_NO_CLOUD: "1"
       CUDA_VISIBLE_DEVICES: ""
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Record CPU-only runner inventory
         shell: bash
@@ -112,7 +112,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-ai-capability-\${{ matrix.label }}-\${{ github.run_id }}
+          name: matrixflow-ai-capability-${{ matrix.label }}-${{ github.run_id }}
           path: |
             results/
             workspace/
