@@ -185,3 +185,6 @@ The CI workflow now installs the built control binary and service unit, creates 
 ## Latest complete qualification summary
 
 [Run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811) passed both architecture jobs with the coverage-guided socket-dispatch fuzzer, ABI mutation fuzzer, wall-clock KVM_RUN timeout regression, systemd unit parser validation and dedicated-account control-service runtime smoke test. Physical KVM hardware jobs remained skipped. `main` has not been changed; development remains isolated on `matrixflow-native-kvm-vmm-v1`.
+
+
+The hardened service seccomp allowlist explicitly permits `getitimer` and `setitimer` for the KVM_RUN wall-clock deadline handler; static profile tests assert both entries. The latest workflow will re-run systemd unit parser validation with this tightened allowlist.
