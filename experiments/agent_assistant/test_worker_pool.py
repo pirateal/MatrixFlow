@@ -65,6 +65,16 @@ class WorkerPoolTests(unittest.TestCase):
         later=self.pool.get_job(job["job_id"],last_id)
         self.assertEqual([c["content"] for c in later["chunks"]],["b"])
 
+    def test_queued_job_reassigned_when_worker_goes_offline(self):
+        self.pool.register("a1","first","tiny")
+        self.pool.register("a2","backup","tiny")
+        job=self.pool.create_job("hello","a1")
+        with self.pool.connect() as db:
+            db.execute("UPDATE pool_workers SET last_seen=0 WHERE worker_id='a1'")
+        claimed=self.pool.claim("a2")
+        self.assertEqual(claimed["job_id"],job["job_id"])
+        self.assertEqual(claimed["worker_id"],"a2")
+
     def test_failure_is_reported(self):
         self.pool.register("a1","one","tiny")
         job=self.pool.create_job("hello","a1")
