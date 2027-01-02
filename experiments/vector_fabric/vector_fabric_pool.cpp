@@ -61,6 +61,32 @@ static void tile_per_frame(const std::vector<Primitive>&s,Frame&f,const Bins&b,u
  for(auto&t:ts)t.join();
 }
 static void direct(const std::vector<Primitive>&s,Frame&f,unsigned n){n=std::max(1u,std::min(n,static_cast<unsigned>(f.h)));std::vector<std::thread>ts;for(unsigned i=0;i<n;++i){int y0=static_cast<uint64_t>(f.h)*i/n,y1=static_cast<uint64_t>(f.h)*(i+1)/n;ts.emplace_back([&,y0,y1]{for(auto&p:s)paint(p,f,0,y0,f.w,y1);});}for(auto&t:ts)t.join();}
+static void reset_frame(Frame&f){std::fill(f.pixels.begin(),f.pixels.end(),0xff101820u);}
+static void rebuild_bins(const std::vector<Primitive>&s,const Frame&f,Bins&b){
+ for(auto&v:b.lists)v.clear();b.refs=0;b.nonempty=0;auto a=Clock::now();
+ for(uint32_t i=0;i<s.size();++i){const auto&p=s[i];int l=std::max(0,p.x),t=std::max(0,p.y),r=std::min(f.w,p.x+p.w),z=std::min(f.h,p.y+p.h);if(l>=r||t>=z)continue;int x0=l/b.tile,y0=t/b.tile,x1=(r-1)/b.tile,y1=(z-1)/b.tile;for(int y=y0;y<=y1;++y)for(int x=x0;x<=x1;++x)b.lists[static_cast<size_t>(y)*b.cols+x].push_back(i);}
+ b.build_ms=std::chrono::duration<double,std::milli>(Clock::now()-a).count();for(auto&v:b.lists){b.refs+=v.size();if(!v.empty())++b.nonempty;}
+}
+static uint64_t morton_code(unsigned x,unsigned y){uint64_t z=0;for(unsigned i=0;i<32;++i){z|=static_cast<uint64_t>((x>>i)&1u)<<(2*i);z|=static_cast<uint64_t>((y>>i)&1u)<<(2*i+1);}return z;}
+static std::vector<size_t> tile_order(const Bins&b,bool morton){std::vector<size_t> ids(b.lists.size());for(size_t i=0;i<ids.size();++i)ids[i]=i;if(morton)std::stable_sort(ids.begin(),ids.end(),[&](size_t a,size_t c){return morton_code(a%b.cols,a/b.cols)<morton_code(c%b.cols,c/b.cols);});return ids;}
+static double render_order(const std::vector<Primitive>&s,Frame&f,const Bins&b,const std::vector<size_t>&order,WorkerPool&pool){
+ auto a=Clock::now();pool.parallel_for(order.size(),[&](size_t k){size_t id=order[k];const auto&v=b.lists[id];if(v.empty())return;int tx=id%b.cols,ty=id/b.cols,x0=tx*b.tile,y0=ty*b.tile;for(uint32_t i:v)paint(s[i],f,x0,y0,std::min(f.w,x0+b.tile),std::min(f.h,y0+b.tile));});return std::chrono::duration<double,std::milli>(Clock::now()-a).count();
+}
+static void run_reuse_case(int w,int h,int count,int profile,unsigned n,int tile,int reps,WorkerPool&pool){
+ auto scene=make_scene(w,h,count,profile);Frame frame(w,h),reference(w,h);Bins bins;bins.tile=tile;bins.cols=(w+tile-1)/tile;bins.rows=(h+tile-1)/tile;bins.lists.resize(static_cast<size_t>(bins.cols)*bins.rows);
+ rebuild_bins(scene,frame,bins);auto row=tile_order(bins,false),morton=tile_order(bins,true);
+ std::vector<double> rebuild_ms,row_ms,morton_ms;
+ for(int r=0;r<reps+1;++r){
+  auto moving=scene;for(size_t i=0;i<moving.size();++i){if((i%4)==0){moving[i].x=(moving[i].x+13+r*7)%std::max(1,w-moving[i].w);moving[i].y=(moving[i].y+9+r*5)%std::max(1,h-moving[i].h);}}
+  reset_frame(reference);direct(moving,reference,n);uint64_t check=reference.checksum();
+  reset_frame(frame);auto a=Clock::now();rebuild_bins(moving,frame,bins);double rb=std::chrono::duration<double,std::milli>(Clock::now()-a).count();
+  row=tile_order(bins,false);morton=tile_order(bins,true);
+  reset_frame(frame);double rt=render_order(moving,frame,bins,row,pool);if(frame.checksum()!=check)std::exit(13);
+  reset_frame(frame);double mt=render_order(moving,frame,bins,morton,pool);if(frame.checksum()!=check)std::exit(14);
+  if(r){rebuild_ms.push_back(rb);row_ms.push_back(rt);morton_ms.push_back(mt);}
+ }
+ std::cout<<"REUSE,"<<w<<"x"<<h<<","<<count<<","<<profile<<","<<n<<","<<tile<<","<<std::fixed<<std::setprecision(3)<<med(rebuild_ms)<<","<<med(row_ms)<<","<<med(morton_ms)<<","<<med(rebuild_ms)+med(row_ms)<<","<<med(rebuild_ms)+med(morton_ms)<<","<<bins.nonempty<<","<<bins.refs<<"\n";
+}
 static double med(std::vector<double>v){std::sort(v.begin(),v.end());return v[v.size()/2];}
 static void run_case(int w,int h,int count,int profile,unsigned n,int tile,int reps,WorkerPool&pool,double startup){
  auto s=make_scene(w,h,count,profile);Frame ref(w,h);direct(s,ref,n);uint64_t expected=ref.checksum();Bins bins=build_bins(s,ref,tile);
@@ -79,4 +105,6 @@ int main(int argc,char**argv){unsigned n=4;int reps=5;bool quick=false;for(int i
  std::cout<<"resolution,primitives,profile,threads,tile_px,direct_mt_ms,threaded_tile_ms,pool_render_ms,bin_ms,pool_total_ms,direct_over_pool_total,pool_startup_ms,nonempty_tiles,primitive_tile_refs,checksum\n";
  const int sizes[]={64,128,256};const int widths[]={640,1280,1920,3840},heights[]={360,720,1080,2160},counts[]={500,1000,1800,3000};int lim=quick?1:4,profiles=quick?1:3;
  for(int r=0;r<lim;++r)for(int profile=0;profile<profiles;++profile)for(int tile:sizes)mvf::run_case(widths[r],heights[r],counts[r],profile,n,tile,reps,pool,startup);
+ std::cout<<"mode,resolution,primitives,profile,threads,tile_px,bin_rebuild_ms,row_pool_ms,morton_pool_ms,row_total_ms,morton_total_ms,nonempty_tiles,primitive_tile_refs\\n";
+ for(int r=0;r<lim;++r)for(int profile=0;profile<profiles;++profile)for(int tile:sizes)mvf::run_reuse_case(widths[r],heights[r],counts[r],profile,n,tile,reps,pool);
 }
