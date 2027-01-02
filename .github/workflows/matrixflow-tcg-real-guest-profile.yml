@@ -106,8 +106,8 @@ jobs:
           PY
       - name: Classify profiled translated blocks with fail-closed MatrixFlow policy
         run: |
-          python3 experiments/hypercloud/tcg_profile/matrixflow_tb_eligibility.py \\
-            --arch "$GUEST_ARCH" --profile tcg-profile-results/profile.jsonl \\
+          python3 experiments/hypercloud/tcg_profile/matrixflow_tb_eligibility.py \
+            --arch "$GUEST_ARCH" --profile tcg-profile-results/profile.jsonl \
             | tee tcg-profile-results/eligibility.json
           python3 - <<'PY'
           import json
