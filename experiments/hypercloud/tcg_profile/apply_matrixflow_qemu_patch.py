@@ -93,9 +93,12 @@ def main():
            int(_macro(args.dispatch_config, "MF_QEMU_MATRIXFLOW_RESUME_PC"), 0)))
 
 def _macro(path, name):
+    import re
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.startswith("#define " + name + " "):
-            return line.split()[-1]
+            match = re.search(r"UINT64_C\\((0x[0-9a-fA-F]+|[0-9]+)\\)", line)
+            if match:
+                return match.group(1)
     raise SystemExit(f"missing generated dispatch macro: {name}")
 
 if __name__ == "__main__":
