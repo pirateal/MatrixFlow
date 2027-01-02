@@ -1,4 +1,4 @@
-name: Archive deep retrieval probe
+name: Topic archive retrieval probe
 
 on:
   push:
@@ -10,107 +10,123 @@ permissions:
   contents: read
 
 jobs:
-  deep-retrieval:
+  topic-retrieval:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - name: Retrieve actual records and sample content
+      - name: Search topics and retrieve permitted samples
         run: |
           python - <<'PY'
-          import json, time, urllib.parse, urllib.request, urllib.error
+          import json, time, urllib.parse, urllib.request, urllib.error, re
           from pathlib import Path
 
-          UA = "MatrixFlow-ArchiveProbe/1.1 (research access test)"
-          def get(url, timeout=35, retries=2, limit=2_000_000):
-              last = None
-              for attempt in range(retries + 1):
+          UA = "MatrixFlow-TopicArchiveProbe/1.0 (research retrieval test)"
+          OUT = Path("topic_archive_results")
+          OUT.mkdir(exist_ok=True)
+          results = {"runner":"GitHub-hosted Ubuntu", "utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()), "topics":[], "downloads":[]}
+
+          def get(url, timeout=25, limit=3_000_000):
+              req=urllib.request.Request(url,headers={"User-Agent":UA,"Accept":"application/json, text/plain, video/*, */*"})
+              with urllib.request.urlopen(req,timeout=timeout) as r:
+                  data=r.read(limit)
+                  return r.status,r.headers.get("Content-Type",""),data
+
+          def api_json(url):
+              status,ctype,raw=get(url)
+              return status,ctype,json.loads(raw)
+
+          def ia_search(query, rows=5):
+              url="https://archive.org/advancedsearch.php?"+urllib.parse.urlencode({
+                  "q":query,"fl[]":["identifier","title","creator","year","mediatype","licenseurl","rights"],
+                  "rows":rows,"output":"json","sort[]":"downloads desc"
+              },doseq=True)
+              st,ct,d=api_json(url)
+              return {"url":url,"http_status":st,"total":d["response"]["numFound"],"docs":d["response"]["docs"]}
+
+          def wiki_search(term):
+              url="https://en.wikipedia.org/w/api.php?"+urllib.parse.urlencode({"action":"query","list":"search","srsearch":term,"srlimit":3,"format":"json"})
+              st,ct,d=api_json(url)
+              items=[]
+              for h in d.get("query",{}).get("search",[])[:3]:
+                  pu="https://en.wikipedia.org/w/api.php?"+urllib.parse.urlencode({"action":"query","pageids":h["pageid"],"prop":"extracts","explaintext":1,"exintro":1,"format":"json"})
+                  _,_,pd=api_json(pu)
+                  page=next(iter(pd.get("query",{}).get("pages",{}).values()),{})
+                  items.append({"title":h["title"],"snippet":re.sub("<[^>]+>","",h.get("snippet","")),"extract":page.get("extract","")[:1600]})
+              return {"url":url,"http_status":st,"articles":items}
+
+          def openlibrary(term):
+              url="https://openlibrary.org/search.json?"+urllib.parse.urlencode({"q":term,"fields":"key,title,author_name,first_publish_year,edition_count","limit":6})
+              st,ct,d=api_json(url)
+              return {"url":url,"http_status":st,"total":d.get("numFound"),"books":d.get("docs",[])[:6]}
+
+          def permitted(licenseurl, rights):
+              s=(str(licenseurl or "")+" "+str(rights or "")).lower()
+              return any(x in s for x in ["creativecommons.org/publicdomain","creativecommons.org/licenses/by/","creativecommons.org/licenses/by-sa/","creativecommons.org/zero/","public domain","public-domain"])
+
+          def inspect_and_download(doc, topic, kind):
+              ident=doc["identifier"]
+              meta_url="https://archive.org/metadata/"+urllib.parse.quote(ident)
+              st,ct,md=api_json(meta_url)
+              metadata=md.get("metadata",{})
+              lic=metadata.get("licenseurl") or doc.get("licenseurl")
+              rights=metadata.get("rights") or doc.get("rights")
+              files=md.get("files",[])
+              entry={"topic":topic,"identifier":ident,"title":doc.get("title"),"metadata_http":st,"licenseurl":lic,"rights":rights,"file_count":len(files)}
+              suffixes=(".txt",".djvu.txt") if kind=="text" else (".mp4",".webm",".ogv",".mov")
+              candidates=[]
+              for x in files:
+                  name=x.get("name","")
+                  try: size=int(x.get("size",0) or 0)
+                  except: size=0
+                  if name.lower().endswith(suffixes) and 0<size<(8_000_000 if kind=="text" else 30_000_000):
+                      candidates.append((size,name))
+              candidates.sort()
+              if candidates and permitted(lic,rights):
+                  size,name=candidates[0]
+                  file_url="https://archive.org/download/"+urllib.parse.quote(ident,safe="")+"/"+urllib.parse.quote(name,safe="/")
                   try:
-                      req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept":"application/json, text/plain, */*"})
-                      with urllib.request.urlopen(req, timeout=timeout) as r:
-                          return r.status, r.headers.get("Content-Type"), r.read(limit)
-                  except Exception as e:
-                      last = e
-                      if attempt < retries:
-                          time.sleep(2 ** attempt)
-              raise last
+                      _,ctype,body=get(file_url,timeout=50,limit=(8_000_000 if kind=="text" else 30_000_000))
+                      safe=re.sub(r"[^A-Za-z0-9._-]+","_",ident+"_"+name)
+                      (OUT/safe).write_bytes(body)
+                      entry.update(downloaded=True,file=name,bytes=len(body),content_type=ctype,local_file=str(OUT/safe))
+                      results["downloads"].append({"topic":topic,"identifier":ident,"file":name,"bytes":len(body),"licenseurl":lic,"rights":rights})
+                  except Exception as e: entry["download_error"]=repr(e)
+              else:
+                  entry["downloaded"]=False
+                  entry["download_reason"]="No small candidate file" if not candidates else "No explicit public-domain or Creative Commons permission found; metadata only"
+              return entry
 
-          out = {"test":"MatrixFlow archive deep retrieval", "utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()), "results":[]}
-          def record(name, url, fn):
-              x={"service":name,"url":url}
+          topics=[
+            ("esoteric books", "((title:esoteric OR title:occult OR title:hermetic OR title:mysticism) AND mediatype:texts)", "text"),
+            ("Blaise Pascal", '("Blaise Pascal" OR title:Pensees OR title:"Provincial Letters") AND mediatype:texts', "text"),
+            ("Isaac Newton", '("Isaac Newton" OR title:"Principia Mathematica" OR title:"Opticks") AND mediatype:texts', "text"),
+            ("1980s/1990s manga or anime clips", '((title:manga OR title:anime OR title:animation) AND year:[1980 TO 1999] AND mediatype:movies)', "video")
+          ]
+          for topic,q,kind in topics:
+              item={"topic":topic,"query":q,"kind":kind}
               try:
-                  status, ctype, raw = get(url)
-                  x.update(http_status=status, content_type=ctype, bytes_read=len(raw))
-                  fn(x, raw)
-              except urllib.error.HTTPError as e:
-                  x.update(http_status=e.code,error=str(e),body_preview=e.read(250).decode("utf-8","replace"))
-              except Exception as e:
-                  x["error"]=repr(e)
-              out["results"].append(x)
-              print(json.dumps(x,ensure_ascii=False))
+                  found=ia_search(q,rows=6)
+                  item.update(search_url=found["url"],http_status=found["http_status"],total_records=found["total"])
+                  item["records"]=[]
+                  for doc in found["docs"][:4]:
+                      try: item["records"].append(inspect_and_download(doc,topic,kind))
+                      except Exception as e: item["records"].append({"identifier":doc.get("identifier"),"title":doc.get("title"),"error":repr(e)})
+              except Exception as e: item["error"]=repr(e)
+              try:
+                  item["wikipedia"]=wiki_search(topic if topic!="1980s/1990s manga or anime clips" else "anime manga 1980s 1990s")
+              except Exception as e: item["wikipedia_error"]=repr(e)
+              if kind=="text":
+                  try: item["open_library"]=openlibrary(topic)
+                  except Exception as e: item["open_library_error"]=repr(e)
+              results["topics"].append(item)
+              print(json.dumps(item,ensure_ascii=False))
 
-          ia_url="https://archive.org/advancedsearch.php?"+urllib.parse.urlencode({"q":'title:"The Adventures of Tom Sawyer"',"fl[]":["identifier","title"],"rows":2,"output":"json"},doseq=True)
-          def ia(x,raw):
-              d=json.loads(raw); docs=d["response"]["docs"]; x["records_found"]=d["response"]["numFound"]; x["sample_titles"]=[z.get("title") for z in docs]
-              ident=docs[0]["identifier"]
-              _,_,mr=get("https://archive.org/metadata/"+urllib.parse.quote(ident),limit=4_000_000)
-              md=json.loads(mr); files=md.get("files",[])
-              x["metadata_identifier"]=md.get("metadata",{}).get("identifier")
-              candidates=[f for f in files if f.get("name","").lower().endswith((".txt",".djvu.txt")) and int(f.get("size",0) or 0)<20_000_000]
-              if candidates:
-                  name=candidates[0]["name"]
-                  _,_,body=get("https://archive.org/download/"+urllib.parse.quote(ident,safe="")+"/"+urllib.parse.quote(name,safe="/"),timeout=45,limit=120_000)
-                  x["content_file"]=name; x["content_bytes_sampled"]=len(body); x["content_preview"]=body[:500].decode("utf-8","replace")
-              else: x["content_retrieval"]="No small plain-text file listed for selected record"
-          record("internet_archive_search_and_content",ia_url,ia)
-
-          wiki_url="https://en.wikipedia.org/w/api.php?"+urllib.parse.urlencode({"action":"query","list":"search","srsearch":"Internet Archive","srlimit":1,"format":"json"})
-          def wiki(x,raw):
-              d=json.loads(raw); hits=d["query"]["search"]; x["titles"]=[h["title"] for h in hits]
-              if hits:
-                  pageid=hits[0]["pageid"]
-                  u="https://en.wikipedia.org/w/api.php?"+urllib.parse.urlencode({"action":"query","pageids":pageid,"prop":"extracts","explaintext":1,"exintro":1,"format":"json"})
-                  _,_,b=get(u); pages=json.loads(b)["query"]["pages"]; page=next(iter(pages.values()))
-                  x["article_extract"]=page.get("extract","")[:1200]
-          record("wikipedia_search_and_article_extract",wiki_url,wiki)
-
-          wd_url="https://www.wikidata.org/w/api.php?"+urllib.parse.urlencode({"action":"wbsearchentities","search":"Internet Archive","language":"en","format":"json","limit":1})
-          def wd(x,raw):
-              hits=json.loads(raw).get("search",[]); x["entities"]=hits
-              if hits:
-                  eid=hits[0]["id"]
-                  u="https://www.wikidata.org/w/api.php?"+urllib.parse.urlencode({"action":"wbgetentities","ids":eid,"props":"labels|descriptions","languages":"en","format":"json"})
-                  _,_,b=get(u); x["entity_record"]=json.loads(b).get("entities",{}).get(eid,{})
-          record("wikidata_entity_retrieval",wd_url,wd)
-
-          ol_url="https://openlibrary.org/search.json?"+urllib.parse.urlencode({"title":"The Adventures of Tom Sawyer","fields":"key,title,author_name,first_publish_year","limit":2})
-          def ol(x,raw):
-              d=json.loads(raw); docs=d.get("docs",[]); x["records_found"]=d.get("numFound"); x["books"]=docs
-              if docs and docs[0].get("key"):
-                  _,_,b=get("https://openlibrary.org"+docs[0]["key"]+".json")
-                  x["work_record"]=json.loads(b)
-          record("open_library_search_and_work_record",ol_url,ol)
-
-          guten_url="https://gutendex.com/books/?"+urllib.parse.urlencode({"search":"Tom Sawyer"})
-          def guten(x,raw):
-              d=json.loads(raw); hits=d.get("results",[]); x["records_found"]=d.get("count"); x["books"]=[{"id":b.get("id"),"title":b.get("title"),"authors":b.get("authors")} for b in hits[:3]]
-          record("gutendex_catalogue_search",guten_url,guten)
-          # Independent official Project Gutenberg text retrieval, so a slow catalogue API does not block content validation.
-          pg_url="https://www.gutenberg.org/cache/epub/74/pg74.txt"
-          def pg(x,raw):
-              x["text_bytes_sampled"]=len(raw); x["text_preview"]=raw[:900].decode("utf-8","replace")
-          record("project_gutenberg_plain_text",pg_url,pg)
-
-          gb_url="https://www.googleapis.com/books/v1/volumes?"+urllib.parse.urlencode({"q":"intitle:The Adventures of Tom Sawyer","maxResults":2})
-          def gb(x,raw):
-              d=json.loads(raw); x["total_items"]=d.get("totalItems"); x["books"]=[i.get("volumeInfo",{}).get("title") for i in d.get("items",[])]
-          record("google_books_search",gb_url,gb)
-
-          Path("archive_deep_results.json").write_text(json.dumps(out,indent=2,ensure_ascii=False),encoding="utf-8")
+          (OUT/"topic_archive_results.json").write_text(json.dumps(results,indent=2,ensure_ascii=False),encoding="utf-8")
           PY
-      - name: Upload deep retrieval results
+      - name: Upload retrieved records and permitted sample files
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-archive-deep-results
-          path: archive_deep_results.json
+          name: matrixflow-topic-archive-results
+          path: topic_archive_results/
           if-no-files-found: error
           retention-days: 14
