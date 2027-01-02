@@ -322,6 +322,9 @@ int main(void) {
     if (send_request(&request, 0) != 0) return 1;
     request_init(&request, MF_VMM_ABI_CMD_VCPU_CREATE, vm_id, 1, 0);
     if (send_request(&request, 0) != 0) return 1;
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_CREATE, vm_id, 16, 0);
+    if (send_request(&request, -EINVAL) != 0) return 1; /* bounded vCPU ID range */
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_CREATE, vm_id, 1, 0);
     if (send_request(&request, -EEXIST) != 0) return 1; /* duplicate ID 1 is rejected */
     request_init(&request, MF_VMM_ABI_CMD_VCPU_RUN, vm_id, 0, 0);
     if (exchange(&request, sizeof(request), &response) != 0 ||
