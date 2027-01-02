@@ -39,7 +39,7 @@ RestrictAddressFamilies=AF_UNIX
 DevicePolicy=closed
 DeviceAllow=/dev/kvm rw
 SystemCallArchitectures=native
-SystemCallFilter=@system-service @network-io ioctl
+SystemCallFilter=@system-service @network-io ioctl getitimer setitimer
 SystemCallErrorNumber=EPERM
 
 [Install]
