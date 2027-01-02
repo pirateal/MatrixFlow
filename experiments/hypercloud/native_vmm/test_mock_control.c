@@ -340,13 +340,14 @@ int main(void) {
     if (send_request(&request, 0) != 0) return 1;
     request_init(&request, MF_VMM_ABI_CMD_VCPU_STOP, vm_id, 1, 0);
     if (send_request(&request, 0) != 0) return 1;
-    slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE, vm_id, 0, 0, 0, 0);
-    if (send_slot(&slot, 0) != 0) return 1;
-    request_init(&request, MF_VMM_ABI_CMD_RAM_FREE, vm_id, token, 0);
+    /* Leave a third vCPU active: VM destruction must release its run mapping,
+       vCPU fd, VM fd, and registered RAM without a separate STOP. */
+    request_init(&request, MF_VMM_ABI_CMD_VCPU_CREATE, vm_id, 2, 0);
     if (send_request(&request, 0) != 0) return 1;
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
-    if (send_request(&request, 0) != 0 || mock_run_area != NULL || total_guest_ram != 0) return 1;
+    if (send_request(&request, 0) != 0 || mock_run_area != NULL ||
+        total_guest_ram != 0 || !vm_fd_closed) return 1;
 
-    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 multi_vcpu=2 vcpu_cleanup=ok");
+    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 multi_vcpu=2 active_vcpu_vm_cleanup=ok vcpu_cleanup=ok");
     return 0;
 }
