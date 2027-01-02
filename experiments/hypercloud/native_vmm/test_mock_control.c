@@ -105,6 +105,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     if (request == KVM_SET_USER_MEMORY_REGION) {
         const struct kvm_userspace_memory_region *region = arg;
         if (region->slot >= MF_VMM_ABI_MAX_MEMORY_SLOTS) {
+            fprintf(stderr, "mock invalid slot index=%u\\n", region->slot);
             bad_region = true;
             errno = EINVAL;
             return -1;
@@ -116,6 +117,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         }
         if (region->guest_phys_addr != 0 || region->memory_size != 4096 ||
             region->userspace_addr == 0 || (region->userspace_addr % 4096) != 0) {
+            fprintf(stderr, "mock invalid region slot=%u gpa=%llu size=%llu host=%llu\\n", region->slot, (unsigned long long)region->guest_phys_addr, (unsigned long long)region->memory_size, (unsigned long long)region->userspace_addr);
             bad_region = true;
             errno = EINVAL;
             return -1;
@@ -142,8 +144,10 @@ static int mock_munmap(void *addr, size_t length) {
     (void)length;
     ++unmap_calls;
     if (addr == (void *)mock_run_area) mock_run_area = NULL;
-    if (!vm_fd_closed && registered_host_addr == (uintptr_t)addr)
+    if (!vm_fd_closed && registered_host_addr == (uintptr_t)addr) {
+        fprintf(stderr, "mock unmap of live registered backing %p\\n", addr);
         bad_region = true; /* never unmap memory still registered with live KVM */
+    }
     free(addr);
     return 0;
 }
