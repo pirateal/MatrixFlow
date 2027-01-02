@@ -28,11 +28,16 @@ class RelayClient:
     def request(self, method: str, path: str, body: dict | None = None):
         raw=json.dumps(body).encode() if body is not None else None
         req=urllib.request.Request(endpoint(self.base,path),data=raw,method=method,
-          headers={"Authorization":"Bearer "+self.token,"Content-Type":"application/json","Accept":"application/json"})
-        with urllib.request.urlopen(req,timeout=self.timeout) as response:
-            data=response.read(256*1024+1)
-            if len(data)>256*1024: raise RuntimeError("controller response exceeds size limit")
-            return json.loads(data.decode("utf-8")) if data else {}
+          headers={"Authorization":"Bearer "+self.token,"Content-Type":"application/json","Accept":"application/json",
+                   "User-Agent":"MatrixFlow-Agent-Worker/1.0"})
+        try:
+            with urllib.request.urlopen(req,timeout=self.timeout) as response:
+                data=response.read(256*1024+1)
+                if len(data)>256*1024: raise RuntimeError("controller response exceeds size limit")
+                return json.loads(data.decode("utf-8")) if data else {}
+        except urllib.error.HTTPError as exc:
+            detail=exc.read(1500).decode("utf-8","replace")
+            raise RuntimeError("controller HTTP %d: %s"%(exc.code,detail[:1200])) from exc
 
     def post(self,path,body): return self.request("POST",path,body)
 
