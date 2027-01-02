@@ -13,7 +13,9 @@ and fix every failure. Leave both files in the current directory. Do not use the
 def run(cmd,cwd,env,timeout=420):
  t=time.perf_counter()
  try: p=subprocess.run(cmd,cwd=cwd,env=env,text=True,capture_output=True,timeout=timeout); timed=False
- except subprocess.TimeoutExpired as e: p=subprocess.CompletedProcess(cmd,124,e.stdout or "",e.stderr or ""); timed=True
+ except subprocess.TimeoutExpired as e:
+  def dec(v): return v.decode("utf-8","replace") if isinstance(v,bytes) else (v or "")
+  p=subprocess.CompletedProcess(cmd,124,dec(e.stdout),dec(e.stderr)); timed=True
  return p,round(time.perf_counter()-t,2),timed
 def post(body,timeout=300):
  req=urllib.request.Request(API+"/api/chat",data=json.dumps(body).encode(),headers={"Content-Type":"application/json"})
@@ -67,7 +69,7 @@ def main():
    (d/"task_prompt.txt").write_text(TASK)
    if agent=="aider":
     (d/"calculator.py").touch(); (d/"test_calculator.py").touch()
-    cmd=["aider","--model","ollama_chat/"+model,"--edit-format","diff","--yes","--no-auto-commits",
+    cmd=["aider","--model","ollama_chat/"+model,"--edit-format","diff","--yes","--auto-test","--test-cmd","python -m pytest -q","--no-auto-commits",
      "--no-git","--no-check-update","--no-show-model-warnings","--map-tokens","0",
      "--message-file","task_prompt.txt","--file","calculator.py","--file","test_calculator.py"]
    elif agent=="opencode":
@@ -79,14 +81,16 @@ def main():
    else:
     cmd=["claude","-p","--model",model,"--max-turns","6","--output-format","json","--dangerously-skip-permissions",TASK]
    print("START "+model+" / "+agent,flush=True)
-   p,elapsed,timed=run(cmd,d,env,420)
-   (d/"agent_stdout.log").write_text(p.stdout or ""); (d/"agent_stderr.log").write_text(p.stderr or "")
+   p,elapsed,timed=run(cmd,d,env,480 if agent=="claude-code" else 240)
+   def as_text(v): return v.decode("utf-8","replace") if isinstance(v,bytes) else (v or "")
+   stdout=as_text(p.stdout); stderr=as_text(p.stderr)
+   (d/"agent_stdout.log").write_text(stdout); (d/"agent_stderr.log").write_text(stderr)
    files={f:(d/f).is_file() and (d/f).stat().st_size>0 for f in ["calculator.py","test_calculator.py"]}
    test=subprocess.run([sys.executable,"-m","pytest","-q"],cwd=d,capture_output=True,text=True,timeout=120)
    result={"agent":agent,"elapsed_seconds":elapsed,"exit_code":p.returncode,"timed_out":timed,
     "files":files,"files_pass":all(files.values()),"pytest_exit":test.returncode,"pytest_pass":test.returncode==0,
     "pytest_stdout":test.stdout[-3000:],"pytest_stderr":test.stderr[-2000:],
-    "stdout_tail":(p.stdout or "")[-3500:],"stderr_tail":(p.stderr or "")[-2000:]}
+    "stdout_tail":stdout[-3500:],"stderr_tail":stderr[-2000:]}
    m["agents"].append(result); m["tasks_passed"]=sum(x["files_pass"] and x["pytest_pass"] for x in m["agents"])
    (OUT/"results.json").write_text(json.dumps(summary,indent=2))
    print("DONE "+model+" / "+agent+" pass="+str(result["files_pass"] and result["pytest_pass"])+" "+str(elapsed)+"s",flush=True)
