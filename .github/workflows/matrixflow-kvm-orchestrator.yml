@@ -1,0 +1,28 @@
+name: MatrixFlow KVM Orchestrator Control Plane
+on:
+  push:
+    branches: [matrixflow-kvm-orchestrator-v1]
+    paths:
+      - "experiments/kvm_orchestrator/**"
+      - "docs/hypercloud/MATRIXFLOW_KVM_ORCHESTRATOR.md"
+      - ".github/workflows/matrixflow-kvm-orchestrator.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  x86-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile experiments/kvm_orchestrator/orchestrator.py experiments/kvm_orchestrator/test_orchestrator.py
+      - working-directory: experiments/kvm_orchestrator
+        run: python3 -m unittest -v test_orchestrator.py
+  arm64-tests:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile experiments/kvm_orchestrator/orchestrator.py experiments/kvm_orchestrator/test_orchestrator.py
+      - working-directory: experiments/kvm_orchestrator
+        run: python3 -m unittest -v test_orchestrator.py
