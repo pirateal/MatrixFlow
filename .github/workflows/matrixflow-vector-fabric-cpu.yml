@@ -24,7 +24,7 @@ jobs:
           - arch: ubuntu-arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Identify CPU
@@ -34,15 +34,23 @@ jobs:
       - name: Compile and test
         run: |
           g++ --version
-          python3 -m unittest experiments/vector_fabric/test_vector_fabric.py -v
-      - name: Run benchmark
+          python3 -m unittest experiments/vector_fabric/test_vector_fabric.py experiments/vector_fabric/test_vector_fabric_tiles.py -v
+      - name: Run direct and vector-command baseline
         env:
           QUICK: ${{ inputs.quick || 'false' }}
         run: |
           g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric.cpp -o /tmp/vector_fabric
           if [ "$QUICK" = "true" ]; then /tmp/vector_fabric --quick; else /tmp/vector_fabric; fi | tee vector-fabric-results-${{ matrix.arch }}.csv
+      - name: Run tile-binning benchmark
+        env:
+          QUICK: ${{ inputs.quick || 'false' }}
+        run: |
+          g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric_tiles.cpp -o /tmp/vector_fabric_tiles
+          if [ "$QUICK" = "true" ]; then /tmp/vector_fabric_tiles --quick --reps 3; else /tmp/vector_fabric_tiles --reps 5; fi | tee vector-fabric-tiles-${{ matrix.arch }}.csv
       - uses: actions/upload-artifact@v4
         with:
           name: vector-fabric-results-${{ matrix.arch }}
-          path: vector-fabric-results-${{ matrix.arch }}.csv
+          path: |
+            vector-fabric-results-${{ matrix.arch }}.csv
+            vector-fabric-tiles-${{ matrix.arch }}.csv
           if-no-files-found: error
