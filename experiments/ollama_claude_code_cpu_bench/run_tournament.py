@@ -48,14 +48,17 @@ def main():
     summary = {"models": [], "cpu_only": True}
     for model in MODELS:
         entry = {"model": model, "pull": "started", "tasks": []}
+        summary["models"].append(entry)
+        print("\n=== MODEL START: " + model + " ===", flush=True)
+        (ROOT/"results.json").write_text(json.dumps(summary,indent=2))
         t0=time.perf_counter()
         pull = subprocess.run(["ollama","pull",model],capture_output=True,text=True,timeout=2400)
         entry["pull_seconds"]=round(time.perf_counter()-t0,2)
         entry["pull_exit_code"]=pull.returncode
         entry["pull_tail"]=(pull.stdout+"\n"+pull.stderr)[-2500:]
+        print("MODEL PULL FINISHED: " + model + "; exit=" + str(pull.returncode) + "; seconds=" + str(entry["pull_seconds"]), flush=True)
         if pull.returncode:
             entry["status"]="model_pull_failed"
-            summary["models"].append(entry)
             (ROOT/"results.json").write_text(json.dumps(summary,indent=2))
             continue
         try:
@@ -72,9 +75,11 @@ def main():
                 "generation_tokens_per_second":round(eval_count/(eval_ns/1e9),3) if eval_ns else None,
                 "total_duration_seconds":round((raw.get("total_duration",0) or 0)/1e9,3)
             }
+            print("RAW SPEED " + model + ": " + json.dumps(entry["raw_inference"]), flush=True)
         except Exception as e:
             entry["raw_inference_error"]=repr(e)
         for task in TASKS:
+            print("TASK START: " + model + " / " + task["id"], flush=True)
             d=pathlib.Path("work")/model.replace(":","_")/task["id"]
             d.mkdir(parents=True,exist_ok=True)
             if task["id"]=="bugfix": write_bugfix_fixture(d)
@@ -82,14 +87,19 @@ def main():
             t0=time.perf_counter()
             env=os.environ.copy()
             env.update({"ANTHROPIC_AUTH_TOKEN":"ollama","ANTHROPIC_API_KEY":"","ANTHROPIC_BASE_URL":API,"CUDA_VISIBLE_DEVICES":"","NO_COLOR":"1"})
-            proc=subprocess.run(["claude","-p","--model",model,"--max-turns","8","--output-format","json","--dangerously-skip-permissions",prompt],cwd=d,env=env,capture_output=True,text=True,timeout=900)
+            try:
+                proc=subprocess.run(["claude","-p","--model",model,"--max-turns","8","--output-format","json","--dangerously-skip-permissions",prompt],cwd=d,env=env,capture_output=True,text=True,timeout=900)
+                claude_timed_out=False
+            except subprocess.TimeoutExpired as exc:
+                proc=subprocess.CompletedProcess(args=["claude"],returncode=124,stdout=exc.stdout or "",stderr=(exc.stderr or "")+"\\nClaude Code task timed out after 900 seconds")
+                claude_timed_out=True
             elapsed=time.perf_counter()-t0
             (d/"claude_stdout.json").write_text(proc.stdout)
             (d/"claude_stderr.txt").write_text(proc.stderr[-12000:])
             files={f: (d/f).is_file() for f in task["validate"]}
             test=subprocess.run(["bash","-lc",task["test"]],cwd=d,capture_output=True,text=True,timeout=180)
             result={
-                "task":task["id"],"elapsed_seconds":round(elapsed,2),"claude_exit_code":proc.returncode,
+                "task":task["id"],"elapsed_seconds":round(elapsed,2),"claude_exit_code":proc.returncode,"claude_timed_out":claude_timed_out,
                 "required_files":files,"required_files_pass":all(files.values()),
                 "test_exit_code":test.returncode,"test_pass":test.returncode==0,
                 "test_stdout":test.stdout[-6000:],"test_stderr":test.stderr[-6000:],
@@ -105,10 +115,11 @@ def main():
                 result["claude_json_parse"]="failed_or_non_json"
             entry["tasks"].append(result)
             (ROOT/"results.json").write_text(json.dumps(summary,indent=2))
+            print("TASK FINISHED: " + model + " / " + task["id"] + " pass=" + str(result["test_pass"] and result["required_files_pass"]) + " elapsed=" + str(round(elapsed,1)) + "s", flush=True)
         entry["tasks_passed"]=sum(x["test_pass"] and x["required_files_pass"] for x in entry["tasks"])
         entry["status"]="completed"
-        summary["models"].append(entry)
         (ROOT/"results.json").write_text(json.dumps(summary,indent=2))
+        print("=== MODEL FINISHED: " + model + "; passed=" + str(entry["tasks_passed"]) + "/3 ===", flush=True)
         subprocess.run(["ollama","stop",model],capture_output=True)
         subprocess.run(["ollama","rm",model],capture_output=True)
     (ROOT/"results.json").write_text(json.dumps(summary,indent=2))
