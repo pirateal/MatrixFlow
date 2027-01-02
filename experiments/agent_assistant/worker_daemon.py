@@ -37,9 +37,12 @@ class RelayClient:
     def post(self,path,body): return self.request("POST",path,body)
 
     def stream_model(self, model: str, prompt: str, controller: "RelayClient",
-                     worker_id: str, job_id: str, ollama_url: str, timeout: int):
-        body={"model":model,"messages":[{"role":"system","content":SYSTEM_PREFIX},
-               {"role":"user","content":prompt}],"stream":True,"keep_alive":"15m",
+                     worker_id: str, job_id: str, ollama_url: str, timeout: int,
+                     history: list[dict] | None = None):
+        messages=[{"role":"system","content":SYSTEM_PREFIX}]
+        messages.extend(history or [])
+        messages.append({"role":"user","content":prompt})
+        body={"model":model,"messages":messages,"stream":True,"keep_alive":"15m",
                "options":{"temperature":0.2,"num_ctx":4096,"num_predict":1200}}
         req=urllib.request.Request(endpoint(ollama_url,"/api/chat"),data=json.dumps(body).encode(),
             headers={"Content-Type":"application/json"},method="POST")
@@ -120,7 +123,8 @@ def main():
                 time.sleep(1.25); continue
             print("JOB_CLAIMED",job["job_id"],flush=True)
             try:
-                client.stream_model(a.model,job["prompt"],client,a.worker_id,job["job_id"],a.ollama_url,a.timeout)
+                client.stream_model(a.model,job["prompt"],client,a.worker_id,job["job_id"],
+                  a.ollama_url,a.timeout,job.get("history",[]))
                 completed+=1
             except Exception as exc:
                 try: client.post("/api/v1/worker/complete",{
