@@ -48,3 +48,20 @@ Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs 
 3. Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
 4. Define a stable MatrixFlow VMM control ABI and integrate through the existing typed VM worker boundary.
 5. Qualify on persistent physical x86-64 and ARM64 hosts with KVM enabled.
+
+
+## First CI qualification — 2027-01-02
+
+**Run:** [53244318469](https://github.com/pirateal/MatrixFlow/actions/runs/53244318469)  
+**Result:** successful on both Ubuntu x86-64 and ARM64.
+
+| Check | x86-64 | ARM64 |
+|---|---|---|
+| Strict C11 compile with `-Wall -Wextra -Werror -pedantic` | PASS | PASS |
+| Native executable architecture | x86-64 ELF | AArch64 ELF |
+| Deterministic self-test | PASS | PASS |
+| KVM API probe | Device open denied | `/dev/kvm` absent |
+| Actual KVM guest execution | SKIPPED — no permission | SKIPPED — no device |
+
+The first CI attempt caught an x86-only strict compiler warning in the cleanup path. That warning was corrected and the complete two-architecture workflow was rerun successfully. The successful run proves that the native C source builds cleanly for both architectures; it does **not** prove hardware guest execution. A persistent KVM-enabled physical host is still required for that.
+
