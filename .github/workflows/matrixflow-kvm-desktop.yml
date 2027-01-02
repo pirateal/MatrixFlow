@@ -1,0 +1,189 @@
+name: MatrixFlow KVM desktop qualification
+
+on:
+  push:
+    branches: [matrixflow-kvm-desktop-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-desktop.yml"
+      - "experiments/kvm_desktop/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-kvm-desktop-qualification
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Install host KVM and validation tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client sshpass netcat-openbsd curl
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          qemu-system-x86_64 --version
+          echo "KVM_ACCELERATION=AVAILABLE"
+
+      - name: Build and boot Ubuntu XFCE desktop guest
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/matrixflow-kvm-desktop"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 30G
+
+          ssh-keygen -q -t ed25519 -N "" -f "$ROOT/validation_ed25519"
+          TEMP_PASSWORD="$(openssl rand -hex 24)"
+          PASSWORD_HASH="$(openssl passwd -6 "$TEMP_PASSWORD")"
+          echo "::add-mask::$TEMP_PASSWORD"
+          echo "::add-mask::$PASSWORD_HASH"
+
+          cat > user-data.yaml <<EOF
+          #cloud-config
+          hostname: matrixflow-desktop
+          manage_etc_hosts: true
+          users:
+            - name: matrixflow
+              gecos: MatrixFlow Desktop
+              groups: [sudo, audio, video, plugdev]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              lock_passwd: false
+              passwd: "$PASSWORD_HASH"
+              ssh_authorized_keys:
+                - $(cat "$ROOT/validation_ed25519.pub")
+          ssh_pwauth: false
+          package_update: true
+          package_upgrade: false
+          packages:
+            - xfce4
+            - xfce4-goodies
+            - lightdm
+            - xrdp
+            - xorgxrdp
+            - dbus-x11
+            - pipewire
+            - wireplumber
+            - pipewire-pulse
+            - pavucontrol
+            - firefox
+            - vlc
+            - ffmpeg
+            - qemu-guest-agent
+            - pulseaudio
+          write_files:
+            - path: /etc/skel/.xsession
+              owner: root:root
+              permissions: '0644'
+              content: |
+                xfce4-session
+          runcmd:
+            - [bash, -lc, 'echo xfce4-session > /home/matrixflow/.xsession']
+            - [bash, -lc, 'chown matrixflow:matrixflow /home/matrixflow/.xsession']
+            - [bash, -lc, 'adduser xrdp ssl-cert || true']
+            - [systemctl, enable, --now, ssh]
+            - [systemctl, enable, --now, xrdp]
+            - [systemctl, enable, --now, qemu-guest-agent]
+          EOF
+
+          cat > meta-data.yaml <<'EOF'
+          instance-id: matrixflow-desktop-qualification
+          local-hostname: matrixflow-desktop
+          EOF
+          cloud-localds seed.iso user-data.yaml meta-data.yaml
+
+          qemu-system-x86_64 \
+            -name matrixflow-desktop \
+            -machine q35,accel=kvm -cpu host \
+            -smp 4,sockets=1,cores=4,threads=1 -m 4096 \
+            -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none \
+            -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:3390-:3389 \
+            -device virtio-net-pci,netdev=net0 \
+            -device virtio-vga \
+            -display none -serial "file:$ROOT/serial.log" -monitor none \
+            -daemonize -pidfile "$ROOT/qemu.pid"
+
+          READY=0
+          for attempt in $(seq 1 240); do
+            if ssh -i "$ROOT/validation_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 2222 matrixflow@127.0.0.1 'cloud-init status --wait >/dev/null 2>&1 && systemctl is-active --quiet xrdp && test -f /home/matrixflow/.xsession && command -v startxfce4 >/dev/null && echo DESKTOP_READY' 2>/dev/null | grep -q DESKTOP_READY; then
+              READY=1
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$READY" != 1 ]]; then
+            echo "::error::Ubuntu XFCE guest did not finish provisioning."
+            tail -n 120 "$ROOT/serial.log" || true
+            exit 1
+          fi
+
+          echo "GUEST_OS=Ubuntu 24.04 LTS"
+          echo "GUEST_ARCH=amd64"
+          echo "VCPU=4"
+          echo "RAM_MIB=4096"
+          echo "DISK_GIB=30"
+          echo "DESKTOP=XFCE"
+          echo "XRDP_SERVICE=ACTIVE"
+
+          RDP_READY=0
+          for attempt in $(seq 1 30); do
+            if nc -z 127.0.0.1 3390; then RDP_READY=1; break; fi
+            sleep 2
+          done
+          test "$RDP_READY" = 1
+          echo "RDP_TCP_LISTENER=PASS"
+
+          ssh -i "$ROOT/validation_ed25519" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2222 matrixflow@127.0.0.1 \
+            'xfce4-session --version >/dev/null 2>&1 || true; dpkg-query -W -f="${Status}\n" xfce4 xrdp xorgxrdp vlc ffmpeg pipewire-pulse qemu-guest-agent'
+
+          # Remove the temporary test password and SSH key before retaining the image.
+          ssh -i "$ROOT/validation_ed25519" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2222 matrixflow@127.0.0.1 \
+            'sudo passwd -l matrixflow; sudo rm -f /home/matrixflow/.ssh/authorized_keys; sudo cloud-init clean --logs --machine-id'
+          rm -f "$ROOT/validation_ed25519" "$ROOT/validation_ed25519.pub" "$ROOT/user-data.yaml" "$ROOT/meta-data.yaml" "$ROOT/seed.iso"
+          echo "$TEMP_PASSWORD" >/dev/null
+          sudo kill "$(cat "$ROOT/qemu.pid")"
+          for attempt in $(seq 1 20); do
+            kill -0 "$(cat "$ROOT/qemu.pid")" 2>/dev/null || break
+            sleep 1
+          done
+          qemu-img check "$ROOT/guest.qcow2"
+          qemu-img info "$ROOT/guest.qcow2" | tee "$ROOT/disk-info.txt"
+          sha256sum "$ROOT/guest.qcow2" | tee "$ROOT/guest.sha256"
+          echo "GUEST_IMAGE_LOCKED_FOR_REDEPLOYMENT=PASS"
+
+      - name: Upload qualified desktop image and diagnostics
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-desktop-ubuntu2404-amd64
+          path: |
+            ${{ runner.temp }}/matrixflow-kvm-desktop/guest.qcow2
+            ${{ runner.temp }}/matrixflow-kvm-desktop/disk-info.txt
+            ${{ runner.temp }}/matrixflow-kvm-desktop/guest.sha256
+            ${{ runner.temp }}/matrixflow-kvm-desktop/serial.log
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 7
+
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-desktop-failure-diagnostics
+          path: |
+            ${{ runner.temp }}/matrixflow-kvm-desktop/serial.log
+            ${{ runner.temp }}/matrixflow-kvm-desktop/disk-info.txt
+          if-no-files-found: ignore
+          retention-days: 3
