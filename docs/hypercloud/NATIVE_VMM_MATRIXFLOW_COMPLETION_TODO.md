@@ -112,12 +112,14 @@ A release candidate is complete when:
 
 ## Current immediate queue
 
-1. Finish run [53261320635](https://github.com/pirateal/MatrixFlow/actions/runs/53261320635), inspect both job logs and artifacts, and fix any disassembly/plugin issue.
-2. Generate a hot-block instruction summary for x86-64 guest and AArch64 guest independently.
-3. Select the smallest pure-integer block and build the scalar-vs-MatrixFlow differential harness.
-4. In parallel, harden the Native VMM control-plane error-path and lifecycle tests.
-5. Implement and qualify the explicit no-KVM QEMU TCG fallback contract.
-6. Run the complete release gates and publish a factual readiness report.
+1. [x] Confirmed the original block profiler passes on both host architectures; extended disassembly build exposed an empty-disassembly issue on ARM64.
+2. [x] Inspected the failed ARM64 artifact: guest execution and block metadata are valid, but QEMU returned empty disassembly strings because the build did not enable Capstone.
+3. [x] Updated the QEMU build to install `libcapstone-dev` and configure with `--enable-capstone`; qualify the new run on both architectures.
+4. [ ] Generate a hot-block instruction summary for x86-64 guest and AArch64 guest independently.
+5. [ ] Select the smallest pure-integer block and build the scalar-vs-MatrixFlow differential harness.
+6. [ ] In parallel, harden the Native VMM control-plane error-path and lifecycle tests.
+7. [ ] Implement and qualify the explicit no-KVM QEMU TCG fallback contract.
+8. [ ] Run the complete release gates and publish a factual readiness report.
 
 ## Claim discipline
 
