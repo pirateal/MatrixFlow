@@ -1,6 +1,6 @@
 # MatrixFlow TCG Guest Profiling — First Instrumentation Experiment
 
-Status: implementation added; awaiting hosted x86-64 and ARM64 workflow execution.
+Status: profiler implementation added; hosted qualification in progress. The first attempt compiled the plugin and both guest binaries, but Ubuntu's packaged `qemu-user` binaries rejected `-plugin` because that build did not include plugin support. The workflow now builds pinned QEMU 8.2.2 user-mode TCG from source with `--enable-plugins`; the corrected x86-64 and ARM64 jobs are running. No profiler pass is claimed yet.
 
 ## Scope
 
@@ -23,7 +23,7 @@ The estimate is a dynamic basic-block instruction count; it does not represent h
 
 ## Workflow
 
-`.github/workflows/matrixflow-tcg-real-guest-profile.yml` runs on Ubuntu x86-64 and ARM64. It builds the plugin for the host architecture and statically cross-compiles the guest workload for the opposite architecture. QEMU 8.2.2's public plugin header is pinned by tag.
+`.github/workflows/matrixflow-tcg-real-guest-profile.yml` runs on Ubuntu x86-64 and ARM64. It builds the plugin for the host architecture and statically cross-compiles the guest workload for the opposite architecture. QEMU 8.2.2 is built from its pinned source tag with plugin support enabled; the public plugin header comes from that same source checkout. This avoids relying on distro `qemu-user` build options.
 
 ## What a pass proves
 
