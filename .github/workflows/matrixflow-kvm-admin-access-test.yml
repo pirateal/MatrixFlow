@@ -53,7 +53,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           ADMIN_USER="mfadmin"
-          ADMIN_PASSWORD="$(openssl rand -base64 27 | tr -d '\n')"
+          ADMIN_PASSWORD="$(openssl rand -hex 18)"
           if ! id "$ADMIN_USER" >/dev/null 2>&1; then
             sudo useradd --create-home --shell /bin/bash "$ADMIN_USER"
           fi
