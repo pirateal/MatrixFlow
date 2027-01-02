@@ -41,6 +41,7 @@ static bool bad_region;
 static bool vm_fd_closed;
 static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
+static uintptr_t registered_host_addr;
 
 static int mock_open(const char *path, int flags, ...) {
     (void)flags;
@@ -110,6 +111,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         }
         if (region->memory_size == 0) {
             ++remove_region_calls;
+            registered_host_addr = 0;
             return 0;
         }
         if (region->guest_phys_addr != 0 || region->memory_size != 4096 ||
@@ -119,6 +121,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
             return -1;
         }
         ++set_region_calls;
+        registered_host_addr = (uintptr_t)region->userspace_addr;
         return 0;
     }
     errno = ENOTTY;
@@ -139,11 +142,8 @@ static int mock_munmap(void *addr, size_t length) {
     (void)length;
     ++unmap_calls;
     if (addr == (void *)mock_run_area) mock_run_area = NULL;
-    if (!vm_fd_closed) {
-        /* Normal RAM_FREE is permitted after KVM slot removal; VM teardown
-           must close the VM fd before releasing still-registered backing. */
-        if (remove_region_calls == 0) bad_region = true;
-    }
+    if (!vm_fd_closed && registered_host_addr == (uintptr_t)addr)
+        bad_region = true; /* never unmap memory still registered with live KVM */
     free(addr);
     return 0;
 }
