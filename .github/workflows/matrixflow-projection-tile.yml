@@ -1,0 +1,88 @@
+name: MatrixFlow PIL-005 Cache-Local Tiled Projection
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-pil005-v1]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL005.md
+      - .github/workflows/matrixflow-projection-tile.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL005.md
+      - .github/workflows/matrixflow-projection-tile.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tile-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Run PIL-005 numerical parity tests
+        run: python experiments/projection_intelligence/test_projection_tile_lab.py
+      - name: Execute tile-size performance sweep
+        run: >-
+          python experiments/projection_intelligence/projection_tile_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --output-dir tile-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tile-${{ matrix.arch }}-${{ matrix.shard }}
+          path: tile-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: tile-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tile-*
+          path: tile-results
+          merge-multiple: true
+      - name: Validate parity and aggregate timing reports
+        run: >-
+          python experiments/projection_intelligence/aggregate_tile_reports.py
+          --input-dir tile-results
+          --output-dir tile-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-tile-summary
+          path: tile-summary/*
+          if-no-files-found: error
+          retention-days: 30
