@@ -58,4 +58,17 @@ A passing test establishes exact bit-vector output equivalence for the selected 
 
 The first differential qualification exposed an existing undefined shift in the adapter's `MF_MOVI` implementation: it shifted a 32-bit `unsigned` by bit positions above 31 while filling a 64-bit output word. The scalar reference defines `MOVI` as a zero-extended 32-bit immediate, so the adapter now explicitly clears output bits 32–63. This correction is in commit `f65e76a8f2c1bdcb932a2ff73db07c120f29a01c`.
 
-The initial x86-64 CI run failed on this real mismatch; the ARM64 run passed because the undefined shift happened to compile differently. The corrected harness now runs the adapter's 14-operation randomized differential preflight for 64 iterations before checking the selected hot-block subgraph. Both host architectures must pass the rerun before this prototype is considered qualified.
+The initial x86-64 CI run failed on this real mismatch; the ARM64 run passed because the undefined shift happened to compile differently. The corrected harness passed on both x86-64 and ARM64 in [completion run 53262136655](https://github.com/pirateal/MatrixFlow/actions/runs/53262136655). It runs the adapter's 14-operation randomized differential preflight for 64 iterations (57,344 lane cases), then checks the selected hot-block subgraph at 2,000 and 10,000 iterations with 64 lanes each. The selected subgraph matched scalar reference outputs on both hosts.
+
+## Qualification evidence
+
+Run `53262136655` also passed the current Native VMM software qualification on both host architectures:
+
+- strict C build and Native VMM self-test;
+- mock KVM execution and ABI validation;
+- ASan/UBSan mock-control execution;
+- VM/RAM/memory-slot/vCPU lifecycle and control protocol tests;
+- Python client and service-profile tests;
+- end-to-end control test, with KVM guest execution explicitly skipped where the hosted runner lacked usable `/dev/kvm`.
+
+The E2E marker was `MATRIXFLOW_NATIVE_VMM_E2E_LIMITED control=ok kvm=unavailable guest=not-executed` on these ordinary hosted jobs. This is not a real-KVM pass; the separate privileged hosted x86-64 run remains the evidence for real KVM guest execution. The completion workflow is being expanded to run the complete `make test` suite, including protocol fuzz targets.
