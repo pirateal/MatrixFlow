@@ -305,7 +305,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
     known_results = []
     for rel, subject_id in known_eval:
         pred, score, margin = decode(
-            memories[rel], entities[subject_id], roles[rel].reshape(shape), entities
+            memories[rel], entities[subject_id], roles[rel], entities, entity_conjugates
         )
         accepted = (score >= open_threshold["score_threshold"]
                     and margin >= open_threshold["margin_threshold"])
@@ -321,7 +321,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         for _ in range(12):
             unknown = _unit_code(rng, shape).ravel()
             _, score, margin = decode(
-                memories[rel], unknown, roles[rel].reshape(shape), entities
+                memories[rel], unknown, roles[rel], entities, entity_conjugates
             )
             accepted = (score >= open_threshold["score_threshold"]
                         and margin >= open_threshold["margin_threshold"])
