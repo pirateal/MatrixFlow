@@ -58,3 +58,8 @@ Two independent deterministic seeds run on each architecture. The aggregator req
 ## Limits
 
 The experiment uses synthetic, balanced, clustered permutation graphs and supplied entity codes. Cross-cluster retrieval is exact because it uses the explicit escape index; this must not be described as projection-only retrieval. Runtime and estimated-byte figures are software-level measurements, not cache-counter evidence. The sparse exact baseline is expected to be very compact and fast, but represents a different exact data structure. No GPU, CUDA, physical optical hardware, open-vocabulary inference, or general-intelligence task is involved.
+
+
+## Important router qualification
+
+In the implemented pilot, every entity is given the explicit complex cluster-prototype signature for its assigned cluster in a 16-coordinate query prefix. Routing therefore tests whether the supplied cluster signature selects its corresponding local tile under modest input noise. It does not learn clusters from raw entity semantics or infer a partition from an unlabelled graph. The signature and router prototype storage are both accounted for: prototypes in the field budget, per-entity router prefixes in the common entity-codebook accounting.
