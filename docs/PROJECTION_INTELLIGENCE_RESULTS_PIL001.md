@@ -87,3 +87,15 @@ This validates the small synthetic relation-chain mechanism. It does not establi
 [Download the aggregate JSON and Markdown report from the successful run](https://github.com/pirateal/MatrixFlow/actions/runs/53257137610).
 
 The artifact contains the consolidated per-topology recall, noisy-query and relational-chain metrics.
+
+
+## Repeat validation
+
+A second complete Hypercluster execution also passed:
+
+- [GitHub Actions run #53257371543](https://github.com/pirateal/MatrixFlow/actions/runs/53257371543)
+- Four worker jobs passed: two x86-64 and two ARM64.
+- The aggregation job passed.
+- The second run produced the same five-artifact set, including the aggregate JSON/Markdown report.
+
+The first run is the source of the detailed tables above; the second run is an independent workflow-level repeat on the corrected feature-branch workflow.
