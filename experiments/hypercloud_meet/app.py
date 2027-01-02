@@ -10,6 +10,7 @@ DB_PATH=Path(os.environ.get("MEET_DB",str(ROOT/"data"/"meet.sqlite3")))
 DB_PATH.parent.mkdir(parents=True,exist_ok=True)
 COOKIE="hypercloud_meet_session"
 TTL=1209600
+MAX_ROOM_PEERS=int(os.getenv("MAX_ROOM_PEERS","8"))
 app=FastAPI(title="HyperCloud Meet",version="0.1.0")
 app.mount("/assets",StaticFiles(directory=ROOT/"static"),name="assets")
 
@@ -47,6 +48,18 @@ def set_session(resp,uid):
 async def home():return FileResponse(ROOT/"static"/"index.html")
 @app.get("/api/health")
 async def health():return {"ok":True,"service":"hypercloud-meet","version":app.version}
+@app.get("/api/ice")
+async def ice(req:Request):
+ auth(req)
+ urls=[x.strip() for x in os.getenv("TURN_URLS","").split(",") if x.strip()]
+ servers=[{"urls":"stun:stun.l.google.com:19302"}]
+ secret=os.getenv("TURN_SHARED_SECRET","")
+ if urls and secret:
+  expiry=int(time.time())+43200
+  username=str(expiry)+":"+secrets.token_urlsafe(8)
+  credential=__import__("base64").b64encode(__import__("hmac").new(secret.encode(),username.encode(),hashlib.sha1).digest()).decode()
+  servers.append({"urls":urls,"username":username,"credential":credential})
+ return {"iceServers":servers}
 @app.post("/api/register")
 async def register(b:Auth,resp:Response):
  uid=secrets.token_urlsafe(12); salt=secrets.token_bytes(16); name=(b.display_name or b.username).strip()
@@ -98,7 +111,7 @@ async def socket(ws:WebSocket,room_id:str):
  with db() as c:r=c.execute("SELECT id FROM rooms WHERE id=?",(room_id,)).fetchone()
  if not r:await ws.close(code=4404);return
  peers=hub.rooms.setdefault(room_id,{})
- if len(peers)>=8 and u["id"] not in peers:await ws.close(code=4429);return
+ if len(peers)>=MAX_ROOM_PEERS and u["id"] not in peers:await ws.close(code=4429);return
  await ws.accept();peers[u["id"]]=ws
  await hub.send(room_id,{"type":"presence","users":list(peers)})
  try:
