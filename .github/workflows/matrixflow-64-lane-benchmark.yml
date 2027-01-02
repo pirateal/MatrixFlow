@@ -29,9 +29,17 @@ jobs:
           /tmp/matrixflow-64-lane --rounds 20000 | tee /tmp/matrixflow-64-lane.log
           grep -q '^MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=64 rounds=20000 hash=' /tmp/matrixflow-64-lane.log
           grep -q '^MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1' /tmp/matrixflow-64-lane.log
+      - name: Compare host-native optimized compiler build
+        run: |
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror -pedantic \
+            experiments/hypercloud/tcg_profile/matrixflow_64_lane_benchmark.c \
+            -o /tmp/matrixflow-64-lane-native
+          /tmp/matrixflow-64-lane-native --rounds 20000 | tee /tmp/matrixflow-64-lane-native.log
+          grep -q '^MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=64 rounds=20000 hash=' /tmp/matrixflow-64-lane-native.log
+          grep -q '^MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1' /tmp/matrixflow-64-lane-native.log
       - name: Upload benchmark result
         uses: actions/upload-artifact@v4
         with:
           name: matrixflow-64-lane-${{ matrix.runner }}
-          path: /tmp/matrixflow-64-lane.log
+          path: /tmp/matrixflow-64-lane*.log
           retention-days: 30
