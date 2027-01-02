@@ -233,7 +233,7 @@ jobs:
             experiments/hypercloud/tcg_profile/matrixflow_aarch64_guest_block_fallback.c \
             -o tcg-profile-results/matrixflow-aarch64-guest-fallback
           original_fn=$(nm -n tcg-profile-results/matrixflow-aarch64-guest | awk '$3 == "aarch64_hot_prefix" {print $1}')
-          fallback_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest-fallback | awk '$3 == "aarch64_hot_prefix" {print $1}')
+          fallback_fn=$(nm -n tcg-profile-results/matrixflow-aarch64-guest-fallback | awk '$3 == "aarch64_hot_prefix" {print $1}')
           test -n "$original_fn" && test "$original_fn" = "$fallback_fn"
           ORIGINAL_FN="$original_fn" python3 - <<'PY'
           import os, re
