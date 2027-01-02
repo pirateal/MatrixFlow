@@ -55,11 +55,11 @@ int main(int argc,char **argv) {
         uint64_t v=scalar[i]; v^=v<<13; v^=v>>7; v^=v<<17; scalar[i]=v;
     }
     for(unsigned i=0;i<LANES;i++) if(actual[i]!=scalar[i]) {
-        fprintf(stderr,"LANE_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\\n",i,actual[i],scalar[i]); return 1;
+        fprintf(stderr,"LANE_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\n",i,actual[i],scalar[i]); return 1;
     }
-    printf("MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=%u rounds=%u hash=%016" PRIx64 "\\n",LANES,rounds,hash_words(actual));
-    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " bit_sliced_ns=%" PRIu64 " ratio=%.4f\\n",
+    printf("MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=%u rounds=%u hash=%016" PRIx64 "\n",LANES,rounds,hash_words(actual));
+    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " bit_sliced_ns=%" PRIu64 " ratio=%.4f\n",
       scalar_ns,fabric_ns,(double)scalar_ns/(double)fabric_ns);
-    printf("MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1 cpu_parallelism=not_claimed\\n");
+    printf("MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1 cpu_parallelism=not_claimed\n");
     return 0;
 }
