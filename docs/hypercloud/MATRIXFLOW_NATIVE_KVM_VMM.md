@@ -12,7 +12,9 @@ Add a small native C virtual-machine monitor using the Linux KVM API. This is a 
 
 Source: `experiments/hypercloud/native_vmm/mf_vmm.c`
 
-The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM and one vCPU, allocates a 4 KiB guest-memory region, loads a fixed real-mode guest program, and executes it with `KVM_RUN`. The guest emits a userspace PIO exit on port `0xF1` with byte value 42, then halts. The VMM validates both exits.\n\nThe ARM64 backend queries `KVM_ARM_PREFERRED_TARGET`, initializes one vCPU with `KVM_ARM_VCPU_INIT`, sets PC/PSTATE and general-purpose registers through `KVM_SET_ONE_REG`, and executes a fixed AArch64 program. It registers RAM at guest physical addresses 0 and 8192, deliberately leaving the 4096 page unmapped. The guest stores the value 42 to that gap; the VMM validates the resulting `KVM_EXIT_MMIO` address, direction, width and payload.
+The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM and one vCPU, allocates a three-page host arena and registers two discontiguous 4 KiB guest RAM slots, loads a fixed real-mode guest program, and executes it with `KVM_RUN`. The guest emits a userspace PIO exit on port `0xF1` with byte value 42, then halts. The VMM validates both exits.
+
+The ARM64 backend queries `KVM_ARM_PREFERRED_TARGET`, initializes one vCPU with `KVM_ARM_VCPU_INIT`, sets PC/PSTATE and general-purpose registers through `KVM_SET_ONE_REG`, and executes a fixed AArch64 program. It registers RAM at guest physical addresses 0 and 8192, deliberately leaving the 4096 page unmapped. The guest stores the value 42 to that gap; the VMM validates the resulting `KVM_EXIT_MMIO` address, direction, width and payload.
 
 This is a minimal VMM proof, not a general-purpose hypervisor. It does not boot Linux, implement general virtual devices, provide guest networking, support multiple vCPUs, or isolate hostile guests.
 
