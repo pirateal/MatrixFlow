@@ -22,7 +22,8 @@ enum mf_vmm_abi_command {
     MF_VMM_ABI_CMD_QUERY = 9,
     MF_VMM_ABI_CMD_RAM_ALLOC = 10,
     MF_VMM_ABI_CMD_RAM_FREE = 11,
-    MF_VMM_ABI_CMD_VM_RUN_DEMO = 12
+    MF_VMM_ABI_CMD_VM_RUN_DEMO = 12,
+    MF_VMM_ABI_CMD_RAM_WRITE = 13
 };
 
 enum mf_vmm_abi_capability {
@@ -63,6 +64,18 @@ struct mf_vmm_abi_memory_slot {
     uint64_t guest_phys_addr;
     uint64_t memory_size;
     uint64_t backing_token;
+};
+
+/* Bounded chunk transfer into VMM-owned guest RAM; no host pointers cross ABI. */
+#define MF_VMM_ABI_MAX_RAM_WRITE 4096u
+struct mf_vmm_abi_ram_write {
+    struct mf_vmm_abi_header header;
+    uint64_t vm_id;
+    uint64_t backing_token;
+    uint64_t offset;
+    uint32_t data_size;
+    uint32_t reserved;
+    uint8_t data[MF_VMM_ABI_MAX_RAM_WRITE];
 };
 
 struct mf_vmm_abi_vcpu {
@@ -135,6 +148,9 @@ static inline int mf_vmm_abi_memory_slot_valid(
 _Static_assert(sizeof(struct mf_vmm_abi_header) == 24, "VMM ABI header layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_request) == 48, "VMM ABI request layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_memory_slot) == 64, "VMM ABI memory-slot layout changed");
+_Static_assert(sizeof(struct mf_vmm_abi_ram_write) == 4160, "VMM ABI RAM-write layout changed");
+_Static_assert(offsetof(struct mf_vmm_abi_ram_write, data) == 64,
+               "VMM ABI RAM-write payload offset changed");
 _Static_assert(sizeof(struct mf_vmm_abi_vcpu) == 56, "VMM ABI vCPU layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_result) == 48, "VMM ABI result layout changed");
 _Static_assert(offsetof(struct mf_vmm_abi_memory_slot, guest_phys_addr) == 40,
