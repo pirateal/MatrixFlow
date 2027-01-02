@@ -65,9 +65,17 @@ class WorkerPool:
               (worker_id,role,model,time.time(),now()))
         return {"worker_id":worker_id,"role":role,"model":model,"status":"online"}
 
-    def heartbeat(self, worker_id: str) -> bool:
+    def heartbeat(self, worker_id: str, job_id: str | None = None) -> bool:
         worker_id=self.valid_worker(worker_id)
         with self.connect() as db:
+            if job_id:
+                cur=db.execute("""UPDATE pool_jobs SET lease_until=?,updated_at=?
+                  WHERE job_id=? AND worker_id=? AND status='running'""",
+                  (time.time()+self.lease_seconds,now(),job_id,worker_id))
+                if cur.rowcount != 1: return False
+                db.execute("UPDATE pool_workers SET status='busy',last_seen=? WHERE worker_id=?",
+                           (time.time(),worker_id))
+                return True
             cur=db.execute("UPDATE pool_workers SET status='online',last_seen=? WHERE worker_id=?",
                            (time.time(),worker_id))
             return cur.rowcount==1
@@ -111,14 +119,19 @@ class WorkerPool:
             worker=db.execute("SELECT worker_id FROM pool_workers WHERE worker_id=?",(worker_id,)).fetchone()
             if not worker: db.rollback(); return None
             # A lost worker's lease is returned to the queue; attempts are bounded by controller policy.
+            expired=db.execute("SELECT job_id,worker_id FROM pool_jobs WHERE status='running' AND lease_until<?",(t,)).fetchall()
             db.execute("""UPDATE pool_jobs SET status='queued',worker_id=NULL,lease_until=NULL,updated_at=?
               WHERE status='running' AND lease_until<?""",(now(),t))
-            row=db.execute("""SELECT * FROM pool_jobs WHERE status='queued' AND worker_id=?
+            for item in expired:
+                db.execute("UPDATE pool_workers SET status='online',current_job=NULL WHERE worker_id=? AND current_job=?",
+                           (item["worker_id"],item["job_id"]))
+            row=db.execute("""SELECT * FROM pool_jobs WHERE status='queued' AND (worker_id=? OR worker_id IS NULL)
               ORDER BY created_at LIMIT 1""",(worker_id,)).fetchone()
             if not row:
                 db.execute("UPDATE pool_workers SET last_seen=?,status='online' WHERE worker_id=?",(t,worker_id))
                 db.commit(); return None
             lease=t+self.lease_seconds
+            db.execute("UPDATE pool_jobs SET worker_id=? WHERE job_id=?",(worker_id,row["job_id"]))
             db.execute("""UPDATE pool_jobs SET status='running',started_at=COALESCE(started_at,?),
               updated_at=?,lease_until=? WHERE job_id=?""",(now(),now(),lease,row["job_id"]))
             db.execute("UPDATE pool_workers SET last_seen=?,status='busy',current_job=? WHERE worker_id=?",
