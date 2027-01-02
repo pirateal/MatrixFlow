@@ -12,12 +12,15 @@ SERIAL="$ROOT/serial.log"
 REPORT="${GITHUB_WORKSPACE:-$ROOT}/matrixflow-linux-kvm-report.txt"
 PORT=2222
 cleanup() {
-  if [[ -f "$PIDFILE" ]]; then
-    sudo kill "$(cat "$PIDFILE")" 2>/dev/null || true
-    for _ in $(seq 1 20); do
-      kill -0 "$(cat "$PIDFILE")" 2>/dev/null || break
-      sleep 1
-    done
+  if [[ -s "$PIDFILE" ]]; then
+    pid="$(sudo cat "$PIDFILE" 2>/dev/null || true)"
+    if [[ -n "$pid" ]]; then
+      sudo kill "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do
+        sudo kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+      done
+    fi
   fi
 }
 trap cleanup EXIT
@@ -68,6 +71,10 @@ sudo qemu-system-x86_64 \
   -netdev user,id=net0,hostfwd=tcp:127.0.0.1:$PORT-:22 \
   -device virtio-net-pci,netdev=net0 -serial "file:$SERIAL" \
   -display none -monitor none -daemonize -pidfile "$PIDFILE"
+# QEMU opens the serial log as root; hand it back to the runner so the
+# artifact uploader can read it after the guest shuts down.
+sudo chown "$(id -u):$(id -g)" "$SERIAL"
+chmod 0644 "$SERIAL"
 
 SSH=(ssh -i "$KEY" -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 debian@127.0.0.1)
 ready=0
