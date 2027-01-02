@@ -84,6 +84,21 @@ def main():
             assert {item["source"] for item in reports.values()} == set(workers)
             assert all(262144 <= item["bytes"] <= (1 << 20) for item in reports.values()), reports
             assert all(len(item["sha256"]) == 64 for item in reports.values())
+            assert all(item.get("elapsed_ms", 0) > 0 for item in reports.values()), reports
+            assert all(item.get("request_bytes") == item["bytes"] for item in reports.values()), reports
+            wall_seconds = controller.last_report_at - controller.first_route_at
+            application_bytes = sum(
+                item["request_bytes"] + item["bytes"] for item in reports.values()
+            )
+            assert wall_seconds > 0 and application_bytes > 0
+            print("ROUTED_FABRIC_BANDWIDTH", {
+                "streams": len(reports),
+                "application_bytes_both_directions": application_bytes,
+                "wall_seconds": round(wall_seconds, 6),
+                "aggregate_application_mib_s": round(
+                    application_bytes / wall_seconds / (1024 * 1024), 3
+                ),
+            })
             print("FOUR_WORKER_MIRRORED_ROUTED_FABRIC_PASS")
             print("VIRTUAL_NETWORK", registry.snapshot())
             print("ROUTED_STREAM_REPORTS", reports)
