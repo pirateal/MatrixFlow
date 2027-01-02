@@ -1,0 +1,207 @@
+name: HyperCloud Eight-Worker Authenticated Network Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - "experiments/network_node/routed_device.py"
+      - "experiments/network_node/routed_device_fabric_test.py"
+      - ".github/workflows/matrixflow-hypercloud-eight-worker-fabric.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-eight-worker-fabric-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and qualify routed transport components
+        run: |
+          set -euo pipefail
+          python -m py_compile \
+            experiments/network_node/virtual_port_map.py \
+            experiments/network_node/routed_device.py \
+            experiments/network_node/reverse_tcp_bridge.py \
+            experiments/network_node/tcp_mux.py \
+            experiments/network_node/routed_device_fabric_test.py
+          python experiments/network_node/routed_device_test.py
+          python experiments/network_node/routed_device_fabric_test.py
+          python experiments/network_node/reverse_tcp_bridge_resilience_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create run-scoped TLS certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/hypercloud-controller.key" \
+            -out "$RUNNER_TEMP/hypercloud-controller.crt" \
+            -subj "/CN=hypercloud-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/hypercloud-controller.key"
+      - name: Install temporary CI-only WebSocket ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Run authenticated eight-worker routed fabric
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 \
+            --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          cleanup() {
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/hypercloud-controller.key"
+          }
+          trap cleanup EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then
+            cat "$RUNNER_TEMP/cloudflared.log"
+            exit 1
+          fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python experiments/network_node/reverse_tcp_bridge.py controller \
+            --bind 127.0.0.1 --port 8765 \
+            --workers hc-x86-1,hc-arm-1,hc-x86-2,hc-arm-2,hc-x86-3,hc-arm-3,hc-x86-4,hc-arm-4 \
+            --source-workers hc-x86-1,hc-arm-1,hc-x86-2,hc-arm-2,hc-x86-3,hc-arm-3,hc-x86-4,hc-arm-4 \
+            --routes hc-x86-1:hc-arm-1,hc-arm-1:hc-x86-1,hc-x86-2:hc-arm-2,hc-arm-2:hc-x86-2,hc-x86-3:hc-arm-3,hc-arm-3:hc-x86-3,hc-x86-4:hc-arm-4,hc-arm-4:hc-x86-4 \
+            --expected-reports 16 \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/hypercloud-controller.crt" \
+            --tls-key "$RUNNER_TEMP/hypercloud-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --issue-number 526 \
+            --timeout 300 2>&1 | tee "$RUNNER_TEMP/hypercloud-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-eight-worker-controller-log
+          path: ${{ runner.temp }}/hypercloud-controller.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  workers:
+    needs: preflight
+    name: ${{ matrix.node_id }} (${{ matrix.architecture }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - node_id: hc-x86-1
+            architecture: x86_64
+            runner: ubuntu-24.04
+            target_worker: hc-arm-1
+            target_address: 10.254.0.2
+          - node_id: hc-arm-1
+            architecture: aarch64
+            runner: ubuntu-24.04-arm
+            target_worker: hc-x86-1
+            target_address: 10.254.0.1
+          - node_id: hc-x86-2
+            architecture: x86_64
+            runner: ubuntu-24.04
+            target_worker: hc-arm-2
+            target_address: 10.254.0.4
+          - node_id: hc-arm-2
+            architecture: aarch64
+            runner: ubuntu-24.04-arm
+            target_worker: hc-x86-2
+            target_address: 10.254.0.3
+          - node_id: hc-x86-3
+            architecture: x86_64
+            runner: ubuntu-24.04
+            target_worker: hc-arm-3
+            target_address: 10.254.0.6
+          - node_id: hc-arm-3
+            architecture: aarch64
+            runner: ubuntu-24.04-arm
+            target_worker: hc-x86-3
+            target_address: 10.254.0.5
+          - node_id: hc-x86-4
+            architecture: x86_64
+            runner: ubuntu-24.04
+            target_worker: hc-arm-4
+            target_address: 10.254.0.8
+          - node_id: hc-arm-4
+            architecture: aarch64
+            runner: ubuntu-24.04-arm
+            target_worker: hc-x86-4
+            target_address: 10.254.0.7
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Connect over authenticated reverse tunnel and verify peer streams
+        shell: bash
+        run: |
+          set -euo pipefail
+          python experiments/network_node/reverse_tcp_bridge.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --role peer \
+            --target-worker "${{ matrix.target_worker }}" \
+            --target-address "${{ matrix.target_address }}" \
+            --streams 2 \
+            --issue-number 526 \
+            --timeout 300 2>&1 | tee "$RUNNER_TEMP/${{ matrix.node_id }}.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-eight-worker-${{ matrix.node_id }}
+          path: ${{ runner.temp }}/${{ matrix.node_id }}.log
+          if-no-files-found: ignore
+          retention-days: 7
