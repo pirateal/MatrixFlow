@@ -1,0 +1,105 @@
+name: MatrixFlow HyperCloud AI Task
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: Authenticated task identifier
+        required: true
+        type: string
+      task_type:
+        description: Allowlisted MatrixFlow task type
+        required: true
+        type: choice
+        options:
+          - matrixflow.health_check
+          - matrixflow.fp4_truth_table
+          - matrixflow.cpu_benchmark
+      architecture:
+        description: Runner architecture
+        required: true
+        type: choice
+        options:
+          - x86_64
+          - aarch64
+      task_payload:
+        description: Validated JSON payload from the gateway
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-task-${{ inputs.task_id }}
+  cancel-in-progress: false
+
+jobs:
+  execute:
+    name: Execute ${{ inputs.task_type }} on ${{ inputs.architecture }}
+    runs-on: ${{ inputs.architecture == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 8
+    steps:
+      - name: Checkout reviewed MatrixFlow branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Verify task envelope and run fixed CPU workload
+        id: execute
+        shell: bash
+        env:
+          TASK_ID: ${{ inputs.task_id }}
+          TASK_TYPE: ${{ inputs.task_type }}
+          TASK_ARCH: ${{ inputs.architecture }}
+          TASK_PAYLOAD: ${{ inputs.task_payload }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          task_id=os.environ["TASK_ID"]
+          if not re.fullmatch(r"[a-f0-9-]{36}", task_id):
+              raise SystemExit("invalid task id")
+          payload=json.loads(os.environ["TASK_PAYLOAD"])
+          if not isinstance(payload, dict) or len(os.environ["TASK_PAYLOAD"]) > 8192:
+              raise SystemExit("invalid payload")
+          allowed={"matrixflow.health_check","matrixflow.fp4_truth_table","matrixflow.cpu_benchmark"}
+          if os.environ["TASK_TYPE"] not in allowed:
+              raise SystemExit("task type not allowed")
+          print("TASK_ENVELOPE_VALID=1")
+          PY
+          python3 experiments/hypercloud/runner_task.py "$TASK_TYPE" "$TASK_ARCH" "$TASK_PAYLOAD" > /tmp/matrixflow-task-result.json
+          cat /tmp/matrixflow-task-result.json
+      - name: Report result to authenticated gateway
+        if: always()
+        shell: bash
+        env:
+          TASK_ID: ${{ inputs.task_id }}
+          GATEWAY_URL: ${{ secrets.HYPERCLOUD_GATEWAY_URL }}
+          CALLBACK_SECRET: ${{ secrets.HYPERCLOUD_CALLBACK_SECRET }}
+          STEP_OUTCOME: ${{ steps.execute.outcome }}
+        run: |
+          set -euo pipefail
+          test -n "$GATEWAY_URL"
+          test -n "$CALLBACK_SECRET"
+          if [[ "$STEP_OUTCOME" == "success" && -s /tmp/matrixflow-task-result.json ]]; then
+            python3 - <<'PY'
+          import json, os, urllib.request
+          url=os.environ["GATEWAY_URL"].rstrip("/") + "/internal/result"
+          body=json.dumps({"task_id":os.environ["TASK_ID"],"state":"succeeded",
+                           "result":json.load(open("/tmp/matrixflow-task-result.json"))}).encode()
+          req=urllib.request.Request(url,data=body,headers={"Authorization":"Bearer "+os.environ["CALLBACK_SECRET"],
+             "Content-Type":"application/json"},method="POST")
+          urllib.request.urlopen(req,timeout=20).read()
+          PY
+          else
+            python3 - <<'PY'
+          import json, os, urllib.request
+          url=os.environ["GATEWAY_URL"].rstrip("/") + "/internal/result"
+          body=json.dumps({"task_id":os.environ["TASK_ID"],"state":"failed",
+                           "result":{"error":"runner_task_failed"}}).encode()
+          req=urllib.request.Request(url,data=body,headers={"Authorization":"Bearer "+os.environ["CALLBACK_SECRET"],
+             "Content-Type":"application/json"},method="POST")
+          urllib.request.urlopen(req,timeout=20).read()
+          PY
+          fi
