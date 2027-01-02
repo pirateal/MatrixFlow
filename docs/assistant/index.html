@@ -19,10 +19,10 @@
 </header>
 <main id="app" class="shell">
  <div class="hero">
-  <div><div class="eyebrow">Live agent interview and workbench</div><h1>Give it a task. Watch how it thinks.</h1><div class="muted">Every model request, planned step, public lookup and result is recorded below. The current build is planning-only: no shell, project writes or GitHub mutations.</div></div>
+  <div><div class="eyebrow">Live agent interview and workbench</div><h1>Give it a task. Watch how it thinks.</h1><div class="muted">Every model request, planned step, public lookup and result is recorded below. The assistant can plan tasks and generate bounded static web projects. It cannot run shell commands or modify GitHub.</div></div>
   <div class="row"><span class="chip">Ollama · CPU only</span><span class="chip">No hidden shell access</span><button id="refreshBtn" class="btn ghost">↻ Refresh</button></div>
  </div>
- <div class="notice" style="margin:12px 0 14px"><b>OPEN PUBLIC TEST SESSION — NO LOGIN.</b> Anyone with this web address can view tasks and submit prompts while the runner is online. Do not enter passwords, API keys, personal information, private source code or confidential project details. This first build cannot run shell commands, change files or push commits. The link is temporary and the session ends automatically.</div>
+ <div class="notice" style="margin:12px 0 14px"><b>OPEN PUBLIC TEST SESSION — NO LOGIN.</b> Anyone with this web address can view tasks and submit prompts while the runner is online. Do not enter passwords, API keys, personal information, private source code or confidential project details. Project generation is limited to static HTML/CSS/JS files in an isolated temporary workspace. No shell commands or GitHub writes are available. The link is temporary and the session ends automatically.</div>
  <div class="grid resources">
   <div class="card"><div class="label">Runner CPU</div><div class="metric" id="cpuCount">—</div><div class="muted tiny" id="cpuLoad">Load average —</div></div>
   <div class="card"><div class="label">Memory</div><div class="metric" id="memoryUsed">—</div><div class="muted tiny" id="memoryTotal">—</div><div class="bar"><i id="memoryBar"></i></div></div>
@@ -58,7 +58,16 @@
     <div id="risks"></div>
     <div id="toolResults"></div>
     <div class="row"><button id="approvePlan" class="btn primary">Accept this breakdown</button><button id="cancelTask" class="btn danger">Cancel task</button></div>
-    <div class="notice">Accepting the breakdown records your approval only. This version does not run shell commands, write source files, or push code.</div>
+    <div class="notice">Accepting the breakdown records your approval only. Project generation is a separate bounded action below.</div>
+   </div>
+   <div id="workspacePanel" class="section">
+    <div class="row"><h2 class="grow">Project workspace</h2><span class="chip" id="workspaceState">Ready</span></div>
+    <p class="muted tiny">Generate a static website or browser demo. Files are confined to this task's temporary workspace. No shell commands, external network access, or GitHub writes.</p>
+    <textarea id="buildPrompt" class="field" placeholder="Describe what to build or regenerate, e.g. an interactive 3D solar system with orbiting planets, labels and controls…"></textarea>
+    <div class="row"><button id="buildProject" class="btn primary">Build / regenerate project</button><span class="tiny muted" id="buildHint">Up to 8 files · 256 KiB total</span></div>
+    <div class="label section">Generated files</div><div id="workspaceFiles" class="muted tiny">No project files yet.</div>
+    <div class="row section"><strong class="grow">Live preview</strong><a id="previewOpen" class="btn ghost" target="_blank" rel="noopener" href="#" style="pointer-events:none;opacity:.5">Open preview ↗</a></div>
+    <iframe id="projectPreview" title="Generated project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" style="width:100%;height:440px;border:1px solid var(--line);border-radius:12px;background:#fff" src="about:blank"></iframe>
    </div>
   </section>
   <aside class="rightcol card stack">
@@ -76,8 +85,8 @@
     <div class="muted tiny">1. The model proposes; the dispatcher validates.</div>
     <div class="muted tiny">2. Only allowlisted public read tools can run automatically.</div>
     <div class="muted tiny">3. Every provider call is recorded with its inputs and result.</div>
-    <div class="muted tiny">4. No hidden shell, file-write or GitHub-write tool exists in this build.</div>
-    <div class="muted tiny">5. A plan is not evidence of implementation.</div>
+    <div class="muted tiny">4. Project writes are confined to static files under this task's workspace; no shell or GitHub-write tool exists.</div>
+    <div class="muted tiny">5. A plan is not evidence of implementation; inspect the generated preview and files.</div>
    </div>
   </aside>
  </div>
@@ -217,10 +226,40 @@
   $("taskState").textContent=currentTask.status;
   $("chatInput").disabled=false;$("sendChat").disabled=false;
   renderMessages(data.messages||[]);renderPlan(currentTask);renderEvents(data.events||[]);
+  renderWorkspace(data);
   const latestAssistant=(data.messages||[]).slice().reverse().find(m=>m.role==="assistant"&&m.status==="complete");
   if(latestAssistant&&$("ttsToggle").checked&&latestAssistant.id!==lastSpokenMessageId){
    lastSpokenMessageId=latestAssistant.id;say(latestAssistant.content);
   }
+ }
+ function renderWorkspace(data){
+  const files=data.files||[];
+  const box=$("workspaceFiles");clearChildren(box);
+  if(!files.length)box.append(el("div","muted tiny","No project files yet. Ask the assistant to build something."));
+  for(const file of files){const row=el("div","node");row.append(el("b","tiny",file.path),el("span","tiny muted",file.bytes+" bytes"));box.append(row);}
+  const url=data.preview_url||"";
+  if(files.some(f=>f.path==="index.html")){
+   $("previewOpen").href=url;$("previewOpen").style.pointerEvents="auto";$("previewOpen").style.opacity="1";
+   $("projectPreview").src=url+"?v="+Date.now();
+   $("workspaceState").textContent=files.length+" files ready";
+  }else{
+   $("previewOpen").href="#";$("previewOpen").style.pointerEvents="none";$("previewOpen").style.opacity=".5";
+   $("projectPreview").src="about:blank";$("workspaceState").textContent="Ready";
+  }
+ }
+ async function buildProject(){
+  if(!selectedTask)return;
+  const prompt=$("buildPrompt").value.trim();
+  if(!prompt){alert("Describe what you want built first.");return;}
+  $("buildProject").disabled=true;$("workspaceState").textContent="Building…";
+  $("buildHint").textContent="The local CPU model is generating files. This can take a few minutes.";
+  try{
+   await api("/api/v1/tasks/"+selectedTask+"/build",{method:"POST",body:JSON.stringify({prompt})});
+   $("buildPrompt").value="";
+   $("workspaceState").textContent="Build queued";
+   setTimeout(()=>loadTask(selectedTask).catch(()=>{}),1200);
+  }catch(e){$("workspaceState").textContent="Build failed";alert("Project build failed: "+e.message);}
+  finally{$("buildProject").disabled=false;$("buildHint").textContent="Up to 8 files · 256 KiB total";}
  }
  async function createTask(){
   const prompt=$("newPrompt").value.trim();if(!prompt)return;
@@ -277,6 +316,7 @@
  $("sendChat").onclick=sendMessage;
  $("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage()}});
  $("approvePlan").onclick=approvePlan;
+ $("buildProject").onclick=buildProject;
  $("cancelTask").onclick=cancelTask;
  $("micBtn").onclick=startMic;
  $("stopVoiceBtn").onclick=()=>{if(recognition)recognition.stop();if("speechSynthesis"in window)window.speechSynthesis.cancel();$("voiceState").textContent="Voice stopped"};
