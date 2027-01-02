@@ -49,3 +49,10 @@ jobs:
       - name: Verify cache benchmark circuit equivalence
         working-directory: experiments/universal_fabric
         run: ./cache_layout_bench --quick
+
+      - name: Build packed FP4 descriptor benchmark
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic fp4_packed_bench.c -o fp4_packed_bench
+      - name: Verify packed FP4 descriptor equivalence
+        working-directory: experiments/universal_fabric
+        run: ./fp4_packed_bench --quick
