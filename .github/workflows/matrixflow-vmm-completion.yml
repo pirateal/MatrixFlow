@@ -1,0 +1,52 @@
+name: MatrixFlow VMM completion qualification
+on:
+  push:
+    branches: [matrixflow-native-kvm-vmm-v1]
+    paths:
+      - "experiments/hypercloud/tcg_profile/**"
+      - "experiments/hypercloud/native_vmm/**"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+      - ".github/workflows/matrixflow-vmm-completion.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  software-qualification:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang python3
+      - name: Build MatrixFlow guest-block differential harness
+        working-directory: experiments/hypercloud/tcg_profile
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
+            -o matrixflow-guest-block-differential \
+            matrixflow_guest_block_differential.c
+      - name: Run FP4 guest-block differential tests
+        working-directory: experiments/hypercloud/tcg_profile
+        run: |
+          ./matrixflow-guest-block-differential --iterations 2000
+          ./matrixflow-guest-block-differential --iterations 10000
+      - name: Run Native VMM software qualification
+        working-directory: experiments/hypercloud/native_vmm
+        run: |
+          make clean
+          make all
+          make mock-test
+          make abi-test
+          make sanitized-test
+          make control-mock-test
+          make control-mock-sanitized-test
+          make control-test
+          make service-test
+          make e2e-test
+          ./build/mf-vmm --self-test
+          ./build/mf-vmm --probe
