@@ -1,0 +1,52 @@
+name: MatrixFlow HyperCloud D3Q19 Flow Viewer
+on:
+  push:
+    branches: [matrixflow-hypercloud-lbm-web-v1]
+    paths:
+      - "experiments/hypercloud_lbm/**"
+      - "site/**"
+      - ".github/workflows/matrixflow-hypercloud-lbm-web.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  simulate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install CPU numerical runtime
+        run: python -m pip install --disable-pip-version-check numpy
+      - name: Run D3Q19 CPU simulation
+        run: python experiments/hypercloud_lbm/d3q19.py --size 48 --steps 80 --output site/data.json
+      - name: Validate browser payload
+        run: python -c "import json; d=json.load(open('site/data.json')); assert len(d['speed_u8'])==48**3; assert d['device']=='CPU only'; print('WEB_DATA_VALID',len(d['speed_u8']))"
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: site}
+  relay-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    if: ${{ secrets.MF_RELAY_URL != '' && secrets.MF_RELAY_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install "websockets>=14,<15"
+      - name: Bidirectional relay integrity smoke test
+        env:
+          MF_RELAY_URL: ${{ secrets.MF_RELAY_URL }}
+          MF_RELAY_TOKEN: ${{ secrets.MF_RELAY_TOKEN }}
+        run: python experiments/cloudflare_relay/client.py --role a --payload-mib 1 --timeout 60
+  publish:
+    needs: simulate
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
