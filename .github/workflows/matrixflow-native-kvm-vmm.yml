@@ -93,7 +93,7 @@ jobs:
           # Temporarily open the socket so the kernel peer-credential check,
           # rather than filesystem permissions alone, must reject another UID.
           sudo chmod 0666 "$socket_path"
-          sudo -u nobody -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); assert s.recv(48)==b""; print("MATRIXFLOW_VMM_PEER_UID_REJECTION_PASS")' "$socket_path"
+          sudo -u nobody -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0));\ntry: data=s.recv(48)\nexcept ConnectionResetError: data=b""\nassert data==b""; print("MATRIXFLOW_VMM_PEER_UID_REJECTION_PASS")' "$socket_path"
           sudo chmod 0600 "$socket_path"
           sudo -u matrixflow-vmm -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=s.recv(48); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0; print("MATRIXFLOW_VMM_SERVICE_RECOVERS_AFTER_PEER_REJECTION")' "$socket_path"
           sudo kill -TERM "$server_pid"
