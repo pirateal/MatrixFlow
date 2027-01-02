@@ -29,10 +29,12 @@ jobs:
             CROSS=gcc-aarch64-linux-gnu
             GUEST=qemu-aarch64
             TARGET=aarch64-linux-user
+            GUEST_ARCH=aarch64
           elif [ "$(uname -m)" = aarch64 ]; then
             CROSS=gcc-x86-64-linux-gnu
             GUEST=qemu-x86_64
             TARGET=x86_64-linux-user
+            GUEST_ARCH=x86_64
           else
             echo "Unsupported host architecture: $(uname -m)" >&2
             exit 1
@@ -40,6 +42,7 @@ jobs:
           sudo apt-get install -y "${CROSS}"
           echo "GUEST_QEMU=${GUEST}" >> "$GITHUB_ENV"
           echo "QEMU_TARGET=${TARGET}" >> "$GITHUB_ENV"
+          echo "GUEST_ARCH=${GUEST_ARCH}" >> "$GITHUB_ENV"
       - name: Build QEMU user-mode TCG with plugin support
         run: |
           git clone --depth 1 --branch v8.2.2 https://gitlab.com/qemu-project/qemu.git qemu-src
@@ -100,6 +103,29 @@ jobs:
                   "executions": row["executions"],
                   "instructions": [i["disasm"] for i in row["instructions"]]
               }, sort_keys=True))
+          PY
+      - name: Classify profiled translated blocks with fail-closed MatrixFlow policy
+        run: |
+          python3 experiments/hypercloud/tcg_profile/matrixflow_tb_eligibility.py \\
+            --arch "$GUEST_ARCH" --profile tcg-profile-results/profile.jsonl \\
+            | tee tcg-profile-results/eligibility.json
+          python3 - <<'PY'
+          import json
+          report = json.load(open("tcg-profile-results/eligibility.json"))
+          assert report["translated_blocks"] > 0, report
+          hot = max(report["blocks"], key=lambda row: row["executions"])
+          assert not hot["eligible"], hot
+          assert hot["rejected"], hot
+          print("PASS: hottest mixed-effect TB remains on QEMU TCG.")
+          print(json.dumps({
+              "guest_isa": report["guest_isa"],
+              "translated_blocks": report["translated_blocks"],
+              "eligible_blocks": report["eligible_blocks"],
+              "tcg_fallback_blocks": report["tcg_fallback_blocks"],
+              "hottest_pc": hot["pc"],
+              "hottest_executions": hot["executions"],
+              "hottest_fallback_reasons": sorted({x["reason"] for x in hot["rejected"]})
+          }, sort_keys=True))
           PY
       - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
         run: |
