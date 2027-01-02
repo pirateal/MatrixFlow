@@ -65,7 +65,7 @@ The local control service now owns guest RAM allocations. `RAM_ALLOC` takes a VM
 
 The memory-slot message is now VM-scoped and includes the opaque backing token. `MEMORY_SLOT_SET` validates the VM, token ownership, slot bounds, allocation length, page alignment, GPA overflow, duplicate slot use, and overlap with existing guest ranges before issuing `KVM_SET_USER_MEMORY_REGION`. `MEMORY_SLOT_REMOVE` unregisters the slot. A backing allocation cannot be freed while registered. VM destruction closes the KVM VM fd before releasing all backing mappings.
 
-The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. The capability-gated integration test exercises these operations on a KVM-enabled host. GitHub-hosted x86-64 and ARM64 runners still lack usable `/dev/kvm`, so the actual KVM memory-slot ioctls have not yet been hardware-qualified. This milestone is the memory-control plane; vCPU creation and execution through the same control service remain the next implementation step.
+The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. The capability-gated integration test exercises these operations on a KVM-enabled host. GitHub-hosted x86-64 and ARM64 runners still lack usable `/dev/kvm`, so the actual KVM memory-slot ioctls have not yet been hardware-qualified. The memory-control plane is now used by the fixed `VM_RUN_DEMO` control command described below; a reusable multi-vCPU lifecycle remains future work.
 
 ## Control-managed guest execution — 2027-01-02
 
