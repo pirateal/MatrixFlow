@@ -31,9 +31,16 @@ def validate_network_profile(raw):
     normalized = []
     host_ports, guest_ports, names = set(), set(), set()
     for item in services:
-        if not isinstance(item, dict) or set(item) != {"name", "guest_port", "host_port"}:
-            raise GuestNetworkError("each service must contain exactly name, guest_port and host_port")
+        if not isinstance(item, dict) or set(item) not in (
+            {"name", "guest_port", "host_port"},
+            {"name", "guest_port", "host_port", "host_address", "protocol"},
+        ):
+            raise GuestNetworkError("each service must contain only name, guest_port, host_port and normalized loopback metadata")
         name, guest_port, host_port = item["name"], item["guest_port"], item["host_port"]
+        if "host_address" in item and item["host_address"] != "127.0.0.1":
+            raise GuestNetworkError("guest service host binding must remain loopback-only")
+        if "protocol" in item and item["protocol"] != "tcp":
+            raise GuestNetworkError("only TCP guest services are supported")
         if not isinstance(name, str) or not SERVICE_NAME_RE.fullmatch(name) or name not in GUEST_SERVICE_PORTS:
             raise GuestNetworkError("guest service name is not allowlisted")
         if type(guest_port) is not int or guest_port != GUEST_SERVICE_PORTS[name]:
