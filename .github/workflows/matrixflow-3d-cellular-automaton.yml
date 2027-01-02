@@ -40,7 +40,4 @@ jobs:
         working-directory: experiments/3d_cellular_automaton
         run: python -m unittest -v
       - name: Serial versus partitioned exact verification
-        run: |
-          python experiments/3d_cellular_automaton/ca3d.py \
-            --size "${{ matrix.size }}" --steps 12 \
-            --partitions "${{ matrix.partitions }}" --verify
+        run: python experiments/3d_cellular_automaton/ca3d.py --size "${{ matrix.size }}" --steps 12 --partitions "${{ matrix.partitions }}" --verify
