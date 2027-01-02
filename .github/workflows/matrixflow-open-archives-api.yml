@@ -1,0 +1,61 @@
+name: MatrixFlow Open Archives API
+
+on:
+  push:
+    branches:
+      - matrixflow-open-archives-api-v1
+    paths:
+      - "experiments/open_archives/**"
+      - ".github/workflows/matrixflow-open-archives-api.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-open-archives-api-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-api-probe:
+    name: archive-api (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify runner architecture
+        run: |
+          python -c "import platform; print(platform.platform()); print(platform.machine())"
+      - name: Compile
+        run: python -m py_compile experiments/open_archives/archive_api.py
+      - name: Run live source tests and save report
+        run: |
+          mkdir -p reports
+          python -m unittest -v experiments.open_archives.test_archive_api
+          python -m experiments.open_archives.archive_api "computer architecture" --limit 3 > reports/archive-probe-${{ matrix.arch }}.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = next(Path("reports").glob("archive-probe-*.json"))
+          d = json.loads(p.read_text())
+          for name, item in d["results"].items():
+              print(f"{name}: {item['status']} count={item.get('count', 0)} ms={item.get('elapsed_ms', 0)}")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-api-report-${{ matrix.arch }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
