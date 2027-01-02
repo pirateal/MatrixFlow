@@ -45,7 +45,7 @@ jobs:
           cleanup() {
             for n in 0 1 2 3; do
               if [[ -s "$ROOT/qemu-$n.pid" ]]; then
-                pid="$(cat "$ROOT/qemu-$n.launch-pid")"
+                pid="$(cat "$ROOT/qemu-$n.pid")"
                 if kill -0 "$pid" 2>/dev/null; then
                   kill "$pid" 2>/dev/null || true
                   for attempt in $(seq 1 10); do
@@ -169,7 +169,7 @@ jobs:
             ssh -i "$ROOT/guest_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "ubuntu@10.204.0.$octet" "sudo poweroff" >/dev/null 2>&1 || true
           done
           for n in 0 1 2 3; do
-            pid="$(cat "$ROOT/qemu-$n.pid")"
+            pid="$(cat "$ROOT/qemu-$n.launch-pid")"
             stopped=0
             for attempt in $(seq 1 60); do
               if ! kill -0 "$pid" 2>/dev/null; then
