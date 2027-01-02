@@ -232,6 +232,7 @@ static int vcpu_create(struct managed_vm *vm, uint32_t id) {
     size_t run_size = 0;
     int status = 0;
 #if defined(__x86_64__)
+    (void)page;
     const uint8_t guest_code[] = {0xb0, 0x2a, 0xe6, 0xf1, 0xf4};
     memcpy(backing->address, guest_code, sizeof(guest_code));
     fd = ioctl(vm->vm_fd, KVM_CREATE_VCPU, id);
