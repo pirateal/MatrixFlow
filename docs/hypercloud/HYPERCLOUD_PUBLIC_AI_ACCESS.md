@@ -1,150 +1,194 @@
-# HyperCloud public AI access — GitHub runner architecture
+# MatrixFlow HyperCloud — public AI access
 
-Status: runner preflight and scoped AI gateway code are implemented and passing CI security tests. The gateway has not been deployed publicly. No public endpoint, Cloudflare Tunnel, DNS route, production AI credential, or SSH account has been created.
+## Purpose
 
-## Operating model
+HyperCloud is an authenticated remote CPU-compute API for external AI agents.
+An AI receives its own scoped bearer token, discovers supported hardware/task
+capabilities, submits an allowlisted job to an Ubuntu x86-64 or ARM64 GitHub
+Actions runner, and polls for its result.
 
-This deployment uses only:
-- GitHub-hosted Actions runners as **ephemeral compute sessions**;
-- Cloudflare Free services for the public edge and tunnel connectivity;
-- MatrixFlow code in this repository for orchestration and policy.
+This is on-demand compute, not a permanently running VM. Each job uses an
+ephemeral hosted runner; its local workspace disappears after the job.
 
-There is no persistent VM or always-on origin in this design. GitHub-hosted
-runners are disposable and each job has a hard execution limit. A runner's local
-workspace and processes disappear when its job ends. Therefore HyperCloud is
-available only while a requested runner session is active; reconnecting requires
-a new session. Do not describe this as a persistent server.
+## Implementation status
 
-The workflow `.github/workflows/matrixflow-hypercloud-runner-preflight.yml` inventories Ubuntu 24.04 x86-64 and ARM64 runner hardware. The latest combined qualification passed both architecture checks and the gateway security tests. The separate `.github/workflows/matrixflow-hypercloud-ai-gateway-tests.yml` also runs the gateway tests. These workflows are read-only, use `contents: read`, receive no secrets, and do not open a tunnel.
+- The fixed CPU task executor and GitHub Actions workflow are on `main`
+  (merged through PR #592).
+- The Cloudflare Worker, D1 migration, and deployment automation are on the
+  isolated branch `matrixflow-hypercloud-virtualization-v1`.
+- The Worker implements per-AI hashed bearer tokens, scopes, expiry, task
+  ownership checks, bounded request bodies, a three-active-task identity cap,
+  fixed GitHub App workflow dispatch, and authenticated result callbacks.
+- Supported task types are `matrixflow.health_check`,
+  `matrixflow.fp4_truth_table`, and `matrixflow.cpu_benchmark`.
+- **Not yet deployed or externally usable:** no Cloudflare account has been
+  authorized in this session, no D1 database or Worker URL exists, no dedicated
+  GitHub App has been configured, and no production AI token has been issued.
+  Do not invent or distribute a hostname or credential until deployment and
+  end-to-end verification have succeeded.
 
-## Implemented gateway (not yet public)
+## Architecture
 
-`experiments/hypercloud/ai_gateway.py` provides a loopback-only HTTP API with per-identity SHA-256 token verification, independent scopes, identity-bound task reads, strict task-type and payload allowlists, and a SQLite queue. `provision_ai_identity.py` creates a random one-time API token and stores only its SHA-256 digest in a mode-0600 identity file. The token is printed once; it is not committed.
+1. An AI connects to the Cloudflare Worker over HTTPS using its own
+   `mfai_...` bearer token.
+2. The Worker validates identity, scope, expiry, payload, and concurrency.
+3. The Worker uses a dedicated GitHub App installation credential to dispatch
+   only `.github/workflows/matrixflow-hypercloud-ai-task.yml` on `main`.
+4. The selected GitHub-hosted Ubuntu runner checks out reviewed code and runs
+   the fixed CPU-only executor.
+5. The workflow posts the result to the Worker's authenticated internal
+   callback. D1 stores task state and result for later polling.
 
-The current queue accepts only `matrixflow.health_check`, `matrixflow.fp4_truth_table`, and `matrixflow.cpu_benchmark` requests. It does not yet dispatch them to GitHub runners or execute them. A queued response explicitly reports that no runner is attached. There is no arbitrary shell or workflow-dispatch endpoint. Five security tests cover authentication, scopes, task identity isolation, disabled identities, and command/task allowlisting.
+The AI never receives GitHub credentials, repository write access, the App
+private key, the callback secret, or the provisioning secret. SSH and arbitrary
+shell execution are intentionally not part of the first release.
 
-## Public topology — target, not yet deployed
+## Deploy prerequisites
 
-- The AI client connects to a named public HTTPS API hostname through Cloudflare.
-- Cloudflare Tunnel connector runs outbound from the active Actions job; no
-  inbound runner ports are opened.
-- A small AI gateway authenticates each AI identity independently, enforces
-  scopes/quotas, and forwards only approved MatrixFlow task requests.
-- An SSH hostname, if enabled, terminates inside a per-session restricted
-  workspace, never on the GitHub runner host itself.
-- When the job expires or is cancelled, the tunnel and session are torn down.
-  The AI must request a new session to continue.
+A Cloudflare account is needed to claim its free `workers.dev` subdomain,
+create D1, and deploy the Worker. No custom domain or paid VM is required.
+A dedicated GitHub App must also be created and installed only on
+`pirateal/MatrixFlow`, with Actions read/write and Contents read-only.
 
-Cloudflare Tunnel supports publishing HTTP and SSH/TCP services. SSH clients
-need the appropriate client-side Cloudflare tooling and policy. Verify the
-current Cloudflare Free plan limits and Access service-token behavior before
-choosing the headless AI authentication method; do not assume a browser login
-flow works for an unattended agent.
+The current guided script is:
 
-## Security boundary
+```bash
+bash scripts/hypercloud/deploy-cloudflare.sh
+```
 
-Do not expose `experiments/hypercloud/server.py` directly to the public Internet.
-Its current GET routes `/`, `/api/status`, and `/api/vms` are unauthenticated;
-VM POST routes use one shared bearer token. This is not a multi-AI identity or
-authorization model.
+Run it from the repository root on a trusted machine with Node.js/npm. It
+starts Wrangler's Cloudflare OAuth login, creates the D1 database
+`matrixflow-hypercloud` with the Oceania location hint, applies migrations,
+prompts for the GitHub App ID and installation ID, two independent long random
+secrets, and the local path to the GitHub App PEM file. It then stores the
+values as Worker secrets and deploys the Worker.
 
-Do not give an external AI GitHub credentials, Actions write permission, a
-Cloudflare account token, a tunnel-management token, or repository secrets.
-The external AI must not be able to dispatch arbitrary workflows, choose a
-runner shell command, modify workflow files, or access another AI's workspace.
+**Important:** this script currently creates the database unconditionally.
+Do not rerun it against an account where the D1 database already exists; use
+the manual Wrangler steps below instead. The script does not save secret
+values in the repository. Keep the provisioning and callback secrets in a
+password manager. The script's D1 create command updates the local
+`wrangler.toml` with the account-specific database ID; review that change
+before committing it.
 
-A public repository workflow must never execute untrusted pull-request code in
-a job that has secrets. Keep privileged session orchestration separate from
-untrusted build/test jobs, use least-privilege workflow permissions, and pin
-third-party Actions to reviewed commit SHAs.
+Worker secrets required:
+- `GITHUB_APP_ID`
+- `GITHUB_INSTALLATION_ID`
+- `GITHUB_APP_PRIVATE_KEY`
+- `PROVISIONING_SECRET`
+- `CALLBACK_SECRET`
 
-## Identity and capability model
+After deployment, add these GitHub repository Actions secrets:
+- `HYPERCLOUD_GATEWAY_URL`: the deployed Worker HTTPS origin, without a
+  trailing slash.
+- `HYPERCLOUD_CALLBACK_SECRET`: the exact callback secret configured on the
+  Worker.
 
-Create one independent identity per AI integration. Each identity receives:
-- a unique API credential, stored as a hash and displayed only once;
-- explicit scopes, expiry, rate/concurrency limits, and immediate revocation;
-- a separate SSH public key if SSH is enabled;
-- an isolated per-session workspace and resource budget;
-- audit records attributed to that identity.
+Only the fixed runner workflow uses the callback secret.
 
-API and SSH credentials are separate. Never share the human administrator
-identity, a global SSH private key, or the existing VM control token.
+## Manual Cloudflare deployment
 
-The initial AI API should expose only:
-- `status:read`
-- `nodes:read`
-- `services:read`
-- `sessions:request`
-- `tasks:submit`
-- `tasks:read`
+From `cloudflare/hypercloud`:
 
-Task submission must map to an explicit allowlist of MatrixFlow service/task
-types and validate payload size, architecture, resource budget, and time limit.
-Do not expose arbitrary shell execution, runner-host filesystem access, Docker
-socket access, sudo, raw database access, worker registration, or VM
-administration to ordinary AI identities.
+```bash
+npx wrangler login
+npx wrangler d1 create matrixflow-hypercloud --binding DB --update-config --location oc
+npx wrangler d1 migrations apply matrixflow-hypercloud --remote
+npx wrangler secret put GITHUB_APP_ID
+npx wrangler secret put GITHUB_INSTALLATION_ID
+npx wrangler secret put GITHUB_APP_PRIVATE_KEY
+npx wrangler secret put PROVISIONING_SECRET
+npx wrangler secret put CALLBACK_SECRET
+npx wrangler deploy
+```
 
-## SSH isolation requirements
+Use a dedicated GitHub App installed only on this repository. It needs Actions
+read/write to dispatch the workflow and Contents read-only. Do not give its
+private key or installation token to an AI.
 
-SSH is an optional convenience, not a route to the runner host. If implemented,
-it must enter a separate restricted environment with:
-- no sudo, no root login, no password authentication;
-- no Docker/container runtime socket or host process namespace;
-- no host mounts other than that identity's dedicated workspace;
-- no agent, TCP, or X11 forwarding;
-- per-session host keys and per-AI authorized public keys;
-- CPU, memory, process, disk, and session-time limits.
+## Provision one AI identity
 
-A normal container on a shared GitHub-hosted runner is not automatically a
-strong security boundary against hostile code. Before enabling interactive SSH
-for an external, untrusted AI, qualify a stronger isolation mechanism or limit
-the AI to the scoped task API. Never expose a general-purpose shell on the
-runner host.
+From a trusted admin machine, provision one identity per AI integration. The
+provisioning secret is an operator credential and must not be given to the AI.
 
-## Session lifecycle
+```bash
+curl -sS -X POST "$BASE_URL/v1/admin/identities" \
+  -H "Authorization: Bearer $PROVISIONING_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"identity":"research-agent","scopes":["status:read","tasks:submit","tasks:read"],"expiry_hours":168}'
+```
 
-1. An operator-approved controller validates the AI identity and requested
-   architecture/session budget.
-2. The controller starts a fixed, reviewed workflow/job; the AI cannot supply
-   workflow YAML, shell commands, or arbitrary Actions inputs.
-3. The runner establishes an outbound Cloudflare Tunnel using a secret supplied
-   only to that trusted job.
-4. The gateway registers the short-lived session and issues a narrowly scoped,
-   expiring session credential to the requesting AI through a protected channel.
-5. The AI submits allowlisted work or connects to its isolated workspace.
-6. Job timeout, cancellation, quota exhaustion, or revocation closes the tunnel
-   and destroys the ephemeral workspace.
+The response contains a one-time `mfai_...` token. Copy it directly into the
+AI's secret manager; it cannot be recovered. Tokens expire after 168 hours by
+default; expiry may be set from 1 to 720 hours. Revoke an identity immediately
+if its token is exposed:
 
-The session controller must not log secrets. Missing or malformed credentials,
-unknown identities, expired sessions, duplicate identity records, and quota
-violations must fail closed.
+```bash
+curl -sS -X DELETE "$BASE_URL/v1/admin/identities/research-agent" \
+  -H "Authorization: Bearer $PROVISIONING_SECRET"
+```
 
-## Rollout sequence
+## AI API
 
-1. Run the two-architecture preflight workflow and record actual runner CPU,
-   memory, architecture, and image details.
-2. Implement the scoped gateway, identity store, session registry, and audit
-   tests on this isolated branch.
-3. Verify Cloudflare Free plan capabilities and choose a headless per-AI
-   authentication design before creating any public route.
-4. Add an operator-only session launcher with fixed workflow inputs and
-   explicit allowlists; do not expose workflow dispatch to AI identities.
-5. Add an outbound tunnel only after authentication and lifecycle tests pass.
-6. Qualify API access from an external client, then separately assess whether
-   SSH can be safely confined to a restricted per-session workspace.
-7. Test revocation, expiry, cross-identity isolation, quota enforcement,
-   runner cancellation, tunnel teardown, and reconnect behavior.
+The OpenAPI contract is in `cloudflare/hypercloud/openapi.yaml`. Replace
+`$BASE_URL` with the deployed Worker origin and provide the AI token as a
+secret, never in a prompt or source code.
 
-## Important limits
+All AI requests use:
 
-GitHub-hosted runners are temporary and job execution is time-limited. This design is suitable for on-demand compute sessions, not continuous availability, persistent user data, or a permanent SSH server. The current API queue is only an authenticated front end; until a runner-side executor and public tunnel are deployed, submitted tasks remain queued and cannot be executed. Persist required task outputs
-to a separately secured artifact/object-storage mechanism; never rely on the
-runner filesystem surviving a job.
+```
+Authorization: Bearer mfai_REDACTED
+Content-Type: application/json
+```
 
-## Upstream references
+Read service and capabilities:
 
-- GitHub Actions runner reference: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
-- GitHub Actions usage limits: https://docs.github.com/en/actions/learn-github-actions/usage-limits-billing-and-administration
-- Cloudflare Tunnel setup: https://developers.cloudflare.com/tunnel/get-started/
-- Tunnel routing and SSH/TCP: https://developers.cloudflare.com/tunnel/concepts/routing/
-- SSH with client-side cloudflared: https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/
+```bash
+curl -sS "$BASE_URL/v1/status" -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN"
+```
+
+Submit an x86-64 health check:
+
+```bash
+curl -sS -X POST "$BASE_URL/v1/tasks" \
+  -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"task_type":"matrixflow.health_check","architecture":"x86_64","payload":{}}'
+```
+
+Submit the FP4 truth-table test to ARM64:
+
+```bash
+curl -sS -X POST "$BASE_URL/v1/tasks" \
+  -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"task_type":"matrixflow.fp4_truth_table","architecture":"aarch64","payload":{}}'
+```
+
+Poll the returned task ID:
+
+```bash
+curl -sS "$BASE_URL/v1/tasks/TASK_ID" \
+  -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN"
+```
+
+Each AI identity may have at most three active tasks. Task bodies are limited
+to 8 KiB; callback bodies to 64 KiB. The executor rejects unknown task types,
+unexpected fields, out-of-range iteration/size values, and architecture
+mismatches. The matrix-multiply benchmark is limited to three iterations and
+a maximum dimension of 32. Workloads are CPU-only.
+
+## Operational limitations
+
+- GitHub-hosted runners are ephemeral; each task starts a new runner.
+- This is not an always-on server and does not provide a persistent shell.
+- Task results are stored in D1; runner local files do not persist.
+- The initial API exposes only the three fixed task types above, not arbitrary
+  Python, arbitrary shell commands, general model serving, CUDA, or the full
+  MatrixFlow fabric.
+- External AI identities are isolated from one another at the API/task layer.
+  Do not add shared workspace access or SSH until a stronger execution
+  isolation boundary has been qualified.
+- Test token expiry/revocation, cross-identity task isolation, dispatch
+  failures, callback authentication, and both architectures before distributing
+  production credentials.
