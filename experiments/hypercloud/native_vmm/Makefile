@@ -31,7 +31,9 @@ sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
 control-test: $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_control.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-test
+	e2e-test: $(TARGET) $(CONTROL_TARGET)
+	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
