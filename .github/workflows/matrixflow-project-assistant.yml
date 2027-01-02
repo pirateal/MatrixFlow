@@ -12,7 +12,7 @@ on:
       model:
         description: "Ollama model tag to run on the CPU runner"
         required: true
-        default: "qwen2.5-coder:3b"
+        default: "deepseek-coder:1.3b"
         type: string
       duration_minutes:
         description: "Open public dashboard lifetime (5-35 minutes)"
@@ -93,7 +93,7 @@ jobs:
           DURATION_INPUT: ${{ inputs.duration_minutes }}
         run: |
           set -euo pipefail
-          MODEL="${MODEL_INPUT:-qwen2.5-coder:3b}"
+          MODEL="${MODEL_INPUT:-deepseek-coder:1.3b}"
           DURATION="${DURATION_INPUT:-30}"
           [[ "$MODEL" =~ ^[A-Za-z0-9._:-]+$ ]] || { echo "Invalid model tag"; exit 1; }
           [[ "$DURATION" =~ ^[0-9]+$ ]] || { echo "Duration must be numeric"; exit 1; }
@@ -282,7 +282,7 @@ jobs:
       max-parallel: 8
       matrix:
         agent:
-          - { id: "agent-01", role: "systems architect", model: "qwen2.5-coder:3b" }
+          - { id: "agent-01", role: "systems architect", model: "deepseek-coder:1.3b" }
           - { id: "agent-02", role: "performance engineer", model: "deepseek-coder:1.3b" }
           - { id: "agent-03", role: "Python implementation specialist", model: "phi3:mini" }
           - { id: "agent-04", role: "distributed systems specialist", model: "llama3.2:3b" }
