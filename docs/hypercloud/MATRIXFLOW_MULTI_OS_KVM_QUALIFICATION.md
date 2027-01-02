@@ -50,3 +50,29 @@ A guest passes only when the full OS boots under verified KVM, cloud-init finish
 ## Scope and safety
 
 This workflow uses temporary GitHub-hosted runners, temporary guest disks and per-job SSH keys. It does not expose SSH externally, persist guest disks, alter the runner's host networking or kernel, or merge changes into main.
+
+
+## Completed qualification — 2027-01-02
+
+**Workflow run:** [53274465455](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455)  
+**Result:** all three OS jobs passed. Each job verified hardware KVM, booted the guest, completed cloud-init and SSH provisioning, ran all guest benchmarks, emitted the completion marker and uploaded its report plus serial log.
+
+| Guest | Guest CPU events/s | Host CPU events/s | Guest memory write | Virtio random read | Virtio random write | Result |
+|---|---:|---:|---:|---:|---:|---|
+| Debian 12 | 2,488.04 | 2,536.41 | 30,221.45 MiB/s | 246.33 MiB/s | 164.22 MiB/s | Pass |
+| Ubuntu 24.04.5 LTS | 2,473.58 | 2,551.01 | 29,497.46 MiB/s | 208.52 MiB/s | 139.01 MiB/s | Pass |
+| Fedora Linux 45 Cloud | 3,029.52 | 3,329.48 | 59,310.46 MiB/s | 6.65 MiB/s | 4.43 MiB/s | Pass |
+
+The Fedora job ran on an AMD EPYC 9V74 host; Debian and Ubuntu ran on Intel Xeon 6975P-C hosts. These are separate shared hosted runners, not a controlled same-host distro comparison. The CPU results are close to their paired host baselines in each job, but do not support ranking distributions. The large memory and disk differences—especially Fedora's much lower file-I/O result—need repeated same-host runs and inspection of image/virtual-disk/cache behavior before drawing conclusions. These figures are smoke-test measurements, not stable performance characteristics.
+
+### Uploaded evidence
+
+- Debian: [report and serial log artifact](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455/artifacts/18456530788)
+- Ubuntu: [report and serial log artifact](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455/artifacts/18455833108)
+- Fedora: [report and serial log artifact](https://github.com/pirateal/MatrixFlow/actions/runs/53274465455/artifacts/18456171601)
+
+### Decision
+
+The common KVM boot/provisioning/benchmark harness now works on Debian, Ubuntu and Fedora. This is enough to proceed with the next compatibility layer: build and run the same existing MatrixFlow native worker/runtime smoke workload inside all three guests, with identical inputs, deterministic output/checksum validation, and clear reporting of OS/kernel/compiler/runtime versions. Keep the CPU-only execution path. Do not begin a custom kernel yet; the Linux runtime approach remains the correct next engineering step. FreeBSD and Windows are later cross-kernel targets, not prerequisites for the first portable Linux worker.
+
+**Still not proven:** MatrixFlow runtime portability, guest-to-guest networking, persistent VM state, controller/worker recovery, or any performance advantage from virtualization.
