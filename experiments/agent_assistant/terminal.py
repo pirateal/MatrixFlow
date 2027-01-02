@@ -2,7 +2,7 @@
 """Interactive streaming terminal for a local Ollama MatrixFlow agent.
 Agent conversation only; this program never executes OS shell commands.
 """
-import argparse, json, os, time, urllib.request, urllib.error
+import argparse, json, os, re, time, urllib.request, urllib.error
 
 SYSTEM = ("You are a MatrixFlow technical agent. Help with engineering, code review, "
          "debugging and research. Be concise, state assumptions, and never claim to have "
@@ -52,7 +52,11 @@ def main():
         if line=="/quit": return 0
         if line=="/help": print("/model TAG changes model; /clear resets context; /quit exits."); continue
         if line=="/clear": history.clear(); print("Context cleared."); continue
-        if line.startswith("/model "): a.model=line[7:].strip(); history.clear(); print("Model:",a.model); continue
+        if line.startswith("/model "):
+            selected=line[7:].strip()
+            if not re.fullmatch(r"[A-Za-z0-9._:-]+",selected):
+                print("Invalid Ollama model tag."); continue
+            a.model=selected; history.clear(); print("Model:",a.model,"(context reset)."); continue
         history.append({"role":"user","content":line})
         print("agent> ",end="",flush=True)
         try:
