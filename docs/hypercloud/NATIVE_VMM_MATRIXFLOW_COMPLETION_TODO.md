@@ -34,7 +34,7 @@ A release candidate is complete when:
 ## Phase 1 — Finish and harden Native VMM control plane
 
 - [ ] Re-run the complete native VMM test suite after the latest profiler changes; retain strict C11, ASan/UBSan, ABI fuzz and control-server fuzz gates.
-- [ ] Add explicit tests for partial reads/writes, client disconnect during response, peer credential changes/rejection, malformed frame lengths and repeated create/destroy cycles.
+- [x] Add explicit fragmented-request and truncated-frame disconnect tests; existing coverage also exercises malformed frame recovery, peer UID rejection, eight concurrent clients and VM/RAM lifecycle. Partial-response disconnect and repeated create/destroy stress remain open.
 - [ ] Audit every allocation, mmap, fd and VM/vCPU teardown path for single cleanup ownership and error-path leaks.
 - [ ] Review signal handling and the current single-threaded `SIGALRM/setitimer` KVM_RUN timeout assumption. Keep the daemon single-threaded until timeout isolation is redesigned safely.
 - [ ] Verify VM/vCPU/memory caps are enforced before allocation and are released after all failure paths.
@@ -61,7 +61,7 @@ A release candidate is complete when:
 - [x] Build pinned QEMU 8.2.2 user-mode TCG with plugin support on x86-64 and ARM64.
 - [x] Capture translated block addresses, instruction counts and execution counts.
 - [x] Verify deterministic guest workload checksum on both host architectures.
-- [ ] Complete instruction disassembly capture and validate every instruction record is present.
+- [ ] Complete instruction disassembly capture and validate every instruction record is present. Capstone-enabled qualification is currently running on x86-64 and ARM64 (run 53261579329).
 - [ ] Preserve the two profile JSONL artifacts and publish a compact machine-readable summary.
 - [ ] Identify the dominant loop block separately for each guest ISA; do not assume x86 and AArch64 instruction sequences match.
 - [ ] Record instruction mnemonic, operands, block inputs/outputs, flags read/written, memory accesses and possible exceptions.
@@ -115,9 +115,9 @@ A release candidate is complete when:
 1. [x] Confirmed the original block profiler passes on both host architectures; extended disassembly build exposed an empty-disassembly issue on ARM64.
 2. [x] Inspected the failed ARM64 artifact: guest execution and block metadata are valid, but QEMU returned empty disassembly strings because the build did not enable Capstone.
 3. [x] Updated the QEMU build to install `libcapstone-dev` and configure with `--enable-capstone`; qualify the new run on both architectures.
-4. [ ] Generate a hot-block instruction summary for x86-64 guest and AArch64 guest independently.
+4. [ ] After run 53261579329 completes, generate a hot-block instruction summary for x86-64 guest and AArch64 guest independently.
 5. [ ] Select the smallest pure-integer block and build the scalar-vs-MatrixFlow differential harness.
-6. [ ] In parallel, harden the Native VMM control-plane error-path and lifecycle tests.
+6. [x] Added fragmented-request and truncated-frame disconnect/recovery coverage to `test_native_vmm_control.py`; the native VMM workflow is triggered by this change. Continue with partial-response disconnect and repeated lifecycle stress.
 7. [ ] Implement and qualify the explicit no-KVM QEMU TCG fallback contract.
 8. [ ] Run the complete release gates and publish a factual readiness report.
 
