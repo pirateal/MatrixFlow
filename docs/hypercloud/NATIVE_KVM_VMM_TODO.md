@@ -16,6 +16,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM; bounded backing count).
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
+- [x] Fixed, bounded guest execution command through the control socket: VMM allocates RAM, registers the slot, creates/initializes a vCPU, runs the built-in architecture-specific guest, validates PIO/MMIO result, and tears resources down.
 - [x] VM teardown closes the KVM VM fd before releasing all owned host RAM mappings.
 - [ ] Physical KVM guest execution on x86-64 and ARM64: hosted GitHub runners do not expose usable `/dev/kvm`, so this remains unqualified.
 
@@ -29,12 +30,12 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
    - Implement SET/REMOVE over `KVM_SET_USER_MEMORY_REGION`.
    - Validate slot bounds, page alignment, GPA overflow, overlap, backing ownership, and duplicate slot use.
    - Keep backing memory alive until slot removal / VM destruction; reject free while a slot references it.
-3. [ ] **vCPU lifecycle**
-   - Implement create, architecture-specific initial state, run, stop, and destroy.
+3. [ ] **General vCPU lifecycle**
+   - The fixed demo command creates, initializes, runs, and closes a single vCPU; a reusable multi-vCPU create/run/stop/destroy API is still outstanding.
    - Bound vCPU count and run exits; validate all KVM run-mapping offsets and exit payloads.
-4. [ ] **Control-plane guest execution**
-   - Add a bounded demo-guest command using VMM-owned memory and vCPU resources.
-   - Return structured exit information; do not accept arbitrary guest code or host paths in the initial milestone.
+4. [x] **Control-plane guest execution**
+   - Added `VM_RUN_DEMO` using VMM-owned memory and a VMM-created vCPU.
+   - Returns structured result value and exit count; accepts no arbitrary guest code or host paths.
 5. [ ] **End-to-end hardware qualification**
    - Run query → VM create → RAM allocate → slot register → vCPU create/run → expected PIO/MMIO exit → teardown on real KVM-enabled x86-64 and ARM64 hosts.
    - Keep mock tests as unit tests, not a substitute for hardware qualification.
@@ -57,3 +58,10 @@ The control ABI now includes VM-scoped RAM allocation and free commands, plus a 
 Memory-slot registration verifies the ABI message, VM and token ownership, allocation bounds, slot range, page alignment, GPA overflow, duplicate slot use, and overlap with existing guest ranges before issuing `KVM_SET_USER_MEMORY_REGION`. Removing a slot issues the KVM zero-size region operation. Freeing a backing still referenced by a slot is rejected with `-EBUSY`. VM destruction closes the VM fd before unmapping all backing allocations, so the kernel cannot retain references to released userspace RAM.
 
 The Python client exposes `allocate_ram`, `free_ram`, `set_memory_slot`, and `remove_memory_slot`. Capability-gated control tests now exercise allocation, registration, duplicate rejection, busy-free rejection, removal, release, and repeated-free rejection when a real KVM device is available. The hosted GitHub runners do not expose usable `/dev/kvm`, so this real ioctl path remains pending hardware qualification; CI can still validate the compile, ABI, mock guest and unavailable-device path.
+
+
+## Control-managed fixed guest execution — 2027-01-02
+
+Added `VM_RUN_DEMO` to the local ABI. The C service now creates a VMM-owned page of guest RAM, registers it as guest physical memory, creates and initializes one architecture-specific vCPU, maps and bounds-checks `kvm_run`, runs a fixed built-in guest, validates the expected result, removes the memory slot, frees RAM, and closes the vCPU. x86-64 validates the PIO write of 42 followed by HLT; AArch64 validates the 64-bit MMIO write of 42. The Python client exposes `run_demo_guest(vm_id)`; the capability-gated end-to-end test now invokes this command on the VM managed by the control service rather than running an unrelated standalone VM.
+
+This closes the code path from Python client → Unix control socket → managed KVM VM → VMM-owned RAM → vCPU → validated guest exit on hosts with KVM. The hosted runners still lack usable `/dev/kvm`, so CI can only verify the unavailable-device branch and all compile/mock/ABI tests. Real end-to-end hardware execution remains an explicit outstanding qualification item.
