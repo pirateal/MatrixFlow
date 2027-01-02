@@ -65,6 +65,34 @@ jobs:
           sudo install -D -m 0755 experiments/hypercloud/native_vmm/build/mf-vmm-control /usr/local/libexec/matrixflow/mf-vmm-control
           sudo install -m 0644 experiments/hypercloud/native_vmm/matrixflow-native-vmm.service /etc/systemd/system/matrixflow-native-vmm.service
           sudo systemd-analyze verify /etc/systemd/system/matrixflow-native-vmm.service
+      - name: Smoke-test dedicated-account control service runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          socket_path="/tmp/matrixflow-vmm-smoke-$.sock"
+          log_path="/tmp/matrixflow-vmm-smoke-$.log"
+          runuser -u matrixflow-vmm -- /usr/local/libexec/matrixflow/mf-vmm-control --serve "$socket_path" >"$log_path" 2>&1 &
+          daemon_pid=$!
+          cleanup() {
+            sudo pkill -TERM -u matrixflow-vmm -x mf-vmm-control 2>/dev/null || true
+            wait "$daemon_pid" 2>/dev/null || true
+            rm -f "$log_path"
+          }
+          trap cleanup EXIT
+          for _ in $(seq 1 100); do
+            [[ -S "$socket_path" ]] && break
+            kill -0 "$daemon_pid"
+            sleep 0.05
+          done
+          test -S "$socket_path"
+          test "$(stat -c '%a' "$socket_path")" = "600"
+          sudo -u matrixflow-vmm -- python3 -c 'import sys; sys.path.insert(0, "experiments/hypercloud/native_vmm"); from native_vmm_client import NativeVmmClient; q=NativeVmmClient(sys.argv[1]).query(); assert q["max_memory_slots"] == 32 and q["capabilities"] & (1 << 6); print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
+          sudo pkill -TERM -u matrixflow-vmm -x mf-vmm-control
+          for _ in $(seq 1 100); do
+            [[ ! -e "$socket_path" ]] && break
+            sleep 0.05
+          done
+          test ! -e "$socket_path"
       - name: Conditional hardware KVM guest test
         working-directory: experiments/hypercloud/native_vmm
         shell: bash
