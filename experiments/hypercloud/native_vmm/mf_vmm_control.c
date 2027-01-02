@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -16,11 +17,30 @@
 #include "mf_vmm_abi.h"
 
 #define MAX_MANAGED_VMS 64u
-struct managed_vm { uint64_t id; int kvm_fd; int vm_fd; };
+struct managed_backing { uint64_t token; uint64_t size; void *address; };
+struct managed_slot { bool active; uint32_t slot; uint64_t gpa; uint64_t size; uint64_t token; };
+struct managed_vm {
+    uint64_t id;
+    int kvm_fd;
+    int vm_fd;
+    struct managed_backing backings[MF_VMM_ABI_MAX_BACKINGS];
+    struct managed_slot slots[MF_VMM_ABI_MAX_MEMORY_SLOTS];
+};
 static struct managed_vm managed_vms[MAX_MANAGED_VMS];
 static uint64_t next_vm_id = 1;
+static uint64_t next_backing_token = 1;
 static volatile sig_atomic_t stop_requested = 0;
 
+static struct managed_vm *find_vm(uint64_t id) {
+    for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
+        if (id != 0 && managed_vms[i].id == id) return &managed_vms[i];
+    return NULL;
+}
+static struct managed_backing *find_backing(struct managed_vm *vm, uint64_t token) {
+    for (size_t i = 0; i < MF_VMM_ABI_MAX_BACKINGS; ++i)
+        if (token != 0 && vm->backings[i].token == token) return &vm->backings[i];
+    return NULL;
+}
 static int vm_create(uint64_t *created_id) {
     size_t i;
     for (i = 0; i < MAX_MANAGED_VMS; ++i)
@@ -42,6 +62,7 @@ static int vm_create(uint64_t *created_id) {
     }
     uint64_t id = next_vm_id++;
     if (id == 0) id = next_vm_id++;
+    memset(&managed_vms[i], 0, sizeof(managed_vms[i]));
     managed_vms[i].id = id;
     managed_vms[i].kvm_fd = kvm_fd;
     managed_vms[i].vm_fd = vm_fd;
@@ -49,14 +70,102 @@ static int vm_create(uint64_t *created_id) {
     return 0;
 }
 static int vm_destroy(uint64_t id) {
-    for (size_t i = 0; i < MAX_MANAGED_VMS; ++i) {
-        if (managed_vms[i].id != id || id == 0) continue;
-        close(managed_vms[i].vm_fd);
-        close(managed_vms[i].kvm_fd);
-        memset(&managed_vms[i], 0, sizeof(managed_vms[i]));
-        return 0;
+    struct managed_vm *vm = find_vm(id);
+    if (vm == NULL) return -ENOENT;
+    /* Closing the VM fd first removes all kernel references to userspace RAM. */
+    close(vm->vm_fd);
+    close(vm->kvm_fd);
+    for (size_t i = 0; i < MF_VMM_ABI_MAX_BACKINGS; ++i)
+        if (vm->backings[i].address != NULL)
+            (void)munmap(vm->backings[i].address, (size_t)vm->backings[i].size);
+    memset(vm, 0, sizeof(*vm));
+    return 0;
+}
+static int ram_alloc(struct managed_vm *vm, uint64_t size, uint64_t *token_out) {
+    if (size == 0 || size > MF_VMM_ABI_MAX_GUEST_RAM_PER_VM || size > SIZE_MAX)
+        return -EINVAL;
+    long page_value = sysconf(_SC_PAGESIZE);
+    if (page_value <= 0) return -EINVAL;
+    uint64_t page = (uint64_t)page_value;
+    if ((page & (page - 1u)) != 0 || size % page != 0) return -EINVAL;
+    size_t index;
+    for (index = 0; index < MF_VMM_ABI_MAX_BACKINGS; ++index)
+        if (vm->backings[index].token == 0) break;
+    if (index == MF_VMM_ABI_MAX_BACKINGS) return -ENOSPC;
+    uint64_t total = size;
+    for (size_t i = 0; i < MF_VMM_ABI_MAX_BACKINGS; ++i) {
+        if (vm->backings[i].token != 0) {
+            if (vm->backings[i].size > MF_VMM_ABI_MAX_GUEST_RAM_PER_VM - total)
+                return -ENOMEM;
+            total += vm->backings[i].size;
+        }
     }
-    return -ENOENT;
+    void *memory = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED) return -errno;
+    uint64_t token = next_backing_token++;
+    if (token == 0) token = next_backing_token++;
+    vm->backings[index].token = token;
+    vm->backings[index].size = size;
+    vm->backings[index].address = memory;
+    *token_out = token;
+    return 0;
+}
+static int ram_free(struct managed_vm *vm, uint64_t token) {
+    struct managed_backing *backing = find_backing(vm, token);
+    if (backing == NULL) return -ENOENT;
+    for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i)
+        if (vm->slots[i].active && vm->slots[i].token == token) return -EBUSY;
+    if (munmap(backing->address, (size_t)backing->size) < 0) return -errno;
+    memset(backing, 0, sizeof(*backing));
+    return 0;
+}
+static int memory_slot_set(struct mf_vmm_abi_memory_slot *message) {
+    long page_value = sysconf(_SC_PAGESIZE);
+    if (page_value <= 0 || !mf_vmm_abi_memory_slot_valid(message, (uint64_t)page_value))
+        return -EINVAL;
+    struct managed_vm *vm = find_vm(message->vm_id);
+    if (vm == NULL) return -ENOENT;
+    struct managed_backing *backing = find_backing(vm, message->backing_token);
+    if (backing == NULL) return -ENOENT;
+    if (message->memory_size > backing->size) return -EINVAL;
+    if (vm->slots[message->slot].active) return -EEXIST;
+    uint64_t end = message->guest_phys_addr + message->memory_size;
+    for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i) {
+        const struct managed_slot *other = &vm->slots[i];
+        if (!other->active) continue;
+        uint64_t other_end = other->gpa + other->size;
+        if (message->guest_phys_addr < other_end && other->gpa < end) return -EEXIST;
+    }
+    struct kvm_userspace_memory_region region;
+    memset(&region, 0, sizeof(region));
+    region.slot = message->slot;
+    region.guest_phys_addr = message->guest_phys_addr;
+    region.memory_size = message->memory_size;
+    region.userspace_addr = (uint64_t)(uintptr_t)backing->address;
+    if (ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) return -errno;
+    vm->slots[message->slot].active = true;
+    vm->slots[message->slot].slot = message->slot;
+    vm->slots[message->slot].gpa = message->guest_phys_addr;
+    vm->slots[message->slot].size = message->memory_size;
+    vm->slots[message->slot].token = message->backing_token;
+    return 0;
+}
+static int memory_slot_remove(struct mf_vmm_abi_memory_slot *message) {
+    if (message->vm_id == 0 || message->slot >= MF_VMM_ABI_MAX_MEMORY_SLOTS ||
+        message->slot_flags != 0 || message->guest_phys_addr != 0 ||
+        message->memory_size != 0 || message->backing_token != 0) return -EINVAL;
+    struct managed_vm *vm = find_vm(message->vm_id);
+    if (vm == NULL) return -ENOENT;
+    struct managed_slot *slot = &vm->slots[message->slot];
+    if (!slot->active) return -ENOENT;
+    struct kvm_userspace_memory_region region;
+    memset(&region, 0, sizeof(region));
+    region.slot = slot->slot;
+    region.guest_phys_addr = slot->gpa;
+    if (ioctl(vm->vm_fd, KVM_SET_USER_MEMORY_REGION, &region) < 0) return -errno;
+    memset(slot, 0, sizeof(*slot));
+    return 0;
 }
 static void vm_destroy_all(void) {
     for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
@@ -66,7 +175,6 @@ static void request_stop(int signal_number) {
     (void)signal_number;
     stop_requested = 1;
 }
-
 static int read_full(int fd, void *buffer, size_t length) {
     uint8_t *p = buffer;
     size_t done = 0;
@@ -105,38 +213,71 @@ static uint64_t capabilities(void) {
     return caps;
 }
 static int serve_client(int fd) {
-    struct mf_vmm_abi_request request;
-    int got = read_full(fd, &request, sizeof(request));
+    union {
+        struct mf_vmm_abi_request request;
+        struct mf_vmm_abi_memory_slot memory_slot;
+    } input;
+    memset(&input, 0, sizeof(input));
+    int got = read_full(fd, &input.request.header, sizeof(input.request.header));
     if (got <= 0) return got == 0 ? 0 : -1;
+    uint32_t command = input.request.header.command;
+    uint32_t expected_size = (command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
+                              command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE) ?
+                             (uint32_t)sizeof(input.memory_slot) :
+                             (uint32_t)sizeof(input.request);
+    if (input.request.header.struct_size != expected_size ||
+        read_full(fd, ((uint8_t *)&input) + sizeof(input.request.header),
+                  expected_size - sizeof(input.request.header)) != 1) return -1;
+
     struct mf_vmm_abi_result response;
     memset(&response, 0, sizeof(response));
-    mf_vmm_abi_header_init(&response.header, request.header.command, sizeof(response));
-    if (!mf_vmm_abi_header_valid(&request.header, request.header.command, sizeof(request))) {
-        response.status = -EPROTO;
-    } else if (request.header.command == MF_VMM_ABI_CMD_VM_CREATE) {
-        if (request.object_id != 0 || request.arg0 != 0 || request.arg1 != 0) {
-            response.status = -EINVAL;
+    mf_vmm_abi_header_init(&response.header, command, sizeof(response));
+    if (command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
+        command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE) {
+        if (!mf_vmm_abi_header_valid(&input.memory_slot.header, command,
+                                     sizeof(input.memory_slot))) {
+            response.status = -EPROTO;
+        } else if (command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET) {
+            response.status = memory_slot_set(&input.memory_slot);
         } else {
-            response.status = vm_create(&response.value0);
-        }
-    } else if (request.header.command == MF_VMM_ABI_CMD_VM_DESTROY) {
-        if (request.object_id == 0 || request.arg0 != 0 || request.arg1 != 0) {
-            response.status = -EINVAL;
-        } else {
-            response.status = vm_destroy(request.object_id);
-        }
-    } else if (request.header.command == MF_VMM_ABI_CMD_QUERY) {
-        if (request.object_id != 0 || request.arg0 != 0 || request.arg1 != 0) {
-            response.status = -EINVAL;
-        } else {
-            response.status = 0;
-            response.value0 = capabilities();
-            response.value1 = MF_VMM_ABI_MAX_MEMORY_SLOTS;
+            response.status = memory_slot_remove(&input.memory_slot);
         }
     } else {
-        /* Lifecycle commands are deliberately unavailable until their KVM
-           resource ownership and cleanup paths are implemented. */
-        response.status = -ENOTSUP;
+        struct mf_vmm_abi_request *request = &input.request;
+        if (!mf_vmm_abi_header_valid(&request->header, command, sizeof(*request))) {
+            response.status = -EPROTO;
+        } else if (command == MF_VMM_ABI_CMD_VM_CREATE) {
+            if (request->object_id != 0 || request->arg0 != 0 || request->arg1 != 0)
+                response.status = -EINVAL;
+            else response.status = vm_create(&response.value0);
+        } else if (command == MF_VMM_ABI_CMD_VM_DESTROY) {
+            if (request->object_id == 0 || request->arg0 != 0 || request->arg1 != 0)
+                response.status = -EINVAL;
+            else response.status = vm_destroy(request->object_id);
+        } else if (command == MF_VMM_ABI_CMD_QUERY) {
+            if (request->object_id != 0 || request->arg0 != 0 || request->arg1 != 0)
+                response.status = -EINVAL;
+            else {
+                response.status = 0;
+                response.value0 = capabilities();
+                response.value1 = MF_VMM_ABI_MAX_MEMORY_SLOTS;
+            }
+        } else if (command == MF_VMM_ABI_CMD_RAM_ALLOC) {
+            struct managed_vm *vm = find_vm(request->object_id);
+            if (vm == NULL) response.status = -ENOENT;
+            else if (request->arg1 != 0) response.status = -EINVAL;
+            else {
+                response.status = ram_alloc(vm, request->arg0, &response.value0);
+                if (response.status == 0) response.value1 = request->arg0;
+            }
+        } else if (command == MF_VMM_ABI_CMD_RAM_FREE) {
+            struct managed_vm *vm = find_vm(request->object_id);
+            if (vm == NULL) response.status = -ENOENT;
+            else if (request->arg1 != 0 || request->arg0 == 0) response.status = -EINVAL;
+            else response.status = ram_free(vm, request->arg0);
+        } else {
+            response.status = -ENOTSUP;
+        }
     }
     return write_full(fd, &response, sizeof(response));
 }
