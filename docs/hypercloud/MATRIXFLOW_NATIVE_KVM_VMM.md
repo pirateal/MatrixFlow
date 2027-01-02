@@ -180,3 +180,8 @@ The typed HyperCloud worker now has explicit opt-in wrappers for creating and de
 
 
 The control ABI version is now 2. This intentionally marks the VM-scoped memory-slot message layout and new RAM/guest-execution commands as incompatible with the earlier version-1 draft; the C server and Python client are updated together.
+
+## HyperCloud worker opt-in — 2027-01-02
+
+`VmWorkerExecutor.native_vmm_run_demo_guest()` now exposes the fixed control-managed demo to the HyperCloud worker. It creates a native VM, runs the fixed guest through the local VMM control service, and destroys the VM after success; on guest failure it attempts teardown before propagating the error. Focused worker tests cover success, failure cleanup, and an unconfigured endpoint. QEMU remains the default for normal worker operations until real hardware KVM qualification is complete.
+
