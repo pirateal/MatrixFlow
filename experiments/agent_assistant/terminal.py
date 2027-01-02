@@ -2,7 +2,7 @@
 """Interactive streaming terminal for a local Ollama MatrixFlow agent.
 Agent conversation only; this program never executes OS shell commands.
 """
-import argparse, json, os, re, time, urllib.request, urllib.error
+import argparse, json, os, re, sys, time, urllib.request, urllib.error
 
 SYSTEM = ("You are a MatrixFlow technical agent. Help with engineering, code review, "
          "debugging and research. Be concise, state assumptions, and never claim to have "
@@ -38,11 +38,18 @@ def ask(url, model, history, timeout):
 
 def main():
     p=argparse.ArgumentParser(description="MatrixFlow streaming agent terminal")
-    p.add_argument("--url",default=os.environ.get("OLLAMA_HOST","http://127.0.0.1:11434"))
+    p.add_argument("--url",default=os.environ.get("MATRIXFLOW_OLLAMA_URL",os.environ.get("OLLAMA_HOST","http://127.0.0.1:11434")))
     p.add_argument("--model",default=os.environ.get("MATRIXFLOW_MODEL","qwen2.5-coder:3b"))
     p.add_argument("--timeout",type=int,default=300); a=p.parse_args()
     if "://" not in a.url:
         a.url="http://"+a.url
+    try:
+        req=urllib.request.Request(a.url.rstrip("/")+"/api/tags")
+        with urllib.request.urlopen(req,timeout=5) as response:
+            if response.status != 200: raise RuntimeError("unexpected HTTP status "+str(response.status))
+    except Exception as exc:
+        print("Cannot reach Ollama at %s: %s" % (a.url,str(exc)),file=sys.stderr)
+        return 2
     history=[]
     print("MatrixFlow Agent Terminal |",a.model)
     print("Commands: /model TAG, /clear, /help, /quit")
