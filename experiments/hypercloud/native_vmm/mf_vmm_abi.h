@@ -104,6 +104,27 @@ static inline void mf_vmm_abi_header_init(struct mf_vmm_abi_header *header,
     header->reserved = 0;
 }
 
+static inline int mf_vmm_abi_memory_slot_valid(
+    const struct mf_vmm_abi_memory_slot *slot, uint64_t page_size) {
+    if (slot == NULL || page_size == 0 ||
+        (page_size & (page_size - 1u)) != 0) {
+        return 0;
+    }
+    if (!mf_vmm_abi_header_valid(&slot->header, MF_VMM_ABI_CMD_MEMORY_SLOT_SET,
+                                 sizeof(*slot))) {
+        return 0;
+    }
+    if (slot->slot >= MF_VMM_ABI_MAX_MEMORY_SLOTS || slot->slot_flags != 0 ||
+        slot->backing_token == 0 || slot->memory_size == 0) {
+        return 0;
+    }
+    if ((slot->guest_phys_addr % page_size) != 0 ||
+        (slot->memory_size % page_size) != 0) {
+        return 0;
+    }
+    return slot->guest_phys_addr <= UINT64_MAX - slot->memory_size;
+}
+
 _Static_assert(sizeof(struct mf_vmm_abi_header) == 24, "VMM ABI header layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_request) == 48, "VMM ABI request layout changed");
 _Static_assert(sizeof(struct mf_vmm_abi_memory_slot) == 56, "VMM ABI memory-slot layout changed");
