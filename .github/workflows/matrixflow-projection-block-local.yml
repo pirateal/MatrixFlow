@@ -1,0 +1,88 @@
+name: MatrixFlow PIL-008 Block-Local Projection Research
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-pil008-v1]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL008.md
+      - .github/workflows/matrixflow-projection-block-local.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL008.md
+      - .github/workflows/matrixflow-projection-block-local.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  block-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture
+        shell: bash
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - name: Run block-local transform correctness tests
+        run: python experiments/projection_intelligence/test_projection_block_lab.py
+      - name: Execute block-local relation retrieval sweep
+        run: >-
+          python experiments/projection_intelligence/projection_block_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --output-dir block-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: block-${{ matrix.arch }}-${{ matrix.shard }}
+          path: block-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: block-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: block-*
+          path: block-results
+          merge-multiple: true
+      - name: Validate architecture pairs and aggregate
+        run: >-
+          python experiments/projection_intelligence/aggregate_block_reports.py
+          --input-dir block-results
+          --output-dir block-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-block-local-summary
+          path: block-summary/*
+          if-no-files-found: error
+          retention-days: 30
