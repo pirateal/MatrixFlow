@@ -110,7 +110,7 @@ static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
                                       uint64_t next_pc) {
     mf_guest_state candidate[LANES];
     uint64_t av[LANES], bv[LANES], ov[LANES];
-    mf_word64 pa, pb, po;
+    mf_word64 pa, pb, po, shifted;
     if (states == NULL || (count != 0 && ops == NULL)) return 0;
     memcpy(candidate, states, sizeof(candidate));
     for (unsigned lane = 0; lane < LANES; ++lane) {
@@ -121,6 +121,7 @@ static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
     for (size_t n = 0; n < count; ++n) {
         const mf_guest_op *op = &ops[n];
         mf_opcode fp4op;
+        int shifted_eor = 0;
         uint64_t mask;
         if (op->width != 32u && op->width != 64u) return 0;
         if (op->opcode == MF_G_NOP) continue;
@@ -137,14 +138,18 @@ static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
         case MF_G_SHL: fp4op = MF_SHL; break;
         case MF_G_LSR: fp4op = MF_SHR; break;
         case MF_G_ASR: fp4op = MF_SAR; break;
+        case MF_G_EOR_LSL: fp4op = MF_XOR; shifted_eor = 1; break;
+        case MF_G_EOR_LSR: fp4op = MF_XOR; shifted_eor = 1; break;
+        case MF_G_EOR_ASR: fp4op = MF_XOR; shifted_eor = 1; break;
         default: return 0;
         }
         if (op->immediate_operand &&
             op->opcode != MF_G_ADD && op->opcode != MF_G_SUB &&
             op->opcode != MF_G_XOR && op->opcode != MF_G_AND &&
             op->opcode != MF_G_OR) return 0;
+        if (shifted_eor && op->immediate_operand) return 0;
         if ((op->opcode == MF_G_SHL || op->opcode == MF_G_LSR ||
-             op->opcode == MF_G_ASR) && op->immediate >= op->width) return 0;
+             op->opcode == MF_G_ASR || shifted_eor) && op->immediate >= op->width) return 0;
         mask = width_mask(op->width);
         for (unsigned lane = 0; lane < LANES; ++lane) {
             mf_guest_state *s = &candidate[lane];
@@ -166,6 +171,9 @@ static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
                 } else {
                     if (op->src_b >= s->register_count) return 0;
                     bv[lane] = s->regs[op->src_b] & mask;
+                    if (op->opcode == MF_G_EOR_ASR && op->width == 32u &&
+                        (bv[lane] & UINT64_C(0x80000000)))
+                        bv[lane] |= UINT64_C(0xffffffff00000000);
                 }
             }
         }
@@ -175,11 +183,18 @@ static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
         } else {
             pack64(&pa, av);
             pack64(&pb, bv);
-            eval64(fp4op, &pa, &pb,
-                   (unsigned)((op->opcode == MF_G_SHL ||
-                               op->opcode == MF_G_LSR ||
-                               op->opcode == MF_G_ASR) ? op->immediate : 0),
-                   &po);
+            if (shifted_eor) {
+                mf_opcode shiftop = op->opcode == MF_G_EOR_LSL ? MF_SHL :
+                                    op->opcode == MF_G_EOR_LSR ? MF_SHR : MF_SAR;
+                eval64(shiftop, &pb, &pa, (unsigned)op->immediate, &shifted);
+                eval64(MF_XOR, &pa, &shifted, 0, &po);
+            } else {
+                eval64(fp4op, &pa, &pb,
+                       (unsigned)((op->opcode == MF_G_SHL ||
+                                   op->opcode == MF_G_LSR ||
+                                   op->opcode == MF_G_ASR) ? op->immediate : 0),
+                       &po);
+            }
             unpack64(&po, ov);
         }
         for (unsigned lane = 0; lane < LANES; ++lane)
