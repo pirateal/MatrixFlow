@@ -72,3 +72,8 @@ This validates native C functional correctness for the covered circuits. It
 does not yet establish performance superiority, actual cache residency, or
 physical parallel execution. The event evaluator currently uses fixed-size
 bounded arrays and supports combinational DAGs only.
+
+
+## Cache and lattice scheduling experiment
+
+See `CACHE_EXPERIMENT.md`. The native cache benchmark compared row-major and anti-diagonal wavefront tile schedules for a 2-D LUT2 DAG up to 16,777,216 nodes. All output comparisons passed. Performance was mixed; row-major remained the stronger large-grid baseline. The result is recorded as exploratory, with no cache-miss claim because performance counters were unavailable.
