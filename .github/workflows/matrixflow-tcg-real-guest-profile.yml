@@ -207,6 +207,35 @@ jobs:
           assert marker and marker.group(3) == "8" and marker.group(4) == "64", dispatched
           print(f"MATRIXFLOW_QEMU_MIDTB_DISPATCH_PASS hash={d.group(1)} start_pc=0x{marker.group(1)} resume_pc=0x{marker.group(2)}")
           PY
+      - name: Verify mismatched instruction bytes fall back to QEMU TCG
+        if: ${{ env.GUEST_ARCH == 'aarch64' }}
+        run: |
+          aarch64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
+            experiments/hypercloud/tcg_profile/matrixflow_aarch64_guest_block_fallback.c \
+            -o tcg-profile-results/matrixflow-aarch64-guest-fallback
+          original_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest | awk '$3 == "aarch64_hot_prefix" {print $1}')
+          fallback_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest-fallback | awk '$3 == "aarch64_hot_prefix" {print $1}')
+          test -n "$original_fn" && test "$original_fn" = "$fallback_fn"
+          tcg-profile-results/qemu/$GUEST_QEMU \
+            tcg-profile-results/matrixflow-aarch64-guest-fallback \
+            | tee tcg-profile-results/fallback-baseline.stdout
+          tcg-profile-results/qemu/qemu-aarch64-matrixflow \
+            tcg-profile-results/matrixflow-aarch64-guest-fallback \
+            2>&1 | tee tcg-profile-results/fallback-matrixflow.stdout
+          grep -q '^MATRIXFLOW_AARCH64_ASM_FALLBACK_PASS lanes=64 hash=' tcg-profile-results/fallback-matrixflow.stdout
+          if grep -q '^MATRIXFLOW_QEMU_FP4_DISPATCH ' tcg-profile-results/fallback-matrixflow.stdout; then
+            echo "Unexpected MatrixFlow dispatch for mismatched instruction bytes" >&2
+            exit 1
+          fi
+          python3 - <<'PY'
+          import re
+          baseline = open("tcg-profile-results/fallback-baseline.stdout", encoding="utf-8").read()
+          fallback = open("tcg-profile-results/fallback-matrixflow.stdout", encoding="utf-8").read()
+          b = re.search(r"MATRIXFLOW_AARCH64_ASM_FALLBACK_PASS lanes=64 hash=([0-9a-f]+)", baseline)
+          f = re.search(r"MATRIXFLOW_AARCH64_ASM_FALLBACK_PASS lanes=64 hash=([0-9a-f]+)", fallback)
+          assert b and f and b.group(1) == f.group(1), (baseline, fallback)
+          print(f"MATRIXFLOW_QEMU_TCG_FALLBACK_PASS hash={f.group(1)} reason=instruction-byte-mismatch")
+          PY
       - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
         run: |
           python3 experiments/hypercloud/tcg_profile/test_matrixflow_guest_runner.py
