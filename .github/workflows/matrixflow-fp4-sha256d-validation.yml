@@ -1,0 +1,35 @@
+name: MatrixFlow FP4 SHA-256d correctness validation
+
+on:
+  push:
+    branches:
+      - matrixflow-fp4-sha256d-lattice-v1
+    paths:
+      - 'experiments/fp4_sha256d/**'
+      - '.github/workflows/matrixflow-fp4-sha256d-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  correctness:
+    name: SHA-256d correctness (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-latest
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Compile portable 64-lane FP4 implementation
+        run: gcc -O3 -std=c11 -Wall -Wextra -Werror experiments/fp4_sha256d/fp4_sha256d.c -o fp4_sha256d
+
+      - name: Run finite correctness tests
+        run: ./fp4_sha256d --self-test
