@@ -45,8 +45,9 @@
    <div class="section stack">
     <div class="label">New project task</div>
     <textarea id="newPrompt" class="field" placeholder="Describe the project, problem or goal. The assistant will turn it into a plan and identify questions."></textarea>
+    <label class="tiny muted"><input id="allowPublicTools" class="toggle" type="checkbox"> Allow read-only public tools for this task (external queries)</label>
     <button id="submitTask" class="btn primary">Send task to assistant</button>
-    <div class="muted tiny">The agent plans first. It will not execute changes until a later, explicitly approved execution milestone.</div>
+    <div class="muted tiny">Public tools are off by default. The agent plans first and will not execute project changes in this milestone.</div>
    </div>
   </aside>
   <section class="maincol card stack">
@@ -154,7 +155,7 @@
   for(const task of tasks){
    const b=el("button","taskitem"+(task.id===selectedTask?" active":""));
    const title=el("strong","",task.title);
-   const meta=el("small","",task.status+" · "+new Date(task.updated_at).toLocaleString());
+   const meta=el("small","",task.status+" · public tools "+(task.allow_public_tools?"on":"off")+" · "+new Date(task.updated_at).toLocaleString());
    b.append(title,meta);b.onclick=()=>selectTask(task.id);list.append(b);
   }
  }
@@ -247,7 +248,7 @@
  async function createTask(){
   const prompt=$("newPrompt").value.trim();if(!prompt)return;
   $("submitTask").disabled=true;
-  try{const r=await api("/api/v1/tasks",{method:"POST",body:JSON.stringify({prompt})});$("newPrompt").value="";selectedTask=r.task.id;await refreshAll();}
+  try{const r=await api("/api/v1/tasks",{method:"POST",body:JSON.stringify({prompt,allow_public_tools:$("allowPublicTools").checked})});$("newPrompt").value="";selectedTask=r.task.id;await refreshAll();}
   catch(e){alert("Task submission failed: "+e.message)}
   finally{$("submitTask").disabled=false}
  }
