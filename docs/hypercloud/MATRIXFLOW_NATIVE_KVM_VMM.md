@@ -149,9 +149,12 @@ The control service now handles SIGTERM/SIGINT by interrupting the accept loop, 
 
 ## Native VM descriptor lifecycle — 2027-01-02
 
-The control server now implements `VM_CREATE` and `VM_DESTROY`. VM_CREATE opens `/dev/kvm`, checks the KVM API version, issues `KVM_CREATE_VM`, and returns an opaque non-zero handle. VM_DESTROY accepts only a currently-owned handle and closes both descriptors. The service uses a bounded 64-entry registry and destroys remaining VM objects during orderly shutdown. The Python client exposes `create_vm()` and `destroy_vm()`.
+The control server now implements `VM_CREATE` and `VM_DESTROY`. VM_CREATE opens `/dev/kvm`, checks the KVM API version, issues `KVM_CREATE_VM`, and returns an opaque non-zero handle. VM_DESTROY accepts only a currently-owned handle and closes both descriptors. The service uses a bounded 64-entry registry and destroys remaining VM objects during orderly shutdown. The Python client exposes `create_vm()` and `destroy_vm()`. `VmWorkerExecutor` also exposes explicitly named `native_vmm_create_empty_vm()` and `native_vmm_destroy_empty_vm()` methods when configured with the local socket. These methods manage only empty VM descriptors; normal guest launch/stop remains on the QEMU path.
 
 These commands create an **empty VM object only**. No guest RAM is registered and no vCPU is created or run by these control operations yet. On hosts without usable KVM, create returns the underlying negative errno and does not fabricate a successful VM. The tests conditionally exercise the real create/destroy path where KVM is available and always test rejection of unknown handles.
 
 
 **VM descriptor lifecycle CI:** [Run 53248220703](https://github.com/pirateal/MatrixFlow/actions/runs/53248220703) passed on Ubuntu x86-64 and ARM64. Both jobs compiled the control server with strict warnings, passed the KVM mock/ABI/sanitizer suite, and passed all five Python↔C control tests, including capability-gated VM create/destroy and invalid-handle rejection. The hosted runners did not expose usable `/dev/kvm`, so the real KVM VM_CREATE ioctl path was not executed in this run.
+
+
+The typed HyperCloud worker now has explicit opt-in wrappers for creating and destroying these empty native VM descriptors. This establishes the worker-to-VMM lifecycle control path without silently switching existing QEMU-backed guest operations.
