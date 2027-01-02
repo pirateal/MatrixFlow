@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 REQUEST = struct.Struct("=IHHIIIIQQQ")
 RESULT = struct.Struct("=IHHIIIIIIQQ")
 MAGIC = 0x4D46564D
-VERSION = 1
+VERSION = 2
 
 class NativeVmmControlTests(unittest.TestCase):
     def start_server(self, path):
