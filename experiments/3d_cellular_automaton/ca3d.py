@@ -12,6 +12,7 @@ import argparse
 import base64
 import hashlib
 import json
+from pathlib import Path
 import time
 from dataclasses import dataclass
 
@@ -239,6 +240,39 @@ def worker_result_to_block(coord: tuple[int, int, int], result: dict,
     return Block(coord, unpack_fp4(packed, count))
 
 
+
+def write_vti(path: str, cells: bytearray,
+              dims: tuple[int, int, int]) -> None:
+    """Write a dependency-free VTK ImageData volume for voxel inspection."""
+    nx, ny, nz = dims
+    if len(cells) != nx * ny * nz:
+        raise ValueError("lattice_size_mismatch")
+    if any(value > 15 for value in cells):
+        raise ValueError("cell_state_outside_fp4_range")
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    values = []
+    for start in range(0, len(cells), 32):
+        values.append(" ".join(str(value) for value in cells[start:start + 32]))
+    extent = f"0 {nx} 0 {ny} 0 {nz}"
+    xml = (
+        '<?xml version="1.0"?>\n'
+        '<VTKFile type="ImageData" version="1.0" byte_order="LittleEndian">\n'
+        f'  <ImageData WholeExtent="{extent}" Origin="0 0 0" Spacing="1 1 1">\n'
+        f'    <Piece Extent="{extent}">\n'
+        '      <CellData Scalars="state">\n'
+        '        <DataArray type="UInt8" Name="state" NumberOfComponents="1" format="ascii">\n'
+        + "\n".join(values) + "\n"
+        + '        </DataArray>\n'
+        '      </CellData>\n'
+        '      <PointData/>\n'
+        '    </Piece>\n'
+        '  </ImageData>\n'
+        '</VTKFile>\n'
+    )
+    target.write_text(xml, encoding="utf-8")
+
+
 def digest(cells: bytearray) -> str:
     return hashlib.sha256(cells).hexdigest()
 
@@ -261,6 +295,7 @@ def main() -> None:
     parser.add_argument("--density", type=int, default=18)
     parser.add_argument("--partitions", type=parse_grid, default=(2, 2, 2))
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--export-vti", help="write a ParaView-compatible 3D voxel volume")
     args = parser.parse_args()
     if args.size <= 0 or args.steps < 0:
         parser.error("size must be positive and steps non-negative")
@@ -292,6 +327,9 @@ def main() -> None:
         "packed_state_sha256": digest(packed_state),
         "execution_device": "CPU",
     }
+    if args.export_vti:
+        write_vti(args.export_vti, distributed, dims)
+        result["vti_exported"] = True
     if args.verify:
         reference = initial
         for _ in range(args.steps):
