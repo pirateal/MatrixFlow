@@ -89,7 +89,7 @@ jobs:
             echo $! > "$RUNNER_TEMP/matrixflow-cloudflared.pid"
             for attempt in $(seq 1 30); do
               if [[ -f "$LOG" ]]; then
-                TUNNEL_URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$LOG" | head -n1 || true)"
+                TUNNEL_URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -n1 || true)"
               fi
               if [[ -n "$TUNNEL_URL" ]]; then break; fi
               if ! kill -0 "$(cat "$RUNNER_TEMP/matrixflow-cloudflared.pid")" 2>/dev/null; then break; fi
