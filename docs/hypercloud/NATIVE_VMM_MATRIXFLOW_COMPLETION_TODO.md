@@ -150,3 +150,6 @@ A release candidate is complete when:
 
 - [x] Add and pass `test_matrixflow_profile_stream.py` on x86-64 and ARM64; it verifies complete safe-window extraction and generated C typed-op headers (run `53266458026`).
 - [ ] Run the new live-profile-to-FP4 integration step that extracts the exact eight operations from a separately profiled AArch64 guest binary, generates the C header from live QEMU plugin data, and compares FP4 output with guest execution (run `53266427934` pending).
+
+- [x] Patch QEMU 8.2.2 AArch64 translator with byte-verified MatrixFlow helper; live guest invoked FP4 at `0x4008b4`, resumed TCG at `0x4008d4`, and matched baseline hash `749148c5fb084bec` (run `53269218436`). See `MATRIXFLOW_QEMU_MIDTB_DISPATCH.md`.
+- [ ] Qualify same-PC instruction-byte mismatch fallback: altered instruction stream must not invoke MatrixFlow and must match pure TCG output (run pending `53269892197`).
