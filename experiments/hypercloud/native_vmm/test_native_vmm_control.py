@@ -50,6 +50,7 @@ class NativeVmmControlTests(unittest.TestCase):
                 self.assertTrue(result["capabilities"] & (1 << 3))
             finally:
                 self.stop_server(proc)
+            self.assertFalse(path.exists(), "graceful shutdown should unlink the owned socket")
 
     def test_lifecycle_command_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
