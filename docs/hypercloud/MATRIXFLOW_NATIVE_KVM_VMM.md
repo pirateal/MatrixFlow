@@ -213,3 +213,23 @@ The mock control suite creates two independent vCPUs in one VM, executes each, c
 
 
 The latest successful run [53251491502](https://github.com/pirateal/MatrixFlow/actions/runs/53251491502) also verifies that vCPU ID 16 is rejected while IDs 0 and 1 can be independently created, run and stopped, with VM teardown reclaiming an intentionally active third vCPU in the mocked control path.
+
+
+## Optional unprivileged systemd deployment profile
+
+Added `experiments/hypercloud/native_vmm/matrixflow-native-vmm.service`. This is a deployment profile, not something CI has installed or activated. It runs the daemon as the dedicated `matrixflow-vmm` account, grants access only to `/dev/kvm` through the `kvm` supplementary group and device policy, restricts address families to Unix sockets, enables systemd's seccomp syscall filter (`SystemCallFilter`), and enables `NoNewPrivileges`, strict filesystem protection, private temporary storage, and other kernel/process hardening.
+
+Example installation on a KVM-enabled Ubuntu host:
+
+```bash
+sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin matrixflow-vmm
+sudo usermod -aG kvm matrixflow-vmm
+sudo install -D -m 0755 experiments/hypercloud/native_vmm/build/mf-vmm-control /usr/local/libexec/matrixflow/mf-vmm-control
+sudo install -m 0644 experiments/hypercloud/native_vmm/matrixflow-native-vmm.service /etc/systemd/system/matrixflow-native-vmm.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now matrixflow-native-vmm.service
+```
+
+The socket is created at `/run/matrixflow-vmm/control.sock` with mode 0600. The service checks peer UID, so the local worker client must run as the same dedicated `matrixflow-vmm` account. This service profile should be validated on the target Ubuntu/systemd version before deployment. It is an additional host boundary, not a claim that arbitrary guest code is safe to run.
+
+Four static profile tests are included in `make test` to ensure the unit retains its dedicated account, KVM-only device access, AF_UNIX restriction, syscall filter and filesystem protections.
