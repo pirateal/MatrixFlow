@@ -266,7 +266,7 @@
    activeRemoteJob=result.job.job_id;remoteChunkCursor=0;$("agentPrompt").value="";
    $("agentJobState").textContent="Queued on "+worker_id;
    pollRemoteJob();
-  }catch(e){$("agentJobState").textContent="Failed: "+e.message;remoteJobBusy=false;$("sendAgentPrompt").disabled=false;}
+  }catch(e){$("agentJobState").textContent="Failed: "+e.message;remoteJobBusy=false;$("sendAgentPrompt").disabled=false;$("clearAgentContext").disabled=false;}
  }
  async function pollRemoteJob(){
   if(!activeRemoteJob)return;
