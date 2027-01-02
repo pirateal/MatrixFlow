@@ -1,0 +1,44 @@
+"""Live smoke test for no-registration public API skills; no keys are read."""
+import json
+import time
+from datetime import datetime, timezone
+
+from protocol import TaskRequest
+from public_tools import PublicApiExecutor
+
+CASES = [
+ ("public.weather", {"latitude":"-33.8688","longitude":"151.2093"}),
+ ("public.vulnerability", {"package":"openssl","ecosystem":"Debian","version":"1.1.1n"}),
+ ("public.web_read", {"url":"https://example.com/"}),
+ ("public.research_search", {"query":"matrix computation"}),
+ ("public.knowledge_lookup", {"query":"MatrixFlow"}),
+ ("public.ai_fallback", {"prompt":"Reply with exactly MATRIXFLOW_PUBLIC_TOOL_OK"}),
+ ("public.github_repo", {"owner":"pirateal","repo":"MatrixFlow"}),
+]
+
+def main():
+ executor=PublicApiExecutor()
+ results=[]
+ for capability,payload in CASES:
+  started=time.monotonic()
+  task=TaskRequest(task_id="live-"+capability.replace(".","-"),capability=capability,
+                   payload=payload,permissions=(capability,),timeout_seconds=25)
+  try:
+   data=executor.execute(task)
+   useful=bool(data) and (bool(data.get("content")) if capability=="public.ai_fallback" else True)
+   results.append({"tool":capability,"passed":useful,"elapsed_ms":round((time.monotonic()-started)*1000),
+                   "provider":data.get("provider") or data.get("providers")})
+  except Exception as exc:
+   results.append({"tool":capability,"passed":False,"elapsed_ms":round((time.monotonic()-started)*1000),
+                   "error":"%s: %s"%(type(exc).__name__,str(exc)[:220])})
+ report={"tested_utc":datetime.now(timezone.utc).isoformat(),"credentials_used":False,
+         "registration_required":False,"passed":sum(x["passed"] for x in results),
+         "total":len(results),"results":results}
+ with open("matrixflow-public-tools-live.json","w",encoding="utf-8") as f: json.dump(report,f,indent=2)
+ for item in results:
+  print("%s | %s | %s ms | %s"%( "PASS" if item["passed"] else "FAIL",item["tool"],item["elapsed_ms"],item.get("error",item.get("provider",""))))
+ print("SUMMARY: %d/%d passed; no API keys or registration used"%(report["passed"],report["total"]))
+ if report["passed"] != report["total"]:
+  raise SystemExit(1)
+
+if __name__=="__main__": main()
