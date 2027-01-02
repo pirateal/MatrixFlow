@@ -134,20 +134,26 @@ jobs:
             "${SSH[@]}" "ubuntu@$ip" "hostname; uname -a; python3 --version; lscpu | grep -E '^(Architecture|CPU\\(s\\)|Model name):'; free -h; ip -brief address"
           done
 
-          scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-            "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/four_guest_cluster.py" \
-            ubuntu@10.203.0.10:/home/ubuntu/four_guest_cluster.py
-          for n in 1 2 3; do
+          for n in 0 1 2 3; do
             octet=$((10+n))
             ip="10.203.0.$octet"
+            "${SSH[@]}" "ubuntu@$ip" "mkdir -p /home/ubuntu/hardware_pool"
             scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
               "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/four_guest_cluster.py" \
               "ubuntu@$ip:/home/ubuntu/four_guest_cluster.py"
-            "${SSH[@]}" "ubuntu@$ip" "nohup python3 /home/ubuntu/four_guest_cluster.py worker --worker-id worker-$n --controller 10.203.0.10 > /home/ubuntu/worker.log 2>&1 < /dev/null &"
+            scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              "$GITHUB_WORKSPACE/experiments/hardware_pool/worker.py" \
+              "$GITHUB_WORKSPACE/experiments/hardware_pool/compute_benchmarks.py" \
+              "ubuntu@$ip:/home/ubuntu/hardware_pool/"
+          done
+          for n in 1 2 3; do
+            octet=$((10+n))
+            ip="10.203.0.$octet"
+            "${SSH[@]}" "ubuntu@$ip" "nohup env PYTHONPATH=/home/ubuntu/hardware_pool python3 /home/ubuntu/four_guest_cluster.py worker --worker-id worker-$n --controller 10.203.0.10 > /home/ubuntu/worker.log 2>&1 < /dev/null &"
           done
           sleep 3
           echo "MATRIXFLOW_CLUSTER_TOPOLOGY controller=10.203.0.10 workers=10.203.0.11,10.203.0.12,10.203.0.13 private_lan=10.203.0.0/24"
-          "${SSH[@]}" ubuntu@10.203.0.10 "python3 /home/ubuntu/four_guest_cluster.py controller --workers 10.203.0.11,10.203.0.12,10.203.0.13 --payload-mib 1 --rounds 32" | tee "$ROOT/cluster-report.json"
+          "${SSH[@]}" ubuntu@10.203.0.10 "PYTHONPATH=/home/ubuntu/hardware_pool python3 /home/ubuntu/four_guest_cluster.py controller --workers 10.203.0.11,10.203.0.12,10.203.0.13" | tee "$ROOT/cluster-report.json"
           for n in 1 2 3; do
             octet=$((10+n))
             "${SSH[@]}" "ubuntu@10.203.0.$octet" "tail -n 20 /home/ubuntu/worker.log" || true
