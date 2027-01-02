@@ -1,7 +1,7 @@
 # HyperCloud Eight-Worker Network and VM Integration Plan
 
 **Branch:** `matrixflow-hypercloud-virtualization-v1`  
-**Status:** eight-worker authenticated network qualification added; execution pending CI  
+**Status:** eight-worker authenticated routed TCP qualification passed; VM guest-network integration remains next  
 **Scope:** internal networking first; no public VM ingress
 
 ## Why this is the next step
@@ -29,6 +29,15 @@ The workflow starts:
 Each worker is assigned a stable virtual address in `10.254.0.0/24`. Workers are paired across architectures and exchange two concurrent TCP streams through the controller's authenticated MuxTunnel. The existing worker-side echo service returns the transformed payload; the source verifies exact bytes and SHA-256. The controller requires all 16 stream reports before it succeeds.
 
 This is a qualification of routed TCP service connectivity through the relay. It is not a direct peer-to-peer link, a kernel TUN/IP overlay, a VM guest network, or a shared-memory fabric. The workflow's measured transfer is bounded to the existing bridge test payload; do not report it as the aggregate bandwidth of all possible worker pairs.
+
+
+### Qualification result — PASS
+
+The corrected workflow passed as [run 53267390815](https://github.com/pirateal/MatrixFlow/actions/runs/53267390815): preflight, controller and all eight worker jobs succeeded. All eight worker identities authenticated in one run, all eight cross-architecture routes opened, and all 16 streams returned the exact expected transformed payload with SHA-256 verification. Each stream returned 262,179 bytes; total application payload verified was 4,194,864 bytes (approximately 4 MiB).
+
+The first attempt exposed an authorization integration mismatch: the existing GitHub-token validator requires worker job names beginning with `workers (`, while the initial workflow used a different matrix job name. The workflow job name was corrected to include the required prefix. The corrected run authenticated all eight workers successfully.
+
+This run proves an eight-worker, cross-architecture, controller-relayed TCP fabric. It does **not** measure a sustainable bandwidth ceiling: the bridge test has no per-stream timing instrumentation, and the payload set is a small correctness probe. It also does not prove direct peer-to-peer transport or guest VM networking.
 
 ## VM networking integration design
 
