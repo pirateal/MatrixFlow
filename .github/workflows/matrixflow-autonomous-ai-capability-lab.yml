@@ -1,0 +1,120 @@
+name: MatrixFlow Autonomous AI Capability Lab
+
+on:
+  push:
+    branches:
+      - matrixflow-autonomous-ai-capability-lab-v1
+    paths:
+      - ".github/workflows/matrixflow-autonomous-ai-capability-lab.yml"
+      - "experiments/ai_capability_lab/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-autonomous-ai-capability-lab-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: "\${{ matrix.model }} / CPU-only / tool-use"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - model: qwen3.5:4b
+            label: qwen35-4b
+          - model: gemma3:1b
+            label: gemma3-1b
+          - model: qwen2.5-coder:3b
+            label: qwen25-coder-3b
+          - model: smollm2:1.7b
+            label: smollm2-17b
+    env:
+      MODEL: \${{ matrix.model }}
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      HIP_VISIBLE_DEVICES: ""
+      ROCR_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+
+      - name: Record CPU-only runner inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          {
+            date -u
+            uname -a
+            echo "--- CPU ---"
+            lscpu
+            echo "--- Memory ---"
+            free -b
+            echo "--- Disk ---"
+            df -B1 -h /
+            echo "--- GPU visibility ---"
+            if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi || true; else echo "No NVIDIA GPU utility/device exposed"; fi
+            echo "--- CPU cgroup ---"
+            cat /sys/fs/cgroup/cpu.max 2>/dev/null || true
+            echo "--- Memory cgroup ---"
+            cat /sys/fs/cgroup/memory.max 2>/dev/null || true
+          } | tee results/runner-inventory.txt
+
+      - name: Install and start local Ollama CPU runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl python3
+          curl -fsSL https://ollama.com/install.sh | sh
+          if ! curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+            nohup ollama serve > "$RUNNER_TEMP/ollama-server.log" 2>&1 &
+          fi
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/version > results/ollama-api-version.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat "$RUNNER_TEMP/ollama-server.log" 2>/dev/null || true
+            echo "Ollama API did not become ready"
+            exit 1
+          fi
+          ollama --version | tee results/ollama-version.txt
+
+      - name: Download model and verify local availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          ollama pull "$MODEL" 2>&1 | tee results/model-pull.log
+          ollama show "$MODEL" > results/model-info.txt
+          free -h | tee results/memory-after-model-load.txt
+
+      - name: Run autonomous tool-use capability probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/ai_capability_lab/run_capability_probe.py
+          python3 experiments/ai_capability_lab/run_capability_probe.py | tee results/probe-output.json
+
+      - name: Upload model, tool-call, execution and verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-ai-capability-\${{ matrix.label }}-\${{ github.run_id }}
+          path: |
+            results/
+            workspace/
+          if-no-files-found: warn
+          retention-days: 30
