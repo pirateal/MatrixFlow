@@ -48,7 +48,8 @@ case "$OS_FAMILY" in
     CHECKSUM_FILE="$ROOT/CHECKSUM.SHA256"
     curl -fL --retry 3 -o "$CHECKSUM_FILE" "$OS_CHECKSUM_URL"
     BASENAME="$(basename "$OS_IMAGE_URL")"
-    EXPECTED="$(grep -F "$BASENAME" "$CHECKSUM_FILE" | head -n1 | awk '{print $1}')"
+    EXPECTED="$(grep -F "($BASENAME) = " "$CHECKSUM_FILE" | head -n1 | sed -E 's/^.* = //')"
+    if [[ -z "$EXPECTED" ]]; then EXPECTED="$(grep -F "$BASENAME" "$CHECKSUM_FILE" | head -n1 | awk '{print $1}')"; fi
     [[ "$EXPECTED" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "FreeBSD checksum entry not found for $BASENAME"; grep -F 'BASIC-CLOUDINIT' "$CHECKSUM_FILE" || true; exit 1; }
     echo "$EXPECTED  $ARCHIVE" | sha256sum -c -
     xz -dc "$ARCHIVE" > "$IMAGE"
