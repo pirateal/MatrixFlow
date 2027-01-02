@@ -13,6 +13,7 @@
 - Shows runner architecture, logical CPU count, load average, RAM, disk, model health, task queue and runner uptime.
 - Accepts tasks, asks the local model to decompose them, displays subtasks, questions, assumptions, risks and acceptance criteria, and lets you accept or cancel the breakdown.
 - Supports follow-up text chat for the interview.
+- Public read tools are disabled by default per task. A task must explicitly opt in before any query is sent to a third-party public API.
 - Records a timestamped audit trail of model requests, model metrics, proposed public-tool calls, tool arguments, tool output, task state transitions and errors.
 - Offers browser microphone speech-to-text and device speech synthesis text-to-speech.
 
@@ -20,7 +21,7 @@
 
 This is an **interview and planning milestone**, not an autonomous code execution agent yet. It does not expose shell execution, arbitrary Python, project file writes, GitHub writes, SSH, or worker RPC. Accepting a plan records your review; it does not run the plan. Only the fixed, allowlisted public read tools in the tool catalogue can be called during planning.
 
-The model runs locally in Ollama on the GitHub runner. Model output is treated as untrusted data, then validated against the plan schema and public-tool registry. Every read-tool call is recorded before and after execution. No provider key is sent to the browser.
+The model runs locally in Ollama on the GitHub runner. Model output is treated as untrusted data, then validated against the plan schema and public-tool registry. Every read-tool call is recorded before and after execution. No provider key is sent to the browser. Public-service requests are only executed for tasks where you tick the explicit consent checkbox; otherwise proposed lookups are shown as skipped in the trace.
 
 ## Before launching the live dashboard
 
