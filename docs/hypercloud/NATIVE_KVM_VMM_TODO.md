@@ -65,7 +65,8 @@ Latest complete two-architecture CI: [run 53256151139](https://github.com/pirate
    - [x] Added optional systemd service profile using dedicated `matrixflow-vmm` account, `kvm` supplementary group, `/dev/kvm`-only device access, AF_UNIX-only sockets, systemd seccomp syscall filtering, and filesystem/process hardening; four static profile tests are part of `make test`.
    - [x] Added CI installation of the unit and `systemd-analyze verify` syntax validation on both architecture runners.
    - [x] Added an unprivileged dedicated-account runtime smoke test on both architectures: launch the control daemon as `matrixflow-vmm`, verify mode-0600 socket ownership, issue QUERY from the same UID, temporarily relax socket mode to prove a different UID is rejected by SO_PEERCRED, verify the daemon serves the legitimate UID again, and verify graceful SIGTERM socket cleanup.
-   - [ ] Install and activate the actual systemd unit on real target hosts, then validate the systemd sandbox/device policy at runtime; hosted CI does not boot a systemd service manager or expose KVM. Do not accept arbitrary guest content until deployment and security review are complete.
+   - [x] Install and activate the actual systemd unit under a running system manager in hosted CI on both x86-64 and ARM64; verify active state, protected mode-0600 socket, same-UID QUERY/ABI capability response, and clean stop/socket removal. [Run 53259617511](https://github.com/pirateal/MatrixFlow/actions/runs/53259617511).
+   - [ ] Validate `/dev/kvm` device access and the complete service policy on trusted physical KVM hosts; hosted runners do not expose usable KVM. Do not accept arbitrary guest content until deployment and security review are complete.
    - Document that this prototype is not a production hypervisor and does not support untrusted guest images.
 
 ## Exit criteria for “end-to-end working”
@@ -114,7 +115,8 @@ The backing allocator now enforces a 1 GiB process-wide guest RAM cap in additio
 - [x] VM-scoped multi-vCPU create/run/stop/destroy API for the fixed demo guest (up to 16 vCPUs).
 - [ ] Physical hardware runs on both architectures, including the two-vCPU control E2E.
 - [x] Optional dedicated unprivileged systemd VMM service and seccomp profile supplied with static tests.
-- [ ] Install and validate that service profile on real x86-64 and ARM64 hosts.
+- [x] Hosted x86-64 and ARM64 systemd activation, runtime socket permissions, QUERY, and clean shutdown: [run 53259617511](https://github.com/pirateal/MatrixFlow/actions/runs/53259617511).
+- [ ] Validate KVM device access and service operation against `/dev/kvm` on real x86-64 and ARM64 hosts.
 
 
 ## Managed vCPU API — implementation completed, hardware pending
@@ -222,3 +224,18 @@ The dedicated-account integration test separately proves rejection of a differen
 ## Prototype security boundary documented — 2027-01-02
 
 The main technical guide now explicitly states that this is an experimental prototype, not a production hypervisor; only the fixed built-in demo guest is supported; arbitrary/untrusted guest images and caller-supplied code are not supported; and the single-threaded process-wide KVM_RUN timeout must be redesigned before multithreaded operation. It also distinguishes hosted static/process-level checks from actual systemd sandbox enforcement and physical KVM qualification.
+
+
+## Actual systemd activation qualification — 2027-01-02
+
+The workflow now activates the installed unit through a running systemd manager on the hosted Ubuntu x86-64 and ARM64 runners. It verifies that the service is active, checks the protected runtime socket is a Unix socket with mode 0600, connects as the dedicated `matrixflow-vmm` UID, sends QUERY and validates the ABI response/capability bit, stops the unit, and verifies the socket is removed. The socket checks run with privilege because `RuntimeDirectoryMode=0700` intentionally prevents the unprivileged runner account from traversing the directory.
+
+[Run 53259617511](https://github.com/pirateal/MatrixFlow/actions/runs/53259617511) passed both architecture jobs, including actual systemd unit activation. The optional physical KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered. This qualifies the service manager activation and runtime sandbox path on hosted Ubuntu; it does not qualify actual `/dev/kvm` access or guest execution on physical KVM hardware.
+
+## Current remaining blockers
+
+- [ ] Physical x86-64 KVM guest execution through standalone and control-service paths.
+- [ ] Physical ARM64 KVM guest execution through standalone and control-service paths.
+- [ ] Two-managed-vCPU hardware E2E on both architectures.
+- [ ] Verify KVM device cgroup/access policy on trusted target hosts.
+- [ ] Deployment/security review before accepting any guest content beyond the fixed built-in demo.
