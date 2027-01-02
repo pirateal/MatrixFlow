@@ -77,6 +77,6 @@ int main(void) {
     if (mf_vmm_abi_header_valid(NULL, MF_VMM_ABI_CMD_MEMORY_SLOT_SET,
                                 sizeof(slot))) return 1;
 
-    puts("MATRIXFLOW_NATIVE_VMM_ABI_PASS version=1 fixed_width=1 pointer_free=1 malformed_headers=rejected invalid_memory_slots=rejected");
+    puts("MATRIXFLOW_NATIVE_VMM_ABI_PASS version=2 fixed_width=1 pointer_free=1 malformed_headers=rejected invalid_memory_slots=rejected");
     return 0;
 }
