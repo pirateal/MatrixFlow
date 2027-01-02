@@ -162,21 +162,25 @@ class AssistantStore:
                 (task_id, event, level, json.dumps(details, ensure_ascii=False), utc_now()),
             )
 
-    def create_task(self, prompt: str) -> dict:
+    def create_task(self, prompt: str, allow_public_tools: bool = False) -> dict:
+        if not isinstance(allow_public_tools, bool):
+            raise ValueError("allow_public_tools must be a boolean")
         task_id = uuid.uuid4().hex
         now = utc_now()
-        title = re.sub(r"\s+", " ", prompt).strip()[:88] or "Untitled task"
+        title = re.sub(r"\\s+", " ", prompt).strip()[:88] or "Untitled task"
         with self.connect() as con:
             con.execute(
-                "INSERT INTO tasks(id,title,prompt,status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
-                (task_id, title, prompt, "queued", now, now),
+                "INSERT INTO tasks(id,title,prompt,status,allow_public_tools,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                (task_id, title, prompt, "queued", int(allow_public_tools), now, now),
             )
             con.execute(
                 "INSERT INTO messages(task_id,role,content,status,created_at) VALUES(?,?,?,?,?)",
                 (task_id, "user", prompt, "complete", now),
             )
-        self.event(task_id, "task.created", {"title": title, "prompt": prompt, "status": "queued",
-                                             "allow_public_tools": allow_public_tools})
+        self.event(task_id, "task.created", {
+            "title": title, "prompt": prompt, "status": "queued",
+            "allow_public_tools": allow_public_tools,
+        })
         return self.get_task(task_id)
 
     def get_task(self, task_id: str) -> dict | None:
