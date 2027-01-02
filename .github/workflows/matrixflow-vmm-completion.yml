@@ -35,10 +35,11 @@ jobs:
         run: |
           ./matrixflow-guest-block-differential --iterations 2000
           ./matrixflow-guest-block-differential --iterations 10000
-      - name: Test explicit software guest fallback contract
+      - name: Test explicit software guest fallback and TB eligibility policy
         working-directory: experiments/hypercloud/tcg_profile
         run: |
-          python3 -m unittest -v test_matrixflow_guest_runner.py
+          python3 test_matrixflow_guest_runner.py
+          python3 test_matrixflow_tb_eligibility.py
       - name: Run complete Native VMM software qualification
         working-directory: experiments/hypercloud/native_vmm
         run: |
