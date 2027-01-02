@@ -890,13 +890,21 @@ def deny_inbound(metadata):
 
 def run_worker_session(url, github_token, repo, run_id, node_id, role,
                        target_worker=None, target_address=None, streams=1, timeout=180,
-                       tls_fingerprint=None, on_report_sent=None):
+                       tls_fingerprint=None, on_report_sent=None, service_address=None):
     echo_server = None
     if role in ("target", "peer"):
-        echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
-        echo_server.daemon_threads = True
-        threading.Thread(target=echo_server.serve_forever, daemon=True).start()
-        echo_address = echo_server.server_address
+        if service_address is not None:
+            if (not isinstance(service_address, tuple) or len(service_address) != 2
+                or service_address[0] != "127.0.0.1"
+                or type(service_address[1]) is not int
+                or not 1024 <= service_address[1] <= 65535):
+                raise ValueError("guest service must be an explicit loopback TCP endpoint")
+            echo_address = service_address
+        else:
+            echo_server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), EchoHandler)
+            echo_server.daemon_threads = True
+            threading.Thread(target=echo_server.serve_forever, daemon=True).start()
+            echo_address = echo_server.server_address
     else:
         echo_address = None
 
@@ -1073,10 +1081,16 @@ def worker_main(args):
     url = rendezvous["url"]
     print(json.dumps({"event": "rendezvous_found", "worker": args.node_id,
                       "controller_host": urllib.parse.urlsplit(url).hostname}), flush=True)
+    service_address = None
+    if args.guest_service_port is not None:
+        if type(args.guest_service_port) is not int or not 1024 <= args.guest_service_port <= 65535:
+            raise ValueError("guest service port must be in 1024..65535")
+        service_address = ("127.0.0.1", args.guest_service_port)
     result = run_worker_session(
         url, args.github_token, args.repo, args.run_id, args.node_id, args.role,
         args.target_worker, args.target_address, args.streams, args.timeout,
-        tls_fingerprint=rendezvous["tls_fingerprint"]
+        tls_fingerprint=rendezvous["tls_fingerprint"],
+        service_address=service_address,
     )
     print(json.dumps({"event": "worker_finished", **result}), flush=True)
     return 0
@@ -1110,6 +1124,8 @@ def main():
     w.add_argument("--target-worker", default="worker-02")
     w.add_argument("--target-address", default="10.254.0.2")
     w.add_argument("--streams", type=int, default=1)
+    w.add_argument("--guest-service-port", type=int, default=None,
+                   help="route the allowlisted echo service to a guest TCP service on 127.0.0.1")
     w.add_argument("--github-token", default=os.getenv("GITHUB_TOKEN"))
     w.add_argument("--repo", default=os.getenv("GITHUB_REPOSITORY"))
     w.add_argument("--run-id", default=os.getenv("GITHUB_RUN_ID"))
