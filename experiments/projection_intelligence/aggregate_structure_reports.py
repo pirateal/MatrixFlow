@@ -80,7 +80,7 @@ def main() -> int:
     aggregates = []
     for dimension in (1024, 4096):
         for topology in ("2d", "3d", "4d", "6d"):
-            for method in ("global_phase", "axis_local", "axis_local_feedback"):
+            for method in ("global_phase", "axis_local", "axis_local_feedback", "axis_local_factorized"):
                 items = [
                     item for report in reports for item in report["results"]
                     if item["dimension"] == dimension
@@ -149,6 +149,7 @@ def main() -> int:
         "interpretation": [
             "Global phase binding and axis-local three-tap coupling are numerical software models.",
             "The local operator couples neighbours along one selected tensor axis; it is not a physical optical element.",
+            "The factorised variant stores per-axis vectors and expands them only during a local feedback step; this trades reduced persistent mask storage for structured coupling capacity.",
             "Unknown and contradictory query rejection rates depend on a confidence threshold calibrated from held-out clean queries.",
             "The candidate vocabulary is supplied to the decoder, so this is closed-vocabulary retrieval with abstention, not unrestricted semantic reasoning.",
             "Equal element counts do not prove an intrinsic advantage for higher tensor rank.",
