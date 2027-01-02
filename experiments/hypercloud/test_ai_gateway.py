@@ -25,7 +25,7 @@ class GatewayTests(unittest.TestCase):
             "test-ai": {"token_sha256": hashlib.sha256(token.encode()).hexdigest(),
                         "scopes": ["status:read", "tasks:submit", "tasks:read"], "enabled": True},
             "read-only-ai": {"token_sha256": hashlib.sha256(("read-" + "y" * 40).encode()).hexdigest(),
-                             "scopes": ["status:read"], "enabled": True}
+                             "scopes": ["status:read", "tasks:read"], "enabled": True}
         }))
         self.token = token
         ai_gateway.initialize_db()
