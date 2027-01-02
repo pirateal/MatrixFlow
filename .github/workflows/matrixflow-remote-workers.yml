@@ -47,7 +47,6 @@ jobs:
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_KEEP_ALIVE: "15m"
       MATRIXFLOW_CONTROLLER_URL: ${{ inputs.controller_url }}
-      MATRIXFLOW_WORKER_TOKEN: ${{ inputs.worker_token }}
       MATRIXFLOW_WORKER_ID: ${{ matrix.agent.id }}
       MATRIXFLOW_WORKER_ROLE: ${{ matrix.agent.role }}
       SWARM_MODEL: ${{ matrix.agent.model }}
@@ -58,6 +57,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Validate relay configuration
+        env:
+          MATRIXFLOW_WORKER_TOKEN: ${{ inputs.worker_token }}
         run: |
           set -euo pipefail
           echo "::add-mask::$MATRIXFLOW_WORKER_TOKEN"
@@ -81,6 +82,8 @@ jobs:
           curl -fsS http://127.0.0.1:11434/api/chat -H 'Content-Type: application/json' \
             -d "{\"model\":\"$SWARM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply CPU_READY\"}],\"stream\":false}" >/dev/null
       - name: Register and serve jobs over authenticated outbound relay
+        env:
+          MATRIXFLOW_WORKER_TOKEN: ${{ inputs.worker_token }}
         run: |
           set -euo pipefail
           python -m py_compile experiments/agent_assistant/worker_daemon.py
