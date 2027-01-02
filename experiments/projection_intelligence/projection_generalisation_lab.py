@@ -193,8 +193,8 @@ def _apply_threshold(rows: list[dict], score_floor: float,
 def _summarise_seed(dataset: dict, method: str, block_shape: tuple[int, ...] | None,
                     thresholds: dict, seed: int) -> dict:
     build_start = time.perf_counter()
-    data = _query_rows(dataset, *_build_calibration(dataset, method, block_shape)[1:],
-                       method, block_shape)
+    memory, _ = _build_memory(dataset, block_shape)
+    data = _query_rows(dataset, memory, method, block_shape)
     build_and_clean_seconds = time.perf_counter() - build_start
     clean_queries = data["clean"]
     contradictory_queries = data["contradictory"]
@@ -203,7 +203,7 @@ def _summarise_seed(dataset: dict, method: str, block_shape: tuple[int, ...] | N
     for sigma in (0.10, 0.25):
         noisy_data = _query_rows(
             dataset,
-            _build_calibration(dataset, method, block_shape)[1],
+            memory,
             method,
             block_shape,
             noise_sigma=sigma,
