@@ -9,6 +9,8 @@ CMD_QUERY = 9
 CMD_RAM_ALLOC = 10
 CMD_RAM_FREE = 11
 CMD_VM_RUN_DEMO = 12
+CMD_RAM_WRITE = 13
+MAX_RAM_WRITE = 4096
 CMD_VCPU_CREATE = 6
 CMD_VCPU_RUN = 7
 CMD_VCPU_STOP = 8
@@ -17,6 +19,7 @@ CMD_MEMORY_SLOT_REMOVE = 5
 HEADER = struct.Struct("=IHHIIII")
 REQUEST = struct.Struct("=IHHIIIIQQQ")
 MEMORY_SLOT = struct.Struct("=IHHIIIIQIIQQQ")
+RAM_WRITE_HEADER = struct.Struct("=IHHIIIIQQQII")
 RESULT = struct.Struct("=IHHIIIIIIQQ")
 MAX_MEMORY_SLOTS = 32
 MAX_VCPUS = 16
@@ -155,6 +158,34 @@ class NativeVmmClient:
         if token == 0 or allocated != size:
             raise NativeVmmError("VMM returned an invalid RAM allocation")
         return token
+
+    def write_ram(self, vm_id: int, backing_token: int, offset: int, data: bytes) -> int:
+        self._uint(vm_id, "vm_id")
+        self._uint(backing_token, "backing_token")
+        if not isinstance(offset, int) or offset < 0 or offset >= (1 << 64):
+            raise ValueError("offset must be a uint64")
+        if not isinstance(data, (bytes, bytearray, memoryview)) or not data or len(data) > MAX_RAM_WRITE:
+            raise ValueError("data must contain between 1 and 4096 bytes")
+        payload = bytes(data)
+        header = (MAGIC, VERSION, HEADER.size, RAM_WRITE_HEADER.size + MAX_RAM_WRITE,
+                  CMD_RAM_WRITE, 0, 0, vm_id, backing_token, offset, len(payload), 0)
+        message = RAM_WRITE_HEADER.pack(*header) + payload + bytes(MAX_RAM_WRITE - len(payload))
+        status, written, _ = self._exchange(CMD_RAM_WRITE, message)
+        if status != 0:
+            raise NativeVmmError(f"guest RAM write failed with status {status}")
+        if written != len(payload):
+            raise NativeVmmError("VMM acknowledged an incorrect guest RAM write size")
+        return written
+
+    def load_ram(self, vm_id: int, backing_token: int, offset: int, data: bytes) -> int:
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise ValueError("data must be bytes-like")
+        payload = memoryview(data)
+        total = 0
+        while total < len(payload):
+            chunk = payload[total:total + MAX_RAM_WRITE]
+            total += self.write_ram(vm_id, backing_token, offset + total, chunk)
+        return total
 
     def free_ram(self, vm_id: int, backing_token: int) -> None:
         self._uint(vm_id, "vm_id")
