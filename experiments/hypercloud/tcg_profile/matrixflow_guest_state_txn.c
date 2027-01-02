@@ -3,6 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#define MATRIXFLOW_FP4_ADAPTER_LIBRARY
+#include "../../emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+
+
 typedef enum { MF_GUEST_X86_64=1, MF_GUEST_AARCH64=2 } mf_guest_isa;
 typedef enum { MF_G_MOV=1, MF_G_MOVI, MF_G_ADD, MF_G_SUB, MF_G_XOR,
                MF_G_AND, MF_G_OR, MF_G_SHL, MF_G_LSR, MF_G_ASR, MF_G_NOP } mf_guest_opcode;
@@ -77,6 +81,93 @@ static int execute_one(mf_guest_state *s, const mf_guest_op *op) {
     default: return 0;
     }
     s->regs[op->dst] = value & mask;
+    return 1;
+}
+
+/* Execute a supported AArch64 operation stream across 64 states using the
+ * existing FP4 bit-sliced adapter. Every lane is staged and committed together. */
+static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
+                                      const mf_guest_op *ops, size_t count,
+                                      uint64_t next_pc) {
+    mf_guest_state candidate[LANES];
+    uint64_t av[LANES], bv[LANES], ov[LANES];
+    mf_word64 pa, pb, po;
+    if (states == NULL || (count != 0 && ops == NULL)) return 0;
+    memcpy(candidate, states, sizeof(candidate));
+    for (unsigned lane = 0; lane < LANES; ++lane) {
+        if (candidate[lane].isa != MF_GUEST_AARCH64 ||
+            candidate[lane].register_count == 0 ||
+            candidate[lane].register_count > 32u) return 0;
+    }
+    for (size_t n = 0; n < count; ++n) {
+        const mf_guest_op *op = &ops[n];
+        mf_opcode fp4op;
+        uint64_t mask;
+        if (op->width != 32u && op->width != 64u) return 0;
+        if (op->opcode == MF_G_NOP) continue;
+        switch (op->opcode) {
+        case MF_G_MOV: fp4op = MF_MOV; break;
+        case MF_G_MOVI:
+            if (op->immediate > UINT32_MAX) return 0;
+            fp4op = MF_MOVI; break;
+        case MF_G_ADD: fp4op = MF_ADD; break;
+        case MF_G_SUB: fp4op = MF_SUB; break;
+        case MF_G_XOR: fp4op = MF_XOR; break;
+        case MF_G_AND: fp4op = MF_AND; break;
+        case MF_G_OR: fp4op = MF_OR; break;
+        case MF_G_SHL: fp4op = MF_SHL; break;
+        case MF_G_LSR: fp4op = MF_SHR; break;
+        case MF_G_ASR: fp4op = MF_SAR; break;
+        default: return 0;
+        }
+        if (op->immediate_operand &&
+            op->opcode != MF_G_ADD && op->opcode != MF_G_SUB &&
+            op->opcode != MF_G_XOR && op->opcode != MF_G_AND &&
+            op->opcode != MF_G_OR) return 0;
+        if ((op->opcode == MF_G_SHL || op->opcode == MF_G_LSR ||
+             op->opcode == MF_G_ASR) && op->immediate >= op->width) return 0;
+        mask = width_mask(op->width);
+        for (unsigned lane = 0; lane < LANES; ++lane) {
+            mf_guest_state *s = &candidate[lane];
+            if (op->dst >= s->register_count) return 0;
+            if (op->opcode == MF_G_MOVI) {
+                av[lane] = 0;
+                bv[lane] = 0;
+            } else {
+                if (op->src_a >= s->register_count) return 0;
+                av[lane] = s->regs[op->src_a] & mask;
+                if (op->opcode == MF_G_ASR && op->width == 32u &&
+                    (av[lane] & UINT64_C(0x80000000)))
+                    av[lane] |= UINT64_C(0xffffffff00000000);
+                if (op->opcode == MF_G_SHL || op->opcode == MF_G_LSR ||
+                    op->opcode == MF_G_ASR) {
+                    bv[lane] = 0;
+                } else if (op->immediate_operand) {
+                    bv[lane] = op->immediate & mask;
+                } else {
+                    if (op->src_b >= s->register_count) return 0;
+                    bv[lane] = s->regs[op->src_b] & mask;
+                }
+            }
+        }
+        if (op->opcode == MF_G_MOVI) {
+            eval64(MF_MOVI, &pa, &pb, (unsigned)op->immediate, &po);
+            unpack64(&po, ov);
+        } else {
+            pack64(&pa, av);
+            pack64(&pb, bv);
+            eval64(fp4op, &pa, &pb,
+                   (unsigned)((op->opcode == MF_G_SHL ||
+                               op->opcode == MF_G_LSR ||
+                               op->opcode == MF_G_ASR) ? op->immediate : 0),
+                   &po);
+            unpack64(&po, ov);
+        }
+        for (unsigned lane = 0; lane < LANES; ++lane)
+            candidate[lane].regs[op->dst] = ov[lane] & mask;
+    }
+    for (unsigned lane = 0; lane < LANES; ++lane) candidate[lane].pc = next_pc;
+    memcpy(states, candidate, sizeof(candidate));
     return 1;
 }
 
