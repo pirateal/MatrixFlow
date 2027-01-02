@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
     else if (argc != 1) return 2;
     if (iterations == 0 || iterations > 100000) return 2;
 
-    if (!check_luts() || !check_ops(1)) return 1;
+    if (!check_luts() || !check_ops(64)) return 1;
 
     uint64_t seed = UINT64_C(0x91e10da5c79e7b1d);
     uint64_t in0[LANES], in2[LANES], inw0[LANES];
