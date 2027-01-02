@@ -13,7 +13,9 @@ PROTOCOL_VERSION = 1
 MAX_INPUT_BYTES = 64 * 1024
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _ALLOWED_CAPABILITIES = {
-    "system.inspect", "public.weather", "public.vulnerability", "public.web_read",\n    "public.research_search", "public.knowledge_lookup", "public.ai_fallback",\n    "public.github_repo", "project.read", "project.write", "python.run",
+    "system.inspect", "public.weather", "public.vulnerability", "public.web_read",
+    "public.research_search", "public.knowledge_lookup", "public.ai_fallback",
+    "public.github_repo", "project.read", "project.write", "python.run",
     "shell.run", "http.request", "github.read", "github.write",
     "benchmark.run",
 }
