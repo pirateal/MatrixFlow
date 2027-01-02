@@ -80,6 +80,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           LOG="$RUNNER_TEMP/matrixflow-cloudflared.log"
+          curl -kfsS --max-time 10 https://127.0.0.1:9090/ -o /dev/null
           cloudflared tunnel --no-autoupdate --url https://127.0.0.1:9090 \
             --no-tls-verify --logfile "$LOG" &
           echo $! > "$RUNNER_TEMP/matrixflow-cloudflared.pid"
@@ -99,7 +100,20 @@ jobs:
             tail -n 100 "$LOG" || true
             exit 1
           fi
-          curl -kfsS --retry 10 --retry-delay 2 "$TUNNEL_URL/" -o /dev/null
+          echo "Quick Tunnel URL issued: $TUNNEL_URL"
+          reachable=0
+          for attempt in $(seq 1 90); do
+            if curl -kfsS --connect-timeout 5 --max-time 10 "$TUNNEL_URL/" -o /dev/null; then
+              reachable=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$reachable" != 1 ]]; then
+            echo "::error::Quick Tunnel did not become reachable over public HTTPS."
+            tail -n 100 "$LOG" || true
+            exit 1
+          fi
           ADMIN_PASSWORD="$(cat "$RUNNER_TEMP/mfadmin-password")"
           mkdir -p "$RUNNER_TEMP/matrixflow-admin-access"
           {
