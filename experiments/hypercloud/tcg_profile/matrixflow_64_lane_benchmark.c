@@ -64,6 +64,11 @@ int main(int argc,char **argv) {
     }
     uint64_t fused_ns=ns_now()-start;
     unpack64(&x,actual);
+    uint64_t fused_values[LANES];
+    unpack64(&fused_in,fused_values);
+    for(unsigned i=0;i<LANES;i++) if(fused_values[i]!=actual[i]) {
+        fprintf(stderr,"FUSED_DIFF_FAIL lane=%u\\n",i); return 1;
+    }
     /* Independent scalar reference from the same initial lane values. */
     for(unsigned i=0;i<LANES;i++) scalar[i]=input[i];
     for(unsigned r=0;r<rounds;r++) for(unsigned i=0;i<LANES;i++) {
