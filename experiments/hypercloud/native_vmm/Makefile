@@ -6,7 +6,8 @@ CONTROL_TARGET := build/mf-vmm-control
 MOCK_TARGET := build/test-mock-kvm
 ABI_TARGET := build/test-abi
 SANITIZED_MOCK_TARGET := build/test-mock-kvm-sanitized
-.PHONY: all test probe mock-test abi-test sanitized-test control-test e2e-test kvm-smoke clean
+CONTROL_MOCK_TARGET := build/test-mock-control
+.PHONY: all test probe mock-test abi-test sanitized-test control-mock-test control-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -23,17 +24,22 @@ $(ABI_TARGET): test_abi.c mf_vmm_abi.h
 $(SANITIZED_MOCK_TARGET): test_mock_kvm.c mf_vmm.c
 	mkdir -p build
 	$(CC) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer -o $@ test_mock_kvm.c
+$(CONTROL_MOCK_TARGET): test_mock_control.c mf_vmm_control.c mf_vmm_abi.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -pthread -o $@ test_mock_control.c
 mock-test: $(MOCK_TARGET)
 	./$(MOCK_TARGET)
 abi-test: $(ABI_TARGET)
 	./$(ABI_TARGET)
 sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
+control-mock-test: $(CONTROL_MOCK_TARGET)
+	./$(CONTROL_MOCK_TARGET)
 control-test: $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_control.py
 e2e-test: $(TARGET) $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-test e2e-test
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-mock-test control-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
