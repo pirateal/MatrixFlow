@@ -227,7 +227,7 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_RAM_FREE, vm_id, token, 0);
     if (send_request(&request, -EBUSY) != 0) return 1;
 
-    slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, vm_id, 1, 0, page, token);
+    slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, vm_id, 1, page, page, token);
     if (send_slot(&slot, -EEXIST) != 0) return 1;
 
     slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE, vm_id, 0, 0, 0, 0);
