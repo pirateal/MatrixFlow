@@ -168,6 +168,32 @@ def run_partitioned(initial: bytearray, dims: tuple[int, int, int],
     return assemble_blocks(blocks, dims, grid)
 
 
+def pack_fp4(cells: bytearray) -> bytearray:
+    """Pack two logical FP4 cell states per byte, low nibble first."""
+    packed = bytearray((len(cells) + 1) // 2)
+    for i, value in enumerate(cells):
+        if value > 0x0F:
+            raise ValueError("cell_state_outside_fp4_range")
+        if i & 1:
+            packed[i >> 1] |= value << 4
+        else:
+            packed[i >> 1] = value
+    return packed
+
+
+def unpack_fp4(packed: bytearray, cell_count: int) -> bytearray:
+    """Unpack low-nibble-first FP4 states into the byte-backed working array."""
+    if cell_count < 0 or len(packed) != (cell_count + 1) // 2:
+        raise ValueError("packed_fp4_length_mismatch")
+    if cell_count & 1 and packed and (packed[-1] & 0xF0):
+        raise ValueError("nonzero_fp4_padding_nibble")
+    cells = bytearray(cell_count)
+    for i in range(cell_count):
+        value = packed[i >> 1]
+        cells[i] = (value >> 4) & 0x0F if i & 1 else value & 0x0F
+    return cells
+
+
 def digest(cells: bytearray) -> str:
     return hashlib.sha256(cells).hexdigest()
 
@@ -199,6 +225,7 @@ def main() -> None:
     start = time.perf_counter()
     distributed = run_partitioned(initial, dims, args.partitions, args.steps)
     elapsed = time.perf_counter() - start
+    packed_state = pack_fp4(distributed)
     result = {
         "dimensions": list(dims),
         "cells": len(initial),
@@ -213,6 +240,8 @@ def main() -> None:
         "cell_updates_per_second": (len(initial) * args.steps) / max(elapsed, 1e-12),
         "active_cells": sum(value == 1 for value in distributed),
         "state_sha256": digest(distributed),
+        "packed_state_bytes": len(packed_state),
+        "packed_state_sha256": digest(packed_state),
         "execution_device": "CPU",
     }
     if args.verify:
