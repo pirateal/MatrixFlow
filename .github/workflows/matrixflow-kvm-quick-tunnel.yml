@@ -1,4 +1,4 @@
-name: MatrixFlow temporary KVM hosted test page (Cloudflare Quick Tunnel)
+name: MatrixFlow public KVM test web page (Cloudflare Quick Tunnel)
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl openssh-client sshpass
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -30,7 +30,6 @@ jobs:
           sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
           qemu-system-x86_64 --version
           cloudflared --version
-          ttyd --version
 
       - name: Launch Ubuntu KVM guest with temporary test login
         run: |
@@ -42,20 +41,8 @@ jobs:
           qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 12G
           cat > user-data.yaml <<'EOF'
           #cloud-config
-          users:
-            - name: matrixflow
-              groups: [sudo]
-              sudo: ALL NOPASSWD:ALL
-              shell: /bin/bash
-              lock_passwd: false
-          ssh_pwauth: true
-          chpasswd:
-            expire: false
-            list: |
-              matrixflow:MatrixFlowTest27!
           package_update: true
           packages:
-            - openssh-server
             - nginx
           write_files:
             - path: /var/www/html/index.html
@@ -83,29 +70,16 @@ jobs:
                 </main></body>
                 </html>
           runcmd:
-            - [ bash, -lc, "sed -i 's/^#\\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config; systemctl enable --now ssh; systemctl enable --now nginx" ]
+            - [ systemctl, enable, --now, nginx ]
           EOF
           cat > meta-data.yaml <<'EOF'
           instance-id: matrixflow-kvm-quick-test
           local-hostname: matrixflow-kvm-test
           EOF
           cloud-localds seed.iso user-data.yaml meta-data.yaml
-          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
+          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:18080-:80 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
           echo "$ROOT" > "$RUNNER_TEMP/matrixflow-kvm-quick-root"
-          ready=0
-          for attempt in $(seq 1 180); do
-            if sshpass -p 'MatrixFlowTest27!' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 2222 matrixflow@127.0.0.1 'echo GUEST_SSH_AUTH_OK' 2>/dev/null | grep -q GUEST_SSH_AUTH_OK; then
-              ready=1
-              break
-            fi
-            sleep 2
-          done
-          if [[ "$ready" != 1 ]]; then
-            echo "::error::KVM guest SSH/password authentication did not become ready."
-            tail -n 100 "$ROOT/serial.log" || true
-            exit 1
-          fi
-          echo "KVM_GUEST_SSH_AUTHENTICATION=PASS"
+          echo "KVM_GUEST_BOOT_REQUESTED=PASS"
 
       - name: Publish KVM guest web page through Cloudflare Quick Tunnel
         run: |
@@ -181,6 +155,5 @@ jobs:
           path: |
             ${{ runner.temp }}/matrixflow-kvm-quick/serial.log
             ${{ runner.temp }}/matrixflow-kvm-quick/cloudflared.log
-            ${{ runner.temp }}/matrixflow-kvm-quick/ttyd.log
           if-no-files-found: warn
           retention-days: 3
