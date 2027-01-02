@@ -167,7 +167,7 @@ jobs:
               "$GITHUB_WORKSPACE/experiments/cache_circuits/fp4_logic_fabric.c" \
               "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/fp4_native_tile.c" \
               "ubuntu@$ip:/home/ubuntu/"
-            "${SSH[@]}" "ubuntu@$ip" "gcc -O2 -std=c11 -Wall -Wextra -Werror -o /home/ubuntu/fp4_native_tile /home/ubuntu/fp4_native_tile.c"
+            "${SSH[@]}" "ubuntu@$ip" "gcc -O2 -std=c11 -Wall -Wextra -Wno-unused-function -Werror -o /home/ubuntu/fp4_native_tile /home/ubuntu/fp4_native_tile.c"
           done
           python3 - <<'PY' | tee "$ROOT/native-fp4-report.json"
           import json, subprocess
