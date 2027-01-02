@@ -39,6 +39,47 @@ static uint64_t next_vm_id = 1;
 static uint64_t next_backing_token = 1;
 static uint64_t total_guest_ram = 0;
 static volatile sig_atomic_t stop_requested = 0;
+static volatile sig_atomic_t kvm_run_timeout_signal = 0;
+#define MF_VMM_VCPU_RUN_TIMEOUT_MS 2000u
+
+static void kvm_run_timeout_handler(int signal_number) {
+    (void)signal_number;
+    kvm_run_timeout_signal = 1;
+}
+
+/* KVM_RUN is interruptible by a signal. Bound each entry so a faulty or
+ * unexpectedly non-terminating guest cannot pin the control service forever.
+ * The daemon is single-threaded; ITIMER_REAL is process-wide. */
+static int kvm_run_bounded(int vcpu_fd, uint32_t timeout_ms) {
+    if (timeout_ms == 0 || timeout_ms > 60000u) return -EINVAL;
+    struct itimerval previous_timer;
+    if (getitimer(ITIMER_REAL, &previous_timer) < 0) return -errno;
+    if (previous_timer.it_value.tv_sec != 0 || previous_timer.it_value.tv_usec != 0)
+        return -EBUSY;
+    struct sigaction action, previous_action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = kvm_run_timeout_handler;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGALRM, &action, &previous_action) < 0) return -errno;
+    struct itimerval timer;
+    memset(&timer, 0, sizeof(timer));
+    timer.it_value.tv_sec = (time_t)(timeout_ms / 1000u);
+    timer.it_value.tv_usec = (suseconds_t)((timeout_ms % 1000u) * 1000u);
+    kvm_run_timeout_signal = 0;
+    if (setitimer(ITIMER_REAL, &timer, NULL) < 0) {
+        int error = errno;
+        (void)sigaction(SIGALRM, &previous_action, NULL);
+        return -error;
+    }
+    int result = ioctl(vcpu_fd, KVM_RUN, 0);
+    int saved_errno = errno;
+    struct itimerval disarm;
+    memset(&disarm, 0, sizeof(disarm));
+    (void)setitimer(ITIMER_REAL, &disarm, NULL);
+    (void)sigaction(SIGALRM, &previous_action, NULL);
+    if (kvm_run_timeout_signal) return -ETIMEDOUT;
+    return result < 0 ? -saved_errno : 0;
+}
 
 static void audit_event(const char *event, uint32_t command, uint64_t object_id, int status) {
     fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\n",
@@ -304,10 +345,11 @@ static int vcpu_run(struct managed_vm *vm, uint32_t id,
 #if defined(__x86_64__)
     bool saw_pio = false, saw_hlt = false;
     for (unsigned int i = 0; i < 8; ++i) {
-        if (ioctl(vcpu->fd, KVM_RUN, 0) < 0) {
-            if (errno == EINTR) continue;
-            return -errno;
-        }
+        int run_status = kvm_run_bounded(vcpu->fd, MF_VMM_VCPU_RUN_TIMEOUT_MS);
+if (run_status != 0) {
+    if (run_status == -EINTR) continue;
+    return run_status;
+}
         ++exits;
         if (run->exit_reason == KVM_EXIT_IO) {
             if (run->io.direction != KVM_EXIT_IO_OUT || run->io.port != 0x00f1u ||
@@ -326,10 +368,11 @@ static int vcpu_run(struct managed_vm *vm, uint32_t id,
 #elif defined(__aarch64__)
     bool saw_mmio = false;
     for (unsigned int i = 0; i < 8; ++i) {
-        if (ioctl(vcpu->fd, KVM_RUN, 0) < 0) {
-            if (errno == EINTR) continue;
-            return -errno;
-        }
+        int run_status = kvm_run_bounded(vcpu->fd, MF_VMM_VCPU_RUN_TIMEOUT_MS);
+if (run_status != 0) {
+    if (run_status == -EINTR) continue;
+    return run_status;
+}
         ++exits;
         if (run->exit_reason != KVM_EXIT_MMIO || run->mmio.phys_addr !=
             (uint64_t)sysconf(_SC_PAGESIZE) || run->mmio.len != sizeof(uint64_t) ||
@@ -398,10 +441,11 @@ static int run_demo_guest(struct managed_vm *vm, uint64_t *observed_value,
     struct kvm_run *run = (struct kvm_run *)run_area;
     bool saw_pio = false, saw_hlt = false;
     for (unsigned int i = 0; i < 8; ++i) {
-        if (ioctl(vcpu_fd, KVM_RUN, 0) < 0) {
-            if (errno == EINTR) continue;
-            status = -errno; goto demo_cleanup;
-        }
+        int run_status = kvm_run_bounded(vcpu_fd, MF_VMM_VCPU_RUN_TIMEOUT_MS);
+if (run_status != 0) {
+    if (run_status == -EINTR) continue;
+    status = run_status; goto demo_cleanup;
+}
         ++exits_seen;
         if (run->exit_reason == KVM_EXIT_IO) {
             if (run->io.direction != KVM_EXIT_IO_OUT || run->io.port != 0x00f1u ||
@@ -460,10 +504,11 @@ static int run_demo_guest(struct managed_vm *vm, uint64_t *observed_value,
         struct kvm_run *run = (struct kvm_run *)run_area;
         bool saw_mmio = false;
         for (unsigned int i = 0; i < 8; ++i) {
-            if (ioctl(vcpu_fd, KVM_RUN, 0) < 0) {
-                if (errno == EINTR) continue;
-                status = -errno; goto demo_cleanup;
-            }
+            int run_status = kvm_run_bounded(vcpu_fd, MF_VMM_VCPU_RUN_TIMEOUT_MS);
+if (run_status != 0) {
+    if (run_status == -EINTR) continue;
+    status = run_status; goto demo_cleanup;
+}
             ++exits_seen;
             if (run->exit_reason != KVM_EXIT_MMIO || run->mmio.phys_addr != page ||
                 run->mmio.len != sizeof(uint64_t) || run->mmio.is_write != 1) {
