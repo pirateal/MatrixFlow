@@ -16,6 +16,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include "mf_vmm_abi.h"
 
@@ -470,6 +471,13 @@ int main(int argc, char **argv) {
         close(server);
         return 1;
     }
+    struct stat owned_socket;
+    if (lstat(path, &owned_socket) < 0 || !S_ISSOCK(owned_socket.st_mode)) {
+        perror("lstat bound socket");
+        close(server);
+        unlink(path);
+        return 1;
+    }
     if (chmod(path, S_IRUSR | S_IWUSR) < 0 || listen(server, 8) < 0) {
         perror("chmod/listen");
         close(server);
@@ -494,6 +502,9 @@ int main(int argc, char **argv) {
             break;
         }
 #if defined(SO_PEERCRED)
+        struct timeval client_timeout = {.tv_sec = 5, .tv_usec = 0};
+        (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &client_timeout, sizeof(client_timeout));
+        (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &client_timeout, sizeof(client_timeout));
         struct ucred peer;
         socklen_t peer_len = sizeof(peer);
         if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0 ||
@@ -502,11 +513,21 @@ int main(int argc, char **argv) {
             continue;
         }
 #endif
+#if !defined(SO_PEERCRED)
+        struct timeval client_timeout = {.tv_sec = 5, .tv_usec = 0};
+        (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &client_timeout, sizeof(client_timeout));
+        (void)setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &client_timeout, sizeof(client_timeout));
+#endif
         (void)serve_client(client);
         close(client);
     }
     close(server);
     vm_destroy_all();
-    unlink(path);
+    struct stat current_socket;
+    if (lstat(path, &current_socket) == 0 && S_ISSOCK(current_socket.st_mode) &&
+        current_socket.st_dev == owned_socket.st_dev &&
+        current_socket.st_ino == owned_socket.st_ino) {
+        unlink(path);
+    }
     return stop_requested ? 0 : 1;
 }
