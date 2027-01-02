@@ -30,7 +30,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Compile
         run: python -m py_compile app.py
-      - name: API and authentication smoke test
+      - name: Guest access and room smoke test
         run: |
           python - <<'PY'
           import os, tempfile
@@ -38,14 +38,16 @@ jobs:
           from fastapi.testclient import TestClient
           from app import app
           with TestClient(app) as c:
-              assert c.get("/api/health").json()["ok"]
+              assert c.get("/api/health").json()["access"] == "open-guest"
               assert c.get("/").status_code == 200
-              r=c.post("/api/register",json={"username":"runner_test","password":"correct-horse-battery","display_name":"Runner Test"})
-              assert r.status_code == 200, r.text
+              guest=c.post("/api/guest",json={})
+              assert guest.status_code == 200, guest.text
+              assert guest.json()["user"]["display_name"].startswith("Guest ")
               assert c.get("/api/me").status_code == 200
               assert c.get("/api/rooms").json()["rooms"][0]["id"] == "lobby"
-              assert c.post("/api/rooms",json={"name":"Runner Room"}).status_code == 200
-              assert c.post("/api/logout").status_code == 200
-              assert c.get("/api/me").status_code == 401
-          print("PASS: health, web, registration, session, rooms, logout")
+              assert c.post("/api/rooms",json={"name":"Open Room"}).status_code == 200
+              c2=TestClient(app)
+              assert c2.post("/api/guest",json={}).status_code == 200
+              assert c2.get("/api/rooms").status_code == 200
+          print("PASS: instant guest admission, session cookie, shared public rooms")
           PY
