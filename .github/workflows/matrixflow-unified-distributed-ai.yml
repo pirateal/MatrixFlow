@@ -54,6 +54,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m compileall -q experiments/unified_distributed_ai
+      - name: Generate test CA and mutual-TLS identity
+        run: |
+          mkdir -p /tmp/matrixflow-tls
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/matrixflow-tls/ca.key -out /tmp/matrixflow-tls/ca.crt -subj "/CN=MatrixFlow Test CA" -days 1
+          openssl req -newkey rsa:2048 -nodes -keyout /tmp/matrixflow-tls/node.key -out /tmp/matrixflow-tls/node.csr -subj "/CN=localhost"
+          printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth,clientAuth\n' > /tmp/matrixflow-tls/node.ext
+          openssl x509 -req -in /tmp/matrixflow-tls/node.csr -CA /tmp/matrixflow-tls/ca.crt -CAkey /tmp/matrixflow-tls/ca.key -CAcreateserial -out /tmp/matrixflow-tls/node.crt -days 1 -extfile /tmp/matrixflow-tls/node.ext
+          echo "MF_TEST_TLS=1" >> "$GITHUB_ENV"
+          echo "MF_TLS_CA=/tmp/matrixflow-tls/ca.crt" >> "$GITHUB_ENV"
+          echo "MF_TLS_CERT=/tmp/matrixflow-tls/node.crt" >> "$GITHUB_ENV"
+          echo "MF_TLS_KEY=/tmp/matrixflow-tls/node.key" >> "$GITHUB_ENV"
       - run: python -m experiments.unified_distributed_ai.smoke_test
       - if: always()
         uses: actions/upload-artifact@v4
