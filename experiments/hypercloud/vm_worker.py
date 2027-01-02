@@ -34,7 +34,7 @@ class VmWorkerExecutor:
     def native_vmm_status(self):
         """Query the optional local native VMM control endpoint.
 
-        This is capability discovery only: The optional native endpoint currently supports empty KVM VM descriptors only; normal VM launch/stop continues through the QEMU manager.
+        This reports the optional native KVM control endpoint. The fixed native demo guest is explicitly opt-in; normal VM launch/stop continues through the QEMU manager.
         """
         if self.native_vmm_client is None:
             return {"configured":False,"available":False,"backend":"not-configured"}
@@ -54,6 +54,22 @@ class VmWorkerExecutor:
         if self.native_vmm_client is None:
             raise RuntimeError("native VMM endpoint is not configured")
         self.native_vmm_client.destroy_vm(vm_handle)
+
+    def native_vmm_run_demo_guest(self):
+        """Run the fixed, bounded native KVM guest and always release its VM."""
+        if self.native_vmm_client is None:
+            raise RuntimeError("native VMM endpoint is not configured")
+        vm_handle=self.native_vmm_client.create_vm()
+        try:
+            result=self.native_vmm_client.run_demo_guest(vm_handle)
+        except Exception:
+            try:
+                self.native_vmm_client.destroy_vm(vm_handle)
+            except Exception:
+                pass
+            raise
+        self.native_vmm_client.destroy_vm(vm_handle)
+        return result
 
     def set_storage_client(self,storage_client):
         """Attach the StorageClient bound to this worker's current authenticated Mux session."""
