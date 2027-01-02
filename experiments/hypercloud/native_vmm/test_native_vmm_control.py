@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os
 import errno
+import random
 import pathlib
 import socket
 import struct
@@ -257,6 +258,28 @@ class NativeVmmControlTests(unittest.TestCase):
                 self.assertEqual(fields[7], (-errno.ENOTSUP) & 0xffffffff)
 
                 self.assertEqual(NativeVmmClient(str(path)).query()["max_memory_slots"], 32)
+            finally:
+                self.stop_server(proc)
+
+    def test_protocol_deterministic_random_header_fuzz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "vmm.sock"
+            proc = self.start_server(path)
+            rng = random.Random(0x4D46564D)
+            try:
+                for _ in range(128):
+                    payload = rng.randbytes(HEADER.size)
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                        sock.settimeout(2)
+                        sock.connect(str(path))
+                        sock.sendall(payload)
+                        sock.shutdown(socket.SHUT_WR)
+                        # A malformed frame may receive a protocol response
+                        # or be closed, but must not wedge the single-client
+                        # service or terminate it.
+                        sock.recv(RESULT.size)
+                self.assertEqual(NativeVmmClient(str(path)).query()["max_memory_slots"], 32)
+                self.assertIsNone(proc.poll())
             finally:
                 self.stop_server(proc)
 
