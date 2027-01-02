@@ -1,0 +1,38 @@
+name: MatrixFlow Debian Guest — 64 vCPU 100 GiB KVM
+
+on:
+  push:
+    branches: [matrixflow-kvm-numa-64c-100g-lab-v1]
+    paths:
+      - "experiments/hypercloud/boot_debian_64c_100g_sparse_kvm.sh"
+      - ".github/workflows/matrixflow-kvm-64c-100g-guest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boot-64c-100g:
+    name: Boot Debian with 64 vCPUs and 100 GiB guest RAM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install KVM guest tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+      - name: Boot and verify full guest OS
+        run: |
+          chmod +x experiments/hypercloud/boot_debian_64c_100g_sparse_kvm.sh
+          experiments/hypercloud/boot_debian_64c_100g_sparse_kvm.sh
+      - name: Upload guest qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-debian-64c-100g-kvm-guest
+          path: |
+            matrixflow-kvm-64c-100g-guest-report.txt
+            ${{ runner.temp }}/matrixflow-kvm-64c-100g-guest/serial.log
+          if-no-files-found: warn
+          retention-days: 14
