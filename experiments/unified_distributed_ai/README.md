@@ -1,9 +1,10 @@
 # MatrixFlow Unified Distributed AI Fabric
 
 A CPU-first distributed AI fabric with replicated inference, dense-model partitioning
-through existing engines, sequential pipeline execution, sparse expert dispatch and
-explicit distributed model-weight placement. MatrixFlow owns discovery, scheduling,
-routing and resource placement; established inference engines retain model semantics.
+through existing engines, sequential pipeline execution, sparse expert dispatch,
+explicit model-weight placement and verified content-addressed shard transfer.
+MatrixFlow owns discovery, scheduling, routing and resource placement; established
+inference engines retain model semantics.
 
 ## Start
 
@@ -23,47 +24,73 @@ CUDA_VISIBLE_DEVICES='' python -m experiments.unified_distributed_ai.worker \
   --id node-a --controller http://CONTROLLER:8765 \
   --advertise http://NODE_A_PRIVATE_IP:8766 --port 8766 \
   --inference-backend ollama --inference-endpoint http://NODE_A_PRIVATE_IP:11434 \
-  --model qwen3.5:4b
+  --model qwen3.5:4b --storage-dir /var/lib/matrixflow/worker
 \`\`\`
 Start additional workers with unique IDs and their own reachable advertise and
 inference-endpoint addresses. The controller receives model replica inventory
 from each worker and routes requests to the least-loaded compatible replica.
 
-Run local qualification:
-\`\`\`bash
-python -m experiments.unified_distributed_ai.smoke_test
-\`\`\`
-
 ## API
 - GET /health, GET /v1/workers
 - POST /v1/register: authenticated worker registration
 - POST /v1/dispatch: resource-aware single-task scheduling
-- POST /v1/infer: route a chat request to an advertised Ollama/OpenAI-compatible replica
+- POST /v1/infer: route chat requests to advertised Ollama/OpenAI-compatible replicas
 - POST /v1/pipeline: sequential activation pipeline
 - POST /v1/moe: parallel reference expert dispatch
 - POST /v1/models/plan: explicit distributed weight-shard ownership
+- POST /v1/store/chunk and GET /v1/store/chunk/SHA256: authenticated chunk transfer and retrieval
 - POST /v1/replicas: discover workers advertising a model replica
+
+## Model memory and transfer
+Build a manifest without reading a complete model into RAM:
+\`\`\`python
+from experiments.unified_distributed_ai.memory_fabric import build_manifest, transfer_plan
+from experiments.unified_distributed_ai.scheduler import plan_model
+from experiments.unified_distributed_ai.protocol import request_json
+
+manifest = build_manifest("my-model", ["/models/part-1.gguf", "/models/part-2.gguf"])
+workers = request_json("http://CONTROLLER:8765/v1/workers")["workers"]
+plan = plan_model(manifest, workers)
+# files maps each manifest filename to its original local path.
+transfer_plan(manifest, plan, {w["worker_id"]: w for w in workers}, files, shared_key)
+\`\`\`
+Each shard is SHA-256 verified before transfer and again on retrieval. The worker stores
+chunks by content hash and atomically writes them to disk. This moves model bytes to
+assigned workers; the plan does not yet inject arbitrary shards into a model runtime.
 
 ## Existing inference engines
 Ollama and OpenAI-compatible adapters route requests to existing CPU model servers.
 The llama.cpp RPC profile provides a launch configuration for dense model partitioning;
 validate exact flags against the pinned build. Keep RPC private.
 
-The built-in FP4 vector, integer matrix, pipeline and expert kernels are reference
-workloads for testing placement and transport, not transformer kernels. The MoE
-endpoint qualifies sparse dispatch mechanics; it does not yet extract experts from
-arbitrary third-party checkpoints. The memory manifest plans shard ownership but
-does not claim transparent shared RAM or automatic model-runtime checkpoint loading.
+The built-in FP4 kernel implements MatrixFlow's 4-bit node domain (unsigned values
+0..15), packed two nibbles per byte, modulo-16 addition and widened integer matrix
+accumulation. It is not IEEE FP4 floating-point quantization. The pipeline and expert
+kernels are reference workloads for testing placement and transport, not transformer
+kernels. The MoE endpoint qualifies sparse dispatch mechanics; it does not yet extract
+experts from arbitrary third-party checkpoints.
 
 ## CPU-only and security
 Workers clear CUDA visibility and built-in kernels are CPU-only. Control-plane code
 supports x86_64 and aarch64; performance equivalence is not assumed. Use a private
-network or mutually authenticated TLS for untrusted networks. Do not expose worker
-RPC ports publicly. Durable leases, encrypted transport, controller election and
-checkpoint-aware expert extraction are hardening/integration work.
+network or mutually authenticated TLS for untrusted networks. HMAC provides request
+authentication and integrity, not confidentiality. Do not expose worker RPC ports
+publicly. Durable leases, encrypted transport, controller election and
+checkpoint-aware expert extraction remain hardening/integration work.
 
-## Qualification boundary
-A passing local two-worker test proves registration, authenticated dispatch, basic
-FP4 arithmetic, pipeline, reference expert dispatch, replica routing, shard placement
-and rejection of unsigned requests. It does not prove transformer speedup, model
-accuracy or real-checkpoint MoE partitioning. Those require pinned real-model comparisons.
+## Qualification
+Run:
+\`\`\`bash
+python -m experiments.unified_distributed_ai.smoke_test
+python -m experiments.unified_distributed_ai.real_model_smoke
+\`\`\`
+The CI smoke test covers worker registration, authenticated dispatch, packed FP4,
+FP4 matrix arithmetic, cross-worker pipeline, parallel expert placement, replica
+routing, distributed weight placement, content-addressed shard transfer and remote
+SHA-256 verification. A separate CPU Ollama job loads Qwen2.5 0.5B on two independent
+model servers and checks that simultaneous requests are routed to both replicas.
+
+Passing these tests proves the listed fabric mechanics. It does not prove distributed
+transformer layer execution, lower token latency, or arbitrary checkpoint MoE
+partitioning. Those require pinned model-specific adapter experiments and matched
+single-node baselines.
