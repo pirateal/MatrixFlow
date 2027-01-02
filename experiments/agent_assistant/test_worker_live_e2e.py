@@ -10,6 +10,8 @@ from worker_pool import WorkerPool
 TOKEN="live-worker-test-"+"k"*40
 EXPECTED="MATRIXFLOW_REMOTE_WORKER_OK"
 
+@unittest.skipUnless(os.environ.get("MATRIXFLOW_RUN_LIVE_WORKER_TEST") == "1",
+                     "requires the live CPU Ollama qualification workflow")
 class LiveRemoteWorkerTest(unittest.TestCase):
     def test_real_ollama_worker_streams_through_controller(self):
         ollama=os.environ.get("OLLAMA_HOST","http://127.0.0.1:11434").rstrip("/")
