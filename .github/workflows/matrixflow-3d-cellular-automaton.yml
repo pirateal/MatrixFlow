@@ -11,6 +11,7 @@ on:
   pull_request:
     paths:
       - "experiments/3d_cellular_automaton/**"
+      - "experiments/hypercloud/**"
       - ".github/workflows/matrixflow-3d-cellular-automaton.yml"
   workflow_dispatch:
 
@@ -20,11 +21,7 @@ permissions:
 jobs:
   correctness:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        size: [16, 32]
-        partitions: ["1x1x1", "2x1x1", "2x2x2"]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,11 +34,18 @@ jobs:
           print("machine:", platform.machine())
           print("device: CPU")
           PY
-      - name: Unit tests
+      - name: 3D cellular automaton unit tests
         working-directory: experiments/3d_cellular_automaton
         run: python -m unittest -v
       - name: HyperCloud worker executor tests
         working-directory: experiments/hypercloud
         run: python -m unittest -v test_runner_task
       - name: Serial versus partitioned exact verification
-        run: python experiments/3d_cellular_automaton/ca3d.py --size "${{ matrix.size }}" --steps 12 --partitions "${{ matrix.partitions }}" --verify
+        run: |
+          set -euo pipefail
+          for size in 16 32; do
+            for partitions in 1x1x1 2x1x1 2x2x2; do
+              python experiments/3d_cellular_automaton/ca3d.py \
+                --size "$size" --steps 12 --partitions "$partitions" --verify
+            done
+          done
