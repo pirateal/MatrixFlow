@@ -138,3 +138,6 @@ A release candidate is complete when:
 - The selected arithmetic subgraph passed the FP4 64-lane differential harness on x86-64 and ARM64 (run `53262136655`).
 - The typed guest-state scalar and FP4 batch implementation passed full-state comparison and rollback qualification on x86-64 and ARM64 (run `53264371107`).
 - The real-profile fail-closed classifier passed on both architectures (run `53263615515`); the observed hot mixed-effect blocks remain on TCG.
+
+- [x] Execute a real four-instruction AArch64 guest block on both x86-64 (QEMU user-mode TCG) and ARM64 (native) and compare all 64 results with MatrixFlow FP4 batch output; both produced hash `5d5ab3822cdb2683` in run `53264956294`.
+- [ ] Connect the decoded operation stream to the C FP4 guest-state batch and verify actual guest state/register mapping end to end.
