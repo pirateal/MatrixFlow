@@ -99,7 +99,7 @@ int main(void) {
     };
     mf_guest_op bad[] = {
         {MF_G_MOVI, 4, 0, 0, 64, 99},
-        {MF_G_ADD, 5, 4, 1, 64, 0}
+        {(mf_guest_opcode)99, 5, 4, 1, 64, 0}
     };
     s.isa = MF_GUEST_AARCH64; s.register_count = 31;
     s.pc = 0x1000; s.flags = UINT64_C(0xa0000000);
