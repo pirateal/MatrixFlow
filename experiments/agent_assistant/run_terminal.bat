@@ -1,7 +1,7 @@
 @echo off
 setlocal
 set "MODEL=%MATRIXFLOW_MODEL%"
-if "%MODEL%"=="" set "MODEL=qwen2.5-coder:3b"
+if "%MODEL%"=="" set "MODEL=deepseek-coder:1.3b"
 set "OLLAMA_URL=http://127.0.0.1:11434"
 set "CUDA_VISIBLE_DEVICES=-1"
 set "HIP_VISIBLE_DEVICES=-1"
