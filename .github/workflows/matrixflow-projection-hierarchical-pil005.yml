@@ -1,0 +1,110 @@
+name: MatrixFlow Hierarchical Projection PIL-005
+on:
+  push:
+    branches: [matrixflow-projection-hierarchical-pil005-v1]
+    paths:
+      - experiments/projection_hierarchical_pil005/**
+      - docs/PROJECTION_HIERARCHICAL_PIL005.md
+      - .github/workflows/matrixflow-projection-hierarchical-pil005.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_hierarchical_pil005/**
+      - docs/PROJECTION_HIERARCHICAL_PIL005.md
+      - .github/workflows/matrixflow-projection-hierarchical-pil005.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: matrixflow-projection-hierarchical-pil005-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  projection-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      HIP_VISIBLE_DEVICES: ""
+      ROCR_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify CPU architecture and accelerator isolation
+        shell: bash
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          python - <<'PY'
+          import os
+          import numpy as np
+          assert os.environ.get("CUDA_VISIBLE_DEVICES", "") == ""
+          assert os.environ.get("HIP_VISIBLE_DEVICES", "") == ""
+          print("NumPy", np.__version__, "CPU-only execution")
+          PY
+      - name: Run PIL-005 correctness tests
+        run: python -m unittest discover -s experiments/projection_hierarchical_pil005 -p 'test_*.py' -v
+      - name: Execute equal-budget hierarchical sweep
+        run: >-
+          python experiments/projection_hierarchical_pil005/hierarchical_projection_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --output-dir pil005-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pil005-${{ matrix.arch }}-${{ matrix.shard }}
+          path: pil005-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: projection-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pil005-*
+          path: pil005-results
+          merge-multiple: true
+      - name: Validate architecture parity and aggregate results
+        run: >-
+          python experiments/projection_hierarchical_pil005/aggregate_hierarchical_reports.py
+          --input-dir pil005-results
+          --output-dir pil005-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-hierarchical-pil005-summary
+          path: pil005-summary/*
+          if-no-files-found: error
+          retention-days: 30
