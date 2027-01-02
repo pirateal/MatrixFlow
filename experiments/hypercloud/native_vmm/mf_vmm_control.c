@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/kvm.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <signal.h>
@@ -14,7 +15,53 @@
 #include <unistd.h>
 #include "mf_vmm_abi.h"
 
+#define MAX_MANAGED_VMS 64u
+struct managed_vm { uint64_t id; int kvm_fd; int vm_fd; };
+static struct managed_vm managed_vms[MAX_MANAGED_VMS];
+static uint64_t next_vm_id = 1;
 static volatile sig_atomic_t stop_requested = 0;
+
+static int vm_create(uint64_t *created_id) {
+    size_t i;
+    for (i = 0; i < MAX_MANAGED_VMS; ++i)
+        if (managed_vms[i].id == 0) break;
+    if (i == MAX_MANAGED_VMS) return -ENOSPC;
+    int kvm_fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (kvm_fd < 0) return -errno;
+    int version = ioctl(kvm_fd, KVM_GET_API_VERSION, 0);
+    if (version != KVM_API_VERSION) {
+        int error = version < 0 ? errno : EPROTONOSUPPORT;
+        close(kvm_fd);
+        return -error;
+    }
+    int vm_fd = ioctl(kvm_fd, KVM_CREATE_VM, 0);
+    if (vm_fd < 0) {
+        int error = errno;
+        close(kvm_fd);
+        return -error;
+    }
+    uint64_t id = next_vm_id++;
+    if (id == 0) id = next_vm_id++;
+    managed_vms[i].id = id;
+    managed_vms[i].kvm_fd = kvm_fd;
+    managed_vms[i].vm_fd = vm_fd;
+    *created_id = id;
+    return 0;
+}
+static int vm_destroy(uint64_t id) {
+    for (size_t i = 0; i < MAX_MANAGED_VMS; ++i) {
+        if (managed_vms[i].id != id || id == 0) continue;
+        close(managed_vms[i].vm_fd);
+        close(managed_vms[i].kvm_fd);
+        memset(&managed_vms[i], 0, sizeof(managed_vms[i]));
+        return 0;
+    }
+    return -ENOENT;
+}
+static void vm_destroy_all(void) {
+    for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
+        if (managed_vms[i].id != 0) (void)vm_destroy(managed_vms[i].id);
+}
 static void request_stop(int signal_number) {
     (void)signal_number;
     stop_requested = 1;
@@ -66,6 +113,18 @@ static int serve_client(int fd) {
     mf_vmm_abi_header_init(&response.header, request.header.command, sizeof(response));
     if (!mf_vmm_abi_header_valid(&request.header, request.header.command, sizeof(request))) {
         response.status = -EPROTO;
+    } else if (request.header.command == MF_VMM_ABI_CMD_VM_CREATE) {
+        if (request.object_id != 0 || request.arg0 != 0 || request.arg1 != 0) {
+            response.status = -EINVAL;
+        } else {
+            response.status = vm_create(&response.value0);
+        }
+    } else if (request.header.command == MF_VMM_ABI_CMD_VM_DESTROY) {
+        if (request.object_id == 0 || request.arg0 != 0 || request.arg1 != 0) {
+            response.status = -EINVAL;
+        } else {
+            response.status = vm_destroy(request.object_id);
+        }
     } else if (request.header.command == MF_VMM_ABI_CMD_QUERY) {
         if (request.object_id != 0 || request.arg0 != 0 || request.arg1 != 0) {
             response.status = -EINVAL;
@@ -143,6 +202,7 @@ int main(int argc, char **argv) {
         close(client);
     }
     close(server);
+    vm_destroy_all();
     unlink(path);
     return stop_requested ? 0 : 1;
 }
