@@ -97,3 +97,30 @@ g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric_poo
 ```
 
 GitHub Actions now compiles and tests this path on Ubuntu x86-64 and ARM64 and uploads a separate pool CSV for each architecture. Interpret results carefully: the pool path reuses worker threads, but the current experiment still rebuilds tile bins per scene and allocates a fresh framebuffer per frame. It does not yet prove an end-to-end rendering advantage. Next, use the results to decide whether to reuse bin storage, add cache-aware tile ordering, and then introduce a measured four-worker network experiment.
+
+
+## Persistent-pool benchmark findings (2027-01-02)
+
+GitHub Actions run [53231097373](https://github.com/pirateal/MatrixFlow/actions/runs/53231097373) completed successfully on Ubuntu x86-64 and ARM64. All three Python test modules passed on both architectures, including the repeated-frame pool checksum test. The full benchmark ran with four workers and seven measured repetitions after warm-up. CSV artifacts were uploaded for both platforms.
+
+Representative 4K results (milliseconds; direct/pool ratio above 1 means the pool path including binning was faster):
+
+| Scene | Platform | Direct MT | Threaded tile | Pool render | Binning | Pool total | Direct / pool total |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Sparse | x86-64 | 1.207 | 1.204 | 1.057 | 0.089 | 1.146 | 1.05x |
+| Sparse | ARM64 | 1.012 | 0.716 | 0.614 | 0.072 | 0.686 | 1.48x |
+| Medium | x86-64 | 7.948 | 7.760 | 7.626 | 0.103 | 7.729 | 1.03x |
+| Medium | ARM64 | 4.410 | 4.038 | 3.837 | 0.113 | 3.951 | 1.12x |
+| Large / overlapping | x86-64 | 16.281 | 12.223 | 12.040 | 0.090 | 12.130 | 1.34x |
+| Large / overlapping | ARM64 | 12.217 | 5.957 | 5.674 | 0.074 | 5.748 | 2.13x |
+
+Pool construction took about 0.192 ms on the x86-64 runner and 0.147 ms on ARM64 in this run. This is a one-time cost per pool lifetime. In the dense 4K case, the persistent pool modestly improved on thread-per-frame tile execution as well as beating direct horizontal bands. Sparse and medium gains were smaller and should not be generalized from one CI run.
+
+### What this establishes
+
+- The persistent pool works on both x86-64 and ARM64 Linux; repeated frames produced exact checksums matching direct rendering.
+- Reusing worker threads removes per-frame thread creation from tile execution, but does not remove bin construction, framebuffer allocation, or synchronization.
+- Dense/overlapping scenes are the strongest current use case. Sparse scenes remain sensitive to scheduling and binning overhead.
+- This remains a local multi-thread benchmark, not a distributed-rendering result. It does not include network transfer, serialization, remote scheduling, or result collection.
+
+Next engineering step: retain/reuse tile-bin storage across frames, then benchmark static versus changing scenes and cache-oriented tile traversal. After those local costs are understood, build a four-worker distributed prototype with full end-to-end timing rather than assuming network scaling.
