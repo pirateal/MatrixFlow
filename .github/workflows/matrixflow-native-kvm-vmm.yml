@@ -102,15 +102,14 @@ jobs:
             sudo journalctl -u matrixflow-native-vmm.service -n 80 --no-pager || true
             exit 1
           fi
-          socket_type="$(sudo -- stat -c '%F' /run/matrixflow-vmm/control.sock 2>/dev/null || true)"
-          if [[ "$socket_type" != "socket" ]]; then
-            echo "SYSTEMD_MANAGER_CONTROL_SOCKET_MISSING type=$socket_type"
+          if ! sudo bash -c 'test -S /run/matrixflow-vmm/control.sock'; then
+            echo "SYSTEMD_MANAGER_CONTROL_SOCKET_MISSING"
             sudo systemctl status matrixflow-native-vmm.service --no-pager || true
             sudo journalctl -u matrixflow-native-vmm.service -n 80 --no-pager || true
             sudo ls -la /run/matrixflow-vmm || true
             exit 1
           fi
-          socket_mode="$(sudo -- stat -c '%a' /run/matrixflow-vmm/control.sock)"
+          socket_mode="$(sudo bash -c 'stat -c %a /run/matrixflow-vmm/control.sock')"
           if [[ "$socket_mode" != "600" ]]; then
             echo "SYSTEMD_MANAGER_SOCKET_MODE_INVALID mode=$socket_mode"
             exit 1
