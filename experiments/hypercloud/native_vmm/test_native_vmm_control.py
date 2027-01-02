@@ -104,6 +104,15 @@ class NativeVmmControlTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
             self.assertEqual(path.read_text(), "leave this file alone")
 
+    def test_shutdown_does_not_unlink_replacement_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "vmm.sock"
+            proc = self.start_server(path)
+            path.unlink()
+            path.write_text("replacement belongs to another process")
+            self.stop_server(proc)
+            self.assertEqual(path.read_text(), "replacement belongs to another process")
+
     def test_missing_socket_fails_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises((OSError, NativeVmmError)):
