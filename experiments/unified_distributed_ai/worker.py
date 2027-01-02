@@ -41,11 +41,12 @@ def execute(task):
     raise ValueError(f"unsupported operation: {op}")
 class WorkerServer(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,address,key,worker_id,controller=None,max_concurrency=4,locality_group="default",advertise_endpoint=None):
+    def __init__(self,address,key,worker_id,controller=None,max_concurrency=4,locality_group="default",advertise_endpoint=None,inference_backend=None,inference_endpoint=None,models=None):
         self.worker_id=worker_id; self.key=key; self.auth=Authenticator(key); self.controller=controller
         self.max_concurrency=max(1,int(max_concurrency)); self.locality_group=locality_group
-        self.advertise_endpoint=advertise_endpoint
-        self.active=0; self.lock=threading.Lock(); self.loaded_models=[]; self.started=time.time()
+        self.advertise_endpoint=advertise_endpoint; self.inference_backend=inference_backend
+        self.inference_endpoint=inference_endpoint; self.loaded_models=list(models or [])
+        self.active=0; self.lock=threading.Lock(); self.started=time.time()
         super().__init__(address,Handler)
     def info(self):
         total,free=memory()
@@ -53,7 +54,8 @@ class WorkerServer(ThreadingHTTPServer):
                 "cpu_count":cpu_count(),"cpu_percent":0.0,"total_memory_bytes":total,"free_memory_bytes":free,
                 "active_tasks":self.active,"max_concurrency":self.max_concurrency,"loaded_models":self.loaded_models,
                 "locality_group":self.locality_group,"uptime_seconds":round(time.time()-self.started,2),
-                "backend":"cpu","cuda_visible_devices":os.environ.get("CUDA_VISIBLE_DEVICES","")}
+                "backend":"cpu","cuda_visible_devices":os.environ.get("CUDA_VISIBLE_DEVICES",""),
+                "inference_backend":self.inference_backend,"inference_endpoint":self.inference_endpoint}
         if self.advertise_endpoint: result["endpoint"]=self.advertise_endpoint
         return result
 class Handler(BaseHTTPRequestHandler):
@@ -91,11 +93,13 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--host",default="0.0.0.0"); p.add_argument("--port",type=int,default=8766)
     p.add_argument("--id",default=socket.gethostname()); p.add_argument("--controller"); p.add_argument("--advertise")
     p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); p.add_argument("--max-concurrency",type=int,default=4)
-    p.add_argument("--locality-group",default="default"); a=p.parse_args()
+    p.add_argument("--locality-group",default="default"); p.add_argument("--inference-backend",choices=("ollama","openai"))
+    p.add_argument("--inference-endpoint"); p.add_argument("--model",action="append",default=[]); a=p.parse_args()
     if not a.key: p.error("set MF_SHARED_KEY (minimum 24 characters)")
     if a.controller and not a.advertise: p.error("--advertise http://REACHABLE_WORKER_ADDRESS:PORT is required with --controller")
+    if a.inference_backend and not a.inference_endpoint: p.error("--inference-endpoint is required with --inference-backend")
     os.environ["CUDA_VISIBLE_DEVICES"]=""
-    s=WorkerServer((a.host,a.port),a.key,a.id,a.controller,a.max_concurrency,a.locality_group,a.advertise)
+    s=WorkerServer((a.host,a.port),a.key,a.id,a.controller,a.max_concurrency,a.locality_group,a.advertise,a.inference_backend,a.inference_endpoint,a.model)
     if a.controller: threading.Thread(target=register_loop,args=(s,a.controller,a.key),daemon=True).start()
     print(f"MatrixFlow CPU worker {a.id} listening on {a.host}:{a.port}",flush=True); s.serve_forever()
 if __name__=="__main__": main()
