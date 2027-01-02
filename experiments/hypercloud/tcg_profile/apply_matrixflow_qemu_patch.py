@@ -26,6 +26,12 @@ def main():
     if version != "8.2.2":
         raise SystemExit(f"expected QEMU 8.2.2, got {version}")
 
+    dispatch_text = Path(args.dispatch_config).read_text(encoding="utf-8")
+    if "\\n" in dispatch_text or len(dispatch_text.splitlines()) < 8:
+        raise SystemExit("generated QEMU dispatch config is not a valid multiline C header")
+    if "MF_QEMU_MATRIXFLOW_EXPECTED_WORD_COUNT 8" not in dispatch_text:
+        raise SystemExit("dispatch config does not describe the verified eight-op prefix")
+
     mf_dir = root / "experiments/hypercloud/tcg_profile"
     shutil.copy2(args.op_header, mf_dir / "matrixflow_guest_decoded_stream.h")
     arm_tcg = qemu / "target/arm/tcg"
