@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
-      MATRIXFLOW_POOL_DB: ${{ runner.temp }}/hypercloud/pool.sqlite3
       MATRIXFLOW_HYPERCLOUD_MCP_HOST: 127.0.0.1
       MATRIXFLOW_HYPERCLOUD_MCP_PORT: "8766"
     steps:
@@ -40,6 +39,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/hypercloud/private"
+          export MATRIXFLOW_POOL_DB="$RUNNER_TEMP/hypercloud/pool.sqlite3"
+          echo "MATRIXFLOW_POOL_DB=$MATRIXFLOW_POOL_DB" >> "$GITHUB_ENV"
           python - <<'PY'
           import os, secrets
           from pathlib import Path
