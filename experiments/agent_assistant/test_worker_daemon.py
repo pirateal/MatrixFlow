@@ -9,11 +9,13 @@ from worker_daemon import RelayClient
 TOKEN="worker-daemon-test-"+"z"*40
 
 class FakeOllama(BaseHTTPRequestHandler):
+    last_messages=[]
     def do_GET(self):
         self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers()
         self.wfile.write(b'{"models":[]}')
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length","0")))
+        raw_body=self.rfile.read(int(self.headers.get("Content-Length","0")))
+        FakeOllama.last_messages=json.loads(raw_body.decode("utf-8")).get("messages",[])
         events=[
           {"message":{"content":"Hello "},"done":False},
           {"message":{"content":"from worker"},"done":False},
@@ -45,13 +47,15 @@ class WorkerDaemonIntegrationTests(unittest.TestCase):
         job=self.pool.create_job("say hello","agent-01")
         self.pool.claim("agent-01")
         client=RelayClient("http://127.0.0.1:%d"%self.controller.server_address[1],TOKEN)
+        history=[{"role":"user","content":"Earlier context"},{"role":"assistant","content":"Acknowledged"}]
         client.stream_model("test-model","say hello",client,"agent-01",job["job_id"],
-          "http://127.0.0.1:%d"%self.ollama.server_address[1],10)
+          "http://127.0.0.1:%d"%self.ollama.server_address[1],10,history)
         snapshot=self.pool.get_job(job["job_id"])
         self.assertEqual(snapshot["status"],"complete")
         self.assertEqual(snapshot["response"],"Hello from worker")
         self.assertEqual(snapshot["metrics"]["tokens_per_second"],30.0)
         self.assertIsNotNone(snapshot["metrics"]["time_to_first_token_ms"])
+        self.assertEqual(FakeOllama.last_messages[1:],history+[{"role":"user","content":"say hello"}])
     def test_remote_controller_requires_https(self):
         with self.assertRaisesRegex(ValueError,"requires HTTPS"):
             RelayClient("http://example.com",TOKEN)
