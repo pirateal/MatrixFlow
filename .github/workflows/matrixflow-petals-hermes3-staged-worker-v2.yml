@@ -36,6 +36,7 @@ env:
   MODEL_NAME: NousResearch/Hermes-3-Llama-3.1-8B
   # Both official Petals bootstrap peers, using DNS and fixed IPv4 routes.
   BOOTSTRAP_PEERS: "/dns/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /dns/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 /dns6/bootstrap1.petals.dev/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /dns6/bootstrap2.petals.dev/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5 /ip4/159.89.214.152/tcp/31337/p2p/QmedTaZXmULqwspJXz44SsPZyTNKxhnnFvYRajfH7MGhCY /ip4/159.203.156.48/tcp/31338/p2p/QmQGTqmM7NKjV6ggU1ZCap8zWiyKR89RViDXiqehSiCpY5"
+  MFC_TORCH_THREADS: "4"
   OPENBLAS_NUM_THREADS: "4"
   OMP_NUM_THREADS: "4"
   MKL_NUM_THREADS: "4"
