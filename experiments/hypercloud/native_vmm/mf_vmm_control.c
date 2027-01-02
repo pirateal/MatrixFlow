@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -94,9 +95,13 @@ int main(int argc, char **argv) {
     memset(&address, 0, sizeof(address));
     address.sun_family = AF_UNIX;
     memcpy(address.sun_path, path, strlen(path) + 1u);
-    if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        chmod(path, S_IRUSR | S_IWUSR) < 0 || listen(server, 8) < 0) {
-        perror("bind/chmod/listen");
+    if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0) {
+        perror("bind");
+        close(server);
+        return 1;
+    }
+    if (chmod(path, S_IRUSR | S_IWUSR) < 0 || listen(server, 8) < 0) {
+        perror("chmod/listen");
         close(server);
         unlink(path);
         return 1;
