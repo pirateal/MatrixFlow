@@ -1,0 +1,26 @@
+name: HyperCloud Research OS tests
+on:
+  push:
+    branches: [matrixflow-hypercloud-research-os-v1]
+    paths:
+      - 'apps/hypercloud-research-os/**'
+      - '.github/workflows/hypercloud-research-os.yml'
+  pull_request:
+    paths:
+      - 'apps/hypercloud-research-os/**'
+      - '.github/workflows/hypercloud-research-os.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/hypercloud-research-os
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt pytest httpx
+      - run: pytest -q
