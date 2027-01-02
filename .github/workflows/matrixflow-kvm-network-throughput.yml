@@ -1,0 +1,201 @@
+name: MatrixFlow KVM network throughput
+on:
+  push:
+    branches: [matrixflow-kvm-resource-distribution-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-network-throughput.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kvm-network:
+    name: Four-guest KVM virtual network benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Provision KVM guests and benchmark virtual networking
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          ROOT="$RUNNER_TEMP/mf-kvm-net"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          echo "=== HOST CAPACITY ==="
+          lscpu
+          free -h
+          echo "=== KVM ==="
+          ls -l /dev/kvm
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          PUBKEY="$(cat guest_key.pub)"
+          sudo ip link add br-mfnet type bridge
+          sudo ip address add 10.205.0.1/24 dev br-mfnet
+          sudo ip link set br-mfnet up
+          cleanup() {
+            for n in 0 1 2 3; do
+              [[ -s "$ROOT/qemu-$n.pid" ]] && kill "$(cat "$ROOT/qemu-$n.pid")" 2>/dev/null || true
+              sudo ip link del "tap-mfnet$n" 2>/dev/null || true
+            done
+            sudo ip link del br-mfnet 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for n in 0 1 2 3; do
+            ip="10.205.0.$((20+n))"
+            mac=$(printf '52:54:00:20:50:%02x' "$n")
+            sudo ip tuntap add dev "tap-mfnet$n" mode tap user "$USER"
+            sudo ip link set "tap-mfnet$n" master br-mfnet
+            sudo ip link set "tap-mfnet$n" up
+            qemu-img create -q -f qcow2 -F qcow2 -b base.img "guest-$n.qcow2" 4G
+            cat > "user-$n.yaml" <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys: [$PUBKEY]
+          ssh_pwauth: false
+          EOF
+            cat > "network-$n.yaml" <<EOF
+          version: 2
+          ethernets:
+            mf0:
+              match: {macaddress: "$mac"}
+              set-name: mf0
+              addresses: ["$ip/24"]
+          EOF
+            cat > "meta-$n.yaml" <<EOF
+          instance-id: mf-net-$n
+          local-hostname: matrixflow-net-$n
+          EOF
+            cloud-localds --network-config="network-$n.yaml" "seed-$n.iso" "user-$n.yaml" "meta-$n.yaml"
+            taskset -c "$n" qemu-system-x86_64 \
+              -name "matrixflow-net-$n" -machine q35,accel=kvm -cpu host \
+              -smp 1,sockets=1,cores=1,threads=1 -m 1024 \
+              -drive "file=guest-$n.qcow2,if=virtio,format=qcow2,cache=none" \
+              -drive "file=seed-$n.iso,if=virtio,format=raw,readonly=on" \
+              -netdev "tap,id=net0,ifname=tap-mfnet$n,script=no,downscript=no" \
+              -device "virtio-net-pci,netdev=net0,mac=$mac" \
+              -display none -serial "file:$ROOT/serial-$n.log" -monitor none \
+              -daemonize -pidfile "$ROOT/qemu-$n.pid"
+            echo "KVM guest $n started: $ip, 1 vCPU, 1 GiB RAM"
+          done
+          SSH=(ssh -i "$ROOT/guest_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4)
+          SCP=(scp -i "$ROOT/guest_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+          for n in 0 1 2 3; do
+            ip="10.205.0.$((20+n))"
+            ready=0
+            for attempt in $(seq 1 120); do
+              if "${SSH[@]}" "ubuntu@$ip" "true" >/dev/null 2>&1; then ready=1; break; fi
+              sleep 3
+            done
+            if [[ "$ready" != 1 ]]; then
+              echo "SSH readiness failed for guest $n"
+              tail -n 100 "$ROOT/serial-$n.log" || true
+              exit 1
+            fi
+            echo "MATRIXFLOW_KVM_GUEST_READY node=$n ip=$ip"
+          done
+          cat > netbench.py <<'PY'
+          import argparse, json, socket, threading, time
+          p=argparse.ArgumentParser()
+          p.add_argument("mode",choices=["server","client"])
+          p.add_argument("--host",default="127.0.0.1")
+          p.add_argument("--port",type=int,default=5201)
+          p.add_argument("--mib",type=int,default=64)
+          a=p.parse_args()
+          if a.mode=="server":
+              def serve(c):
+                  total=0
+                  while True:
+                      b=c.recv(1024*1024)
+                      if not b: break
+                      total+=len(b)
+                  c.sendall(str(total).encode())
+                  c.close()
+              s=socket.socket()
+              s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+              s.bind(("0.0.0.0",a.port)); s.listen(32)
+              print("READY",flush=True)
+              while True:
+                  c,_=s.accept()
+                  threading.Thread(target=serve,args=(c,),daemon=True).start()
+          else:
+              s=socket.socket()
+              s.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,4*1024*1024)
+              t0=time.perf_counter(); s.connect((a.host,a.port)); connected=time.perf_counter()
+              block=b"MatrixFlow-KVM-network-test-"*4096
+              remaining=a.mib*1024*1024
+              while remaining:
+                  chunk=block[:min(len(block),remaining)]
+                  s.sendall(chunk); remaining-=len(chunk)
+              s.shutdown(socket.SHUT_WR)
+              received=int(s.recv(64).decode())
+              elapsed=time.perf_counter()-connected
+              print(json.dumps({"host":a.host,"bytes_verified_by_receiver":received,
+                  "mib":received/1048576,"seconds":elapsed,
+                  "mib_per_second":received/1048576/elapsed,
+                  "tcp_connect_ms":(connected-t0)*1000}))
+              s.close()
+          PY
+          for n in 0 1 2 3; do "${SCP[@]}" netbench.py "ubuntu@10.205.0.$((20+n)):/tmp/netbench.py"; done
+          for n in 0 1 2 3; do
+            "${SSH[@]}" "ubuntu@10.205.0.$((20+n))" "nohup python3 /tmp/netbench.py server >/tmp/netserver.log 2>&1 </dev/null &"
+          done
+          sleep 2
+          mkdir -p "$GITHUB_WORKSPACE/kvm-network-results"
+          ROOT="$ROOT" python3 - <<'PY' | tee "$GITHUB_WORKSPACE/kvm-network-results/benchmark.json"
+          import concurrent.futures,json,os,subprocess,time
+          root=os.environ["ROOT"]
+          key=root+"/guest_key"
+          hosts=[f"10.205.0.{20+i}" for i in range(4)]
+          ssh=["ssh","-i",key,"-o","BatchMode=yes","-o","StrictHostKeyChecking=no","-o","UserKnownHostsFile=/dev/null"]
+          def guest_client(src,dst,mib=64):
+              cmd=ssh+[f"ubuntu@{hosts[src]}",f"python3 /tmp/netbench.py client --host {hosts[dst]} --mib {mib}"]
+              out=subprocess.check_output(cmd,text=True,stderr=subprocess.STDOUT,timeout=180)
+              return json.loads(out.strip().splitlines()[-1])
+          def host_client(dst,mib=64):
+              cmd=["python3",root+"/netbench.py","client","--host",hosts[dst],"--mib",str(mib)]
+              return json.loads(subprocess.check_output(cmd,text=True,timeout=180).strip().splitlines()[-1])
+          results={"guest_count":4,"vcpus_per_guest":1,"ram_mib_per_guest":1024,
+                   "network":"isolated Linux bridge + TAP + virtio-net","payload_mib_per_transfer":64}
+          results["host_to_guest"]=[{"guest":i,**host_client(i)} for i in range(4)]
+          results["guest0_to_other_guests"]=[{"source_guest":0,"destination_guest":i,**guest_client(0,i)} for i in range(1,4)]
+          results["other_guests_to_guest0"]=[{"source_guest":i,"destination_guest":0,**guest_client(i,0)} for i in range(1,4)]
+          def parallel(i): return {"source_guest":i,"destination_guest":0,**guest_client(i,0)}
+          t=time.perf_counter()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              rows=list(pool.map(parallel,[1,2,3]))
+          results["three_simultaneous_guest_to_guest_flows"]={"flows":rows,"wall_seconds":time.perf_counter()-t,
+              "aggregate_mib_per_second":sum(x["mib_per_second"] for x in rows)}
+          results["all_transfers_verified"]=all(x["bytes_verified_by_receiver"]==64*1024*1024
+              for group in [results["host_to_guest"],results["guest0_to_other_guests"],
+                            results["other_guests_to_guest0"],rows] for x in group)
+          print(json.dumps(results,indent=2))
+          if not results["all_transfers_verified"]: raise SystemExit("Transfer verification failed")
+          PY
+          echo "=== GUEST AND QEMU AFFINITY ==="
+          for n in 0 1 2 3; do
+            pid="$(cat "$ROOT/qemu-$n.pid")"
+            printf 'guest=%s qemu_pid=%s affinity=' "$n" "$pid"
+            taskset -pc "$pid"
+            printf 'vCPU_thread_affinities='
+            for status in /proc/"$pid"/task/*/status; do awk '/^Cpus_allowed_list:/{printf "%s ",$2}' "$status"; done
+            echo
+          done
+          echo "MATRIXFLOW_KVM_NETWORK_PASS guests=4 bridge=tap virtio=verified"
+          cp "$ROOT"/serial-*.log "$GITHUB_WORKSPACE/kvm-network-results/" || true
+      - name: Upload KVM network benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-network-throughput
+          path: kvm-network-results/
+          if-no-files-found: warn
+          retention-days: 30
