@@ -12,7 +12,7 @@ execution. A single execution strategy is not imposed on every workload.
 1. Control: authenticated worker registration, resource telemetry, liveness, request
    reservations, replica selection and resource-aware scheduling.
 2. Execution: replicated inference through existing engines, dense partitioning via
-   existing llama.cpp RPC, sequential pipeline, sparse expert dispatch and native CPU
+   existing llama.cpp RPC four-worker overlay, sequential pipeline, sparse expert dispatch and native CPU
    reference kernels.
 3. Memory: immutable model-shard manifests, free-memory accounting, deterministic
    ownership, content-addressed chunk storage, direct worker transfer and SHA-256
@@ -62,7 +62,7 @@ rotation, durable leases, replicated registry state and controller election rema
 hardening tasks.
 
 ## Next gates
-Pin and benchmark llama.cpp RPC end-to-end; add a real expert-aware checkpoint adapter;
+Integrate the existing four-worker llama.cpp RPC overlay with the new scheduler and benchmark it end-to-end; add a real expert-aware checkpoint adapter;
 load transferred checkpoint shards in the runtime; compare single-worker and distributed
 capacity/latency; replace reference kernels only after numerical and performance
 qualification; harden TLS, leases, reconnect and failover.
