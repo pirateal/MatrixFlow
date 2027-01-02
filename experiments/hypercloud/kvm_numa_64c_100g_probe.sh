@@ -91,7 +91,9 @@ if len(cpus) != expected_cpus:
     raise SystemExit(f"CPU_COUNT_FAIL expected={expected_cpus} actual={len(cpus)}")
 summary = qmp("query-memory-size-summary")
 base = int(summary.get("base-memory", 0))
-expected_bytes = 100 * 1024**3 if memory == "100G" else int(memory[:-1]) * 1024**2
+amount = int(memory[:-1])
+unit = memory[-1].upper()
+expected_bytes = amount * (1024**3 if unit == "G" else 1024**2 if unit == "M" else 1024)
 if base != expected_bytes:
     raise SystemExit(f"MEMORY_FAIL expected={expected_bytes} actual={base} summary={summary}")
 print(f"QMP_PASS label={label} cpus={len(cpus)} memory_bytes={base} numa={numa}")
