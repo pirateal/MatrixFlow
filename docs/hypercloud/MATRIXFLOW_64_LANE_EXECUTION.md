@@ -44,3 +44,16 @@ The result confirms 64 independent lane semantics and demonstrates that operatio
 - cache-resident tiled execution and reuse of packed state across multiple operations.
 
 Do not describe this software FP4 path as faster than scalar CPU execution until a fair end-to-end comparison proves it. No OS threads, vCPUs, or physical parallelism are claimed by this test.
+
+## Host-native compiler comparison
+
+A second qualification, [run 53271291501](https://github.com/pirateal/MatrixFlow/actions/runs/53271291501), added a second build using `-O3 -march=native` on each host. Both builds again produced the same hash on all 64 lanes.
+
+| Host | O3 scalar | O3 generic FP4 | O3 fused FP4 | Scalar / generic | Scalar / fused |
+|---|---:|---:|---:|---:|---:|
+| Ubuntu x86-64 | 0.203 ms | 1.348 ms | 1.919 ms | 0.150× | 0.106× |
+| Ubuntu ARM64 | 0.652 ms | 1.979 ms | 2.824 ms | 0.330× | 0.231× |
+
+At `-O3 -march=native`, the generic MatrixFlow kernel improved substantially compared with its `-O2` timing, while the hand-fused variant was slower than the generic kernel on both hosts. This indicates the compiler is already transforming the straightforward loops effectively; our manual fusion inhibits some of those optimizations. The native-optimized MatrixFlow path remains slower than scalar C by roughly 3.0–9.5× in this workload.
+
+**Finding:** operation fusion is not universally beneficial. Keep the fused kernel as an experimental variant, but do not make it the default. The next step is to inspect compiler vectorization/disassembly and compare against explicit host SIMD, then test larger batches and multi-operation reuse before considering any guest-level offload.
