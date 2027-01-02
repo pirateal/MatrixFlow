@@ -31,10 +31,11 @@ enum mf_vmm_abi_capability {
     MF_VMM_ABI_CAP_ARM64 = UINT64_C(1) << 2,
     MF_VMM_ABI_CAP_MEMORY_SLOTS = UINT64_C(1) << 3,
     MF_VMM_ABI_CAP_PIO = UINT64_C(1) << 4,
-    MF_VMM_ABI_CAP_MMIO = UINT64_C(1) << 5
+    MF_VMM_ABI_CAP_MMIO = UINT64_C(1) << 5,
+    MF_VMM_ABI_CAP_MANAGED_VCPU = UINT64_C(1) << 6
 };
 
-/* Fixed-width, pointer-free header for a future local control transport. */
+/* Fixed-width, pointer-free header for the local VMM control transport. */
 struct mf_vmm_abi_header {
     uint32_t magic;
     uint16_t version;
