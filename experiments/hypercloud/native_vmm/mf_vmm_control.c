@@ -614,6 +614,22 @@ static int serve_client(int fd) {
             if (vm == NULL) response.status = -ENOENT;
             else if (request->arg1 != 0 || request->arg0 == 0) response.status = -EINVAL;
             else response.status = ram_free(vm, request->arg0);
+        } else if (command == MF_VMM_ABI_CMD_VCPU_CREATE ||
+                   command == MF_VMM_ABI_CMD_VCPU_RUN ||
+                   command == MF_VMM_ABI_CMD_VCPU_STOP) {
+            struct managed_vm *vm = find_vm(request->object_id);
+            if (vm == NULL) response.status = -ENOENT;
+            else if (request->arg0 >= MAX_MANAGED_VCPUS || request->arg1 != 0)
+                response.status = -EINVAL;
+            else if (command == MF_VMM_ABI_CMD_VCPU_CREATE) {
+                response.status = vcpu_create(vm, (uint32_t)request->arg0);
+                if (response.status == 0) response.value0 = request->arg0;
+            } else if (command == MF_VMM_ABI_CMD_VCPU_RUN) {
+                response.status = vcpu_run(vm, (uint32_t)request->arg0,
+                                           &response.value0, &response.value1);
+            } else {
+                response.status = vcpu_stop(vm, (uint32_t)request->arg0);
+            }
         } else if (command == MF_VMM_ABI_CMD_VM_RUN_DEMO) {
             struct managed_vm *vm = find_vm(request->object_id);
             if (vm == NULL) response.status = -ENOENT;
