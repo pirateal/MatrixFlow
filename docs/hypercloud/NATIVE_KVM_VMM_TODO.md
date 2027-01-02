@@ -146,3 +146,8 @@ The managed-vCPU boundary test now explicitly verifies that ID 16 is rejected (t
 ## ABI mutation-fuzz regression — 2027-01-02
 
 Added `experiments/hypercloud/native_vmm/fuzz_abi.c` and wired it into the normal `make test` path. The deterministic harness performs one million seeded byte-mutation trials against the fixed-width ABI header and memory-slot validators, checks the invariants of every accepted structure, and explicitly exercises null pointers, invalid page sizes and guest-address overflow. It is compiled with AddressSanitizer and UndefinedBehaviorSanitizer. This improves repeatable parser-boundary coverage but is not coverage-guided fuzzing; socket framing/state-machine fuzzing and vCPU wall-clock cancellation remain open.
+
+
+## Latest qualification after ABI mutation-fuzz addition
+
+[Run 53252361403](https://github.com/pirateal/MatrixFlow/actions/runs/53252361403) passed on Ubuntu x86-64 and ARM64 after the one-million-iteration ABI mutation regression was wired into `make test`. Both architecture jobs passed strict builds, KVM mocks, ASan/UBSan suites, the new ABI fuzz regression, Python control/client tests, service-profile static tests, capability-gated E2E, and HyperCloud worker integration. The hosted runners still did not provide usable `/dev/kvm`; physical guest execution and the opt-in self-hosted KVM jobs remain unqualified/skipped.
