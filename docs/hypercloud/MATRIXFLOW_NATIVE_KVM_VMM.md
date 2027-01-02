@@ -257,3 +257,8 @@ Latest successful qualification including the timeout and libFuzzer changes: [ru
 ## Control socket dispatcher fuzzing — 2027-01-02
 
 In addition to the ABI validator fuzzer, `fuzz_control_server.c` now feeds arbitrary frames into the actual one-request `serve_client` parser/dispatcher over a Unix socketpair. The harness stubs KVM open/ioctl access as unavailable and checks that each iteration leaves no managed VM or guest RAM behind. CI runs 100,000 coverage-guided mutations per architecture under ASan/UBSan. Run [53253887165](https://github.com/pirateal/MatrixFlow/actions/runs/53253887165) passed on x86-64 and ARM64; libFuzzer reported 48 coverage edges and 55 features on each. The outer accept loop, peer credential path, concurrent client handling and longer stateful VM lifecycle sequences are not yet fuzzed.
+
+
+## Dedicated-account service runtime smoke test — 2027-01-02
+
+The two-architecture CI now creates the dedicated service account and KVM group, installs the VMM binary and unit, validates unit syntax with `systemd-analyze verify`, and runs the control daemon as the dedicated account outside systemd. A same-UID client successfully issues QUERY; CI verifies the socket mode is 0600 and that SIGTERM removes the owned socket. [Run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811) passed on x86-64 and ARM64. This is a process-level service smoke test, not activation under systemd: the real systemd sandbox, device cgroup and KVM access policies still require validation on trusted target hosts.
