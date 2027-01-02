@@ -46,3 +46,23 @@ the actual bottleneck.
 
 Compare scalar nibble extraction with vectorised/bit-sliced evaluation over
 multiple LUT nodes, while preserving exhaustive truth-table equivalence.
+
+
+## Representative timing sample
+
+A repeated sample on the same virtualised Xeon host produced these byte-time /
+packed-time ratios (above 1 favours packed FP4):
+
+| Grid | Nodes | Ratio |
+|---|---:|---:|
+| 256 x 256 | 65,536 | 0.92x |
+| 512 x 512 | 262,144 | 1.09x |
+| 1,024 x 1,024 | 1,048,576 | 0.98x |
+| 2,048 x 2,048 | 4,194,304 | 1.04x |
+| 4,096 x 4,096 | 16,777,216 | 0.98x |
+
+These values reinforce the conclusion: packed FP4 reliably halves descriptor
+bytes, but scalar nibble extraction does not yet yield a reliable throughput
+improvement. Small percentage differences should be treated as measurement
+noise or host-specific behaviour until independently repeated on dedicated
+x86 and ARM machines.
