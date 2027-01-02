@@ -4,6 +4,7 @@
 #include <linux/kvm.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
@@ -12,6 +13,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 #include "mf_vmm_abi.h"
+
+static volatile sig_atomic_t stop_requested = 0;
+static void request_stop(int signal_number) {
+    (void)signal_number;
+    stop_requested = 1;
+}
 
 static int read_full(int fd, void *buffer, size_t length) {
     uint8_t *p = buffer;
@@ -28,7 +35,7 @@ static int write_full(int fd, const void *buffer, size_t length) {
     const uint8_t *p = buffer;
     size_t done = 0;
     while (done < length) {
-        ssize_t n = write(fd, p + done, length - done);
+        ssize_t n = send(fd, p + done, length - done, MSG_NOSIGNAL);
         if (n < 0) { if (errno == EINTR) continue; return -1; }
         if (n == 0) return -1;
         done += (size_t)n;
@@ -108,9 +115,14 @@ int main(int argc, char **argv) {
     }
     printf("MATRIXFLOW_NATIVE_VMM_CONTROL_READY path=%s mode=0600\n", path);
     fflush(stdout);
-    for (;;) {
+    while (!stop_requested) {
         int client = accept4(server, NULL, NULL, SOCK_CLOEXEC);
-        if (client < 0) { if (errno == EINTR) continue; perror("accept"); break; }
+        if (client < 0) {
+            if (errno == EINTR && stop_requested) break;
+            if (errno == EINTR) continue;
+            perror("accept");
+            break;
+        }
 #if defined(SO_PEERCRED)
         struct ucred peer;
         socklen_t peer_len = sizeof(peer);
@@ -125,5 +137,5 @@ int main(int argc, char **argv) {
     }
     close(server);
     unlink(path);
-    return 1;
+    return stop_requested ? 0 : 1;
 }
