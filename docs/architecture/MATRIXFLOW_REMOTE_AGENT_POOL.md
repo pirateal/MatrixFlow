@@ -1,0 +1,69 @@
+# MatrixFlow remote agent pool and streaming terminal
+
+Branch: `matrixflow-project-assistant-v1`
+
+## Current design
+
+The project assistant controller owns the task broker. Eight optional CPU-only GitHub Actions workers each run one Ollama model and initiate outbound HTTPS requests to the controller. Workers do not accept inbound connections, do not use Tailscale, and do not connect directly to one another.
+
+The controller uses the existing SQLite database in WAL mode:
+
+- `pool_workers`: worker ID, specialist role, model, heartbeat and current lease.
+- `pool_jobs`: queued/running/completed/failed jobs and their current lease.
+- `pool_chunks`: ordered response chunks for incremental dashboard rendering.
+
+This avoids adding Redis, RabbitMQ, Kafka or another service for an eight-worker prototype. A job is leased to one worker, lease heartbeats extend it during inference, and an expired lease returns the job to the queue so another worker can claim it. The worker can only append to or complete a job currently leased to its own ID.
+
+## Start sequence
+
+1. Run the **MatrixFlow Project Assistant — Open 30-Minute CPU Session** workflow.
+2. Open that run's summary and copy the dashboard URL and temporary worker enrolment token from **Remote worker pool**.
+3. Run **MatrixFlow Persistent Remote CPU Workers**. Supply the dashboard URL, enrolment token, and desired session duration.
+4. The workflow starts eight separate Ubuntu 24.04 CPU runners. Each installs one Ollama model, registers its role and model with the controller, and polls for assigned work.
+5. Open the dashboard and use **Remote agent terminal**. Select an online agent, submit a prompt, and watch its streamed response.
+
+The worker workflow accepts a 5–35 minute lifetime. It can be run with fewer workers only by editing the matrix; the default cohort requests all eight.
+
+## Relay API
+
+Dashboard-facing endpoints use the assistant's existing same-origin public-session policy:
+
+- `GET /api/v1/agents`
+- `POST /api/v1/agents/jobs` with `{ "worker_id": "agent-02", "prompt": "..." }`
+- `GET /api/v1/agents/jobs/{job_id}?after={chunk_id}`
+
+Worker-only endpoints require `Authorization: Bearer <temporary-worker-token>`:
+
+- `POST /api/v1/worker/register`
+- `POST /api/v1/worker/heartbeat`
+- `GET /api/v1/worker/claim?worker_id=...`
+- `POST /api/v1/worker/chunk`
+- `POST /api/v1/worker/complete`
+
+Workers keep the token out of prompts and model context. The server never returns it from the dashboard API. The controller creates a fresh random token for each session, masks it in runner logs, and shows it only in the private GitHub Actions run summary. Treat it as a temporary credential.
+
+## Streaming and failure handling
+
+- Ollama streams locally on each worker.
+- The worker batches small token fragments before sending them to the controller to reduce HTTP overhead.
+- The browser polls for only chunks newer than its last received chunk ID.
+- A worker sends a lease heartbeat during long inference.
+- A lost worker's expired lease can be reclaimed by another worker.
+- Worker failures are returned as explicit failed job states; partial output remains visible.
+- Worker registration is keyed by stable worker ID, so reconnects update the same registry record.
+
+## Security and current limits
+
+- CPU-only: CUDA, ROCm and HIP device visibility are disabled in the worker workflow.
+- Controller accepts worker requests only with the random session token; worker URLs must use HTTPS except localhost development.
+- The controller binds to loopback behind the existing Cloudflare Quick Tunnel.
+- No worker inbound ports, arbitrary shell commands, file access, GitHub writes, or direct peer-to-peer channels are provided.
+- The public dashboard remains unauthenticated during this prototype. Anyone with the dashboard URL can submit agent jobs and consume the attached workers. Do not enter secrets or private project data.
+- Anyone with the worker enrolment token can attach a worker. Do not publish it in the public dashboard or a public PR comment.
+- GitHub-hosted workers are ephemeral; they stop when the workflow duration ends. This is a live test pool, not yet an always-on service.
+- The workers currently execute independent jobs. Multi-agent delegation, cross-agent message passing, and coordinator debate are later milestones.
+- SQLite is appropriate for this single-controller prototype. If we later run multiple controller replicas, we must revisit shared durable storage and lease coordination.
+
+## Qualification
+
+Automated tests cover worker registration, token rejection, queue assignment, job ownership, streaming chunk cursors, lease heartbeat, completion/failure, and dashboard HTTP integration. The manual remote-worker workflow still needs a live session URL and its temporary enrolment token before an eight-runner end-to-end test can be performed.
