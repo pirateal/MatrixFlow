@@ -221,6 +221,29 @@ static void slot_init(struct mf_vmm_abi_memory_slot *s, uint32_t command,
     s->vm_id = vm_id; s->slot = slot; s->guest_phys_addr = gpa;
     s->memory_size = size; s->backing_token = token;
 }
+
+static void ram_write_init(struct mf_vmm_abi_ram_write *message,
+                           uint64_t vm_id, uint64_t token, uint64_t offset,
+                           const void *data, uint32_t data_size) {
+    memset(message, 0, sizeof(*message));
+    mf_vmm_abi_header_init(&message->header, MF_VMM_ABI_CMD_RAM_WRITE,
+                           sizeof(*message));
+    message->vm_id = vm_id;
+    message->backing_token = token;
+    message->offset = offset;
+    message->data_size = data_size;
+    if (data != NULL && data_size <= MF_VMM_ABI_MAX_RAM_WRITE)
+        memcpy(message->data, data, data_size);
+}
+static int send_ram_write(struct mf_vmm_abi_ram_write *message, int32_t expected) {
+    struct mf_vmm_abi_result response;
+    if (exchange(message, sizeof(*message), &response) != 0) return 1;
+    if (response.status != expected) {
+        fprintf(stderr, "RAM write expected=%d got=%d\n", expected, response.status);
+        return 1;
+    }
+    return 0;
+}
 static int send_request(struct mf_vmm_abi_request *request, int32_t expected) {
     struct mf_vmm_abi_result response;
     if (exchange(request, sizeof(*request), &response) != 0) return 1;
@@ -247,6 +270,32 @@ int main(void) {
     if (exchange(&request, sizeof(request), &response) != 0 || response.status != 0 ||
         response.value0 == 0 || response.value1 != page) return 1;
     uint64_t token = response.value0;
+
+    /* Bounded writes populate VMM-owned backing memory without exposing its
+       host pointer. Invalid handles, lengths and ranges must be rejected. */
+    struct mf_vmm_abi_ram_write ram_message;
+    const uint8_t guest_payload[] = {0x4d, 0x46, 0x56, 0x4d, 0x2a};
+    ram_write_init(&ram_message, vm_id, token, 17, guest_payload,
+                   sizeof(guest_payload));
+    if (send_ram_write(&ram_message, 0) != 0) return 1;
+    struct managed_vm *write_vm = find_vm(vm_id);
+    struct managed_backing *write_backing = find_backing(write_vm, token);
+    if (write_backing == NULL ||
+        memcmp((uint8_t *)write_backing->address + 17, guest_payload,
+               sizeof(guest_payload)) != 0) return 1;
+    ram_write_init(&ram_message, vm_id, UINT64_MAX, 0, guest_payload,
+                   sizeof(guest_payload));
+    if (send_ram_write(&ram_message, -ENOENT) != 0) return 1;
+    ram_write_init(&ram_message, vm_id, token, page - 2, guest_payload,
+                   sizeof(guest_payload));
+    if (send_ram_write(&ram_message, -ERANGE) != 0) return 1;
+    ram_write_init(&ram_message, vm_id, token, 0, NULL, 0);
+    if (send_ram_write(&ram_message, -EINVAL) != 0) return 1;
+    ram_message.data_size = MF_VMM_ABI_MAX_RAM_WRITE + 1u;
+    if (send_ram_write(&ram_message, -EINVAL) != 0) return 1;
+    ram_write_init(&ram_message, UINT64_MAX, token, 0, guest_payload,
+                   sizeof(guest_payload));
+    if (send_ram_write(&ram_message, -ENOENT) != 0) return 1;
 
     struct mf_vmm_abi_memory_slot slot;
     slot_init(&slot, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, vm_id, 0, 0, page, token);
