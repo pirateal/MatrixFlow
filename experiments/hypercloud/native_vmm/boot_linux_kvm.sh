@@ -89,7 +89,7 @@ fi
   echo "--- guest CPU benchmark (sysbench, 2 threads, 15 seconds) ---"
   "${SSH[@]}" "sysbench cpu --threads=2 --time=15 --cpu-max-prime=20000 run"
   echo "--- guest memory benchmark (sysbench, 2 threads, 15 seconds) ---"
-  "${SSH[@]}" "sysbench memory --threads=2 --time=15 --memory-block-size=1M --memory-total-size=0 run"
+  "${SSH[@]}" "sysbench memory --threads=2 --time=15 --memory-block-size=1M --memory-total-size=100G run"
   echo "--- guest filesystem benchmark (virtio disk, 256 MiB test file) ---"
   "${SSH[@]}" "sysbench fileio --file-total-size=256M --file-test-mode=rndrw prepare && sysbench fileio --file-total-size=256M --file-test-mode=rndrw --time=15 --threads=2 run && sysbench fileio --file-total-size=256M --file-test-mode=rndrw cleanup"
   echo "--- host identity and baseline ---"
