@@ -157,6 +157,21 @@ def run_controller(args):
         })
         row_start += rows
 
+    # Serial baseline: same existing worker kernel and exact same three tile tasks,
+    # executed sequentially on the controller guest. This is a one-vCPU guest
+    # baseline on the same shared host, not a dedicated-hardware comparison.
+    serial_runtime = WorkerRuntime("serial-reference")
+    serial_started = time.perf_counter()
+    serial_results = [serial_runtime.execute(task) for task in tasks]
+    serial_seconds = time.perf_counter() - serial_started
+    serial_passed = all(
+        result.get("status") == "success"
+        and result.get("output") == independent_fp4_reference(
+            task["payload"]["length"], task["payload"]["seed"]
+        )
+        for task, result in zip(tasks, serial_results)
+    )
+
     state = CallbackState(len(workers))
     callback_server = CallbackServer((CALLBACK_HOST, CALLBACK_PORT), state)
     threading.Thread(target=callback_server.serve_forever, daemon=True).start()
@@ -225,8 +240,22 @@ def run_controller(args):
             json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         elapsed = time.perf_counter() - started
+        distributed_kernel_critical_path = max(
+            (x["response"].get("compute_seconds", 0.0) for x in ordered),
+            default=0.0,
+        )
+        kernel_speedup = (
+            round(serial_seconds / distributed_kernel_critical_path, 3)
+            if distributed_kernel_critical_path > 0 else None
+        )
+        serial_outputs_match_workers = all(
+            serial.get("output") == item["response"].get("output")
+            for serial, item in zip(serial_results, ordered)
+        )
         passed = (
-            total_cells == TOTAL_CELLS
+            serial_passed
+            and serial_outputs_match_workers
+            and total_cells == TOTAL_CELLS
             and sum(x["tile"]["rows"] for x in ordered) == MATRIX_SIDE
             and all(
                 x["reference_match"]
@@ -256,6 +285,17 @@ def run_controller(args):
             "aggregate_carry_count": total_carries,
             "combined_tile_manifest_sha256": combined_digest,
             "elapsed_seconds": round(elapsed, 6),
+            "serial_baseline": {
+                "guest": "controller guest, 1 vCPU",
+                "same_kernel_sequential_execution_seconds": round(serial_seconds, 6),
+                "all_three_tile_outputs_match_distributed": serial_outputs_match_workers,
+                "reference_validation_passed": serial_passed,
+            },
+            "distributed_compute": {
+                "slowest_worker_kernel_seconds": round(distributed_kernel_critical_path, 6),
+                "kernel_only_speedup_vs_serial": kernel_speedup,
+                "speedup_scope": "kernel execution only; excludes guest/network/controller overhead and is not a physical-server benchmark",
+            },
             "tiles": [
                 {
                     "worker_id": x["worker_id"],
