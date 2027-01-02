@@ -2,7 +2,7 @@ import unittest
 
 from ca3d import (
     initialize, run_partitioned, step_reference, split_blocks,
-    step_partitioned, assemble_blocks,
+    step_partitioned, assemble_blocks, pack_fp4 as runner_pack_fp4, unpack_fp4,
 )
 
 
@@ -35,6 +35,18 @@ class CellularAutomaton3DTests(unittest.TestCase):
         updated = step_partitioned(blocks, dims, grid)
         self.assertEqual(assemble_blocks(updated, dims, grid),
                          step_reference(initial, *dims))
+
+    def test_fp4_pack_roundtrip_even_and_odd(self):
+        for values in (bytearray([0, 1, 15, 8]), bytearray([15, 0, 7])):
+            packed = runner_pack_fp4(values)
+            self.assertEqual(unpack_fp4(packed, len(values)), values)
+            self.assertEqual(len(packed), (len(values) + 1) // 2)
+
+    def test_fp4_pack_rejects_invalid_state_and_padding(self):
+        with self.assertRaises(ValueError):
+            runner_pack_fp4(bytearray([16]))
+        with self.assertRaises(ValueError):
+            unpack_fp4(bytearray([0xF1]), 1)
 
     def test_invalid_partition_grid_rejected(self):
         initial = initialize(8, 8, 8)
