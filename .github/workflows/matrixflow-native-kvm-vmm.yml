@@ -89,7 +89,7 @@ jobs:
           test "$(stat -c '%a' "$socket_path")" = "600"
           server_pid="$(sudo pgrep -u matrixflow-vmm -x mf-vmm-control | head -n1 || true)"
           if [[ -z "$server_pid" ]]; then cat "$log_path"; exit 1; fi
-          sudo -u matrixflow-vmm -- env PYTHONPATH="$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm" python3 -c 'import sys; from native_vmm_client import NativeVmmClient; q=NativeVmmClient(sys.argv[1]).query(); assert q["max_memory_slots"] == 32 and q["capabilities"] & (1 << 6); print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
+          sudo -u matrixflow-vmm -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=b""; d+=s.recv(48-len(d)); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[10]==32 and r[9] & 64; print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
           sudo kill -TERM "$server_pid"
           for _ in $(seq 1 100); do
             [[ ! -e "$socket_path" ]] && break
