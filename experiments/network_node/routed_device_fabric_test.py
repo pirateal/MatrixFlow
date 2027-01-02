@@ -82,7 +82,7 @@ def main():
             expected_ids = {worker + "-" + str(i) for worker in workers for i in range(2)}
             assert set(reports) == expected_ids, reports
             assert {item["source"] for item in reports.values()} == set(workers)
-            assert all(262144 <= item["bytes"] <= (1 << 20) for item in reports.values()), reports
+            assert all((1 << 20) <= item["bytes"] <= (2 << 20) for item in reports.values()), reports
             assert all(len(item["sha256"]) == 64 for item in reports.values())
             assert all(item.get("elapsed_ms", 0) > 0 for item in reports.values()), reports
             assert all(item.get("request_bytes") == item["bytes"] for item in reports.values()), reports
