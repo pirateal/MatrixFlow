@@ -11,7 +11,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Mock KVM tests cover guest exits, malformed exits, memory-slot validation and cleanup.
 - [x] Pointer-free versioned control ABI and same-UID Unix socket service.
 - [x] QUERY, VM lifecycle, VMM-owned RAM, memory slots and fixed guest execution are implemented.
-- [x] Python client and opt-in HyperCloud worker guest-execution wrapper exist.
+- [x] Python client exposes RAM, slots, fixed guest execution and managed vCPU lifecycle; opt-in HyperCloud worker guest-execution wrapper exists.
 - [x] x86-64 and ARM64 CI passed on latest full qualification [53250444826](https://github.com/pirateal/MatrixFlow/actions/runs/53250444826).
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM, 1 GiB process-wide; bounded backing count).
@@ -101,3 +101,16 @@ The backing allocator now enforces a 1 GiB process-wide guest RAM cap in additio
 - [ ] General VM-scoped multi-vCPU create/run/stop/destroy API.
 - [ ] Physical hardware runs on both architectures.
 - [ ] Seccomp profile and isolated unprivileged VMM worker process.
+
+
+## Managed vCPU API — implementation completed, hardware pending
+
+- [x] ABI commands `VCPU_CREATE`, `VCPU_RUN`, and `VCPU_STOP` are wired through the C control service.
+- [x] Python client methods `create_vcpu`, `run_vcpu`, and `stop_vcpu`.
+- [x] Per-VM limit of 16 vCPUs; duplicate IDs rejected.
+- [x] Per-vCPU fd and `kvm_run` mapping ownership; bounded eight-exit execution; architecture-specific PIO/MMIO payload validation.
+- [x] Re-run of completed vCPU rejected; VM destruction tears down any active vCPUs and RAM.
+- [x] Mock tests run two vCPUs independently and verify active-vCPU teardown; Python wire-encoding tests.
+- [x] QUERY advertises `MF_VMM_ABI_CAP_MANAGED_VCPU`.
+- [ ] Hardware E2E exercises two managed vCPUs on both real KVM architectures when self-hosted hosts are available.
+- [ ] General guest code loading and caller-configurable initial CPU state are deliberately outside this fixed-demo milestone.
