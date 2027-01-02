@@ -1,3 +1,4 @@
+# Temporary public MCP endpoint for AI integration testing. See docs/hypercloud/AI_RESOURCE_GATEWAY.md.
 name: HyperCloud AI Gateway Temporary MCP Session
 
 on:
