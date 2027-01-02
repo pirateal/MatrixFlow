@@ -1,0 +1,124 @@
+name: MatrixFlow KVM virtual hardware benchmark matrix
+
+on:
+  push:
+    branches: [matrixflow-kvm-hardware-benchmark-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-hardware-bench.yml"
+      - "experiments/hypercloud/native_vmm/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kvm-hardware:
+    name: KVM ${{ matrix.vcpus }} vCPU / ${{ matrix.memory_mib }} MiB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - vcpus: 1
+            memory_mib: 1024
+          - vcpus: 2
+            memory_mib: 2048
+          - vcpus: 4
+            memory_mib: 4096
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install KVM benchmark tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client sysbench fio iperf3
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          qemu-system-x86_64 --version
+          lscpu
+          free -h
+      - name: Boot guest and benchmark virtual hardware
+        env:
+          VCPUS: ${{ matrix.vcpus }}
+          MEMORY_MIB: ${{ matrix.memory_mib }}
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/matrixflow-kvm-${VCPUS}-${MEMORY_MIB}"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          IMAGE_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+          curl -fL --retry 3 "$IMAGE_URL" -o base.img
+          qemu-img info base.img
+          qemu-img create -f qcow2 -F qcow2 -b base.img guest.qcow2 12G
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          PUBKEY="$(cat guest_key.pub)"
+          cat > user-data <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $PUBKEY
+          package_update: true
+          packages:
+            - sysbench
+            - fio
+            - iperf3
+            - python3
+          runcmd:
+            - [ bash, -lc, "touch /var/tmp/matrixflow-cloud-ready" ]
+          EOF
+          cat > meta-data <<EOF
+          instance-id: matrixflow-kvm-${VCPUS}-${MEMORY_MIB}
+          local-hostname: matrixflow-kvm-bench
+          EOF
+          cloud-localds seed.iso user-data meta-data
+          sudo qemu-system-x86_64 \
+            -name "matrixflow-kvm-${VCPUS}vcpu" \
+            -machine q35,accel=kvm -cpu host \
+            -smp "cpus=${VCPUS},sockets=1,cores=${VCPUS},threads=1" \
+            -m "$MEMORY_MIB" \
+            -drive "file=guest.qcow2,if=virtio,format=qcow2,cache=none" \
+            -drive "file=seed.iso,if=virtio,format=raw,readonly=on" \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:5201-:5201 \
+            -device virtio-net-pci,netdev=net0 \
+            -display none -serial "file=$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
+          cleanup() { sudo kill "$(sudo cat "$ROOT/qemu.pid")" 2>/dev/null || true; }
+          trap cleanup EXIT
+          SSH=(ssh -i guest_key -p 2222 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4 ubuntu@127.0.0.1)
+          ready=0
+          for _ in $(seq 1 300); do
+            if "${SSH[@]}" "test -f /var/tmp/matrixflow-cloud-ready" >/dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          if [[ "$ready" != 1 ]]; then tail -n 120 serial.log || true; exit 1; fi
+          {
+            echo "MATRIXFLOW_KVM_HARDWARE_BENCHMARK"
+            echo "requested_vcpus=$VCPUS requested_memory_mib=$MEMORY_MIB"
+            echo "guest_identity:"
+            "${SSH[@]}" "uname -a; lscpu; free -b; lsblk -o NAME,TYPE,SIZE,ROTA,MODEL"
+            echo "cpu_benchmark:"
+            "${SSH[@]}" "sysbench cpu --threads=$VCPUS --time=15 run"
+            echo "memory_benchmark:"
+            "${SSH[@]}" "sysbench memory --threads=$VCPUS --memory-block-size=1M --memory-total-size=2G run"
+            echo "virtio_disk_benchmark:"
+            "${SSH[@]}" "fio --name=matrixflow-disk --filename=/tmp/matrixflow-fio.bin --size=256M --rw=randrw --rwmixread=70 --bs=4k --iodepth=16 --direct=1 --runtime=15 --time_based --group_reporting"
+            echo "virtio_network_benchmark:"
+            "${SSH[@]}" "iperf3 -s -D"
+            sleep 2
+            iperf3 -c 127.0.0.1 -p 5201 -t 10 -J
+          } 2>&1 | tee "$ROOT/benchmark-report.txt"
+          echo "MATRIXFLOW_KVM_HARDWARE_BENCHMARK_PASS vcpus=$VCPUS memory_mib=$MEMORY_MIB"
+      - name: Upload benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-hardware-${{ matrix.vcpus }}vcpu-${{ matrix.memory_mib }}mib
+          path: |
+            ${{ runner.temp }}/matrixflow-kvm-${{ matrix.vcpus }}-${{ matrix.memory_mib }}/benchmark-report.txt
+            ${{ runner.temp }}/matrixflow-kvm-${{ matrix.vcpus }}-${{ matrix.memory_mib }}/serial.log
+          if-no-files-found: warn
+          retention-days: 30
