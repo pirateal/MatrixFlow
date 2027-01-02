@@ -35,3 +35,10 @@ jobs:
       - name: Run demonstration
         working-directory: experiments/universal_fabric
         run: python run_demo.py
+
+      - name: Build native C11 fabric with strict warnings
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic fabric_native.c -o fabric_native
+      - name: Run native exhaustive CPU tests
+        working-directory: experiments/universal_fabric
+        run: ./fabric_native
