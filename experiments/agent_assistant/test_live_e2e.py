@@ -25,7 +25,10 @@ def request(path: str, method: str = "GET", body: dict | None = None):
     )
     with urllib.request.urlopen(req, timeout=30) as response:
         raw = response.read(2 * 1024 * 1024)
-        return response.status, json.loads(raw) if raw else {}
+        content_type = response.headers.get("Content-Type", "")
+        if "application/json" in content_type:
+            return response.status, json.loads(raw) if raw else {}
+        return response.status, raw
 
 
 def wait_for(label, fn, predicate, timeout=TIMEOUT):
@@ -91,7 +94,7 @@ def main() -> int:
         raise RuntimeError("project build failed: " + str(failures[-1].get("details")))
 
     _, preview = request("/preview/" + task_id + "/index.html")
-    assert "MatrixFlow Live Test" in preview, "preview did not contain generated marker"
+    assert b"MatrixFlow Live Test" in preview, "preview did not contain generated marker"
     print("PASS generated project preview HTTP route", flush=True)
     print("MATRIXFLOW_LIVE_E2E_PASS", flush=True)
     return 0
