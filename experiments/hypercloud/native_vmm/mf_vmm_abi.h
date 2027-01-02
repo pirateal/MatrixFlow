@@ -21,7 +21,8 @@ enum mf_vmm_abi_command {
     MF_VMM_ABI_CMD_VCPU_STOP = 8,
     MF_VMM_ABI_CMD_QUERY = 9,
     MF_VMM_ABI_CMD_RAM_ALLOC = 10,
-    MF_VMM_ABI_CMD_RAM_FREE = 11
+    MF_VMM_ABI_CMD_RAM_FREE = 11,
+    MF_VMM_ABI_CMD_VM_RUN_DEMO = 12
 };
 
 enum mf_vmm_abi_capability {
