@@ -122,3 +122,25 @@ Workflow [run 53281006234](https://github.com/pirateal/MatrixFlow/actions/runs/5
 - This first C pass used the scalar gate-ALU function per element. It did **not** yet exercise the 64-lane bit-sliced kernel or run the full built-in LUT2/ALU/MF4-0 self-tests through the worker wrapper.
 
 The next iteration upgrades the worker executable to call the source's `matrixflow_fp4_compute_shard` bit-sliced path, run `check_gates()` and `check_cpu()` on every worker, and validate all output bytes against an independent scalar reference using global matrix offsets. That stronger qualification is tracked separately; do not conflate it with this scalar C smoke pass.
+
+
+## Distributed native C bit-sliced FP4 fabric — passed
+
+Workflow [run 53281170416](https://github.com/pirateal/MatrixFlow/actions/runs/53281170416) completed successfully on commit \`82fcbc1db4c3aed2a0a0bf2da5cec9ceeef10eb6\`.
+
+This is the stronger native-C qualification. The worker executable calls the existing \`matrixflow_fp4_compute_shard()\` implementation in \`experiments/cache_circuits/fp4_logic_fabric.c\`, using mode 1 (the 64-lane bit-sliced four-bit ALU), not the earlier scalar \`gatealu\` smoke path.
+
+- All three worker guests executed the native x86-64 binary inside Ubuntu 24.04 KVM guests.
+- Every worker independently passed \`check_gates()\`: all 16 LUT2 truth-table descriptors and all 1,024 four-bit ALU input/operation combinations.
+- Every worker passed \`check_cpu()\`: the MF4-0 processor-model program produced the expected register and control-flow state.
+- Each worker executed three repetitions of its bit-sliced tile kernel.
+- The controller independently generated the expected inputs with the same documented index-based sample function and computed scalar ALU outputs; every output summary matched exactly.
+- The logical 1024×1024 matrix was partitioned by global index with no gaps or overlaps:
+  - worker-1: start 0, 349,184 cells, kernel 0.003059126 s, FNV-1a-64 \`2ad86ca309cd1b6e\`.
+  - worker-2: start 349,184, 349,184 cells, kernel 0.003063212 s, FNV-1a-64 \`f3d709607d619275\`.
+  - worker-3: start 698,368, 350,208 cells, kernel 0.003086767 s, FNV-1a-64 \`3c0372f54b12ac79\`.
+- Total coverage: **1,048,576 FP4 cells**.
+- Each worker reported \`fabric_checks=true\`, \`cpu_model_checks=true\`, and \`reference_match=true\`; the controller independently confirmed every field and checksum.
+- Final report: \`passed: true\`; workflow emitted \`MATRIXFLOW_NATIVE_C_FP4_FABRIC_PASS workers=3 total_cells=1048576\`.
+
+The executable is compiled on the Ubuntu KVM host and copied to the guests; execution and all correctness checks happen inside each guest. This verifies native CPU execution of the MatrixFlow C fabric across three networked KVM worker guests. It is still a single-host virtual cluster, not three independent physical servers, and these kernel timings are not an end-to-end distributed speedup claim. The native report is present in the workflow job log; the workflow artifact also retains the cluster report and guest serial logs.
