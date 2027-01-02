@@ -77,7 +77,7 @@ static int self_test(void) {
 #if defined(__x86_64__)
     puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=x86_64 backend=kvm-api memory_slots=validated");
 #elif defined(__aarch64__)
-    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=kvm-api");
+    puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=aarch64 backend=kvm-api memory_slots=validated");
 #else
     puts("MATRIXFLOW_NATIVE_VMM_SELF_TEST_PASS arch=unsupported backend=not-yet-implemented");
 #endif
