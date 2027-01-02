@@ -1,0 +1,60 @@
+name: MatrixFlow Hosted Runner KVM Capability Probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-native-kvm-vmm-v1
+    paths:
+      - ".github/workflows/matrixflow-hosted-kvm-capability.yml"
+      - "experiments/hypercloud/native_vmm/**"
+
+permissions:
+  contents: read
+
+jobs:
+  hosted-kvm-probe:
+    name: Hosted KVM probe (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+      - name: Record host identity and virtualization exposure
+        shell: bash
+        run: |
+          set -u
+          echo "=== HOST ==="
+          uname -a
+          echo "machine=$(uname -m)"
+          echo "=== CPU ==="
+          lscpu
+          echo "=== VIRTUALIZATION FLAGS ==="
+          if grep -m1 -E '(^| )(vmx|svm)( |$)|Features.*(el2|virt)' /proc/cpuinfo; then true; else echo "No visible hardware virtualization flags"; fi
+          echo "=== KVM DEVICE ==="
+          if [ -e /dev/kvm ]; then
+            ls -l /dev/kvm
+            stat /dev/kvm
+            if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo "/dev/kvm is readable and writable by runner"; else echo "/dev/kvm exists but runner lacks read/write access"; fi
+          else
+            echo "/dev/kvm is absent"
+          fi
+      - name: Build native VMM
+        run: make -C experiments/hypercloud/native_vmm all
+      - name: Execute real KVM API probe
+        shell: bash
+        run: |
+          set +e
+          experiments/hypercloud/native_vmm/build/mf-vmm --probe
+          rc=$?
+          set -e
+          echo "KVM_PROBE_EXIT_CODE=$rc"
+          if [ "$rc" -eq 0 ]; then echo "KVM_PROBE_RESULT=PASS"; else echo "KVM_PROBE_RESULT=UNAVAILABLE"; echo "Hosted runner does not currently provide usable KVM to this job."; fi
