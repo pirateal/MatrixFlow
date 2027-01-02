@@ -271,6 +271,7 @@ def main() -> None:
     distributed = run_partitioned(initial, dims, args.partitions, args.steps)
     elapsed = time.perf_counter() - start
     packed_state = pack_fp4(distributed)
+    state_histogram = {str(value): distributed.count(value) for value in range(16)}
     result = {
         "dimensions": list(dims),
         "cells": len(initial),
@@ -283,7 +284,9 @@ def main() -> None:
         "elapsed_seconds": elapsed,
         "cell_updates": len(initial) * args.steps,
         "cell_updates_per_second": (len(initial) * args.steps) / max(elapsed, 1e-12),
-        "active_cells": sum(value == 1 for value in distributed),
+        "active_cells": state_histogram["1"],
+        "non_quiescent_cells": len(distributed) - state_histogram["0"],
+        "state_histogram": state_histogram,
         "state_sha256": digest(distributed),
         "packed_state_bytes": len(packed_state),
         "packed_state_sha256": digest(packed_state),
