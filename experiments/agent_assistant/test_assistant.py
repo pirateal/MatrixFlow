@@ -227,6 +227,35 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(data["task"]["status"], "queued")
         self.assertEqual(data["task"]["prompt"], "Plan a CPU-only benchmark.")
 
+    def test_public_mode_allows_anonymous_status_and_task_creation(self):
+        public_server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
+            self.store, self.model, "", 1.0, public_mode=True
+        ))
+        public_thread = threading.Thread(target=public_server.serve_forever, daemon=True)
+        public_thread.start()
+        base = "http://127.0.0.1:%d" % public_server.server_address[1]
+        try:
+            with urlopen(base + "/api/v1/health", timeout=3) as response:
+                health = json.loads(response.read())
+            self.assertTrue(health["public_access"])
+            self.assertFalse(health["authenticated_controls"])
+
+            with urlopen(base + "/api/v1/status", timeout=3) as response:
+                self.assertEqual(response.status, 200)
+
+            body = json.dumps({"prompt": "Build an open demonstration task."}).encode()
+            req = Request(base + "/api/v1/tasks", data=body, method="POST", headers={
+                "Content-Type": "application/json",
+                "Origin": base,
+            })
+            with urlopen(req, timeout=3) as response:
+                self.assertEqual(response.status, 201)
+                data = json.loads(response.read())
+            self.assertEqual(data["task"]["prompt"], "Build an open demonstration task.")
+        finally:
+            public_server.shutdown()
+            public_server.server_close()
+
     def test_cross_origin_task_creation_is_rejected(self):
         body = json.dumps({"prompt": "Should not enter."}).encode()
         req = Request(self.base + "/api/v1/tasks", data=body, method="POST", headers={
