@@ -296,6 +296,16 @@ class AssistantStore:
             con.execute("UPDATE messages SET status='failed' WHERE id=?", (message_id,))
         self.event(task_id, "conversation.reply_failed", {"message_id": message_id, "error": error[:1000]}, "error")
 
+    def add_assistant_message(self, task_id: str, content: str):
+        now = utc_now()
+        with self.connect() as con:
+            con.execute(
+                "INSERT INTO messages(task_id,role,content,status,created_at) VALUES(?,?,?,?,?)",
+                (task_id, "assistant", content, "complete", now),
+            )
+            con.execute("UPDATE tasks SET updated_at=? WHERE id=?", (now, task_id))
+        self.event(task_id, "assistant.reply", {"answer": content, "chars": len(content)})
+
     def messages(self, task_id: str) -> list[dict]:
         with self.connect() as con:
             rows = con.execute("SELECT * FROM messages WHERE task_id=? ORDER BY id LIMIT 250",
@@ -549,25 +559,18 @@ class AgentService:
                 results.append(result)
             plan["tool_results"] = results
             self.store.finish_plan(task_id, plan)
-            self.store.complete_message(
-                self._insert_planning_message(task_id),
+            self.store.add_assistant_message(
                 task_id,
-                "I've analysed the request and prepared a task breakdown. Review the subtasks, assumptions, questions, evidence and risks in the dashboard. Nothing has been executed or changed.",
+                "I've analysed the request and prepared a task breakdown. "
+                + plan["summary"]
+                + "\\nReview the subtasks, assumptions, questions, evidence and risks in the dashboard. "
+                + "Nothing has been executed or changed.",
             )
         except Exception as exc:
             self.store.fail_task(task_id, "%s: %s" % (type(exc).__name__, str(exc)))
             self.store.event(task_id, "model.error", {
                 "model": self.model.model, "error": "%s: %s" % (type(exc).__name__, str(exc)[:1000])
             }, "error")
-
-    def _insert_planning_message(self, task_id: str) -> int:
-        now = utc_now()
-        with self.store.connect() as con:
-            cur = con.execute(
-                "INSERT INTO messages(task_id,role,content,status,created_at) VALUES(?,?,?,?,?)",
-                (task_id, "assistant", "Task breakdown generated.", "complete", now),
-            )
-            return cur.lastrowid
 
     def _process_message(self, message: dict):
         task_id = message["task_id"]
