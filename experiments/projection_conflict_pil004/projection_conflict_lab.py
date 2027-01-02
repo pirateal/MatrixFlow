@@ -81,12 +81,13 @@ def compose_key(subject: np.ndarray, role: np.ndarray) -> np.ndarray:
 
 
 def bind(key: np.ndarray, value_transformed: np.ndarray) -> np.ndarray:
-    return (key * value_transformed).astype(np.complex64)
+    d = key.size
+    return (np.sqrt(d) * key * value_transformed).astype(np.complex64)
 
 
 def unbind(memory: np.ndarray, key: np.ndarray) -> np.ndarray:
     d = key.size
-    intermediate = memory * np.conj(key)
+    intermediate = memory * np.conj(np.sqrt(d) * key)
     return local_transform_inverse(intermediate).astype(np.complex64)
 
 
@@ -99,7 +100,7 @@ def candidate_scores(query: np.ndarray, candidates: np.ndarray) -> np.ndarray:
 
 def decode(memory: np.ndarray, subject: np.ndarray, role: np.ndarray,
            candidates: np.ndarray) -> tuple[int, float, float]:
-    key = compose_key(subject, role)
+    key = compose_key(subject.reshape(role.shape), role)
     recovered = unbind(memory, key)
     scores = candidate_scores(recovered, candidates)
     order = np.argpartition(scores, -2)[-2:]
@@ -178,7 +179,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
 
     phase = rng.uniform(-np.pi, np.pi, size=(size, d)).astype(np.float32)
     entities = (np.exp(1j * phase).astype(np.complex64) / np.sqrt(d))
-    roles = np.asarray([_unit_code(rng, shape).ravel() for _ in range(RELATIONS)])
+    roles = np.asarray([_unit_code(rng, shape) for _ in range(RELATIONS)])
 
     # Each relation is a permutation over nodes. A path's composite mapping is
     # never stored; the final target is obtained only by iterative edge retrieval.
@@ -226,19 +227,23 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
     transformed_entities = np.empty_like(entities)
     for i in range(size):
         transformed_entities[i] = local_transform(entities[i].reshape(shape)).ravel().astype(np.complex64)
-    marker = _unit_code(rng, shape).ravel()
-    transformed_marker = local_transform(marker.reshape(shape)).ravel().astype(np.complex64)
+    marker = _unit_code(rng, shape)
+    transformed_marker = local_transform(marker.reshape(shape)).astype(np.complex64)
 
-    memories = np.zeros((RELATIONS, d), dtype=np.complex64)
-    conflict_memories = np.zeros((RELATIONS, d), dtype=np.complex64)
+    memories = np.zeros((RELATIONS,) + shape, dtype=np.complex64)
+    conflict_memories = np.zeros((RELATIONS,) + shape, dtype=np.complex64)
     for rel in range(RELATIONS):
         role = roles[rel]
         conflict_set = alternative_targets[rel]
         for subject_id in range(size):
-            key = compose_key(entities[subject_id].reshape(shape), role.reshape(shape)).ravel()
-            memories[rel] += bind(key, transformed_entities[int(maps[rel, subject_id])])
+            key = compose_key(entities[subject_id].reshape(shape), role)
+            memories[rel] += bind(
+                key, transformed_entities[int(maps[rel, subject_id])].reshape(shape)
+            )
             if subject_id in conflict_set:
-                memories[rel] += bind(key, transformed_entities[conflict_set[subject_id]])
+                memories[rel] += bind(
+                    key, transformed_entities[conflict_set[subject_id]].reshape(shape)
+                )
                 conflict_memories[rel] += bind(key, transformed_marker)
 
     # Split conflict subjects into calibration and held-out subsets.
@@ -261,9 +266,9 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         clean_eval.extend((rel, int(x)) for x in clean_candidates[split:2 * split])
 
     def conflict_score(rel: int, subject: np.ndarray) -> float:
-        key = compose_key(subject.reshape(shape), roles[rel].reshape(shape)).ravel()
+        key = compose_key(subject.reshape(shape), roles[rel])
         recovered = unbind(conflict_memories[rel], key)
-        return float(abs(np.vdot(marker, recovered)) /
+        return float(abs(np.vdot(marker.ravel(), recovered.ravel())) /
                      ((np.linalg.norm(marker) * np.linalg.norm(recovered)) + 1e-15))
 
     conflict_cal_scores = [conflict_score(r, entities[i]) for r, i in conflict_cal]
@@ -288,7 +293,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         for _ in range(cut):
             unknown = _unit_code(rng, shape).ravel()
             unknown_cal.append(decode(
-                memories[rel], unknown, roles[rel].reshape(shape), entities
+                memories[rel], unknown, roles[rel], entities
             )[1:])
 
     open_threshold = calibrate_score_margin(known_cal, unknown_cal)
@@ -359,7 +364,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
                 query *= keep.astype(np.float32)
                 query /= np.sqrt(max(float(keep.mean()), 1.0 / d))
             pred, score, margin = decode(
-                memories[rel], query, roles[rel].reshape(shape), entities
+                memories[rel], query, roles[rel], entities
             )
             accepted = (score >= open_threshold["score_threshold"]
                         and margin >= open_threshold["margin_threshold"])
@@ -388,7 +393,7 @@ def run_case(seed: int, size: int, topology: str, shape: tuple[int, ...]) -> dic
         decoded_nodes = [current]
         for rel in path["relations"]:
             current, _, _ = decode(
-                memories[rel], entities[current], roles[rel].reshape(shape), entities
+                memories[rel], entities[current], roles[rel], entities
             )
             decoded_nodes.append(current)
         expected = path["expected_nodes"]
