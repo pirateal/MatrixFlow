@@ -31,7 +31,16 @@ jobs:
             runner: windows-2025
             native_c: false
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout full repository on macOS
+        if: runner.os == 'macOS'
+        uses: actions/checkout@v4
+      - name: Checkout worker subtree on Windows
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            experiments/hardware_pool
+          sparse-checkout-cone-mode: true
       - name: Record native operating system and hardware
         shell: bash
         run: |
