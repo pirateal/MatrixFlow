@@ -39,6 +39,8 @@ static unsigned int unmap_calls;
 static unsigned int close_calls;
 static bool bad_region;
 static bool vm_fd_closed;
+static struct kvm_run *mock_run_area;
+static unsigned int mock_run_count;
 
 static int mock_open(const char *path, int flags, ...) {
     (void)flags;
@@ -55,10 +57,50 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     (void)fd;
     if (request == KVM_GET_API_VERSION) return KVM_API_VERSION;
     if (request == KVM_CREATE_VM) return 11;
+    if (request == KVM_CREATE_VCPU) return 12;
+    if (request == KVM_GET_VCPU_MMAP_SIZE) return 8192;
+    if (request == KVM_RUN) {
+        if (mock_run_area == NULL) { errno = EFAULT; return -1; }
+#if defined(__x86_64__)
+        if (mock_run_count++ == 0) {
+            mock_run_area->exit_reason = KVM_EXIT_IO;
+            mock_run_area->io.direction = KVM_EXIT_IO_OUT;
+            mock_run_area->io.port = 0x00f1u;
+            mock_run_area->io.size = 1;
+            mock_run_area->io.count = 1;
+            mock_run_area->io.data_offset = sizeof(struct kvm_run);
+            *((uint8_t *)mock_run_area + sizeof(struct kvm_run)) = 42;
+        } else mock_run_area->exit_reason = KVM_EXIT_HLT;
+#elif defined(__aarch64__)
+        mock_run_area->exit_reason = KVM_EXIT_MMIO;
+        mock_run_area->mmio.phys_addr = 4096;
+        mock_run_area->mmio.len = 8;
+        mock_run_area->mmio.is_write = 1;
+        uint64_t value = 42;
+        memcpy(mock_run_area->mmio.data, &value, sizeof(value));
+        ++mock_run_count;
+#endif
+        return 0;
+    }
     va_list ap;
     va_start(ap, request);
     void *arg = va_arg(ap, void *);
     va_end(ap);
+    if (request == KVM_GET_SREGS) {
+        memset(arg, 0, sizeof(struct kvm_sregs));
+        return 0;
+    }
+    if (request == KVM_SET_SREGS || request == KVM_SET_REGS) return 0;
+#if defined(__aarch64__)
+    if (request == KVM_ARM_PREFERRED_TARGET) {
+        struct kvm_vcpu_init *init = arg;
+#ifdef KVM_ARM_TARGET_GENERIC_V8
+        init->target = KVM_ARM_TARGET_GENERIC_V8;
+#endif
+        return 0;
+    }
+    if (request == KVM_ARM_VCPU_INIT || request == KVM_SET_ONE_REG) return 0;
+#endif
     if (request == KVM_SET_USER_MEMORY_REGION) {
         const struct kvm_userspace_memory_region *region = arg;
         if (region->slot >= MF_VMM_ABI_MAX_MEMORY_SLOTS) {
@@ -90,11 +132,13 @@ static void *mock_mmap(void *addr, size_t length, int prot, int flags, int fd, o
         return MAP_FAILED;
     }
     memset(memory, 0, length);
+    if ((flags & MAP_SHARED) != 0 && fd == 12) mock_run_area = (struct kvm_run *)memory;
     return memory;
 }
 static int mock_munmap(void *addr, size_t length) {
     (void)length;
     ++unmap_calls;
+    if (addr == (void *)mock_run_area) mock_run_area = NULL;
     if (!vm_fd_closed) {
         /* Normal RAM_FREE is permitted after KVM slot removal; VM teardown
            must close the VM fd before releasing still-registered backing. */
@@ -211,6 +255,25 @@ int main(void) {
     if (send_request(&request, 0) != 0) return 1;
     if (!vm_fd_closed || unmap_calls != 2 || bad_region) return 1;
 
-    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected busy_free=rejected vm_teardown=ordered");
+    /* Exercise the complete control-managed vCPU path with deterministic KVM
+       responses: fixed guest, expected PIO/HLT or ARM64 MMIO exit, cleanup. */
+    vm_fd_closed = false;
+    mock_run_area = NULL;
+    mock_run_count = 0;
+    request_init(&request, MF_VMM_ABI_CMD_VM_CREATE, 0, 0, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 || response.status != 0) return 1;
+    vm_id = response.value0;
+    request_init(&request, MF_VMM_ABI_CMD_VM_RUN_DEMO, vm_id, 0, 0);
+    if (exchange(&request, sizeof(request), &response) != 0 || response.status != 0 ||
+        response.value0 != 42) return 1;
+#if defined(__x86_64__)
+    if (response.value1 != 2 || mock_run_count != 2) return 1;
+#elif defined(__aarch64__)
+    if (response.value1 != 1 || mock_run_count != 1) return 1;
+#endif
+    request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
+    if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region) return 1;
+
+    puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected busy_free=rejected vm_teardown=ordered control_guest=42 vcpu_cleanup=ok");
     return 0;
 }
