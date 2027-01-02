@@ -114,6 +114,7 @@ def claim(worker_id:str, token: str | None = Header(default=None, alias='X-Worke
     require_worker_auth(token)
     stamp=time.time()
     with db() as c:
+        c.execute("BEGIN IMMEDIATE")
         w=c.execute("SELECT * FROM workers WHERE id=?",(worker_id,)).fetchone()
         if not w: raise HTTPException(404,"worker not registered")
         c.execute("UPDATE tasks SET status='queued',worker_id=NULL,lease_until=NULL,updated_at=? WHERE status='running' AND lease_until<?",(now(),stamp))
