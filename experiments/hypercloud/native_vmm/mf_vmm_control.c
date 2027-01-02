@@ -81,11 +81,16 @@ static int kvm_run_bounded(int vcpu_fd, uint32_t timeout_ms) {
     return result < 0 ? -saved_errno : 0;
 }
 
+#if defined(MF_VMM_FUZZ_NO_AUDIT)
+#define audit_event(event, command, object_id, status) \
+    ((void)(event), (void)(command), (void)(object_id), (void)(status))
+#else
 static void audit_event(const char *event, uint32_t command, uint64_t object_id, int status) {
-    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\n",
+    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\\n",
             event, command, (unsigned long long)object_id, status);
     fflush(stderr);
 }
+#endif
 
 static struct managed_vm *find_vm(uint64_t id) {
     for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
