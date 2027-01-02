@@ -20,7 +20,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client iptables
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           echo "=== HOST CAPACITY ==="
@@ -36,6 +36,11 @@ jobs:
           sudo ip link add br-mf type bridge
           sudo ip address add 10.204.0.1/24 dev br-mf
           sudo ip link set br-mf up
+          UPLINK="$(ip route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+          sudo sysctl -w net.ipv4.ip_forward=1
+          sudo iptables -t nat -A POSTROUTING -s 10.204.0.0/24 -o "$UPLINK" -j MASQUERADE
+          sudo iptables -A FORWARD -i br-mf -o "$UPLINK" -j ACCEPT
+          sudo iptables -A FORWARD -i "$UPLINK" -o br-mf -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
           cleanup() {
             for n in 0 1 2 3; do
               [[ -s "$ROOT/qemu-$n.pid" ]] && kill "$(cat "$ROOT/qemu-$n.pid")" 2>/dev/null || true
@@ -74,6 +79,7 @@ jobs:
               match: {macaddress: "$mac"}
               set-name: mf0
               addresses: ["$ip/24"]
+              routes: [{to: default, via: 10.204.0.1}]
               nameservers: {addresses: [1.1.1.1]}
           EOF
             cat > "meta-$n.yaml" <<EOF
@@ -110,6 +116,18 @@ jobs:
             echo "MATRIXFLOW_GUEST_READY node=$n ip=$ip"
             "${SSH[@]}" "ubuntu@$ip" "nproc; free -h; ollama list; ollama ps"
           done
+          echo "=== HOST CPU ACCOUNTING BASELINE ==="
+          ROOT="$ROOT" python3 - <<'PY' > "$ROOT/host-cpu-before.json"
+          import json, os
+          root=os.environ["ROOT"]
+          hz=os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+          rows=[]
+          for n in range(4):
+              pid=int(open(f"{root}/qemu-{n}.pid").read())
+              fields=open(f"/proc/{pid}/stat").read().split()
+              rows.append({"worker":n,"pid":pid,"ticks":int(fields[13])+int(fields[14])})
+          print(json.dumps({"hz":hz,"rows":rows}))
+          PY
           echo "=== PARALLEL INFERENCE: four independent workers ==="
           ROOT="$ROOT" python3 - <<'PY' | tee "$ROOT/inference-results.json"
           import concurrent.futures, json, os, subprocess, time, urllib.request
@@ -144,17 +162,21 @@ jobs:
           PY
           echo "=== HOST QEMU CPU ACCOUNTING ==="
           ROOT="$ROOT" python3 - <<'PY' | tee "$ROOT/host-cpu-accounting.json"
-          import json, os, time
+          import json, os
           root=os.environ["ROOT"]
-          hz=os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+          before=json.load(open(root+"/host-cpu-before.json"))
+          hz=before["hz"]
           rows=[]
-          for n in range(4):
-              pid=int(open(f"{root}/qemu-{n}.pid").read())
+          for prior in before["rows"]:
+              pid=prior["pid"]
               fields=open(f"/proc/{pid}/stat").read().split()
               ticks=int(fields[13])+int(fields[14])
-              rows.append({"worker":n,"qemu_pid":pid,"host_cpu_seconds":ticks/hz,
+              delta=max(0,ticks-prior["ticks"])
+              rows.append({"worker":prior["worker"],"qemu_pid":pid,
+                           "host_cpu_seconds_during_inference":delta/hz,
                            "cpu_affinity":sorted(os.sched_getaffinity(pid))})
-          print(json.dumps({"qemu_processes":rows},indent=2))
+          print(json.dumps({"qemu_processes":rows,
+                            "total_host_cpu_seconds":sum(x["host_cpu_seconds_during_inference"] for x in rows)},indent=2))
           PY
           echo "MATRIXFLOW_KVM_FOUR_SERVER_INFERENCE_PASS guests=4 vcpus=1 affinity=pinned model=qwen2.5:0.5b"
           mkdir -p "$GITHUB_WORKSPACE/matrixflow-kvm-four-server-results"
