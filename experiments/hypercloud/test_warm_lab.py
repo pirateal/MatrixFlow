@@ -146,6 +146,24 @@ class WarmRuntimeTests(unittest.TestCase):
             self.assertFalse(stopped["running"])
             self.assertEqual(stopped["state"], "stopped")
 
+    def test_rejects_model_for_another_worker_architecture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = b"runtime-test-model"
+            source = root / "source.gguf"
+            source.write_bytes(data)
+            manifest = manifest_for(data)
+            manifest["architectures"] = ["aarch64" if platform.machine().lower() not in {"aarch64", "arm64"} else "x86_64"]
+            cache = WarmModelCache(root / "models")
+            cache.install(source, manifest)
+            manager = WarmRuntimeManager(root / "lab.sqlite3", cache, root / "logs")
+            binary = root / "llama-server"
+            binary.write_text(FAKE_SERVER)
+            binary.chmod(0o755)
+            with self.assertRaises(WarmLabError):
+                manager.start("wrong-arch", manifest, binary, port=18474,
+                              threads=1, context_length=512)
+
     def test_rejects_public_bind_and_gpu_runtime_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
