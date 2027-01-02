@@ -34,7 +34,7 @@ jobs:
       - name: Compile and test
         run: |
           g++ --version
-          python3 -m unittest experiments/vector_fabric/test_vector_fabric.py experiments/vector_fabric/test_vector_fabric_tiles.py -v
+          python3 -m unittest experiments/vector_fabric/test_vector_fabric.py experiments/vector_fabric/test_vector_fabric_tiles.py experiments/vector_fabric/test_vector_fabric_pool.py -v
       - name: Run direct and vector-command baseline
         env:
           QUICK: ${{ inputs.quick || 'false' }}
@@ -47,10 +47,17 @@ jobs:
         run: |
           g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric_tiles.cpp -o /tmp/vector_fabric_tiles
           if [ "$QUICK" = "true" ]; then /tmp/vector_fabric_tiles --quick --reps 3; else /tmp/vector_fabric_tiles --reps 5; fi | tee vector-fabric-tiles-${{ matrix.arch }}.csv
+      - name: Run persistent-pool benchmark
+        env:
+          QUICK: ${{ inputs.quick || 'false' }}
+        run: |
+          g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric_pool.cpp -o /tmp/vector_fabric_pool
+          if [ "$QUICK" = "true" ]; then /tmp/vector_fabric_pool --quick --reps 3; else /tmp/vector_fabric_pool --reps 7; fi | tee vector-fabric-pool-${{ matrix.arch }}.csv
       - uses: actions/upload-artifact@v4
         with:
           name: vector-fabric-results-${{ matrix.arch }}
           path: |
             vector-fabric-results-${{ matrix.arch }}.csv
             vector-fabric-tiles-${{ matrix.arch }}.csv
+            vector-fabric-pool-${{ matrix.arch }}.csv
           if-no-files-found: error
