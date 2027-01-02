@@ -38,7 +38,7 @@ static uint64_t total_guest_ram = 0;
 static volatile sig_atomic_t stop_requested = 0;
 
 static void audit_event(const char *event, uint32_t command, uint64_t object_id, int status) {
-    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\\n",
+    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\n",
             event, command, (unsigned long long)object_id, status);
     fflush(stderr);
 }
