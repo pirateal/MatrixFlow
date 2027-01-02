@@ -8,6 +8,9 @@ services:
       COOKIE_SECURE: "true"
       MEET_DB: /data/meet.sqlite3
       MAX_ROOM_PEERS: "8"
+      # Optional coturn REST API configuration (never commit the shared secret).
+      # TURN_URLS: turn:turn.example.com:3478,turns:turn.example.com:5349
+      # TURN_SHARED_SECRET: set-this-in-the-host-environment
     volumes:
       - meet-data:/data
 volumes:
