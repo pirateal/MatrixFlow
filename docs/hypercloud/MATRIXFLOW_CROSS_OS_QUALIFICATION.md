@@ -80,3 +80,24 @@ The first Windows checkout attempt exposed a repository filename containing a co
 The FreeBSD 15.2 and OpenIndiana Hipster 2026.10 (illumos) KVM jobs are still being debugged. The first FreeBSD attempt exposed a difference in the official checksum manifest format; the parser was corrected to support FreeBSD's `SHA256 (filename) = digest` format and a rerun is underway. OpenIndiana uses its official NoCloud metadata-agent image; its first guest boot/provisioning attempt remains in progress and is not yet counted as a pass.
 
 OpenIndiana is an illumos distribution with Solaris heritage, not Oracle Solaris itself. Oracle Solaris 11.4 remains a separate future qualification requiring the official Oracle distribution and license-compliant access.
+
+
+## KVM hardware benchmark expansion — 2027-01-02
+
+A separate isolated branch, `matrixflow-kvm-hardware-benchmark-v1`, adds the next qualification layer without changing `main` or the existing cross-OS branch.
+
+New workflow: [`.github/workflows/matrixflow-kvm-hardware-bench.yml`](../../.github/workflows/matrixflow-kvm-hardware-bench.yml)
+
+The first hardware matrix uses full-system Ubuntu 24.04 guests with verified `/dev/kvm`, QEMU hardware acceleration, host CPU passthrough, virtio block and network devices, and these resource profiles:
+
+| Guest profile | vCPU topology | RAM |
+|---|---:|---:|
+| Small | 1 | 1 GiB |
+| Medium | 2 | 2 GiB |
+| Large | 4 | 4 GiB |
+
+Each guest records its visible CPU, memory and block-device inventory, then measures CPU (sysbench), memory throughput (sysbench), random mixed virtio-disk I/O (fio), and guest-to-host-forwarded virtio networking (iperf3). Reports are uploaded as workflow artifacts. Results are pending; no performance result is claimed until the workflow completes.
+
+The FreeBSD 15.2 guest in run [53275739248](https://github.com/pirateal/MatrixFlow/actions/runs/53275739248) successfully booted under hardware KVM and passed SSH/OS identification, but provisioning failed because the default `freebsd` account lacked privilege to invoke `pkg`. The isolated benchmark branch corrects this to use `sudo pkg install`; this is a provisioning failure, not a KVM boot failure. OpenIndiana was still provisioning when this entry was written.
+
+Benchmark interpretation: guest-visible resources and benchmark scores are virtual-machine measurements. They must be interpreted alongside host runner CPU/RAM limits and must not be represented as bare-metal hardware performance. Host CPU passthrough improves guest feature visibility but is not a portable CPU ABI; QEMU's documented named CPU models are a separate compatibility test.
