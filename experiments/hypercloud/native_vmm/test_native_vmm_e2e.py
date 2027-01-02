@@ -41,6 +41,12 @@ class NativeVmmEndToEndTests(unittest.TestCase):
                 if kvm_available:
                     vm_id = client.create_vm()
                     self.assertGreater(vm_id, 0)
+                    import os
+                    page = os.sysconf("SC_PAGE_SIZE")
+                    token = client.allocate_ram(vm_id, page)
+                    client.set_memory_slot(vm_id, 0, 0, page, token)
+                    client.remove_memory_slot(vm_id, 0)
+                    client.free_ram(vm_id, token)
                     client.destroy_vm(vm_id)
                     self.assertTrue(
                         self._run_native_guest(),
