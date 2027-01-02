@@ -69,14 +69,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          manager_version="$(systemctl show --property=Version --value 2>/dev/null || true)"
-          if [[ -z "$manager_version" ]]; then
-            echo "SYSTEMD_MANAGER_RUNTIME_SKIP: no reachable system manager on this hosted runner"
+          pid1_comm="$(ps -p 1 -o comm= | xargs)"
+          if [[ "$pid1_comm" != "systemd" ]]; then
+            echo "SYSTEMD_MANAGER_RUNTIME_SKIP: PID 1 is '$pid1_comm', not systemd"
             exit 0
           fi
+          if ! systemctl show-environment >/dev/null 2>&1; then
+            echo "SYSTEMD_MANAGER_RUNTIME_SKIP: systemd PID 1 has no reachable system manager bus"
+            exit 0
+          fi
+          manager_version="$(systemctl show --property=Version --value)"
           echo "SYSTEMD_MANAGER_VERSION=$manager_version"
+          cleanup() {
+            sudo systemctl stop matrixflow-native-vmm.service >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
           sudo systemctl daemon-reload
-          sudo systemctl start matrixflow-native-vmm.service
+          if ! sudo systemctl start matrixflow-native-vmm.service; then
+            sudo systemctl status matrixflow-native-vmm.service --no-pager || true
+            sudo journalctl -u matrixflow-native-vmm.service -n 80 --no-pager || true
+            exit 1
+          fi
           sudo systemctl is-active --quiet matrixflow-native-vmm.service
           test -S /run/matrixflow-vmm/control.sock
           test "$(stat -c '%a' /run/matrixflow-vmm/control.sock)" = "600"
@@ -84,6 +97,7 @@ jobs:
           sudo systemctl stop matrixflow-native-vmm.service
           sudo systemctl is-active --quiet matrixflow-native-vmm.service && exit 1 || true
           test ! -e /run/matrixflow-vmm/control.sock
+          trap - EXIT
       - name: Smoke-test dedicated-account control service runtime
         shell: bash
         run: |
