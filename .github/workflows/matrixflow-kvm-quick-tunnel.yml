@@ -1,0 +1,171 @@
+name: MatrixFlow temporary KVM browser SSH (Cloudflare Quick Tunnel)
+
+on:
+  push:
+    branches: [matrixflow-kvm-cloudflare-ssh-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-quick-tunnel.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-kvm-quick-tunnel
+  cancel-in-progress: false
+
+jobs:
+  kvm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Install KVM, browser terminal and Cloudflare connector
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl openssh-client sshpass ttyd
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          curl -fL --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+          qemu-system-x86_64 --version
+          cloudflared --version
+          ttyd --version
+
+      - name: Launch Ubuntu KVM guest with temporary test login
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/matrixflow-kvm-quick"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 12G
+          cat > user-data.yaml <<'EOF'
+          #cloud-config
+          users:
+            - name: matrixflow
+              groups: [sudo]
+              sudo: ALL NOPASSWD:ALL
+              shell: /bin/bash
+              lock_passwd: false
+          ssh_pwauth: true
+          chpasswd:
+            expire: false
+            list: |
+              matrixflow:MatrixFlowTest27!
+          package_update: true
+          packages:
+            - openssh-server
+          runcmd:
+            - [ bash, -lc, "sed -i 's/^#\\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config; systemctl enable --now ssh" ]
+          EOF
+          cat > meta-data.yaml <<'EOF'
+          instance-id: matrixflow-kvm-quick-test
+          local-hostname: matrixflow-kvm-test
+          EOF
+          cloud-localds seed.iso user-data.yaml meta-data.yaml
+          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
+          echo "$ROOT" > "$RUNNER_TEMP/matrixflow-kvm-quick-root"
+          ready=0
+          for attempt in $(seq 1 180); do
+            if sshpass -p 'MatrixFlowTest27!' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=2 -p 2222 matrixflow@127.0.0.1 'echo GUEST_SSH_AUTH_OK' 2>/dev/null | grep -q GUEST_SSH_AUTH_OK; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ready" != 1 ]]; then
+            echo "::error::KVM guest SSH/password authentication did not become ready."
+            tail -n 100 "$ROOT/serial.log" || true
+            exit 1
+          fi
+          echo "KVM_GUEST_SSH_AUTHENTICATION=PASS"
+
+      - name: Publish temporary browser terminal through Cloudflare Quick Tunnel
+        run: |
+          set -Eeuo pipefail
+          ROOT="$(cat "$RUNNER_TEMP/matrixflow-kvm-quick-root")"
+          # Use a high, dedicated loopback port: the runner's default ttyd port 7681 is already occupied.
+          WEB_PORT=18781
+          ttyd --interface 127.0.0.1 --port "$WEB_PORT" --writable --credential 'matrixflow:MatrixFlowWeb27!' sshpass -p 'MatrixFlowTest27!' ssh -tt -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2222 matrixflow@127.0.0.1 > "$ROOT/ttyd.log" 2>&1 &
+          echo $! > "$ROOT/ttyd.pid"
+          web_ready=0
+          for attempt in $(seq 1 45); do
+            if ! kill -0 "$(cat "$ROOT/ttyd.pid")" 2>/dev/null; then
+              echo "::error::ttyd exited before the browser terminal became available."
+              cat "$ROOT/ttyd.log"
+              exit 1
+            fi
+            if curl -fsS "http://127.0.0.1:$WEB_PORT/" >/dev/null; then
+              web_ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$web_ready" != 1 ]]; then
+            echo "::error::ttyd did not bind and answer on port $WEB_PORT."
+            cat "$ROOT/ttyd.log"
+            exit 1
+          fi
+          cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$WEB_PORT" > "$ROOT/cloudflared.log" 2>&1 &
+          echo $! > "$ROOT/cloudflared.pid"
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$ROOT/cloudflared.log" | head -n 1 || true)"
+            if [[ -n "$URL" ]]; then break; fi
+            if ! kill -0 "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null; then
+              cat "$ROOT/cloudflared.log"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ -z "$URL" ]]; then
+            echo "::error::Cloudflare Quick Tunnel did not issue a URL."
+            cat "$ROOT/cloudflared.log"
+            exit 1
+          fi
+          echo "=============================================="
+          echo "MATRIXFLOW_KVM_PUBLIC_BROWSER_TERMINAL=$URL"
+          echo "WEB_USERNAME=matrixflow"
+          echo "WEB_PASSWORD=MatrixFlowWeb27!"
+          echo "GUEST_LINUX_USERNAME=matrixflow"
+          echo "GUEST_LINUX_PASSWORD=MatrixFlowTest27!"
+          echo "This is a temporary public test endpoint. Anyone with the URL and credentials can access it."
+          echo "The endpoint expires when this GitHub Actions job ends (maximum 40 minutes)."
+          echo "=============================================="
+          # Verify the actual public HTTP endpoint, not just local ttyd or the tunnel process.
+          public_ready=0
+          for attempt in $(seq 1 60); do
+            code="$(curl -L -sS -o /dev/null -w '%{http_code}' --max-time 10 "$URL/" || true)"
+            if [[ "$code" == "401" || "$code" == "200" ]]; then
+              public_ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$public_ready" != 1 ]]; then
+            echo "::error::Quick Tunnel URL was issued but public HTTP reachability was not verified."
+            tail -n 100 "$ROOT/cloudflared.log" || true
+            exit 1
+          fi
+          echo "PUBLIC_BROWSER_ENDPOINT_HTTP_CHECK=PASS"
+          for attempt in $(seq 1 1200); do
+            if ! kill -0 "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null; then
+              echo "::error::Cloudflare tunnel process exited."
+              tail -n 100 "$ROOT/cloudflared.log" || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Upload guest and tunnel diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-quick-tunnel-diagnostics
+          path: |
+            ${{ runner.temp }}/matrixflow-kvm-quick/serial.log
+            ${{ runner.temp }}/matrixflow-kvm-quick/cloudflared.log
+            ${{ runner.temp }}/matrixflow-kvm-quick/ttyd.log
+          if-no-files-found: warn
+          retention-days: 3
