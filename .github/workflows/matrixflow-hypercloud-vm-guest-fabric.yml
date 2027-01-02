@@ -1,0 +1,206 @@
+name: HyperCloud VM Guest Services over Authenticated Worker Fabric
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-hypercloud-virtualization-v1
+    paths:
+      - "experiments/hypercloud/guest_network.py"
+      - "experiments/hypercloud/guest_tcp_echo.c"
+      - "experiments/hypercloud/qemu_microvm.py"
+      - "experiments/hypercloud/build_busybox_vm_image.sh"
+      - "experiments/hypercloud/qemu_guest_network_worker.py"
+      - "experiments/hypercloud/test_guest_network.py"
+      - "experiments/network_node/reverse_tcp_bridge.py"
+      - ".github/workflows/matrixflow-hypercloud-vm-guest-fabric.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hypercloud-vm-guest-fabric-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile and test typed guest network and authenticated routing
+        run: |
+          set -euo pipefail
+          bash -n experiments/hypercloud/build_busybox_vm_image.sh
+          python3 -m py_compile \
+            experiments/hypercloud/guest_network.py \
+            experiments/hypercloud/qemu_microvm.py \
+            experiments/hypercloud/qemu_guest_network_worker.py \
+            experiments/network_node/reverse_tcp_bridge.py
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_guest_network.py' -v
+          python3 -m unittest discover -s experiments/hypercloud -p 'test_qemu_microvm.py' -v
+          python3 experiments/network_node/routed_device_fabric_test.py
+          python3 experiments/network_node/reverse_tcp_bridge_resilience_test.py
+
+  controller:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create run-scoped controller certificate
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/hypercloud-controller.key" \
+            -out "$RUNNER_TEMP/hypercloud-controller.crt" \
+            -subj "/CN=hypercloud-vm-fabric-$GITHUB_RUN_ID" \
+            -addext "basicConstraints=critical,CA:FALSE" \
+            -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+            -addext "extendedKeyUsage=serverAuth"
+          chmod 600 "$RUNNER_TEMP/hypercloud-controller.key"
+      - name: Install temporary CI-only WebSocket ingress
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 \
+            -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+      - name: Run controller and require both guest routes
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8765 \
+            --no-autoupdate --loglevel info > "$RUNNER_TEMP/cloudflared.log" 2>&1 &
+          TUNNEL_PID=$!
+          cleanup() {
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            rm -f "$RUNNER_TEMP/hypercloud-controller.key"
+          }
+          trap cleanup EXIT
+          URL=""
+          for attempt in $(seq 1 90); do
+            URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' \
+              "$RUNNER_TEMP/cloudflared.log" | head -n 1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$URL" ]; then cat "$RUNNER_TEMP/cloudflared.log"; exit 1; fi
+          WS_URL="${URL/https:/wss:}/mfrpc"
+          python3 experiments/network_node/reverse_tcp_bridge.py controller \
+            --bind 127.0.0.1 --port 8765 \
+            --workers hc-vm-x86,hc-vm-arm \
+            --source-workers hc-vm-x86,hc-vm-arm \
+            --routes hc-vm-x86:hc-vm-arm,hc-vm-arm:hc-vm-x86 \
+            --expected-reports 2 \
+            --public-url "$WS_URL" \
+            --tls-cert "$RUNNER_TEMP/hypercloud-controller.crt" \
+            --tls-key "$RUNNER_TEMP/hypercloud-controller.key" \
+            --repo "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --branch "$GITHUB_REF_NAME" \
+            --head-sha "$GITHUB_SHA" \
+            --issue-number 526 \
+            --timeout 600 2>&1 | tee "$RUNNER_TEMP/hypercloud-vm-controller.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-vm-guest-controller-log
+          path: ${{ runner.temp }}/hypercloud-vm-controller.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  workers:
+    needs: preflight
+    name: workers (${{ matrix.node_id }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - node_id: hc-vm-x86
+            architecture: x86_64
+            runner: ubuntu-24.04
+            qemu_package: qemu-system-x86
+            target_worker: hc-vm-arm
+            target_address: 10.254.0.2
+          - node_id: hc-vm-arm
+            architecture: aarch64
+            runner: ubuntu-24.04-arm
+            qemu_package: qemu-system-arm
+            target_worker: hc-vm-x86
+            target_address: 10.254.0.1
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONPATH: experiments/hypercloud:experiments/network_node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install QEMU and guest image dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ${{ matrix.qemu_package }} busybox-static cpio gzip
+      - name: Boot guest VM with loopback-only echo service
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/hypercloud-vm-${{ matrix.architecture }}"
+          mkdir -p "$WORK"
+          python3 experiments/hypercloud/qemu_guest_network_worker.py start \
+            --architecture "${{ matrix.architecture }}" --workdir "$WORK" \
+            2>&1 | tee "$WORK/guest-start.log"
+          python3 - "$WORK/guest-network-ready.json" <<'PY'
+          import json,sys
+          item=json.load(open(sys.argv[1],encoding="utf-8"))
+          assert item["loopback_only"] and item["echo_verified"]
+          print("GUEST_HOST_PORT="+str(item["host_service_port"]))
+          PY
+      - name: Route authenticated peer traffic into the remote guest VM
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/hypercloud-vm-${{ matrix.architecture }}"
+          GUEST_PORT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["host_service_port"])' "$WORK/guest-network-ready.json")"
+          cleanup() {
+            python3 experiments/hypercloud/qemu_guest_network_worker.py stop \
+              --architecture "${{ matrix.architecture }}" --workdir "$WORK" || true
+          }
+          trap cleanup EXIT
+          python3 experiments/network_node/reverse_tcp_bridge.py worker \
+            --node-id "${{ matrix.node_id }}" \
+            --role peer \
+            --target-worker "${{ matrix.target_worker }}" \
+            --target-address "${{ matrix.target_address }}" \
+            --streams 1 \
+            --guest-service-port "$GUEST_PORT" \
+            --issue-number 526 \
+            --timeout 600 2>&1 | tee "$WORK/worker-fabric.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-vm-guest-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/hypercloud-vm-${{ matrix.architecture }}/guest-start.log
+            ${{ runner.temp }}/hypercloud-vm-${{ matrix.architecture }}/worker-fabric.log
+            ${{ runner.temp }}/hypercloud-vm-${{ matrix.architecture }}/guest-network-ready.json
+            ${{ runner.temp }}/hypercloud-vm-${{ matrix.architecture }}/logs/*.serial.log
+          if-no-files-found: ignore
+          retention-days: 7
