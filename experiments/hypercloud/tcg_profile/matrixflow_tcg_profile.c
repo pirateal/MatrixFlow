@@ -16,6 +16,7 @@ typedef struct block_record {
     uint64_t executions;
     uint64_t *insn_pc;
     char **disasm;
+    char **bytes_hex;
     struct block_record *next;
 } block_record;
 
@@ -64,7 +65,9 @@ static void block_translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
     record->insns = n;
     record->insn_pc = calloc(n, sizeof(*record->insn_pc));
     record->disasm = calloc(n, sizeof(*record->disasm));
-    if (record->insn_pc != NULL && record->disasm != NULL) {
+    record->bytes_hex = calloc(n, sizeof(*record->bytes_hex));
+    if (record->insn_pc != NULL && record->disasm != NULL &&
+        record->bytes_hex != NULL) {
         for (i = 0; i < n; ++i) {
             struct qemu_plugin_insn *insn = qemu_plugin_tb_get_insn(tb, i);
             char *text = insn != NULL ? qemu_plugin_insn_disas(insn) : NULL;
@@ -73,12 +76,28 @@ static void block_translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
                 record->disasm[i] = strdup(text);
                 g_free(text);
             }
+            if (insn != NULL) {
+                const uint8_t *data = qemu_plugin_insn_data(insn);
+                size_t size = qemu_plugin_insn_size(insn);
+                if (data != NULL && size > 0 && size <= 16) {
+                    size_t j;
+                    record->bytes_hex[i] = malloc(size * 2 + 1);
+                    if (record->bytes_hex[i] != NULL) {
+                        for (j = 0; j < size; ++j) {
+                            snprintf(record->bytes_hex[i] + j * 2, 3,
+                                     "%02x", data[j]);
+                        }
+                    }
+                }
+            }
         }
     } else {
         free(record->insn_pc);
         free(record->disasm);
+        free(record->bytes_hex);
         record->insn_pc = NULL;
         record->disasm = NULL;
+        record->bytes_hex = NULL;
     }
 
     pthread_mutex_lock(&blocks_lock);
@@ -120,6 +139,8 @@ static void plugin_exit(qemu_plugin_id_t id, void *userdata)
             fprintf(out, "{\"pc\":\"0x%" PRIx64 "\",\"disasm\":",
                     record->insn_pc != NULL ? record->insn_pc[i] : 0);
             json_string(out, record->disasm != NULL ? record->disasm[i] : "");
+            fputs(",\"bytes\":", out);
+            json_string(out, record->bytes_hex != NULL ? record->bytes_hex[i] : "");
             fputc('}', out);
         }
         fputs("]}\n", out);
@@ -145,6 +166,12 @@ static void plugin_exit(qemu_plugin_id_t id, void *userdata)
                 free(record->disasm[i]);
             }
         }
+        if (record->bytes_hex != NULL) {
+            for (i = 0; i < record->insns; ++i) {
+                free(record->bytes_hex[i]);
+            }
+        }
+        free(record->bytes_hex);
         free(record->disasm);
         free(record->insn_pc);
         free(record);
