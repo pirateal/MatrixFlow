@@ -97,14 +97,18 @@ def main():
     p.add_argument("--minutes",type=int,default=25)
     p.add_argument("--timeout",type=int,default=900)
     a=p.parse_args()
-    token=os.environ.get("MATRIXFLOW_WORKER_TOKEN","")
-    client=RelayClient(a.url,token)
+    bootstrap_token=os.environ.get("MATRIXFLOW_WORKER_TOKEN","")
+    client=RelayClient(a.url,bootstrap_token)
     if not a.worker_id or len(a.worker_id)>80: raise SystemExit("invalid worker id")
     tags=urllib.request.urlopen(endpoint(a.ollama_url,"/api/tags"),timeout=5)
     tags.close()
     registered=client.post("/api/v1/worker/register",{
       "worker_id":a.worker_id,"role":a.role,"model":a.model})
-    print("WORKER_REGISTERED",json.dumps(registered),flush=True)
+    session_token=registered.get("agent",{}).get("session_token","")
+    if len(session_token)<32: raise RuntimeError("controller did not issue a worker session credential")
+    client.token=session_token
+    print("WORKER_REGISTERED",json.dumps({"worker_id":a.worker_id,"role":a.role,
+      "model":a.model,"status":"online","session_auth":"per-worker"}),flush=True)
     deadline=time.monotonic()+max(1,min(a.minutes,35))*60
     completed=0
     while time.monotonic()<deadline:
