@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: matrixflow-claude-code-two-runner-lab-v1
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   controller:
@@ -164,7 +164,7 @@ jobs:
   worker:
     name: Runner 2 - independent CPU worker
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -190,14 +190,14 @@ jobs:
           test "$FOUND" -eq 1
           cat rendezvous/endpoint.env >> "$GITHUB_ENV"
       - name: Run authenticated worker agent
-        timeout-minutes: 42
+        timeout-minutes: 52
         run: |
           set -euo pipefail
           export MF_WORKER_ROOT="$GITHUB_WORKSPACE/worker-workspace"
-          timeout 2400s python3 experiments/claude_two_runner/worker_agent.py > evidence/worker-agent.log 2>&1 &
+          timeout 3000s python3 experiments/claude_two_runner/worker_agent.py > evidence/worker-agent.log 2>&1 &
           PID=$!
           echo "$PID" > /tmp/worker-agent.pid
-          sleep 2390
+          sleep 2990
           kill "$PID" 2>/dev/null || true
       - name: Upload worker diagnostics
         if: always()
