@@ -1025,7 +1025,7 @@ def make_handler(
                         return
                     prompt = bounded_text(data.get("prompt"), "prompt", 6000)
                     worker_id = data.get("worker_id") or None
-                    result = worker_pool.create_job(prompt, worker_id)
+                    result = worker_pool.create_job(prompt, worker_id, data.get("history", []))
                     self._send(202, {"job": result})
                     return
                 if self.path == "/api/v1/tasks":
