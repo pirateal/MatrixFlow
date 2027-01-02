@@ -28,9 +28,11 @@ The \`ca3d.py\` module contains:
 
 The current partitioned runner is a single-process transport simulator: it
 models independent subdomains and halo exchange, but does not yet claim that
-the blocks are executing on separate networked machines. The next stage will
-replace the in-process block exchange with MatrixFlow HyperCloud worker
-messages while preserving the same partition and verification contract.
+the blocks are executing on separate networked machines. A CPU-only HyperCloud
+worker task now accepts one packed-FP4 halo and returns one packed-FP4 updated
+partition, with a size-limited and digest-checked message contract. The next
+stage is to connect the coordinator to the authenticated gateway so those
+partition tasks execute on actual remote x86/ARM workers.
 
 ## Run locally
 
@@ -46,12 +48,15 @@ separate from the partitioned implementation.
 ## HyperCloud roadmap
 
 1. **Core correctness:** exact serial-versus-partitioned equivalence.
-2. **Worker execution:** send partition tasks to CPU-only HyperCloud workers.
-3. **Network halo exchange:** exchange six boundary faces between workers at
-   every generation; use the existing authenticated MatrixFlow transport.
-4. **Federation:** distribute blocks across two HyperCloud groups and measure
+2. **Worker execution:** run the new `matrixflow.ca3d.partition_step` task on
+   CPU-only HyperCloud x86/ARM workers.
+3. **Coordinator transport:** submit packed halo messages through the existing
+   authenticated gateway and collect digest-verified partition results.
+4. **Network halo exchange:** exchange six boundary faces between workers at
+   every generation using the existing authenticated MatrixFlow transport.
+5. **Federation:** distribute blocks across two HyperCloud groups and measure
    cross-cloud traffic separately.
-5. **Scaling and resilience:** compare 1/2/4/8 workers, reassign a failed
+6. **Scaling and resilience:** compare 1/2/4/8 workers, reassign a failed
    partition, and verify the final global SHA-256 digest.
 
 No CUDA or GPU runtime is used.
