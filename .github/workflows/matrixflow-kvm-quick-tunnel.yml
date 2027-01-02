@@ -154,7 +154,7 @@ jobs:
             echo "- Password: stored in the short-lived `matrixflow-kvm-ssh-credentials` artifact (not printed in public logs)."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish KVM guest web page through Cloudflare Quick Tunnel
+      - name: Publish verified KVM guest web page through Cloudflare Quick Tunnel
         run: |
           set -Eeuo pipefail
           ROOT="$(cat "$RUNNER_TEMP/matrixflow-kvm-quick-root")"
