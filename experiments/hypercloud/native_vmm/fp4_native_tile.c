@@ -5,26 +5,43 @@
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
     size_t n = (size_t)strtoull(argv[1], NULL, 10);
-    unsigned seed = (unsigned)strtoul(argv[2], NULL, 10);
-    if (!n || n > 20000000u) return 2;
-    uint64_t hash = UINT64_C(1469598103934665603);
-    unsigned long long sum = 0, carries = 0;
-    uint8_t packed = 0;
-    for (size_t i = 0; i < n; ++i) {
-        uint8_t a = (uint8_t)((i * 17u + seed * 3u + (i >> 4)) & 15u);
-        uint8_t b = (uint8_t)((i * 29u + seed * 7u + (i >> 3)) & 15u);
-        uint8_t value = gatealu(a, b, 0);
-        sum += value;
-        carries += (unsigned)(a + b > 15u);
-        if ((i & 1u) == 0) packed = (uint8_t)(value << 4);
-        else {
-            packed |= value;
-            hash ^= packed;
-            hash *= UINT64_C(1099511628211);
-        }
+    uint32_t seed = (uint32_t)strtoul(argv[2], NULL, 10);
+    if (!n || n > 1048576u) return 2;
+    if (!check_gates() || !check_cpu()) {
+        fprintf(stderr, "FP4 fabric exhaustive logic/CPU checks failed\\n");
+        return 3;
     }
-    if (n & 1u) { hash ^= packed; hash *= UINT64_C(1099511628211); }
-    printf("{\"cells\":%zu,\"seed\":%u,\"sum\":%llu,\"carry_count\":%llu,\"packed_fnv1a64\":\"%016" PRIx64 "\"}\n",
-           n, seed, sum, carries, hash);
+    uint8_t *output = (uint8_t *)calloc(n, sizeof(uint8_t));
+    if (!output) return 4;
+    double elapsed = 0.0;
+    int rc = matrixflow_fp4_compute_shard(0, n, seed, 3, 1, output, &elapsed);
+    if (rc != 0) {
+        free(output);
+        fprintf(stderr, "matrixflow_fp4_compute_shard failed: %d\\n", rc);
+        return 5;
+    }
+    unsigned long long sum = 0, carries = 0;
+    for (size_t i = 0; i < n; ++i) {
+        uint8_t a = (uint8_t)(fp4_sample(i, seed, UINT32_C(0x243f6a88)) & 15u);
+        uint8_t b = (uint8_t)(fp4_sample(i, seed, UINT32_C(0x85a308d3)) & 15u);
+        uint8_t op = (uint8_t)(fp4_sample(i, seed, UINT32_C(0x13198a2e)) & 3u);
+        uint8_t expected = refalu(a, b, op);
+        if (output[i] != expected) {
+            fprintf(stderr, "reference mismatch at %zu: got=%u expected=%u\\n",
+                    i, output[i], expected);
+            free(output);
+            return 6;
+        }
+        sum += output[i];
+        if (op == 0u && (unsigned)a + (unsigned)b > 15u) carries++;
+    }
+    uint64_t digest = hash8(output, n);
+    printf("{\\"cells\\":%zu,\\"seed\\":%" PRIu32
+           ",\\"sum\\":%llu,\\"carry_count\\":%llu,"
+           "\\"fnv1a64\\":\\"%016" PRIx64 "\\","
+           "\\"fabric_checks\\":true,\\"cpu_model_checks\\":true,"
+           "\\"reference_match\\":true,\\"kernel_seconds\\":%.9f}\\n",
+           n, seed, sum, carries, digest, elapsed);
+    free(output);
     return 0;
 }
