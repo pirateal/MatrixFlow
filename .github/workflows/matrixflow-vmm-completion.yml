@@ -38,7 +38,7 @@ jobs:
       - name: Build and test transactional guest-state reference harness
         working-directory: experiments/hypercloud/tcg_profile
         run: |
-          cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \\
+          cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
             -DMATRIXFLOW_GUEST_STATE_TEST matrixflow_guest_state_txn.c \
             -o matrixflow-guest-state-txn-test
           ./matrixflow-guest-state-txn-test
