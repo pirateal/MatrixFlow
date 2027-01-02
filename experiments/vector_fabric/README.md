@@ -74,3 +74,26 @@ At 1080p in the large/overlapping profile, 256px tiles measured 1.25x on x86-64 
 This is the first evidence that tile binning can help: for scenes with many large, overlapping primitives, it avoids repeatedly testing every primitive in every horizontal band. At 4K, the 256px tile path beat the direct baseline in the large/overlapping profile on both architectures. Sparse scenes often did not benefit because binning and tile dispatch are additional overhead. Medium scenes were near break-even.
 
 This is not evidence that distributed rendering is faster, and the scene set is still limited to rectangles and ellipses. The current renderer deliberately keeps painter's order and exclusive tile ownership to make exact output comparison possible. The next local optimization should be a persistent worker pool and more representative vector workloads before adding network costs.
+
+
+## Stage 3: persistent CPU worker pool
+
+`vector_fabric_pool.cpp` introduces a reusable C++17 worker pool. Worker threads are created once, sleep on a condition variable between frame jobs, and are reused to process tile IDs through an atomic work index. A frame dispatch is synchronous: the caller waits until every worker has completed its assigned tiles before reading the framebuffer or submitting another frame.
+
+The pool benchmark compares three paths on identical deterministic scenes:
+
+1. Direct horizontal-band rendering with threads created for each frame.
+2. Tile-binned rendering with threads created for each frame.
+3. Tile-binned rendering using the persistent pool.
+
+The CSV separates tile-list construction (`bin_ms`), persistent-pool tile execution (`pool_render_ms`), and their sum (`pool_total_ms`). It also reports thread-per-frame tile time, direct baseline time, pool startup cost, tile occupancy, reference count and exact output checksum. Pool startup is a one-time cost, not silently added to each steady-state frame; include it separately when evaluating short-lived workloads. The test renders multiple frames through the same pool and checks every result against the direct baseline.
+
+Run locally:
+
+```sh
+g++ -O3 -DNDEBUG -std=c++17 -pthread experiments/vector_fabric/vector_fabric_pool.cpp -o vector_fabric_pool
+./vector_fabric_pool --quick --threads 4 --reps 3
+./vector_fabric_pool --threads 4 --reps 7
+```
+
+GitHub Actions now compiles and tests this path on Ubuntu x86-64 and ARM64 and uploads a separate pool CSV for each architecture. Interpret results carefully: the pool path reuses worker threads, but the current experiment still rebuilds tile bins per scene and allocates a fresh framebuffer per frame. It does not yet prove an end-to-end rendering advantage. Next, use the results to decide whether to reuse bin storage, add cache-aware tile ordering, and then introduce a measured four-worker network experiment.
