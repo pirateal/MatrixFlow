@@ -7,7 +7,7 @@ on:
       - docs/PROJECTION_INTELLIGENCE_PIL001.md
       - .github/workflows/matrixflow-projection-intelligence.yml
   pull_request:
-    branches: [matrixflow-projection-intelligence-v1]
+    branches: [main]
     paths:
       - experiments/projection_intelligence/**
       - docs/PROJECTION_INTELLIGENCE_PIL001.md
