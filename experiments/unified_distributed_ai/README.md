@@ -70,7 +70,8 @@ shared_key = os.environ["MF_SHARED_KEY"]
 transfer_plan(manifest, plan, {w["worker_id"]: w for w in workers}, files, shared_key)
 \`\`\`
 Each shard is SHA-256 verified before transfer and again on retrieval. The worker stores
-chunks by content hash and atomically writes them to disk. This moves model bytes to
+chunks by content hash and atomically writes them to disk. Re-running a transfer verifies
+and skips chunks already present, so interrupted transfers can resume idempotently. This moves model bytes to
 assigned workers; the plan does not yet inject arbitrary shards into a model runtime.
 
 ## Existing inference engines and native kernels
