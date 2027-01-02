@@ -10,7 +10,6 @@ from projection_block_lab import (
     to_block_grid,
 )
 from projection_structure_lab import (
-    bind,
     phase_code,
     phase_projection,
     similarity,
