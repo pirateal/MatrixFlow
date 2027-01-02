@@ -25,9 +25,12 @@ class WorkerPoolTests(unittest.TestCase):
 
     def test_worker_claims_and_streams_job(self):
         self.pool.register("a1","reviewer","tiny")
-        job=self.pool.create_job("say hello","a1")
+        history=[{"role":"user","content":"Remember the previous design."},
+                 {"role":"assistant","content":"I will keep that context."}]
+        job=self.pool.create_job("say hello","a1",history)
         claimed=self.pool.claim("a1")
         self.assertEqual(claimed["job_id"],job["job_id"])
+        self.assertEqual(claimed["history"],history)
         self.pool.append_chunk("a1",job["job_id"],"hello ")
         self.pool.append_chunk("a1",job["job_id"],"world")
         snapshot=self.pool.get_job(job["job_id"],0)
