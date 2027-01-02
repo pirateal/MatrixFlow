@@ -241,3 +241,14 @@ Latest full qualification including the optional systemd/seccomp service-profile
 ## ABI mutation-fuzz qualification — 2027-01-02
 
 A deterministic one-million-iteration byte-mutation regression now exercises the ABI header and memory-slot validators. The harness checks that every accepted mutated structure still satisfies all validator invariants and runs under AddressSanitizer and UndefinedBehaviorSanitizer as part of `make test`. The two-architecture CI qualification [53252361403](https://github.com/pirateal/MatrixFlow/actions/runs/53252361403) passed with this test included. This is deterministic mutation regression coverage, not coverage-guided fuzzing; hardware KVM execution remains pending.
+
+
+## vCPU run deadlines and ABI fuzzing — 2027-01-02
+
+Each native `KVM_RUN` ioctl is now guarded by a two-second wall-clock deadline. The single-threaded control service temporarily installs a SIGALRM handler, arms ITIMER_REAL, and relies on signal interruption of KVM_RUN; timeout returns `-ETIMEDOUT`. The timer is disarmed and the prior signal action restored before returning. A mock regression intentionally blocks in the KVM_RUN shim and verifies deadline cancellation. This process-wide timer is not suitable unchanged for a future multithreaded control daemon; that evolution requires per-vCPU cancellation.
+
+The Clang libFuzzer target `fuzz_protocol_libfuzzer.c` covers ABI header, command-size and memory-slot field validation under ASan/UBSan. The workflow runs 50,000 mutations on each architecture. It does not yet fuzz the full socket read/dispatch/VM-state machine.
+
+The CI workflow now installs the service unit and binary into the ephemeral runner and runs `systemd-analyze verify` on both architectures. This validates unit syntax only; actual activation, KVM device permissions, service behavior and security review on dedicated target hosts remain mandatory before production use.
+
+Latest successful qualification including the timeout and libFuzzer changes: [run 53253650180](https://github.com/pirateal/MatrixFlow/actions/runs/53253650180). Real KVM hardware execution remains pending.
