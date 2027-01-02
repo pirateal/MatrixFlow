@@ -96,6 +96,7 @@
  let token = sessionStorage.getItem("mf_assistant_token") || "";
  let selectedTask = null;
  let currentTask = null;
+ let lastSpokenMessageId = null;
  let pollHandle = null;
  let recognition = null;
  let lastEventCount = 0;
@@ -238,6 +239,10 @@
   $("taskState").textContent=currentTask.status;
   $("chatInput").disabled=false;$("sendChat").disabled=false;
   renderMessages(data.messages||[]);renderPlan(currentTask);renderEvents(data.events||[]);
+  const latestAssistant=(data.messages||[]).slice().reverse().find(m=>m.role==="assistant"&&m.status==="complete");
+  if(latestAssistant&&$("ttsToggle").checked&&latestAssistant.id!==lastSpokenMessageId){
+   lastSpokenMessageId=latestAssistant.id;say(latestAssistant.content);
+  }
  }
  async function createTask(){
   const prompt=$("newPrompt").value.trim();if(!prompt)return;
@@ -282,10 +287,11 @@
   if(recognition){try{recognition.stop()}catch{}}
   recognition=new SR();recognition.lang="en-AU";recognition.interimResults=true;recognition.continuous=false;
   recognition.onstart=()=>{$("voiceState").textContent="Listening…"};
+  const target=selectedTask?$("chatInput"):$("newPrompt");
   recognition.onresult=event=>{
    let text="";
    for(let i=0;i<event.results.length;i++)text+=event.results[i][0].transcript;
-   $("chatInput").value=text;
+   target.value=text;
   };
   recognition.onerror=event=>{$("voiceState").textContent="Mic error: "+event.error};
   recognition.onend=()=>{$("voiceState").textContent="Voice idle"};
