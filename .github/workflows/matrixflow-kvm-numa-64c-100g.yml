@@ -1,0 +1,38 @@
+name: MatrixFlow KVM 64-vCPU 100-GiB NUMA Architecture Probe
+
+on:
+  push:
+    branches: [matrixflow-kvm-numa-64c-100g-lab-v1]
+    paths:
+      - "experiments/hypercloud/kvm_numa_64c_100g_probe.sh"
+      - ".github/workflows/matrixflow-kvm-numa-64c-100g.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qemu-topology-probe:
+    name: QEMU KVM/TCG NUMA and cross-architecture probes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU system emulators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-arm qemu-system-misc
+      - name: Run MatrixFlow virtual NUMA probes
+        run: |
+          chmod +x experiments/hypercloud/kvm_numa_64c_100g_probe.sh
+          experiments/hypercloud/kvm_numa_64c_100g_probe.sh
+      - name: Upload topology report and QEMU logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-numa-64c-100g-report
+          path: |
+            matrixflow-kvm-numa-report.txt
+            ${{ runner.temp }}/matrixflow-kvm-numa-lab/*.log
+          if-no-files-found: warn
+          retention-days: 14
