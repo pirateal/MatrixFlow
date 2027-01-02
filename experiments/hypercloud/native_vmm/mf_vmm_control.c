@@ -1,0 +1,124 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/kvm.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include "mf_vmm_abi.h"
+
+static int read_full(int fd, void *buffer, size_t length) {
+    uint8_t *p = buffer;
+    size_t done = 0;
+    while (done < length) {
+        ssize_t n = read(fd, p + done, length - done);
+        if (n == 0) return done == 0 ? 0 : -1;
+        if (n < 0) { if (errno == EINTR) continue; return -1; }
+        done += (size_t)n;
+    }
+    return 1;
+}
+static int write_full(int fd, const void *buffer, size_t length) {
+    const uint8_t *p = buffer;
+    size_t done = 0;
+    while (done < length) {
+        ssize_t n = write(fd, p + done, length - done);
+        if (n < 0) { if (errno == EINTR) continue; return -1; }
+        if (n == 0) return -1;
+        done += (size_t)n;
+    }
+    return 0;
+}
+static uint64_t capabilities(void) {
+    uint64_t caps = MF_VMM_ABI_CAP_MEMORY_SLOTS;
+#if defined(__x86_64__)
+    caps |= MF_VMM_ABI_CAP_X86_64 | MF_VMM_ABI_CAP_PIO;
+#elif defined(__aarch64__)
+    caps |= MF_VMM_ABI_CAP_ARM64 | MF_VMM_ABI_CAP_MMIO;
+#endif
+    int fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (fd >= 0) {
+        int version = ioctl(fd, KVM_GET_API_VERSION, 0);
+        if (version == KVM_API_VERSION) caps |= MF_VMM_ABI_CAP_KVM;
+        close(fd);
+    }
+    return caps;
+}
+static int serve_client(int fd) {
+    struct mf_vmm_abi_request request;
+    int got = read_full(fd, &request, sizeof(request));
+    if (got <= 0) return got == 0 ? 0 : -1;
+    struct mf_vmm_abi_result response;
+    memset(&response, 0, sizeof(response));
+    mf_vmm_abi_header_init(&response.header, request.header.command, sizeof(response));
+    if (!mf_vmm_abi_header_valid(&request.header, request.header.command, sizeof(request))) {
+        response.status = -EPROTO;
+    } else if (request.header.command == MF_VMM_ABI_CMD_QUERY) {
+        if (request.object_id != 0 || request.arg0 != 0 || request.arg1 != 0) {
+            response.status = -EINVAL;
+        } else {
+            response.status = 0;
+            response.value0 = capabilities();
+            response.value1 = MF_VMM_ABI_MAX_MEMORY_SLOTS;
+        }
+    } else {
+        /* Lifecycle commands are deliberately unavailable until their KVM
+           resource ownership and cleanup paths are implemented. */
+        response.status = -ENOTSUP;
+    }
+    return write_full(fd, &response, sizeof(response));
+}
+int main(int argc, char **argv) {
+    if (argc != 3 || strcmp(argv[1], "--serve") != 0) {
+        fprintf(stderr, "Usage: %s --serve SOCKET_PATH\n", argv[0]);
+        return 2;
+    }
+    const char *path = argv[2];
+    if (strlen(path) == 0 || strlen(path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+        fprintf(stderr, "invalid Unix socket path\n");
+        return 2;
+    }
+    struct stat st;
+    if (lstat(path, &st) == 0 || errno != ENOENT) {
+        fprintf(stderr, "refusing to replace an existing socket path\n");
+        return 1;
+    }
+    int server = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (server < 0) { perror("socket"); return 1; }
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, path, strlen(path) + 1u);
+    if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        chmod(path, S_IRUSR | S_IWUSR) < 0 || listen(server, 8) < 0) {
+        perror("bind/chmod/listen");
+        close(server);
+        unlink(path);
+        return 1;
+    }
+    printf("MATRIXFLOW_NATIVE_VMM_CONTROL_READY path=%s mode=0600\n", path);
+    fflush(stdout);
+    for (;;) {
+        int client = accept4(server, NULL, NULL, SOCK_CLOEXEC);
+        if (client < 0) { if (errno == EINTR) continue; perror("accept"); break; }
+#if defined(SO_PEERCRED)
+        struct ucred peer;
+        socklen_t peer_len = sizeof(peer);
+        if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0 ||
+            peer.uid != geteuid()) {
+            close(client);
+            continue;
+        }
+#endif
+        (void)serve_client(client);
+        close(client);
+    }
+    close(server);
+    unlink(path);
+    return 1;
+}
