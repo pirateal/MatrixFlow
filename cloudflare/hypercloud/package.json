@@ -1,0 +1,8 @@
+{
+  "name": "matrixflow-hypercloud-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}
