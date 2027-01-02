@@ -47,9 +47,9 @@ def encode_frame(*, key: bytes, run_id: str, generation: int, source: str,
         "sequence": sequence, "message_id": secrets.token_hex(16),
         "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
     }
-    header["hmac_sha256"] = hmac.new(key, _canonical(header) + b"\\n" + body,
+    header["hmac_sha256"] = hmac.new(key, _canonical(header) + b"\n" + body,
                                       hashlib.sha256).hexdigest()
-    return _canonical(header) + b"\\n" + body
+    return _canonical(header) + b"\n" + body
 
 
 @dataclass
@@ -64,7 +64,7 @@ class FrameReceiver:
     def decode(self, frame: bytes) -> tuple[dict, bytes]:
         if not isinstance(frame, (bytes, bytearray)) or len(frame) > MAX_FRAME_BYTES + 4096:
             raise ValueError("invalid_or_oversized_frame")
-        boundary = frame.find(b"\\n")
+        boundary = frame.find(b"\n")
         if boundary < 2:
             raise ValueError("malformed_frame_header")
         try:
@@ -92,7 +92,7 @@ class FrameReceiver:
             raise ValueError("frame_length_mismatch")
         if not hmac.compare_digest(header["sha256"], hashlib.sha256(body).hexdigest()):
             raise ValueError("frame_digest_mismatch")
-        expected = hmac.new(self.key, _canonical(header) + b"\\n" + body,
+        expected = hmac.new(self.key, _canonical(header) + b"\n" + body,
                             hashlib.sha256).hexdigest()
         if not isinstance(supplied_mac, str) or not hmac.compare_digest(supplied_mac, expected):
             raise ValueError("frame_authentication_failed")
