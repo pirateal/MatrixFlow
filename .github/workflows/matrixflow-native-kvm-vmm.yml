@@ -69,8 +69,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          socket_path="/tmp/matrixflow-vmm-smoke-$.sock"
-          log_path="/tmp/matrixflow-vmm-smoke-$.log"
+          socket_path="/tmp/matrixflow-vmm-smoke-$RANDOM.sock"
+          log_path="/tmp/matrixflow-vmm-smoke-$RANDOM.log"
           runuser -u matrixflow-vmm -- /usr/local/libexec/matrixflow/mf-vmm-control --serve "$socket_path" >"$log_path" 2>&1 &
           daemon_pid=$!
           cleanup() {
