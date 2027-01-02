@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 ROOT=Path(__file__).parent
 DB_PATH=Path(os.environ.get("MEET_DB",str(ROOT/"data"/"meet.sqlite3")))
 DB_PATH.parent.mkdir(parents=True,exist_ok=True)
-COOKIE="hypercloud_meet_session"
-TTL=1209600
+COOKIE="hypercloud_meet_guest"
+TTL=43200
 MAX_ROOM_PEERS=int(os.getenv("MAX_ROOM_PEERS","8"))
-app=FastAPI(title="HyperCloud Meet",version="0.1.0")
+app=FastAPI(title="HyperCloud Meet",version="0.2.0")
 app.mount("/assets",StaticFiles(directory=ROOT/"static"),name="assets")
 
 def db():
@@ -33,12 +33,8 @@ def user_token(token):
  return dict(r) if r else None
 def auth(req):
  u=user_token(req.cookies.get(COOKIE))
- if not u:raise HTTPException(401,"Please sign in")
+ if not u:raise HTTPException(401,"Guest session expired; reload to rejoin")
  return u
-class Auth(BaseModel):
- username:str=Field(min_length=3,max_length=24,pattern=r"^[a-zA-Z0-9_.-]+$")
- password:str=Field(min_length=10,max_length=128)
- display_name:str|None=Field(default=None,max_length=48)
 class Room(BaseModel): name:str=Field(min_length=2,max_length=48)
 def set_session(resp,uid):
  token=secrets.token_urlsafe(32)
@@ -47,7 +43,17 @@ def set_session(resp,uid):
 @app.get("/")
 async def home():return FileResponse(ROOT/"static"/"index.html")
 @app.get("/api/health")
-async def health():return {"ok":True,"service":"hypercloud-meet","version":app.version}
+async def health():return {"ok":True,"service":"hypercloud-meet","version":app.version,"access":"open-guest"}
+@app.post("/api/guest")
+async def guest(req:Request,resp:Response):
+ existing=user_token(req.cookies.get(COOKIE))
+ if existing:return {"user":existing}
+ uid=secrets.token_urlsafe(12); username="guest-"+secrets.token_hex(8); name="Guest "+secrets.token_hex(2).upper()
+ salt=secrets.token_bytes(16); random_secret=secrets.token_urlsafe(48)
+ with db() as c:
+  c.execute("INSERT INTO users VALUES(?,?,?,?,?,?)",(uid,username,name,salt,pw_hash(random_secret,salt),int(time.time())))
+ set_session(resp,uid)
+ return {"user":{"id":uid,"username":username,"display_name":name}}
 @app.get("/api/ice")
 async def ice(req:Request):
  auth(req)
@@ -55,29 +61,10 @@ async def ice(req:Request):
  servers=[{"urls":"stun:stun.l.google.com:19302"}]
  secret=os.getenv("TURN_SHARED_SECRET","")
  if urls and secret:
-  expiry=int(time.time())+43200
-  username=str(expiry)+":"+secrets.token_urlsafe(8)
+  expiry=int(time.time())+43200; username=str(expiry)+":"+secrets.token_urlsafe(8)
   credential=__import__("base64").b64encode(__import__("hmac").new(secret.encode(),username.encode(),hashlib.sha1).digest()).decode()
   servers.append({"urls":urls,"username":username,"credential":credential})
  return {"iceServers":servers}
-@app.post("/api/register")
-async def register(b:Auth,resp:Response):
- uid=secrets.token_urlsafe(12); salt=secrets.token_bytes(16); name=(b.display_name or b.username).strip()
- try:
-  with db() as c:c.execute("INSERT INTO users VALUES(?,?,?,?,?,?)",(uid,b.username.strip(),name,salt,pw_hash(b.password,salt),int(time.time())))
- except sqlite3.IntegrityError:raise HTTPException(409,"Username already exists")
- set_session(resp,uid);return {"user":{"id":uid,"username":b.username,"display_name":name}}
-@app.post("/api/login")
-async def login(b:Auth,resp:Response):
- with db() as c:r=c.execute("SELECT * FROM users WHERE username=?",(b.username.strip(),)).fetchone()
- if not r or not hmac.compare_digest(pw_hash(b.password,r["salt"]),r["password_hash"]):raise HTTPException(401,"Incorrect username or password")
- set_session(resp,r["id"]);return {"user":{"id":r["id"],"username":r["username"],"display_name":r["display_name"]}}
-@app.post("/api/logout")
-async def logout(req:Request,resp:Response):
- t=req.cookies.get(COOKIE)
- if t:
-  with db() as c:c.execute("DELETE FROM sessions WHERE token_hash=?",(digest(t),))
- resp.delete_cookie(COOKIE,path="/");return {"ok":True}
 @app.get("/api/me")
 async def me(req:Request):return {"user":auth(req)}
 @app.get("/api/rooms")
@@ -106,6 +93,10 @@ class Hub:
 hub=Hub()
 @app.websocket("/ws/{room_id}")
 async def socket(ws:WebSocket,room_id:str):
+ origin=ws.headers.get("origin","")
+ host=ws.headers.get("host","")
+ if origin and __import__("urllib.parse",fromlist=["urlparse"]).urlparse(origin).netloc!=host:
+  await ws.close(code=4403);return
  u=user_token(ws.cookies.get(COOKIE))
  if not u:await ws.close(code=4401);return
  with db() as c:r=c.execute("SELECT id FROM rooms WHERE id=?",(room_id,)).fetchone()
