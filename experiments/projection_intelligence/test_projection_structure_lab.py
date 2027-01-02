@@ -56,7 +56,7 @@ def test_global_and_local_relation_operators_are_distinct_and_finite() -> None:
     global_key = relation_key(
         subject, 0, "global_phase",
         dataset["global_relations"], dataset["local_kernels"],
-        dataset["local_feedback_masks"]
+        dataset["local_feedback_masks"], dataset["factorized_feedback"]
     )
     local_key = relation_key(
         subject, 0, "axis_local",
@@ -75,12 +75,12 @@ def test_single_fact_is_retrieved_by_both_operator_types() -> None:
     original_facts = dataset["facts"]
     dataset["facts"] = [(subject, relation, target)]
     candidates = np.asarray([item.ravel() for item in dataset["entities"]], dtype=np.complex64)
-    for method in ("global_phase", "axis_local", "axis_local_feedback"):
+    for method in ("global_phase", "axis_local", "axis_local_feedback", "axis_local_factorized"):
         memory, _ = build_memory(dataset, method)
         key = relation_key(
             dataset["entities"][subject], relation, method,
             dataset["global_relations"], dataset["local_kernels"],
-            dataset["local_feedback_masks"]
+            dataset["local_feedback_masks"], dataset["factorized_feedback"]
         )
         predicted, best, margin = retrieve(memory, key, candidates)
         assert predicted == target
@@ -100,6 +100,31 @@ def test_heterogeneous_local_feedback_is_finite_and_phase_projected() -> None:
     spectrum = np.fft.fftn(output)
     assert np.isfinite(output).all()
     assert np.allclose(np.abs(spectrum), 1.0, atol=1e-5)
+    assert abs(np.linalg.norm(output) - 1.0) < 1e-5
+
+
+def test_factorized_masks_use_less_storage_than_full_masks() -> None:
+    from projection_structure_lab import make_factorized_feedback_factors, make_local_feedback_masks
+    rng = np.random.default_rng(306)
+    shape = (8, 8, 8, 8)
+    full = make_local_feedback_masks(rng, shape)
+    factored = make_factorized_feedback_factors(rng, shape)
+    full_bytes = sum(left.nbytes + right.nbytes for left, right in full)
+    factor_bytes = sum(
+        vector.nbytes for left, right in factored for vector in (left + right)
+    )
+    assert factor_bytes < full_bytes / 10
+
+
+def test_factorized_local_feedback_is_finite_and_phase_projected() -> None:
+    from projection_structure_lab import axis_local_factorized_feedback, make_factorized_feedback_factors
+    rng = np.random.default_rng(307)
+    shape = (8, 8, 4, 4)
+    field = phase_code(rng, shape)
+    factors = make_factorized_feedback_factors(rng, shape)[2]
+    output = axis_local_factorized_feedback(field, factors, axis=2, iterations=3)
+    assert np.isfinite(output).all()
+    assert np.allclose(np.abs(np.fft.fftn(output)), 1.0, atol=1e-5)
     assert abs(np.linalg.norm(output) - 1.0) < 1e-5
 
 
