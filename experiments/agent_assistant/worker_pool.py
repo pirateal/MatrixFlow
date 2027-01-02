@@ -5,7 +5,7 @@ Workers initiate outbound HTTPS requests to the controller. No inbound worker po
 peer mesh, external queue broker, or third-party message service is required.
 """
 from __future__ import annotations
-import json, re, sqlite3, time, uuid
+import hashlib, json, re, secrets, sqlite3, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,7 +25,7 @@ class WorkerPool:
             CREATE TABLE IF NOT EXISTS pool_workers(
               worker_id TEXT PRIMARY KEY, role TEXT NOT NULL, model TEXT NOT NULL,
               status TEXT NOT NULL, last_seen REAL NOT NULL, current_job TEXT,
-              registered_at TEXT NOT NULL
+              registered_at TEXT NOT NULL, auth_token_hash TEXT
             );
             CREATE TABLE IF NOT EXISTS pool_jobs(
               job_id TEXT PRIMARY KEY, worker_id TEXT, prompt TEXT NOT NULL,
@@ -40,6 +40,9 @@ class WorkerPool:
             );
             CREATE INDEX IF NOT EXISTS ix_pool_chunks_job ON pool_chunks(job_id,id);
             """)
+            worker_columns={r["name"] for r in db.execute("PRAGMA table_info(pool_workers)").fetchall()}
+            if "auth_token_hash" not in worker_columns:
+                db.execute("ALTER TABLE pool_workers ADD COLUMN auth_token_hash TEXT")
             columns={r["name"] for r in db.execute("PRAGMA table_info(pool_jobs)").fetchall()}
             if "metrics_json" not in columns:
                 db.execute("ALTER TABLE pool_jobs ADD COLUMN metrics_json TEXT")
@@ -62,13 +65,24 @@ class WorkerPool:
             raise ValueError("role and model must be strings")
         role=role[:100].strip() or "specialist"
         model=model[:120].strip() or "unknown"
+        session_token=secrets.token_urlsafe(36)
+        token_hash=hashlib.sha256(session_token.encode()).hexdigest()
         with self.connect() as db:
-            db.execute("""INSERT INTO pool_workers(worker_id,role,model,status,last_seen,current_job,registered_at)
-              VALUES(?,?,?,'online',?,NULL,?)
+            db.execute("""INSERT INTO pool_workers(worker_id,role,model,status,last_seen,current_job,registered_at,auth_token_hash)
+              VALUES(?,?,?,'online',?,NULL,?,?)
               ON CONFLICT(worker_id) DO UPDATE SET role=excluded.role,model=excluded.model,
-              status='online',last_seen=excluded.last_seen""",
-              (worker_id,role,model,time.time(),now()))
-        return {"worker_id":worker_id,"role":role,"model":model,"status":"online"}
+              status='online',last_seen=excluded.last_seen,auth_token_hash=excluded.auth_token_hash""",
+              (worker_id,role,model,time.time(),now(),token_hash))
+        return {"worker_id":worker_id,"role":role,"model":model,"status":"online",
+                "session_token":session_token}
+
+    def authenticate_token(self, token: str) -> str | None:
+        if not isinstance(token,str) or len(token)<32:
+            return None
+        digest=hashlib.sha256(token.encode()).hexdigest()
+        with self.connect() as db:
+            row=db.execute("SELECT worker_id FROM pool_workers WHERE auth_token_hash=?",(digest,)).fetchone()
+        return row["worker_id"] if row else None
 
     def heartbeat(self, worker_id: str, job_id: str | None = None) -> bool:
         worker_id=self.valid_worker(worker_id)
