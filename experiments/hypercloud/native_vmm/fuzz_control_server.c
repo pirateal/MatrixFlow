@@ -38,7 +38,7 @@ static int fuzz_dispatch(const void *request, size_t request_size,
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0) return -1;
     int status = 0;
-    if (write_full(sockets[0], request, request_size) != 1 ||
+    if (write_full(sockets[0], request, request_size) != 0 ||
         shutdown(sockets[0], SHUT_WR) < 0 ||
         serve_client(sockets[1]) < 0 ||
         read_full(sockets[0], response, sizeof(*response)) != 1) {
