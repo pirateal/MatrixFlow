@@ -49,7 +49,7 @@ A release candidate is complete when:
 - [ ] Decide and document the fallback contract: QEMU TCG is the reference software engine; MatrixFlow is an optional experimental executor, not a transparent replacement for QEMU.
 - [ ] Add an explicit backend capability response: `kvm`, `qemu-tcg`, `matrixflow-experimental`, or `unsupported`, with reason and version.
 - [x] Add a bounded Linux-user guest workload runner using QEMU TCG that does not require `/dev/kvm`; real cross-ISA guest workload already runs on both architectures. Full-system guest fallback remains out of scope for this user-mode runner.
-- [ ] Verify fallback runner guest-visible output, exit status and deterministic checksum on both hosts; ARM64 host → x86-64 guest passed in run 53262367644, x86-64 host → AArch64 guest is still building.
+- [x] Verify fallback runner guest-visible output, exit status and deterministic checksum on both hosts; both cross-ISA directions passed in run 53262367644.
 - [ ] Test clean fallback when KVM is absent, inaccessible, or rejects VM creation.
 - [x] QEMU fallback wrapper explicitly reports `backend=qemu-tcg-user`, `scope=linux-user-process`, and `kvm_used=false`.
 - [ ] Add a documented CLI/API example that selects the backend and shows the resulting capability report.
@@ -139,4 +139,12 @@ A release candidate is complete when:
 - [x] Full Native VMM `make test` passed on x86-64 and ARM64 in run `53262252958`, including 50,000 protocol fuzz mutations, 100,000 control-server fuzz mutations, ASan/UBSan, ABI tests, control lifecycle tests, service-profile tests and end-to-end control tests. Hosted runners lacked usable KVM in this run, so guest KVM execution was explicitly skipped.
 - [x] Added an explicit QEMU TCG Linux-user fallback runner (`matrixflow_guest_runner.py`) and tests. It labels itself `qemu-tcg-user`, declares `kvm_used=false`, preserves the guest exit status and imposes a bounded timeout. The live QEMU fallback qualification is running in the latest profiling workflow.
 
-- [x] QEMU TCG Linux-user fallback unit tests and live guest execution passed on the ARM64 host (x86-64 guest): checksum `12129079218313585676`, exit code 0, report `backend=qemu-tcg-user`, `kvm_used=false` (run `53262367644`). The x86-64 host/AArch64 guest half of that run remains in progress.
+- [x] QEMU TCG Linux-user fallback live execution passed in both directions in run `53262367644`: x86-64 host/AArch64 guest and ARM64 host/x86-64 guest. Both returned checksum `12129079218313585676`, exit code 0, `backend=qemu-tcg-user`, `kvm_used=false`.
+
+ 
+## Conservative translated-block eligibility gate
+
+- [x] Added `matrixflow_tb_eligibility.py`: a fail-closed policy prototype that rejects memory, branches, flag-setting or unknown operations and never dispatches code.
+- [x] Added synthetic positive/negative policy tests for x86-64 and AArch64.
+- [x] Added profile-workflow validation that the hottest mixed-effect real guest TB remains on QEMU TCG. Live workflow qualification is pending run `53263296650`.
+- [ ] Implement a typed architectural-state ABI and transactional dispatch/rollback; the current eligibility label is not sufficient for execution.
