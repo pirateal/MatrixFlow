@@ -320,7 +320,7 @@ static int run_guest(void) {
 
     int mmap_size = ioctl(kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
     if (mmap_size < (int)sizeof(struct kvm_run)) {
-        fprintf(stderr, "KVM vCPU run mapping is smaller than struct kvm_run\\n");
+        fprintf(stderr, "KVM vCPU run mapping is smaller than struct kvm_run\n");
         goto cleanup;
     }
     run_size = (size_t)mmap_size;
