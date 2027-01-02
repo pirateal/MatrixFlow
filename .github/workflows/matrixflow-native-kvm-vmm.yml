@@ -78,7 +78,7 @@ jobs:
           sudo systemctl is-active --quiet matrixflow-native-vmm.service
           test -S /run/matrixflow-vmm/control.sock
           test "$(stat -c '%a' /run/matrixflow-vmm/control.sock)" = "600"
-          sudo runuser -u matrixflow-vmm -- python3 -c 'import socket,struct; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect("/run/matrixflow-vmm/control.sock"); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=s.recv(48); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[10]==32 and r[9] & 64; print("MATRIXFLOW_VMM_SYSTEMD_MANAGER_RUNTIME_PASS")'
+          sudo runuser -u matrixflow-vmm -- python3 -c 'import socket,struct; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect("/run/matrixflow-vmm/control.sock"); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=s.recv(48); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[3]==48 and r[9] & 64; print("MATRIXFLOW_VMM_SYSTEMD_MANAGER_RUNTIME_PASS")'
           sudo systemctl stop matrixflow-native-vmm.service
           sudo systemctl is-active --quiet matrixflow-native-vmm.service && exit 1 || true
           test ! -e /run/matrixflow-vmm/control.sock
@@ -106,7 +106,7 @@ jobs:
           test "$(stat -c '%a' "$socket_path")" = "600"
           server_pid="$(sudo pgrep -u matrixflow-vmm -x mf-vmm-control | head -n1 || true)"
           if [[ -z "$server_pid" ]]; then cat "$log_path"; exit 1; fi
-          sudo -u matrixflow-vmm -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=b""; d+=s.recv(48-len(d)); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[10]==32 and r[9] & 64; print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
+          sudo -u matrixflow-vmm -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=b""; d+=s.recv(48-len(d)); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[3]==48 and r[9] & 64; print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
           # Temporarily open the socket so the kernel peer-credential check,
           # rather than filesystem permissions alone, must reject another UID.
           sudo chmod 0666 "$socket_path"
