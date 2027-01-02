@@ -35,18 +35,9 @@ jobs:
         run: |
           ./matrixflow-guest-block-differential --iterations 2000
           ./matrixflow-guest-block-differential --iterations 10000
-      - name: Run Native VMM software qualification
+      - name: Run complete Native VMM software qualification
         working-directory: experiments/hypercloud/native_vmm
         run: |
           make clean
-          make all
-          make mock-test
-          make abi-test
-          make sanitized-test
-          make control-mock-test
-          make control-mock-sanitized-test
-          make control-test
-          make service-test
-          make e2e-test
-          ./build/mf-vmm --self-test
+          make test
           ./build/mf-vmm --probe
