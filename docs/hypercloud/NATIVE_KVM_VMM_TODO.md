@@ -52,10 +52,13 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
    - [x] Same-UID socket access, five-second client I/O deadlines, inode-checked socket cleanup, and kernel fd/mapping cleanup on process exit.
    - [x] Structured audit events for command success/failure, malformed sizes/truncated frames, peer rejection and accept errors (no guest payloads or backing tokens logged).
    - [x] Adversarial protocol tests for oversized declared lengths, invalid magic, unknown commands and post-rejection daemon recovery.
-   - [ ] Add coverage-guided protocol fuzzing and explicit vCPU wall-clock cancellation.
+   - [ ] Add coverage-guided fuzzing of the complete daemon socket/state-machine path.
+   - [x] Added a Clang libFuzzer target for ABI protocol headers and memory-slot fields, with ASan/UBSan and a 50,000-run smoke qualification on x86-64 and ARM64.
+   - [x] Added a two-second wall-clock bound to every KVM_RUN ioctl. SIGALRM interrupts a stalled KVM_RUN and returns -ETIMEDOUT; the mock suite verifies a deliberately non-returning KVM_RUN is interrupted. The daemon is single-threaded and the timeout uses process-wide ITIMER_REAL.
    - [x] Added a deterministic one-million-iteration ABI header/memory-slot validator mutation regression, built and run with AddressSanitizer and UndefinedBehaviorSanitizer (`make abi-fuzz-test`). This checks that every accepted mutated structure still satisfies the validator invariants; it is a regression harness, not coverage-guided fuzzing and not a substitute for socket-state-machine fuzzing.
    - [x] Added optional systemd service profile using dedicated `matrixflow-vmm` account, `kvm` supplementary group, `/dev/kvm`-only device access, AF_UNIX-only sockets, systemd seccomp syscall filtering, and filesystem/process hardening; four static profile tests are part of `make test`.
-   - [ ] Install and validate the service profile on real target hosts; it has not been deployed by CI. Do not accept arbitrary guest content until deployment and security review are complete.
+   - [x] Added CI installation of the unit and `systemd-analyze verify` syntax validation on both architecture runners.
+   - [ ] Install, activate and runtime-validate the service profile on real target hosts; it has not been deployed or started by CI. Do not accept arbitrary guest content until deployment and security review are complete.
    - Document that this prototype is not a production hypervisor and does not support untrusted guest images.
 
 ## Exit criteria for “end-to-end working”
@@ -151,3 +154,12 @@ Added `experiments/hypercloud/native_vmm/fuzz_abi.c` and wired it into the norma
 ## Latest qualification after ABI mutation-fuzz addition
 
 [Run 53252361403](https://github.com/pirateal/MatrixFlow/actions/runs/53252361403) passed on Ubuntu x86-64 and ARM64 after the one-million-iteration ABI mutation regression was wired into `make test`. Both architecture jobs passed strict builds, KVM mocks, ASan/UBSan suites, the new ABI fuzz regression, Python control/client tests, service-profile static tests, capability-gated E2E, and HyperCloud worker integration. The hosted runners still did not provide usable `/dev/kvm`; physical guest execution and the opt-in self-hosted KVM jobs remain unqualified/skipped.
+
+
+## Wall-clock vCPU cancellation and coverage-guided ABI fuzzing — 2027-01-02
+
+The control service now bounds each `KVM_RUN` ioctl to two seconds. A temporary SIGALRM handler interrupts a stalled ioctl and maps the timeout to `-ETIMEDOUT`; the previous signal handler is restored and the timer is disarmed on return. The control mock deliberately blocks inside its mocked KVM_RUN and verifies that the deadline interrupts it. This is a process-wide timer and is intentionally scoped to the current single-threaded daemon architecture; if the service becomes multithreaded, replace this mechanism with per-vCPU cancellation/eventfd or an equivalent thread-safe design.
+
+Added `fuzz_protocol_libfuzzer.c`, a Clang libFuzzer entry point that mutates fixed-width ABI protocol headers and memory-slot fields under ASan/UBSan. The standard qualification runs 50,000 mutations per architecture. The successful two-architecture run [53253650180](https://github.com/pirateal/MatrixFlow/actions/runs/53253650180) reported libFuzzer coverage growth (x86-64: 15 coverage edges / 23 features; ARM64: 15 edges / 24 features), passed the mock timeout test, and completed the full CI jobs. This fuzzes ABI/frame validators, not the entire daemon socket/state machine; that broader fuzzing remains open.
+
+The workflow now also installs the service unit into the ephemeral runner and invokes `systemd-analyze verify` after creating the dedicated account/group and installing the control binary. This checks systemd's unit parser on both architectures; it does not activate the service, exercise /dev/kvm permissions, or replace real-host service deployment and runtime review.
