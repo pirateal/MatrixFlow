@@ -17,12 +17,14 @@ def run(cmd, timeout, log):
     return p.stdout, elapsed
 
 def rate(text, label):
+    # Anchor to the exact line label: "eval time" must not match the earlier
+    # "prompt eval time" line in llama.cpp's benchmark summary.
     patterns = [
-        rf"{re.escape(label)}[^\n]*?\(\s*([0-9]+(?:\.[0-9]+)?)\s+tokens per second\s*\)",
-        rf"{re.escape(label)}[^\n]*?([0-9]+(?:\.[0-9]+)?)\s*(?:tokens per second|t/s)",
+        rf"^\s*{re.escape(label)}\s*=.*?\(\s*([0-9]+(?:\.[0-9]+)?)\s+tokens per second\s*\)",
+        rf"^\s*{re.escape(label)}\s*=.*?([0-9]+(?:\.[0-9]+)?)\s*(?:tokens per second|t/s)",
     ]
     for pattern in patterns:
-        m = re.search(pattern, text, re.I)
+        m = re.search(pattern, text, re.I | re.M)
         if m:
             return float(m.group(1))
     return None
