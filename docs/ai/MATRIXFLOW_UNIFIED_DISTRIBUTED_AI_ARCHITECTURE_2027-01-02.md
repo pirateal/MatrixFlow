@@ -39,6 +39,24 @@ balances shard counts while respecting per-worker capacity.
 - Memory placement: immutable model shards receive explicit worker ownership and can
   be transferred to worker content-addressed stores with integrity verification.
 
+## Qualification — run 53276165477
+
+[GitHub Actions run 53276165477](https://github.com/pirateal/MatrixFlow/actions/runs/53276165477) completed successfully:
+- Ubuntu x86_64: compile and full mutual-TLS two-worker fabric qualification passed.
+- Ubuntu ARM64: compile and full mutual-TLS two-worker fabric qualification passed.
+- CPU Ollama: two independent Qwen2.5 0.5B model servers registered and served concurrent requests through MatrixFlow.
+
+The fabric qualification moved 20 unique content-addressed shards (160 bytes), verified
+all remote SHA-256 values, then repeated the transfer and skipped all 20 already-present
+chunks. It also recovered the worker registry from SQLite after constructing a fresh
+controller instance against the same database.
+
+The real-model test's latest warm trial measured 0.418 s for two sequential requests
+and 0.266 s for two concurrent requests (1.574x request-throughput ratio) on the same
+GitHub-hosted runner. Earlier runs varied from 0.838x to 1.167x. These are small-sample
+plumbing measurements on two model processes sharing one physical host, not proof of
+a stable distributed speedup. A multi-runner benchmark is still required.
+
 ## Qualification
 The x86_64 and ARM64 workflow validates registration and worker-to-controller plus
 controller-to-worker mutual TLS, authenticated dispatch, packed
@@ -49,6 +67,9 @@ independent replicas and verifies concurrent requests are routed to both nodes.
 
 This does not prove a model larger than one worker can yet be loaded into a transformer
 runtime from the distributed shards. It proves shard ownership, transfer and integrity.
+The reference top-k MoE path does not yet extract expert weights from a real checkpoint.
+The existing llama.cpp four-worker RPC workflow remains a separate dense-model backend
+experiment rather than a fully integrated scheduler path.
 A real model-runtime adapter is still required for that final capacity objective.
 
 ## Security
