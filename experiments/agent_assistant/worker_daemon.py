@@ -29,7 +29,7 @@ class RelayClient:
         raw=json.dumps(body).encode() if body is not None else None
         req=urllib.request.Request(endpoint(self.base,path),data=raw,method=method,
           headers={"Authorization":"Bearer "+self.token,"Content-Type":"application/json","Accept":"application/json",
-                   "User-Agent":"MatrixFlow-Agent-Worker/1.0"})
+                   "User-Agent":"curl/8.5.0"})
         try:
             with urllib.request.urlopen(req,timeout=self.timeout) as response:
                 data=response.read(256*1024+1)
