@@ -18,6 +18,31 @@ available after deployment if the Cloudflare account has Workers enabled.
 - **Not deployed:** no Cloudflare Worker/D1, GitHub App, hostname, production secret, AI credential, or live external task execution has been configured.
 - The runner workflow is now present on the default branch, satisfying GitHub's `workflow_dispatch` requirement. The public API still needs its Cloudflare and GitHub App configuration.
 
+## Guided bootstrap (recommended)
+
+After creating and installing the dedicated GitHub App described below, run
+this from the MatrixFlow repository root on a machine with Node.js, Python 3,
+OpenSSL, and Wrangler's Cloudflare login completed:
+
+```sh
+bash cloudflare/hypercloud/deploy-free.sh
+```
+
+The script checks Wrangler authentication, creates the D1 database if the
+configuration still has its placeholder ID, applies the schema, prompts for
+the GitHub App IDs and PEM file, generates fresh provisioning/callback secrets,
+stores Worker secrets, and deploys the Worker. Give the script an absolute path
+to the PEM file. It prints the one-time provisioning secret and callback secret
+at the end; save them in a password manager and do not paste them into chat.
+It also prints the deployed `workers.dev` URL. Add that URL and the callback
+secret to the GitHub repository Actions secrets as described below.
+
+The script updates the local `wrangler.toml` with the D1 database ID. Keep
+that non-secret configuration change in the MatrixFlow branch after deployment.
+Re-running the script reuses the configured D1 database and refreshes secrets;
+do not rerun casually after provisioning AI identities because it rotates the
+admin and callback credentials.
+
 ## GitHub App (operator setup)
 
 Create a dedicated GitHub App for MatrixFlow HyperCloud. Install it only on
