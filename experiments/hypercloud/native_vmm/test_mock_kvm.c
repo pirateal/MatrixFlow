@@ -194,8 +194,9 @@ static int run_mock_case(unsigned int bad_exit) {
         }
 #endif
     } else {
-        if (rc == 0 || mock_run_count != 1) {
-            fprintf(stderr, "Malformed guest exit was not rejected (rc=%d, runs=%u)\n",
+        unsigned int expected_runs = bad_exit == 3u ? 0u : 1u;
+        if (rc == 0 || mock_run_count != expected_runs) {
+            fprintf(stderr, "Malformed KVM input was not rejected (rc=%d, runs=%u)\n",
                     rc, mock_run_count);
             return 1;
         }
