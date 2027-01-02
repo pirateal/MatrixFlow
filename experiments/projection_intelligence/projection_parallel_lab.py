@@ -184,7 +184,8 @@ def run_worker(shard_index: int, arch: str, library_path: Path,
                     "local_update_one_pass_median_seconds": local_seconds,
                     "end_to_end_two_pass_median_seconds": full_seconds,
                     "speed_ratio_vs_numpy_reference": reference_seconds / max(full_seconds, 1e-15),
-                    "speedup_vs_single_thread_same_tile": None,
+                    "local_update_speedup_vs_single_thread": None,
+                    "end_to_end_speedup_vs_single_thread": None,
                     "relative_output_error": relative_error,
                     "dynamic_mask_arrays_bytes": 0,
                     "dynamic_index_neighbour_arrays_bytes": 0,
@@ -193,7 +194,11 @@ def run_worker(shard_index: int, arch: str, library_path: Path,
         for row in rows:
             peers = [x for x in rows if x["tile_size"] == row["tile_size"] and x["threads"] == 1]
             if peers:
-                row["speedup_vs_single_thread_same_tile"] = (
+                row["local_update_speedup_vs_single_thread"] = (
+                    peers[0]["local_update_one_pass_median_seconds"]
+                    / row["local_update_one_pass_median_seconds"]
+                )
+                row["end_to_end_speedup_vs_single_thread"] = (
                     peers[0]["end_to_end_two_pass_median_seconds"]
                     / row["end_to_end_two_pass_median_seconds"]
                 )
