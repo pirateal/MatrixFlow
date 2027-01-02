@@ -135,6 +135,12 @@ Measure full block wall time and throughput. A faster LUT primitive is not a per
 - A MatrixFlow TCG block backend is not itself KVM and does not create a missing host `/dev/kvm`.
 - The native KVM VMM and the MatrixFlow/QEMU execution backend are complementary paths, not competing claims.
 
-## Immediate next implementation target
+## Current implementation checkpoint — real-guest TCG profiler added
 
-Create a reproducible, real-guest TCG profiling workflow and a paired baseline report before changing QEMU's execution hot path. Reuse the existing `experiments/emulator_overlay/` implementations and their workflows; do not fork a duplicate FP4 evaluator or build a second full emulator.
+Added `experiments/hypercloud/tcg_profile/matrixflow_tcg_profile.c` and `guest_workload.c`, plus `.github/workflows/matrixflow-tcg-real-guest-profile.yml`. The workflow cross-compiles a static guest workload for the opposite ISA and runs it through QEMU user-mode TCG on both Ubuntu x86-64 and ARM64. The plugin records translated-block addresses, guest instruction counts and dynamic block execution counts.
+
+This is an instrumentation qualification experiment, not a full guest OS boot and not a MatrixFlow execution backend. The workflow and source are committed, but no hosted run result has yet been observed for this workflow. Do not treat the code as qualified until both jobs run and their artifacts are inspected. The workflow dispatch trigger is present; if the repository integration does not automatically trigger the workflow for API-created commits, it must be dispatched through an authorized Actions workflow-dispatch mechanism or by a normal branch push.
+
+Detailed experiment specification: `docs/hypercloud/MATRIXFLOW_TCG_GUEST_PROFILING.md`.
+
+Next: obtain a clean x86-64 and ARM64 profiler run, inspect hot-block artifacts, then add instruction-byte/disassembly metadata and identify blocks suitable for the existing MatrixFlow FP4 operation subset. Do not change QEMU's execution hot path before we have a reproducible profile and a differential correctness harness. Reuse the existing `experiments/emulator_overlay/` implementations; do not fork a duplicate FP4 evaluator or build a second full emulator.
