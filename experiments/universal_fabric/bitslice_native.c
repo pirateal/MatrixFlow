@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,7 +29,8 @@ static int test_luts(void){
         uint64_t a=0,b=0;
         for(unsigned lane=0;lane<64;lane++){
             unsigned av=(lane>>0)&1u,bv=(lane>>1)&1u;
-            if(av)a|=UINT64_C(1)<<lane;if(bv)b|=UINT64_C(1)<<lane;
+            if(av) a|=UINT64_C(1)<<lane;
+            if(bv) b|=UINT64_C(1)<<lane;
         }
         uint64_t got=lut2_bitslice(a,b,(uint8_t)t);
         for(unsigned lane=0;lane<64;lane++){
@@ -48,7 +50,9 @@ static int test_full_adder(void){
     uint64_t a=0,b=0,ci=0;
     for(unsigned lane=0;lane<64;lane++){
         unsigned x=lane&1u,y=(lane>>1)&1u,z=(lane>>2)&1u;
-        if(x)a|=UINT64_C(1)<<lane;if(y)b|=UINT64_C(1)<<lane;if(z)ci|=UINT64_C(1)<<lane;
+        if(x) a|=UINT64_C(1)<<lane;
+        if(y) b|=UINT64_C(1)<<lane;
+        if(z) ci|=UINT64_C(1)<<lane;
     }
     uint64_t s,c;full_adder_bitslice(a,b,ci,&s,&c);
     for(unsigned lane=0;lane<64;lane++){
