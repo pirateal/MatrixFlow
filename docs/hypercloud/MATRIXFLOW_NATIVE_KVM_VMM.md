@@ -209,10 +209,10 @@ The mock control suite creates two independent vCPUs in one VM, executes each, c
 
 ## Latest two-architecture CI — 2027-01-02
 
-[Run 53251491502](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944) passed on both Ubuntu x86-64 and ARM64 after the multi-vCPU control API, vCPU teardown tests, audit events and deterministic randomized protocol-header test were added. Each architecture passed strict compilation, native KVM mock tests, ASan/UBSan control mocks, 11 Python control/client tests, the capability-gated E2E test and three HyperCloud worker tests. The hosted runners still report KVM unavailable, and the optional self-hosted hardware jobs were skipped because no KVM-labeled self-hosted hosts were registered. This is software-path qualification only.
+[Run 53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944) passed on both Ubuntu x86-64 and ARM64 after the multi-vCPU control API, vCPU teardown tests, audit events and deterministic randomized protocol-header test were added. Each architecture passed strict compilation, native KVM mock tests, ASan/UBSan control mocks, 11 Python control/client tests, the capability-gated E2E test and three HyperCloud worker tests. The hosted runners still report KVM unavailable, and the optional self-hosted hardware jobs were skipped because no KVM-labeled self-hosted hosts were registered. This is software-path qualification only.
 
 
-The latest successful run [53251491502](https://github.com/pirateal/MatrixFlow/actions/runs/53251491502) also verifies that vCPU ID 16 is rejected while IDs 0 and 1 can be independently created, run and stopped, with VM teardown reclaiming an intentionally active third vCPU in the mocked control path.
+The latest successful run [53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985) also verifies that vCPU ID 16 is rejected while IDs 0 and 1 can be independently created, run and stopped, with VM teardown reclaiming an intentionally active third vCPU in the mocked control path.
 
 
 ## Optional unprivileged systemd deployment profile
@@ -233,3 +233,6 @@ sudo systemctl enable --now matrixflow-native-vmm.service
 The socket is created at `/run/matrixflow-vmm/control.sock` with mode 0600. The service checks peer UID, so the local worker client must run as the same dedicated `matrixflow-vmm` account. This service profile should be validated on the target Ubuntu/systemd version before deployment. It is an additional host boundary, not a claim that arbitrary guest code is safe to run.
 
 Four static profile tests are included in `make test` to ensure the unit retains its dedicated account, KVM-only device access, AF_UNIX restriction, syscall filter and filesystem protections.
+
+
+Latest full qualification including the optional systemd/seccomp service-profile tests is [run 53251704985](https://github.com/pirateal/MatrixFlow/actions/runs/53251704985): both architecture jobs passed, including 11 control/client tests, four service-profile tests and three HyperCloud worker tests. Real KVM hardware jobs were skipped because matching self-hosted KVM runners were not registered.
