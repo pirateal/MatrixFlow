@@ -24,8 +24,8 @@ int main(int argc, char **argv) {
     unsigned long long sum = 0, carries = 0;
     for (size_t i = 0; i < n; ++i) {
         uint8_t a = (uint8_t)(fp4_sample(start + i, seed, UINT32_C(0x243f6a88)) & 15u);
-        uint8_t b = (uint8_t)(fp4_sample(i, seed, UINT32_C(0x85a308d3)) & 15u);
-        uint8_t op = (uint8_t)(fp4_sample(i, seed, UINT32_C(0x13198a2e)) & 3u);
+        uint8_t b = (uint8_t)(fp4_sample(start + i, seed, UINT32_C(0x85a308d3)) & 15u);
+        uint8_t op = (uint8_t)(fp4_sample(start + i, seed, UINT32_C(0x13198a2e)) & 3u);
         uint8_t expected = refalu(a, b, op);
         if (output[i] != expected) {
             fprintf(stderr, "reference mismatch at %zu: got=%u expected=%u\n",
