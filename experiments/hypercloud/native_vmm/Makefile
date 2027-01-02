@@ -8,7 +8,8 @@ ABI_TARGET := build/test-abi
 SANITIZED_MOCK_TARGET := build/test-mock-kvm-sanitized
 CONTROL_MOCK_TARGET := build/test-mock-control
 CONTROL_MOCK_SANITIZED_TARGET := build/test-mock-control-sanitized
-.PHONY: all test probe mock-test abi-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
+ABI_FUZZ_TARGET := build/fuzz-abi
+.PHONY: all test probe mock-test abi-test abi-fuzz-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -32,6 +33,11 @@ mock-test: $(MOCK_TARGET)
 	./$(MOCK_TARGET)
 abi-test: $(ABI_TARGET)
 	./$(ABI_TARGET)
+$(ABI_FUZZ_TARGET): fuzz_abi.c mf_vmm_abi.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -fsanitize=address,undefined -fno-omit-frame-pointer -o $@ fuzz_abi.c
+abi-fuzz-test: $(ABI_FUZZ_TARGET)
+	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(ABI_FUZZ_TARGET)
 sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
 control-mock-test: $(CONTROL_MOCK_TARGET)
@@ -47,7 +53,7 @@ service-test:
 	$(PYTHON) -m unittest -v test_native_vmm_service.py
 e2e-test: $(TARGET) $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
