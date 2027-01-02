@@ -47,6 +47,21 @@ The local four-worker preflight measured 16,777,808 application bytes in 2.03516
 
 The next independent eight-worker, one-MiB-per-stream bandwidth run is queued as [run 53268208831](https://github.com/pirateal/MatrixFlow/actions/runs/53268208831). Its result must be read from the controller's `REMOTE_TCP_ROUTE_BANDWIDTH` record before reporting an eight-worker network bandwidth figure. Until then, the only verified remote result is connectivity and payload integrity, not a sustained bandwidth number.
 
+## VM guest-service networking qualification — PASS
+
+[Run 53269453414](https://github.com/pirateal/MatrixFlow/actions/runs/53269453414) passed end-to-end on two independent hosted runners:
+
+- Ubuntu x86-64 booted an x86-64 BusyBox guest under QEMU TCG.
+- Ubuntu ARM64 booted an ARM64 BusyBox guest under QEMU TCG.
+- Each guest started the fixed TCP echo service on guest port 19391.
+- QEMU user networking was launched with `restrict=on`; its only host-forwarded service was bound to `127.0.0.1` on an ephemeral worker-local port.
+- The existing authenticated worker MuxTunnel routed x86-64 → ARM64 guest and ARM64 → x86-64 guest through the controller. Both guest service replies matched the exact expected bytes and SHA-256 digests.
+- Both worker jobs, controller and preflight completed successfully.
+
+**Measured relay goodput:** 2,097,224 request bytes + 2,097,224 response bytes = 4,194,448 application bytes in 0.618523 seconds, or **6.467 MiB/s aggregate application goodput**. Individual bidirectional stream measurements were 3.273 and 3.322 MiB/s. This is a small correctness/throughput probe over the temporary Cloudflare Quick Tunnel + TLS/WebSocket + MuxTunnel + QEMU user-network path, not a maximum bandwidth claim or NIC line rate.
+
+This proves cross-worker routed access to live guest TCP services in both directions. The request origin is the worker-side bridge process; guest-originated overlay traffic has not yet been tested. The test uses the local `MicroVmManager` directly to launch each guest; the durable VM command queue and dashboard do not yet expose the opt-in guest-service policy.
+
 ## VM networking integration design
 
 Use the existing routed-device and MuxTunnel path. Do not introduce a second worker registry, a second controller, Tailscale, or an unrestricted public listener.
@@ -78,9 +93,10 @@ Use the existing routed-device and MuxTunnel path. Do not introduce a second wor
 1. **Qualify the eight-worker fabric.** Confirm all eight sessions authenticate, all 16 cross-architecture streams complete, and every digest is exact.
 2. **Add guest-network profile tests.** Define a typed profile and reject unknown network modes, arbitrary forwarding rules and host interfaces. Default to no networking.
 3. **Implement worker-local guest service binding.** Bind an explicitly declared guest TCP service to a fixed local endpoint and prove teardown/revocation.
-4. **Connect routed-device service routing.** Use the existing `VirtualPortRegistry`, `MatrixFlowRoutedDevice` and `ReverseLinkMuxAdapter`; verify that only registered services route.
-5. **Boot two disposable guests on separate runners.** Use same-architecture first, then x86-64-to-ARM64 worker pairs with architecture-matched guests. Verify guest-to-guest application payloads and SHA-256.
-6. **Measure network performance.** Record per-stream elapsed time, payload size, RTT, retransmission/error counts and aggregate throughput under simultaneous traffic. Separate controller-relayed results from any direct path.
+4. **Integrate guest service policy into the durable VM command queue.** Controller requests should name an allowlisted service, never a host port; the worker allocates a loopback port and reports a typed endpoint bound to the VM identity.
+5. **Register and revoke VM routes from durable inventory.** Bind the route lease to the current authenticated worker session and VM lifecycle; stop, lease expiry and VM loss must revoke service eligibility and close streams.
+6. **Boot two disposable guests on separate runners.** The initial x86-64 ↔ ARM64 guest-service routing test passed. Next, implement a guest-side client so the source VM itself initiates the routed connection.
+7. **Measure and tune network performance.** The initial 6.467 MiB/s aggregate relay goodput is recorded above. Add longer-duration and multi-stream tests, RTT/error reporting, and separate relay from any future direct-path measurements.
 7. **Persist and recover VM state.** Use the existing stopped-VM checkpoint and replica restore path. Require a positive source fence before restoring after worker loss.
 8. **Expose operator controls.** Show worker routes, VM service bindings, health and traffic in the existing dashboard. Keep external ingress disabled until authentication, authorization, rate limits and audit are qualified.
 
@@ -98,6 +114,7 @@ The VM lifecycle and disk-checkpoint features remain worker-local while a VM is 
 - Worker/session expiry removes route eligibility.
 - Guest network remains disabled by default.
 - Guest service routing is only enabled by explicit typed policy.
-- A two-guest integration test proves application-level bidirectional transfer.
+- Two architecture-matched guest services on separate workers exchange verified application payloads in both directions (initial qualification passed).
+- The durable VM queue, inventory and dashboard expose service policy and revoke routes on stop or lease loss.
 - Performance reports distinguish per-link throughput, aggregate throughput and relay overhead.
 - All VM, routed-device, storage, lease and security regression suites pass on x86-64 and ARM64.
