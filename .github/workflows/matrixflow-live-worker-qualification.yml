@@ -26,6 +26,7 @@ jobs:
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_KEEP_ALIVE: "15m"
       MATRIXFLOW_LIVE_WORKER_MODEL: "qwen2.5:1.5b"
+      MATRIXFLOW_RUN_LIVE_WORKER_TEST: "1"
       PYTHONPATH: experiments/agent_assistant:experiments/agent_network
     steps:
       - uses: actions/checkout@v4
