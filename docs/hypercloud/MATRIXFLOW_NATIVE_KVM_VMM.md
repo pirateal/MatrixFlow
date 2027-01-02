@@ -1,7 +1,7 @@
 # MatrixFlow Native KVM VMM — Prototype 0
 
 **Branch:** matrixflow-native-kvm-vmm-v1  
-**Status:** minimal native C prototype; x86-64 KVM execution path, ARM64 backend not implemented  
+**Status:** minimal native C prototype; x86-64 PIO and ARM64 MMIO guest execution backends implemented; hardware KVM runtime qualification pending  
 **Base:** matrixflow-hypercloud-virtualization-v1
 
 ## Objective
@@ -12,7 +12,7 @@ Add a small native C virtual-machine monitor using the Linux KVM API. This is a 
 
 Source: `experiments/hypercloud/native_vmm/mf_vmm.c`
 
-The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM and one vCPU, allocates a 4 KiB guest-memory region, loads a fixed real-mode guest program, and executes it with `KVM_RUN`. The guest emits a userspace PIO exit on port `0xF1` with byte value 42, then halts. The VMM validates both exits.
+The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM and one vCPU, allocates a 4 KiB guest-memory region, loads a fixed real-mode guest program, and executes it with `KVM_RUN`. The guest emits a userspace PIO exit on port `0xF1` with byte value 42, then halts. The VMM validates both exits.\n\nThe ARM64 backend queries `KVM_ARM_PREFERRED_TARGET`, initializes one vCPU with `KVM_ARM_VCPU_INIT`, sets PC/PSTATE and general-purpose registers through `KVM_SET_ONE_REG`, and executes a fixed AArch64 program. The guest stores the value 42 to the first address beyond its 4 KiB RAM slot; the VMM validates the resulting `KVM_EXIT_MMIO` address, direction, width and payload.
 
 This is a minimal VMM proof, not a general-purpose hypervisor. It does not boot Linux, implement general virtual devices, provide guest networking, support multiple vCPUs, or isolate hostile guests.
 
@@ -31,7 +31,7 @@ make test
 ## Architecture and safety
 
 - x86-64: initial KVM vCPU execution prototype.
-- ARM64: compiles and self-tests; ARM KVM register/exception setup is a future milestone.
+- ARM64: native vCPU setup and a bounded MMIO-exit guest test are implemented; actual KVM execution still requires an ARM64 host exposing `/dev/kvm`.
 - No TCG implementation in this C prototype; existing QEMU TCG tests remain the fallback.
 - No modules, sysctls, bridges, ports, privileged containers or host settings are changed.
 - Fixed built-in guest bytes only; no untrusted image, arbitrary QEMU flags, shell, host mounts or network devices.
@@ -39,7 +39,7 @@ make test
 
 ## Qualification
 
-Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs deterministic tests on Ubuntu x86-64 and ARM64. The x86-64 job attempts the hardware guest test only when /dev/kvm is accessible. Otherwise the runtime test is explicitly skipped, not counted as a KVM pass.
+Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs deterministic tests on Ubuntu x86-64 and ARM64. Both architecture jobs attempt their native hardware guest test only when `/dev/kvm` is accessible. Otherwise the runtime test is explicitly skipped, not counted as a KVM pass.
 
 ## Next milestones
 
@@ -65,3 +65,10 @@ Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs 
 
 The first CI attempt caught an x86-only strict compiler warning in the cleanup path. That warning was corrected and the complete two-architecture workflow was rerun successfully. The successful run proves that the native C source builds cleanly for both architectures; it does **not** prove hardware guest execution. A persistent KVM-enabled physical host is still required for that.
 
+
+
+## Native ARM64 backend — 2027-01-02
+
+The ARM64 implementation now uses the KVM ARM vCPU lifecycle and one-register ABI. It compiles as a native AArch64 executable in CI with strict warnings enabled. The guest writes the sentinel value 42 to the first unmapped guest physical address and expects a userspace MMIO exit. The CI workflow now attempts the runtime smoke test on both x86-64 and ARM64 whenever the runner exposes accessible `/dev/kvm`.
+
+The qualification run after this implementation is [53244615356](https://github.com/pirateal/MatrixFlow/actions/runs/53244615356). Both architecture builds and deterministic tests passed. Runtime was skipped on x86-64 because opening `/dev/kvm` returned permission denied, and on ARM64 because `/dev/kvm` was absent. Thus ARM64 backend compilation is qualified, but guest execution remains unverified until a KVM-enabled ARM host is available.
