@@ -18,6 +18,9 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
 - [x] Fixed, bounded guest execution command through the control socket: VMM allocates RAM, registers the slot, creates/initializes a vCPU, runs the built-in architecture-specific guest, validates PIO/MMIO result, and tears resources down.
 - [x] VM teardown closes the KVM VM fd before releasing all owned host RAM mappings.
+- [x] Mock control-plane tests cover RAM, slot ownership, overlap/busy-free rejection, vCPU guest exits and cleanup on x86-64 and ARM64; ASan/UBSan pass.
+- [x] Python control/client tests (8) and HyperCloud worker tests (3) pass on both architectures in [run 53249866311](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311).
+- [x] Control socket uses same-UID peer checks, bounded I/O waits, and inode-checked cleanup.
 - [ ] Physical KVM guest execution on x86-64 and ARM64: hosted GitHub runners do not expose usable `/dev/kvm`, so this remains unqualified.
 
 ## Ordered engineering work
@@ -73,3 +76,8 @@ The control ABI version is now 2. This intentionally marks the VM-scoped memory-
 ## HyperCloud worker integration
 
 The worker now exposes `native_vmm_run_demo_guest()`, which creates a native VM through the local control client, executes the fixed demo guest, and destroys the VM on both success and failure. Focused worker tests verify normal teardown, failure teardown, and missing-endpoint rejection. This is an explicit opt-in diagnostic path; QEMU remains the default for normal worker create/stop/restore operations.
+
+
+## Latest CI result — 2027-01-02
+
+[Run 53249866311](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311) completed successfully on both Ubuntu x86-64 and ARM64. Strict compilation, original KVM mocks, ABI tests, control-plane RAM/slot/vCPU mocks, sanitized control mocks, eight Python control/client tests, the capability-gated end-to-end test, and three HyperCloud worker tests all passed. The only skipped portion is real KVM hardware execution because neither hosted runner exposes a usable `/dev/kvm`.
