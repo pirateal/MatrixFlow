@@ -18,20 +18,14 @@ Run: https://github.com/pirateal/MatrixFlow/actions/runs/53260106922
 
 - Ubuntu x86-64 hosted runner: `/dev/kvm` exists and reports KVM API version 12 when probed with elevated permissions. The unprivileged Actions account cannot open it, but the workflow's non-interactive sudo probe succeeds. The native VMM then executed its real guest: `MATRIXFLOW_NATIVE_KVM_GUEST_PASS pio=42 hlt=observed`. This is a real KVM guest execution pass on the hosted x86-64 runner, not a mock.
 - Ubuntu ARM64 hosted runner: `/dev/kvm` is absent, including under sudo. No native KVM guest execution was possible there.
-- The workflow conclusion is success for both jobs because absence of KVM on a runner is recorded as unavailable, not as a test failure. Read the explicit probe/guest markers when interpreting the result.
 
-This changes the practical strategy: x86-64 hosted CI can now qualify the real native KVM path using the privileged runner context. ARM64 still needs a trusted host that exposes KVM, or a software execution route.
+This means hosted x86-64 CI can qualify the real native KVM path using the privileged runner context. ARM64 still needs a trusted host that exposes KVM, or a software execution route.
 
 ## Reuse MatrixFlow research already in the repository
 
-The branch `matrixflow-qemu-tcg-backend-exploration-v1` contains a substantial prior exploration under `experiments/emulator_overlay/`, including:
+The branch `matrixflow-qemu-tcg-backend-exploration-v1` contains a prior exploration under `experiments/emulator_overlay/`, including the 64-lane bit-sliced adapter for 14 integer-like operations, generic/fused TCG-like block prototypes, persistent tile and multi-accumulator experiments, and x86-64/ARM64 differential workflows.
 
-- `matrixflow_tcg_fp4_adapter.c`: 64-lane bit-sliced software evaluator for 14 integer-like operations.
-- Generic and fused TCG-like block prototypes, persistent tile and multi-accumulator experiments.
-- Differential correctness and x86-64/ARM64 workflows.
-- Reports covering the adapter, fused blocks, cache-resident tiles, SIMD tiles and code-generation audits.
-
-The prior exploration is explicit that these prototypes are not integrated into QEMU. It also records important performance evidence: the initial 14-operation adapter was approximately 38–56x slower end-to-end than scalar C in its measured setup, largely due to packing/unpacking; later fused/block variants did not show a consistent win. These are reasons to improve the execution boundary and amortize representation conversion, not reasons to discard the work.
+The prior exploration is explicit that these prototypes are not integrated into QEMU. Earlier measurements found significant end-to-end overhead in packing/unpacking; the adapter was approximately 38–56x slower than scalar C in its measured setup. These historical figures must be reproduced under a common benchmark before drawing comparisons. They are a reason to improve the execution boundary and amortize representation conversion, not a reason to discard the work.
 
 Existing FP4 LUT2 truth-table validation, composed logic fabric, cache-compute experiments and multidimensional lattice tests are reusable building blocks. They are not yet proof of general guest instruction execution or a faster virtual machine.
 
@@ -39,7 +33,7 @@ Existing FP4 LUT2 truth-table validation, composed logic fabric, cache-compute e
 
 Keep three execution paths distinct and measurable:
 
-1. **Native KVM backend** — use Linux KVM ioctls when the host exposes a usable `/dev/kvm`. This remains the preferred native virtualization path where available.
+1. **Native KVM backend** — use Linux KVM ioctls when the host exposes a usable `/dev/kvm`.
 2. **QEMU TCG reference backend** — use QEMU for guest CPU semantics, memory management, devices, exceptions and compatibility. It remains the correctness reference and fallback.
 3. **MatrixFlow execution backend (experimental)** — selectively execute verified, profitable translated guest blocks or subgraphs using MatrixFlow's FP4 representation and host-CPU kernels. Unsupported or unprofitable work returns to normal QEMU TCG.
 
@@ -79,17 +73,22 @@ Do not begin by writing a second general-purpose x86 or ARM emulator. QEMU alrea
 
 ### Experiment 2 — Build a real guest execution profile
 
-- Use QEMU TCG plugin instrumentation to collect translation-block execution counts and hot-block metadata from a fixed guest workload.
-- Run a separate uninstrumented control to quantify profiling overhead.
-- Separate guest CPU execution from firmware, disk, display and device I/O.
-- Do not treat the passive TCG plugin API as a replacement backend; it is for observation and profiling only.
+**Qualified:** [workflow run 53260824969](https://github.com/pirateal/MatrixFlow/actions/runs/53260824969) completed on both Ubuntu x86-64 and ARM64.
 
-**Exit condition:** a small set of frequently executed, predominantly integer TCG blocks with known input/output state and side effects.
+- x86-64 host → AArch64 guest: 1,282 translated blocks; 4,053,743 executions; 88,205,676 estimated guest instructions.
+- ARM64 host → x86-64 guest: 1,061 translated blocks; 4,047,316 executions; 68,154,948 estimated guest instructions.
+- Both guest workloads completed four million loop iterations and produced checksum `12129079218313585676`.
+- The hottest TB executed 3,999,999 times on each host; the top ten TBs accounted for about 99.3% of TB executions.
 
-### Experiment 3 — Differential MatrixFlow block execution
+This is cross-ISA QEMU user-mode TCG, not a full guest OS boot. The counts are dynamic guest instruction estimates, not host instructions, cycles or performance measurements. The two different guest ISAs should not be directly compared as equivalent implementations.
 
-- Pin one QEMU version and identify a narrow internal TCG integration seam; expect a version-specific QEMU patch if needed.
-- Start with pure integer blocks whose semantics are already represented by the existing adapter.
+**Exit condition achieved:** both hosts generated nonempty, validated plugin profiles and the workload completed with the expected checksum.
+
+### Experiment 3 — Classify and differentially execute a narrow block
+
+- Extend profiling with per-instruction disassembly or instruction bytes and a pinned decoder.
+- Identify the hottest loop's exact guest instructions, register inputs/outputs, flags and memory side effects.
+- Start with pure integer blocks whose semantics are already represented by the existing MatrixFlow adapter.
 - Keep loads/stores, atomics, privileged operations, exceptions and helper calls on the QEMU reference path until specifically implemented.
 - Execute the same block from identical architectural state through QEMU TCG and MatrixFlow.
 - Compare guest registers, condition flags, memory effects and exception state at each checkpoint.
@@ -99,12 +98,7 @@ Do not begin by writing a second general-purpose x86 or ARM emulator. QEMU alrea
 
 ### Experiment 4 — Remove representation overhead
 
-Investigate block-level and tile-level persistence so values remain in MatrixFlow's packed representation across multiple operations. Compare:
-- scalar host C;
-- normal QEMU TCG;
-- current MatrixFlow bit-sliced adapter;
-- fused/persistent MatrixFlow block;
-- cache-aware and multidimensional layouts.
+Investigate block-level and tile-level persistence so values remain in MatrixFlow's packed representation across multiple operations. Compare scalar host C, normal QEMU TCG, current MatrixFlow adapter, fused/persistent MatrixFlow block, and cache-aware/multidimensional layouts.
 
 Measure full block wall time and throughput. A faster LUT primitive is not a performance pass if conversion overhead makes the block slower.
 
@@ -135,12 +129,8 @@ Measure full block wall time and throughput. A faster LUT primitive is not a per
 - A MatrixFlow TCG block backend is not itself KVM and does not create a missing host `/dev/kvm`.
 - The native KVM VMM and the MatrixFlow/QEMU execution backend are complementary paths, not competing claims.
 
-## Current implementation checkpoint — real-guest TCG profiler added
+## Current implementation checkpoint
 
-Added `experiments/hypercloud/tcg_profile/matrixflow_tcg_profile.c` and `guest_workload.c`, plus `.github/workflows/matrixflow-tcg-real-guest-profile.yml`. The workflow cross-compiles a static guest workload for the opposite ISA and runs it through QEMU user-mode TCG on both Ubuntu x86-64 and ARM64. The plugin records translated-block addresses, guest instruction counts and dynamic block execution counts.
+The QEMU 8.2.2 TCG plugin profiler is now qualified on both Ubuntu host architectures. Detailed profile data and the next instruction-classification step are in `docs/hypercloud/MATRIXFLOW_TCG_GUEST_PROFILING.md`.
 
-This is an instrumentation qualification experiment, not a full guest OS boot and not a MatrixFlow execution backend. The workflow and source are committed, but no hosted run result has yet been observed for this workflow. Do not treat the code as qualified until both jobs run and their artifacts are inspected. The workflow dispatch trigger is present; if the repository integration does not automatically trigger the workflow for API-created commits, it must be dispatched through an authorized Actions workflow-dispatch mechanism or by a normal branch push.
-
-Detailed experiment specification: `docs/hypercloud/MATRIXFLOW_TCG_GUEST_PROFILING.md`.
-
-Next: obtain a clean x86-64 and ARM64 profiler run, inspect hot-block artifacts, then add instruction-byte/disassembly metadata and identify blocks suitable for the existing MatrixFlow FP4 operation subset. Do not change QEMU's execution hot path before we have a reproducible profile and a differential correctness harness. Reuse the existing `experiments/emulator_overlay/` implementations; do not fork a duplicate FP4 evaluator or build a second full emulator.
+Next: extend the plugin with instruction disassembly metadata, classify the dominant loop block, and create a scalar-vs-MatrixFlow differential test for the exact eligible operation subset. Do not patch QEMU's hot execution path until that narrow test is exact. Reuse `experiments/emulator_overlay/`; do not create a duplicate FP4 evaluator or a second full emulator.
