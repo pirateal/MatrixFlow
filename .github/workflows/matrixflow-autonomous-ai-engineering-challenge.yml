@@ -1,0 +1,91 @@
+name: MatrixFlow Autonomous AI Hardware Engineering Challenge
+
+on:
+  push:
+    branches:
+      - matrixflow-autonomous-ai-capability-lab-v1
+    paths:
+      - ".github/workflows/matrixflow-autonomous-ai-engineering-challenge.yml"
+      - "experiments/ai_capability_lab/run_alu_challenge.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-autonomous-ai-engineering-challenge-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  qwen-engineering:
+    name: "Qwen 3.5 4B / CPU-only / exhaustive 4-bit ALU"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MODEL: qwen3.5:4b
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_NO_CLOUD: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      HIP_VISIBLE_DEVICES: ""
+      ROCR_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+
+      - name: Record CPU and memory inventory
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          {
+            date -u
+            uname -a
+            lscpu
+            free -b
+            df -h /
+          } | tee results/runner-inventory.txt
+
+      - name: Install CPU compiler and local Ollama
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential curl python3
+          curl -fsSL https://ollama.com/install.sh | sh
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:11434/api/version > results/ollama-api-version.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Ollama API failed to start"
+            exit 1
+          fi
+          ollama --version | tee results/ollama-version.txt
+          gcc --version | head -1 | tee results/gcc-version.txt
+
+      - name: Pull Qwen and record model capabilities
+        run: |
+          set -euo pipefail
+          ollama pull "$MODEL" 2>&1 | tee results/model-pull.log
+          ollama show "$MODEL" | tee results/model-info.txt
+
+      - name: Run autonomous C engineering challenge
+        run: |
+          set -euo pipefail
+          python3 -m py_compile experiments/ai_capability_lab/run_alu_challenge.py
+          python3 experiments/ai_capability_lab/run_alu_challenge.py | tee results/engineering-output.json
+
+      - name: Upload C source, exhaustive output and verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-ai-engineering-qwen35-4b-\${{ github.run_id }}
+          path: |
+            results/
+            workspace/
+          if-no-files-found: warn
+          retention-days: 30
