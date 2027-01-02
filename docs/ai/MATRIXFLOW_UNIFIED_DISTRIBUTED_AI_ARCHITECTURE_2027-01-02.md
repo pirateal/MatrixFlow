@@ -12,15 +12,17 @@ execution. A single execution strategy is not imposed on every workload.
 1. Control: authenticated worker registration, resource telemetry, liveness, request
    reservations, replica selection and resource-aware scheduling.
 2. Execution: replicated inference through existing engines, dense partitioning via
-   existing llama.cpp RPC four-worker overlay, sequential pipeline, sparse expert dispatch and native CPU
+   existing llama.cpp RPC four-worker overlay, sequential pipeline, sparse expert dispatch and MatrixFlow CPU
    reference kernels.
 3. Memory: immutable model-shard manifests, free-memory accounting, deterministic
    ownership, content-addressed chunk storage, direct worker transfer and SHA-256
    verification on write/read. This is not transparent shared RAM.
 4. Adapters: existing model servers retain tokenizer, model graph, quantization and
    numerical semantics. MatrixFlow controls placement and transport.
-5. Native research: packed FP4 node arithmetic (0..15), modulo-16 add, widened
+5. Native compute research: packed FP4 node arithmetic (0..15), modulo-16 add, widened
    accumulator matrix kernels, cache-resident tiles, fusion, SIMD and expert routing.
+   The current Python kernels are correctness references; optimized C/C++ kernels are
+   a separate performance qualification gate.
 
 ## Scheduling
 Filter unhealthy workers, insufficient free memory and exhausted concurrency first.
