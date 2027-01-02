@@ -84,8 +84,8 @@ def main():
 
 """
     replace_once(translate,
-                 "    s->base.pc_next = pc + 4;\n",
-                 "    s->base.pc_next = pc + 4;\n\n" + hook)
+                 "    s->insn = insn;\n    s->base.pc_next = pc + 4;\n",
+                 "    s->insn = insn;\n    s->base.pc_next = pc + 4;\n\n" + hook)
 
     print("MATRIXFLOW_QEMU_PATCH_APPLIED version=8.2.2 guest_isa=aarch64 "
           "dispatch=byte-verified start=0x%x resume=0x%x" %
