@@ -44,9 +44,10 @@ class WorkerApiTests(unittest.TestCase):
         status,snapshot=self.call("GET","/api/v1/agents/jobs/"+job_id)
         self.assertEqual(snapshot["job"]["response"],"Streaming answer")
         self.call("POST","/api/v1/worker/complete",
-          {"worker_id":"agent-01","job_id":job_id},TOKEN)
+          {"worker_id":"agent-01","job_id":job_id,"metrics":{"model":"qwen2.5:1.5b","tokens_per_second":24.5,"time_to_first_token_ms":850}},TOKEN)
         _,finished=self.call("GET","/api/v1/agents/jobs/"+job_id)
         self.assertEqual(finished["job"]["status"],"complete")
+        self.assertEqual(finished["job"]["metrics"]["tokens_per_second"],24.5)
 
     def test_bad_worker_token_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as error:
