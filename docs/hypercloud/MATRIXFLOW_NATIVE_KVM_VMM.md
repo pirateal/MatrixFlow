@@ -45,13 +45,19 @@ Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs 
 
 ## Local control endpoint — 2027-01-02
 
-Added `mf_vmm_control.c`, a small Unix-domain control service using the version-2 ABI, plus `native_vmm_client.py` for the typed Python worker. The socket is created with mode 0600, refuses to replace an existing path, and on Linux accepts only clients with the same effective UID (`SO_PEERCRED`). Messages are fixed-size ABI records; partial messages are rejected by closing the connection.
+Added `mf_vmm_control.c`, a Unix-domain control service using the pointer-free version-2 ABI, plus `native_vmm_client.py`. The socket is mode 0600, Linux peer credentials restrict clients to the same effective UID, client reads/writes have bounded timeouts, and shutdown removes the socket path only if its device/inode still matches the socket created by this service. Responses use `MSG_NOSIGNAL`.
 
-The implemented operations are `QUERY`, `VM_CREATE`, and `VM_DESTROY`. QUERY reports architecture, memory-slot support, the maximum slot count, and whether the process can open a compatible `/dev/kvm`. VM_CREATE opens and validates the KVM API, creates an empty KVM VM descriptor, and returns a VMM-assigned opaque handle. VM_DESTROY validates that handle and closes the VM and its KVM descriptor. The service owns up to 64 empty VM objects and destroys all remaining objects during graceful shutdown. Commands for memory slots and vCPUs remain unsupported until their backing-memory and execution ownership paths are implemented. The Python client validates the complete response header and reserved fields.
+Implemented operations:
 
-`VmWorkerExecutor` now accepts an optional `native_vmm_socket` and exposes `native_vmm_status()`. This is capability discovery only. Existing VM create/restore/stop operations still use the QEMU-backed `MicroVmManager`; no native VM lifecycle is claimed yet. The local IPC protocol is same-host and uses the host ABI byte order; it is not a network transport.
+- `QUERY`: reports architecture, KVM availability and supported memory-slot count.
+- `VM_CREATE` / `VM_DESTROY`: create and destroy bounded, VMM-owned KVM VM objects.
+- `RAM_ALLOC` / `RAM_FREE`: allocate page-aligned anonymous RAM inside the VMM and return opaque VM-scoped tokens; host pointers never cross the ABI.
+- `MEMORY_SLOT_SET` / `MEMORY_SLOT_REMOVE`: register and remove guest RAM with `KVM_SET_USER_MEMORY_REGION`, validating ownership, bounds, alignment, overlap and lifetime.
+- `VM_RUN_DEMO`: run the fixed built-in architecture-specific guest through a vCPU created by the control service, then validate its PIO/MMIO exit and tear down the temporary vCPU/RAM resources.
 
-The control tests launch the real C service, verify the socket permissions, send a versioned QUERY from Python, and check the returned capability/slot values. They also exercise VM create/destroy when KVM is available, verify that unavailable KVM is reported as a clean error, reject unknown VM handles, protect pre-existing filesystem paths, and check missing-socket handling.
+Limits include 64 managed VMs, 32 backing allocations per VM and 256 MiB guest RAM per VM. A backing cannot be freed while registered in a memory slot. VM teardown closes the VM fd before unmapping its owned RAM. The service is single-client-at-a-time and this is a same-host IPC protocol, not a network transport.
+
+The Python client exposes query, VM lifecycle, RAM, slot and fixed-demo execution methods. The HyperCloud worker has an explicit opt-in `native_vmm_run_demo_guest()`; normal worker create/restore/stop still use QEMU. The native path does not accept arbitrary guest code, disk images, host paths, mounts, or networking.
 
 ## VM-owned guest RAM and memory slots — 2027-01-02
 
@@ -74,13 +80,11 @@ This is a bounded fixed guest only. It does not accept arbitrary guest code, dis
 
 ## Next milestones
 
-1. Extend the owned VM object with guest-memory backing allocations and validated memory-slot set/remove commands, including rollback on every partial failure.
-2. Add vCPU create/run/stop commands and structured exit results; keep unsupported commands fail-closed.
-3. Add worker-side opt-in routing only after the complete native lifecycle is implemented and qualified.
-4. Add worker-side opt-in routing for a deliberately restricted native guest profile, retaining QEMU as the default until hardware qualification.
-5. Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
-6. Exercise additional vCPU error, interrupt and shutdown paths.
-7. Qualify on persistent physical x86-64 and ARM64 hosts with KVM enabled.
+1. Implement a reusable multi-vCPU create/run/stop/destroy API; the current control service has a bounded one-vCPU fixed-demo execution path.
+2. Add richer guest state and exit reporting, interrupt/shutdown behavior, and adversarial protocol/resource-limit tests.
+3. Add seccomp and a dedicated unprivileged worker process before accepting any dynamic guest content.
+4. Qualify actual KVM execution on persistent physical x86-64 and ARM64 hosts.
+5. Keep QEMU as the default worker backend until hardware qualification and operational hardening are complete.
 
 ## First CI qualification — 2027-01-02
 
@@ -145,9 +149,7 @@ The mocked KVM harness now counts descriptor closes and memory unmaps. It assert
 
 ## Versioned control ABI — 2027-01-02
 
-Added `mf_vmm_abi.h` as a pointer-free, fixed-width control-message contract for a future local worker transport. Version 1 defines a common message header, generic requests/results, memory-slot operations, vCPU state messages, command identifiers and capability bits. Opaque object and backing tokens are integers rather than process-local pointers. Compile-time assertions lock the structure sizes and important field offsets across x86-64 and ARM64. The ABI is defined and validated but is not yet wired into a running IPC endpoint or HyperCloud worker.
-
-`test_abi.c` verifies valid messages and rejects invalid magic, version, header size, structure size, command, flags, reserved fields and null headers. **Run:** [53246358343](https://github.com/pirateal/MatrixFlow/actions/runs/53246358343) — both architecture jobs passed strict compilation, KVM mock tests, ABI tests and architecture self-tests. Real KVM device access remained unavailable.
+Added `mf_vmm_abi.h` as a pointer-free, fixed-width local control contract. ABI version 2 defines the common message header, generic requests/results, VM-scoped memory-slot messages, vCPU result records, command identifiers and capability bits. Opaque VM and backing tokens are integers, never process-local pointers. Compile-time assertions lock structure sizes and important offsets across x86-64 and ARM64. `test_abi.c` rejects malformed headers and invalid memory-slot messages. The earlier version-1 draft was intentionally superseded when the VM-scoped memory-slot layout and lifecycle commands were added.
 
 
 The version-2 ABI also now validates memory-slot message semantics: slot range, reserved flags, nonzero opaque backing token, page-size power-of-two, guest-address and length alignment, nonzero length, and guest-address overflow. The ABI tests cover malformed slot messages on both architectures. **Run:** [53246585751](https://github.com/pirateal/MatrixFlow/actions/runs/53246585751) — x86-64 and ARM64 jobs passed.
@@ -156,30 +158,21 @@ The version-2 ABI also now validates memory-slot message semantics: slot range, 
 The native VMM mock qualification now also runs under AddressSanitizer and UndefinedBehaviorSanitizer, with leak detection and halt-on-error enabled. Both x86-64 and ARM64 sanitized executions passed in [run 53246684987](https://github.com/pirateal/MatrixFlow/actions/runs/53246684987); no sanitizer or undefined-behavior diagnostics were emitted. Hardware KVM remained unavailable to these hosted jobs.
 
 
-## Native control endpoint qualification — 2027-01-02
+## Native control endpoint and lifecycle qualification — 2027-01-02
 
-The local ABI is now exercised end-to-end between the compiled C Unix-socket service and the Python client. The test verifies a successful QUERY response, the 0600 socket mode, the memory-slot capability and the advertised slot limit. The HyperCloud worker can optionally query this endpoint through `native_vmm_status()`; this does not yet change its VM execution backend. The next step is implementing lifecycle dispatch with owned KVM resources, not forwarding existing QEMU commands into the prototype.
+The control service is exercised between compiled C and the Python client. Tests cover QUERY, socket permissions, VM descriptor behavior, malformed/unknown handles, client wire encoding for guest execution and memory slots, replacement-path safety, and missing-socket behavior. The mock-control harness drives RAM allocation/free, slot registration/removal, overlap and busy-free rejection, VM teardown ordering, and the fixed guest/vCPU exit path.
 
+The mock-control harness runs under AddressSanitizer and UndefinedBehaviorSanitizer with leak detection. It validates KVM ioctl control flow without claiming hardware execution. The end-to-end Python test uses the same managed VM and `VM_RUN_DEMO` command when KVM is available; otherwise it asserts clean unavailability.
 
-The control service now handles SIGTERM/SIGINT by interrupting the accept loop, closing the listener and removing only the socket path it created. Responses use `MSG_NOSIGNAL` so a disconnected client cannot terminate the service with SIGPIPE. The control tests cover four cases: successful QUERY and 0600 permissions, fail-closed VM_CREATE (`-ENOTSUP`), refusal to replace an existing filesystem path, and clean handling of a missing socket. The shutdown test also verifies that the owned socket is removed.
+## Native VM, RAM and vCPU lifecycle — 2027-01-02
 
-**Two-architecture control qualification:** [GitHub Actions run 53247796410](https://github.com/pirateal/MatrixFlow/actions/runs/53247796410) — x86-64 and ARM64 both passed strict compilation, the existing KVM mock/ABI/sanitizer tests, and all four Python↔C control-service tests. Actual KVM execution was skipped on both hosted runners because usable `/dev/kvm` was not exposed.
+The service owns up to 64 KVM VM objects. VM creation opens `/dev/kvm`, validates the KVM API and issues `KVM_CREATE_VM`; it returns a VMM-assigned opaque handle. VM destruction closes the VM and KVM descriptors and releases any remaining owned RAM.
 
+The RAM and memory-slot lifecycle uses VMM-allocated anonymous mappings and opaque backing tokens. Slot registration verifies token ownership, allocation size, slot range, GPA alignment/overflow, host address overflow, duplicate slots and overlapping guest ranges before issuing KVM. Slot removal unregisters the region; free is rejected while the backing remains mapped. Teardown order is covered by deterministic mocked-KVM tests.
 
-## Native VM descriptor lifecycle — 2027-01-02
+`VM_RUN_DEMO` allocates a RAM page, registers it, creates/initializes one vCPU, maps the KVM run structure, and runs a fixed built-in guest. x86-64 must produce PIO value 42 and HLT; AArch64 must produce an MMIO write of 42. The vCPU, slot and RAM are cleaned up on completion or error. A reusable multi-vCPU lifecycle API is not implemented.
 
-The control server now implements `VM_CREATE` and `VM_DESTROY`. VM_CREATE opens `/dev/kvm`, checks the KVM API version, issues `KVM_CREATE_VM`, and returns an opaque non-zero handle. VM_DESTROY accepts only a currently-owned handle and closes both descriptors. The service uses a bounded 64-entry registry and destroys remaining VM objects during orderly shutdown. The Python client exposes `create_vm()` and `destroy_vm()`. `VmWorkerExecutor` also exposes explicitly named `native_vmm_create_empty_vm()` and `native_vmm_destroy_empty_vm()` methods when configured with the local socket. These methods manage only empty VM descriptors; normal guest launch/stop remains on the QEMU path.
-
-These commands create an **empty VM object only**. No guest RAM is registered and no vCPU is created or run by these control operations yet. On hosts without usable KVM, create returns the underlying negative errno and does not fabricate a successful VM. The tests conditionally exercise the real create/destroy path where KVM is available and always test rejection of unknown handles.
-
-
-**VM descriptor lifecycle CI:** [Run 53248220703](https://github.com/pirateal/MatrixFlow/actions/runs/53248220703) passed on Ubuntu x86-64 and ARM64. Both jobs compiled the control server with strict warnings, passed the KVM mock/ABI/sanitizer suite, and passed all five Python↔C control tests, including capability-gated VM create/destroy and invalid-handle rejection. The hosted runners did not expose usable `/dev/kvm`, so the real KVM VM_CREATE ioctl path was not executed in this run.
-
-
-The typed HyperCloud worker now has explicit opt-in wrappers for creating and destroying these empty native VM descriptors. This establishes the worker-to-VMM lifecycle control path without silently switching existing QEMU-backed guest operations.
-
-
-The control ABI version is now 2. This intentionally marks the VM-scoped memory-slot message layout and new RAM/guest-execution commands as incompatible with the earlier version-1 draft; the C server and Python client are updated together.
+**Latest two-architecture qualification:** [Run 53249866311](https://github.com/pirateal/MatrixFlow/actions/runs/53249866311) passed on Ubuntu x86-64 and ARM64. Both jobs passed strict C11 compilation, KVM mock tests, ABI tests, the control service tests, the Python client wire-encoding tests, the end-to-end capability-gated test and HyperCloud worker integration tests. The mock-control guest path passed under ASan/UBSan. Both hosted runners reported no usable `/dev/kvm`, so actual hardware guest execution was explicitly skipped. This is strong code-path qualification, not hardware KVM qualification.
 
 ## HyperCloud worker opt-in — 2027-01-02
 
