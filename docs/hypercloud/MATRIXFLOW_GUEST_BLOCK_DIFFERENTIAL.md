@@ -53,3 +53,9 @@ Each iteration validates 64 lane states. The test is run on both x86-64 and ARM6
 ## Interpretation
 
 A passing test establishes exact bit-vector output equivalence for the selected arithmetic subgraph on the tested host architectures. It does not establish end-to-end speedup, complete guest architectural-state equivalence, or transparent fallback. Packing, unpacking, dispatch and memory/flag handling must be included in subsequent integration and benchmark work.
+
+## Adapter validation finding
+
+The first differential qualification exposed an existing undefined shift in the adapter's `MF_MOVI` implementation: it shifted a 32-bit `unsigned` by bit positions above 31 while filling a 64-bit output word. The scalar reference defines `MOVI` as a zero-extended 32-bit immediate, so the adapter now explicitly clears output bits 32–63. This correction is in commit `f65e76a8f2c1bdcb932a2ff73db07c120f29a01c`.
+
+The initial x86-64 CI run failed on this real mismatch; the ARM64 run passed because the undefined shift happened to compile differently. The corrected harness now runs the adapter's 14-operation randomized differential preflight for 64 iterations before checking the selected hot-block subgraph. Both host architectures must pass the rerun before this prototype is considered qualified.
