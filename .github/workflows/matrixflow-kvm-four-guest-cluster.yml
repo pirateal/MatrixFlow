@@ -1,0 +1,166 @@
+name: MatrixFlow four-guest KVM cluster
+
+on:
+  push:
+    branches: [matrixflow-kvm-four-guest-cluster-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-four-guest-cluster.yml"
+      - "experiments/hypercloud/native_vmm/four_guest_cluster.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  four-guest-cluster:
+    name: Four Ubuntu KVM guests on a private virtual LAN
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install QEMU and configure private bridge
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          test -c /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          qemu-system-x86_64 --version
+          lscpu
+          free -h
+          sudo ip link add br-mf type bridge
+          sudo ip address add 10.203.0.1/24 dev br-mf
+          sudo ip link set br-mf up
+          for n in 0 1 2 3; do
+            sudo ip tuntap add dev "tap-mf${n}" mode tap user "$USER"
+            sudo ip link set "tap-mf${n}" master br-mf
+            sudo ip link set "tap-mf${n}" up
+          done
+          ip -brief address show br-mf
+
+      - name: Create and boot four KVM guests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/matrixflow-four-guest"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img info base.img
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          PUBKEY="$(cat guest_key.pub)"
+          for n in 0 1 2 3; do
+            octet=$((10+n))
+            ip="10.203.0.$octet"
+            mac=$(printf '52:54:00:20:30:%02x' "$n")
+            qemu-img create -q -f qcow2 -F qcow2 -b base.img "guest-${n}.qcow2" 12G
+            cat > "user-${n}.yaml" <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $PUBKEY
+          ssh_pwauth: false
+          runcmd:
+            - [ bash, -lc, "touch /var/tmp/matrixflow-cloud-ready" ]
+          EOF
+            cat > "network-${n}.yaml" <<EOF
+          version: 2
+          ethernets:
+            mf0:
+              match:
+                macaddress: "$mac"
+              set-name: mf0
+              addresses: ["${ip}/24"]
+              routes:
+                - to: default
+                  via: 10.203.0.1
+              nameservers:
+                addresses: [1.1.1.1]
+          EOF
+            cat > "meta-${n}.yaml" <<EOF
+          instance-id: matrixflow-kvm-cluster-${n}
+          local-hostname: matrixflow-node-${n}
+          EOF
+            cloud-localds --network-config="network-${n}.yaml" "seed-${n}.iso" "user-${n}.yaml" "meta-${n}.yaml"
+            qemu-system-x86_64 \
+              -name "matrixflow-node-${n}" \
+              -machine q35,accel=kvm -cpu host \
+              -smp 1,sockets=1,cores=1,threads=1 -m 1024 \
+              -drive "file=guest-${n}.qcow2,if=virtio,format=qcow2,cache=none" \
+              -drive "file=seed-${n}.iso,if=virtio,format=raw,readonly=on" \
+              -netdev "tap,id=net0,ifname=tap-mf${n},script=no,downscript=no" \
+              -device "virtio-net-pci,netdev=net0,mac=$mac" \
+              -display none -serial "file:$ROOT/serial-${n}.log" -monitor none \
+              -daemonize -pidfile "$ROOT/qemu-${n}.pid"
+          done
+          cleanup() {
+            for n in 0 1 2 3; do
+              if [[ -s "$ROOT/qemu-${n}.pid" ]]; then
+                kill "$(cat "$ROOT/qemu-${n}.pid")" 2>/dev/null || true
+              fi
+            done
+            for n in 0 1 2 3; do
+              sudo ip link del "tap-mf${n}" 2>/dev/null || true
+            done
+            sudo ip link del br-mf 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          SSH=(ssh -i "$ROOT/guest_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3)
+          for n in 0 1 2 3; do
+            octet=$((10+n))
+            ip="10.203.0.$octet"
+            ready=0
+            for attempt in $(seq 1 180); do
+              if "${SSH[@]}" "ubuntu@$ip" "test -f /var/tmp/matrixflow-cloud-ready && command -v python3" >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [[ "$ready" != 1 ]]; then
+              echo "Guest $n failed readiness at $ip"
+              tail -n 100 "$ROOT/serial-${n}.log" || true
+              exit 1
+            fi
+            echo "MATRIXFLOW_KVM_GUEST_READY node=$n ip=$ip"
+            "${SSH[@]}" "ubuntu@$ip" "hostname; uname -a; python3 --version; lscpu | grep -E '^(Architecture|CPU\\(s\\)|Model name):'; free -h; ip -brief address"
+          done
+
+          scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/four_guest_cluster.py" \
+            ubuntu@10.203.0.10:/home/ubuntu/four_guest_cluster.py
+          for n in 1 2 3; do
+            octet=$((10+n))
+            ip="10.203.0.$octet"
+            scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+              "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/four_guest_cluster.py" \
+              "ubuntu@$ip:/home/ubuntu/four_guest_cluster.py"
+            "${SSH[@]}" "ubuntu@$ip" "nohup python3 /home/ubuntu/four_guest_cluster.py worker --worker-id worker-$n --controller 10.203.0.10 > /home/ubuntu/worker.log 2>&1 < /dev/null &"
+          done
+          sleep 3
+          echo "MATRIXFLOW_CLUSTER_TOPOLOGY controller=10.203.0.10 workers=10.203.0.11,10.203.0.12,10.203.0.13 private_lan=10.203.0.0/24"
+          "${SSH[@]}" ubuntu@10.203.0.10 "python3 /home/ubuntu/four_guest_cluster.py controller --workers 10.203.0.11,10.203.0.12,10.203.0.13 --payload-mib 1 --rounds 32" | tee "$ROOT/cluster-report.json"
+          for n in 1 2 3; do
+            octet=$((10+n))
+            "${SSH[@]}" "ubuntu@10.203.0.$octet" "tail -n 20 /home/ubuntu/worker.log" || true
+          done
+          echo "MATRIXFLOW_FOUR_GUEST_CLUSTER_PASS nodes=4 workers=3 transport=private-bridge bidirectional=verified"
+          cp "$ROOT/cluster-report.json" "$GITHUB_WORKSPACE/matrixflow-four-guest-cluster-report.json"
+          cp "$ROOT"/serial-*.log "$GITHUB_WORKSPACE/" 2>/dev/null || true
+      - name: Upload four-guest cluster evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-four-guest-kvm-cluster
+          path: |
+            matrixflow-four-guest-cluster-report.json
+            serial-*.log
+          if-no-files-found: warn
+          retention-days: 30
