@@ -239,3 +239,29 @@ The workflow now activates the installed unit through a running systemd manager 
 - [ ] Two-managed-vCPU hardware E2E on both architectures.
 - [ ] Verify KVM device cgroup/access policy on trusted target hosts.
 - [ ] Deployment/security review before accepting any guest content beyond the fixed built-in demo.
+
+
+## Status clarification — 2027-01-02
+
+The three headline items need to be distinguished between implementation and physical-host qualification:
+
+| Area | Implementation status | Qualification status |
+|---|---|---|
+| Guest RAM allocation | Implemented: VMM-owned page-aligned anonymous mappings, opaque tokens, per-VM/process quotas and cleanup | Real KVM memory-slot ioctls still require a host exposing usable /dev/kvm |
+| KVM memory slots | Implemented: SET/REMOVE, GPA alignment/overflow/overlap checks, backing ownership and busy-free protection | Real ioctl path awaits a KVM-capable host; mocked and control-plane tests pass |
+| Native vCPU execution | Implemented for a fixed, built-in x86-64/AArch64 test payload; managed vCPU create/run/stop and bounded KVM_RUN | Physical KVM execution awaits trusted hardware runners |
+| Booting a Linux guest OS | Not implemented | Not qualified |
+
+**Important scope correction:** the current VM_RUN_DEMO is a small bare-metal instruction test (x86-64 PIO value 42 then HLT; AArch64 MMIO write value 42). It proves the VMM can enter guest execution and validate an architecture-specific exit when KVM is available. It is not a Linux kernel boot, does not load a disk image or initramfs, and does not yet provide a general-purpose guest boot path. The fixed payload and its mock tests must not be described as a booted Linux guest.
+
+### Next work: real Linux guest boot
+
+1. Keep the fixed demo as a fast, deterministic KVM smoke test.
+2. Add a separate guest-image boot API and image format contract; do not overload VM_RUN_DEMO or accept arbitrary host paths over the existing ABI.
+3. Implement x86-64 Linux boot-protocol loading first: validate a pinned kernel image, parse its setup header, construct zeroed boot parameters and command line, place kernel/initramfs in bounded guest RAM, and initialize the documented entry state.
+4. Add serial-console and shutdown/timeout handling so the guest can report a unique boot-success marker and power down cleanly.
+5. Add an equivalent AArch64 Linux Image boot path with the required device-tree handoff; keep architecture-specific loaders separate.
+6. Run the same pinned minimal Linux guest on trusted KVM-enabled x86-64 and ARM64 hosts. Require guest-reported boot marker, expected architecture, clean exit, and complete RAM/slot/vCPU/VM teardown.
+7. Keep QEMU as the independent reference for guest-image validity and boot diagnostics, but ensure the qualification run's guest is actually entered by the native KVM VMM.
+
+**Release gate:** do not mark real guest boot complete until a Linux kernel has reached its initramfs/userspace success marker through the native KVM control service on physical KVM hardware. Hosted CI without accessible /dev/kvm can compile and test the loader, but cannot satisfy this gate.
