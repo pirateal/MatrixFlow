@@ -8,7 +8,7 @@ VERSION = 1
 CMD_QUERY = 9
 HEADER = struct.Struct("=IHHIIII")
 REQUEST = struct.Struct("=IHHIIIIQQQ")
-RESULT = struct.Struct("=IHHIIIIIQQ")
+RESULT = struct.Struct("=IHHIIIIIIQQ")
 MAX_MEMORY_SLOTS = 32
 
 class NativeVmmError(RuntimeError):
@@ -47,10 +47,10 @@ class NativeVmmClient:
             sock.sendall(message)
             raw = self._recv_exact(sock, RESULT.size)
         fields = RESULT.unpack(raw)
-        magic, version, header_size, struct_size, command, flags, reserved, status, value0, value1 = fields
+        magic, version, header_size, struct_size, command, flags, reserved, status, result_reserved, value0, value1 = fields
         if (magic != MAGIC or version != VERSION or header_size != HEADER.size
                 or struct_size != RESULT.size or command != CMD_QUERY
-                or flags != 0 or reserved != 0):
+                or flags != 0 or reserved != 0 or result_reserved != 0):
             raise NativeVmmError("invalid VMM ABI response header")
         if status != 0:
             raise NativeVmmError(f"VMM query failed with status {status}")
