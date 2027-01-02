@@ -45,5 +45,25 @@ jobs:
               "SELECT name FROM sqlite_master WHERE type='table'"
           )}
           assert {"identities", "tasks"} <= tables, tables
-          print("D1 schema validated:", ", ".join(sorted(tables)))
+          db.execute("INSERT INTO identities(identity,token_sha256,scopes_json) VALUES('timeout-agent','digest-timeout','[]')")
+          db.execute("INSERT INTO tasks(task_id,identity,task_type,architecture,payload_json,state,created_at) VALUES('old-task','timeout-agent','matrixflow.health_check','x86_64','{}','running',datetime('now','-16 minutes'))")
+          db.execute("INSERT INTO tasks(task_id,identity,task_type,architecture,payload_json,state) VALUES('fresh-task','timeout-agent','matrixflow.health_check','x86_64','{}','running')")
+          cleanup = ("UPDATE tasks SET state='failed', result_json=?, updated_at=CURRENT_TIMESTAMP "
+                     "WHERE state IN ('queued','running') AND created_at < datetime('now','-15 minutes')")
+          db.execute(cleanup, ('{"error":"task_timeout"}',))
+          assert db.execute("SELECT state FROM tasks WHERE task_id='old-task'").fetchone()[0] == "failed"
+          assert db.execute("SELECT state FROM tasks WHERE task_id='fresh-task'").fetchone()[0] == "running"
+          print("D1 schema and stale-task cleanup validated:", ", ".join(sorted(tables)))
+          PY
+
+      - name: Validate Wrangler configuration and cleanup schedule
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          config=tomllib.loads(Path("cloudflare/hypercloud/wrangler.toml").read_text())
+          assert config["workers_dev"] is True
+          assert "*/5 * * * *" in config["triggers"]["crons"]
+          assert config["d1_databases"][0]["binding"] == "DB"
+          print("Wrangler configuration validated")
           PY
