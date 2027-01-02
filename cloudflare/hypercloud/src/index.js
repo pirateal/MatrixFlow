@@ -32,9 +32,26 @@ function validPayload(type, payload) {
     Number.isInteger(size) && size >= 1 && size <= 32 &&
     (payload.benchmark !== "matrix_multiply" || iterations <= 3);
 }
+function derLength(length) {
+  if (length < 128) return Uint8Array.of(length);
+  const bytes = [];
+  while (length) { bytes.unshift(length & 255); length >>>= 8; }
+  return Uint8Array.of(0x80 | bytes.length, ...bytes);
+}
+function der(tag, body) {
+  return Uint8Array.of(tag, ...derLength(body.length), ...body);
+}
 function pemBytes(pem) {
-  const body = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
-  return Uint8Array.from(atob(body), c => c.charCodeAt(0));
+  const match = pem.match(/-----BEGIN ([A-Z ]+)-----([\\s\\S]+?)-----END \\1-----/);
+  if (!match) throw new Error("github_app_private_key_pem_invalid");
+  const body = match[2].replace(/\\s/g, "");
+  const key = Uint8Array.from(atob(body), c => c.charCodeAt(0));
+  if (match[1] === "PRIVATE KEY") return key;
+  if (match[1] !== "RSA PRIVATE KEY") throw new Error("github_app_private_key_type_unsupported");
+  // GitHub App downloads commonly use PKCS#1; WebCrypto imports PKCS#8.
+  const algorithm = Uint8Array.of(0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00);
+  const privateKey = der(0x04, key);
+  return der(0x30, Uint8Array.of(0x02, 0x01, 0x00, ...algorithm, ...privateKey));
 }
 async function githubInstallationToken(env) {
   const now = Math.floor(Date.now() / 1000);
