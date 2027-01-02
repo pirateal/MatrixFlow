@@ -210,6 +210,11 @@ static int run_guest(void) {
                 fprintf(stderr, "Unexpected guest I/O exit\n");
                 goto cleanup;
             }
+            if (run->io.data_offset < sizeof(*run) ||
+                run->io.data_offset > run_size - sizeof(uint8_t)) {
+                fprintf(stderr, "Guest PIO data offset is outside the vCPU run mapping\\n");
+                goto cleanup;
+            }
             uint8_t value = *((uint8_t *)run_area + run->io.data_offset);
             if (value != PIO_VALUE) {
                 fprintf(stderr, "Guest PIO mismatch: %u\n", value);
