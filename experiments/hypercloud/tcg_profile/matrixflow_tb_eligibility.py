@@ -8,6 +8,7 @@ import argparse
 import json
 import re
 import sys
+from matrixflow_guest_decode import decode_aarch64
 
 # Only instructions whose architectural side effects are intentionally narrow.
 # x86 arithmetic/logical instructions are excluded because they modify RFLAGS.
@@ -46,16 +47,25 @@ def classify_block(arch, row):
     if not isinstance(instructions, list) or not instructions:
         return {"eligible": False, "reason": "missing-instruction-list",
                 "supported": [], "rejected": []}
-    supported, rejected = [], []
+    supported, rejected, typed_ops = [], [], []
     for insn in instructions:
         text = insn.get("disasm", "") if isinstance(insn, dict) else ""
-        ok, reason = classify_instruction(arch, text)
+        if arch == "aarch64":
+            decoded = decode_aarch64(text)
+            ok = decoded is not None
+            reason = ("decoded-to-typed-operation" if ok
+                      else "unsupported-or-unmodelled-aarch64-form")
+            if ok:
+                typed_ops.append(decoded)
+        else:
+            ok, reason = classify_instruction(arch, text)
         item = {"disasm": text, "reason": reason}
         (supported if ok else rejected).append(item)
     return {"eligible": not rejected, "reason":
             "all-instructions-within-conservative-subset" if not rejected
             else "one-or-more-instructions-require-tcg",
-            "supported": supported, "rejected": rejected}
+            "supported": supported, "rejected": rejected,
+            "typed_ops": typed_ops}
 
 def main():
     ap = argparse.ArgumentParser()
