@@ -100,19 +100,12 @@ static int randomized_test(void) {
     puts("PASS 640,000 randomized 8-bit lane additions");
     return 0;
 }
-static double bench_scalar(const uint64_t *a, const uint64_t *b,
-                           const uint64_t *ci, size_t batches, unsigned reps) {
+static double bench_scalar(const uint8_t *a, const uint8_t *b,
+                           const uint8_t *ci, size_t count, unsigned reps) {
     uint64_t acc = 0, start = now_ns();
     for (unsigned r = 0; r < reps; ++r)
-        for (size_t i = 0; i < batches; ++i)
-            for (unsigned lane = 0; lane < LANES; ++lane) {
-                unsigned av = 0, bv = 0;
-                for (unsigned bit = 0; bit < WIDTH; ++bit) {
-                    av |= (unsigned)((a[i * WIDTH + bit] >> lane) & 1u) << bit;
-                    bv |= (unsigned)((b[i * WIDTH + bit] >> lane) & 1u) << bit;
-                }
-                acc += av + bv + (unsigned)((ci[i] >> lane) & 1u);
-            }
+        for (size_t i = 0; i < count; ++i)
+            acc += (unsigned)a[i] + (unsigned)b[i] + (unsigned)ci[i];
     uint64_t elapsed = now_ns() - start;
     sink += acc;
     return (double)elapsed / reps;
@@ -136,7 +129,11 @@ static int benchmark(void) {
     uint64_t *a = malloc(batches * WIDTH * sizeof(*a));
     uint64_t *b = malloc(batches * WIDTH * sizeof(*b));
     uint64_t *ci = malloc(batches * sizeof(*ci));
-    if (!a || !b || !ci) { free(a); free(b); free(ci); return 1; }
+    size_t count = batches * LANES;
+    uint8_t *scalar_a = malloc(count), *scalar_b = malloc(count), *scalar_ci = malloc(count);
+    if (!a || !b || !ci || !scalar_a || !scalar_b || !scalar_ci) {
+        free(a); free(b); free(ci); free(scalar_a); free(scalar_b); free(scalar_ci); return 1;
+    }
     uint64_t seed = UINT64_C(0x123456789abcdef);
     for (size_t i = 0; i < batches; ++i) {
         ci[i] = rng_next(&seed);
@@ -145,6 +142,19 @@ static int benchmark(void) {
             b[i * WIDTH + bit] = rng_next(&seed);
         }
     }
+    /* Unpack scalar inputs outside timing; scalar baseline uses native uint8_t values. */
+    for (size_t i = 0; i < batches; ++i)
+        for (unsigned lane = 0; lane < LANES; ++lane) {
+            unsigned av = 0, bv = 0;
+            for (unsigned bit = 0; bit < WIDTH; ++bit) {
+                av |= (unsigned)((a[i * WIDTH + bit] >> lane) & 1u) << bit;
+                bv |= (unsigned)((b[i * WIDTH + bit] >> lane) & 1u) << bit;
+            }
+            size_t k = i * LANES + lane;
+            scalar_a[k] = (uint8_t)av;
+            scalar_b[k] = (uint8_t)bv;
+            scalar_ci[k] = (uint8_t)((ci[i] >> lane) & 1u);
+        }
     /* Equal logical checksum is verified outside the timed region. */
     uint64_t scalar_check = 0, bitslice_check = 0;
     for (size_t i = 0; i < batches; ++i) {
@@ -157,19 +167,21 @@ static int benchmark(void) {
                 av |= (unsigned)((a[i * WIDTH + bit] >> lane) & 1u) << bit;
                 bv |= (unsigned)((b[i * WIDTH + bit] >> lane) & 1u) << bit;
             }
-            scalar_check += av + bv + (unsigned)((ci[i] >> lane) & 1u);
+            scalar_check += (unsigned)scalar_a[i * LANES + lane] +
+                            (unsigned)scalar_b[i * LANES + lane] +
+                            (unsigned)scalar_ci[i * LANES + lane];
         }
     }
     if (scalar_check != bitslice_check) {
         fprintf(stderr, "benchmark checksum mismatch: %" PRIu64 " != %" PRIu64 "\n",
                 scalar_check, bitslice_check);
-        free(a); free(b); free(ci); return 2;
+        free(a); free(b); free(ci); free(scalar_a); free(scalar_b); free(scalar_ci); return 2;
     }
-    double scalar = bench_scalar(a, b, ci, batches, reps);
+    double scalar = bench_scalar(scalar_a, scalar_b, scalar_ci, count, reps);
     double bitslice = bench_bitslice(a, b, ci, batches, reps);
     printf("BENCH 8-bit-add batches=%zu lanes=%zu scalar_ns=%.0f bitslice_ns=%.0f speedup=%.3fx checksum=%" PRIu64 "\n",
            batches, batches * (size_t)LANES, scalar, bitslice, scalar / bitslice, scalar_check);
-    free(a); free(b); free(ci);
+    free(a); free(b); free(ci); free(scalar_a); free(scalar_b); free(scalar_ci);
     return 0;
 }
 int main(void) {
