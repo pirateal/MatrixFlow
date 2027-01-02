@@ -9,15 +9,17 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+/* A tiny fake KVM fd lets the real control dispatcher exercise successful
+ * VM/RAM/slot lifecycle transitions without requiring /dev/kvm. */
 static int fuzz_open(const char *path, int flags, ...) {
     (void)path;
-    (void)flags;
-    errno = ENODEV;
-    return -1;
+    return open("/dev/null", flags | O_CLOEXEC);
 }
 static int fuzz_ioctl(int fd, unsigned long request, ...) {
     (void)fd;
-    (void)request;
+    if (request == KVM_GET_API_VERSION) return KVM_API_VERSION;
+    if (request == KVM_CREATE_VM) return open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (request == KVM_SET_USER_MEMORY_REGION) return 0;
     errno = ENOTTY;
     return -1;
 }
@@ -31,25 +33,86 @@ static int fuzz_ioctl(int fd, unsigned long request, ...) {
 #undef ioctl
 #undef open
 
-/* Fuzz the actual one-request socket framing and command-dispatch path. KVM
- * access is stubbed unavailable so malformed or valid VM_CREATE requests
- * cannot allocate host VMs during mutation. */
-int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+static int fuzz_dispatch(const void *request, size_t request_size,
+                         struct mf_vmm_abi_result *response) {
     int sockets[2];
-    if (data == NULL || size > sizeof(struct mf_vmm_abi_memory_slot)) return 0;
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0) return 0;
-    size_t written = 0;
-    while (written < size) {
-        ssize_t count = write(sockets[0], data + written, size - written);
-        if (count <= 0) break;
-        written += (size_t)count;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) < 0) return -1;
+    int status = 0;
+    if (write_full(sockets[0], request, request_size) != 1 ||
+        shutdown(sockets[0], SHUT_WR) < 0 ||
+        serve_client(sockets[1]) < 0 ||
+        read_full(sockets[0], response, sizeof(*response)) != 1) {
+        status = -1;
     }
-    (void)shutdown(sockets[0], SHUT_WR);
-    if (written == size) (void)serve_client(sockets[1]);
     (void)close(sockets[0]);
     (void)close(sockets[1]);
+    return status;
+}
 
-    /* Every fuzz iteration must leave the dispatcher free of leaked VMs/RAM. */
+static int fuzz_request(uint32_t command, uint64_t object_id,
+                        uint64_t arg0, uint64_t arg1,
+                        struct mf_vmm_abi_result *response) {
+    struct mf_vmm_abi_request request;
+    memset(&request, 0, sizeof(request));
+    mf_vmm_abi_header_init(&request.header, command, sizeof(request));
+    request.object_id = object_id;
+    request.arg0 = arg0;
+    request.arg1 = arg1;
+    return fuzz_dispatch(&request, sizeof(request), response);
+}
+
+/* Run a successful multi-command lifecycle on every iteration. The fake KVM
+ * accepts VM creation and slot ioctls, while all host RAM allocation, token
+ * ownership, busy-free checks, slot removal and teardown are the real code. */
+static void fuzz_valid_lifecycle(void) {
+    struct mf_vmm_abi_result response;
+    if (fuzz_request(MF_VMM_ABI_CMD_VM_CREATE, 0, 0, 0, &response) < 0 ||
+        response.status != 0 || response.value0 == 0) __builtin_trap();
+    uint64_t vm_id = response.value0;
+    long page_value = sysconf(_SC_PAGESIZE);
+    if (page_value <= 0) __builtin_trap();
+    uint64_t page = (uint64_t)page_value;
+
+    if (fuzz_request(MF_VMM_ABI_CMD_RAM_ALLOC, vm_id, page, 0, &response) < 0 ||
+        response.status != 0 || response.value0 == 0) __builtin_trap();
+    uint64_t token = response.value0;
+
+    struct mf_vmm_abi_memory_slot slot;
+    memset(&slot, 0, sizeof(slot));
+    mf_vmm_abi_header_init(&slot.header, MF_VMM_ABI_CMD_MEMORY_SLOT_SET, sizeof(slot));
+    slot.vm_id = vm_id;
+    slot.slot = 0;
+    slot.guest_phys_addr = 0;
+    slot.memory_size = page;
+    slot.backing_token = token;
+    if (fuzz_dispatch(&slot, sizeof(slot), &response) < 0 || response.status != 0)
+        __builtin_trap();
+
+    if (fuzz_request(MF_VMM_ABI_CMD_RAM_FREE, vm_id, token, 0, &response) < 0 ||
+        response.status != -EBUSY) __builtin_trap();
+
+    memset(&slot, 0, sizeof(slot));
+    mf_vmm_abi_header_init(&slot.header, MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE, sizeof(slot));
+    slot.vm_id = vm_id;
+    slot.slot = 0;
+    if (fuzz_dispatch(&slot, sizeof(slot), &response) < 0 || response.status != 0)
+        __builtin_trap();
+
+    if (fuzz_request(MF_VMM_ABI_CMD_RAM_FREE, vm_id, token, 0, &response) < 0 ||
+        response.status != 0) __builtin_trap();
+    if (fuzz_request(MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0, &response) < 0 ||
+        response.status != 0) __builtin_trap();
+    if (total_guest_ram != 0) __builtin_trap();
+    for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
+        if (managed_vms[i].id != 0) __builtin_trap();
+}
+
+/* Fuzz arbitrary request frames after the valid stateful lifecycle. */
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    fuzz_valid_lifecycle();
+    if (data == NULL || size > sizeof(struct mf_vmm_abi_memory_slot)) return 0;
+    struct mf_vmm_abi_result response;
+    (void)fuzz_dispatch(data, size, &response);
     if (total_guest_ram != 0) __builtin_trap();
     for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
         if (managed_vms[i].id != 0) __builtin_trap();
