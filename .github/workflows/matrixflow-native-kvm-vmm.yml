@@ -1,0 +1,65 @@
+name: MatrixFlow Native KVM VMM
+
+on:
+  push:
+    branches: [matrixflow-native-kvm-vmm-v1]
+    paths:
+      - "experiments/hypercloud/native_vmm/**"
+      - "docs/hypercloud/MATRIXFLOW_NATIVE_KVM_VMM.md"
+      - ".github/workflows/matrixflow-native-kvm-vmm.yml"
+  pull_request:
+    paths:
+      - "experiments/hypercloud/native_vmm/**"
+      - "docs/hypercloud/MATRIXFLOW_NATIVE_KVM_VMM.md"
+      - ".github/workflows/matrixflow-native-kvm-vmm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-vmm:
+    name: Native VMM (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compiler and KVM UAPI headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential linux-libc-dev
+      - name: Compile and deterministic self-tests
+        working-directory: experiments/hypercloud/native_vmm
+        run: |
+          make clean all test
+          file build/mf-vmm
+      - name: Conditional hardware KVM guest test
+        working-directory: experiments/hypercloud/native_vmm
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" == "x86_64" && -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+            set +e
+            output="$(./build/mf-vmm --run 2>&1)"
+            rc=$?
+            set -e
+            if [[ "$rc" -eq 0 ]]; then
+              grep -q MATRIXFLOW_NATIVE_KVM_GUEST_PASS <<<"$output"
+              echo "$output"
+            elif [[ "$rc" -eq 77 ]]; then
+              echo "KVM runtime unavailable to this job; explicitly skipped."
+            else
+              echo "$output"
+              exit "$rc"
+            fi
+          else
+            echo "KVM runtime skipped: this runner does not expose accessible KVM for this backend."
+          fi
+      - run: echo "MATRIXFLOW_NATIVE_VMM_CI_PASS arch=$(uname -m)"
