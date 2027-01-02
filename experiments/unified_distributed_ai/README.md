@@ -36,7 +36,7 @@ from each worker and routes requests to the least-loaded compatible replica.
 - POST /v1/dispatch: resource-aware single-task scheduling
 - POST /v1/infer: route chat requests to advertised Ollama/OpenAI-compatible replicas
 - POST /v1/pipeline: sequential activation pipeline
-- POST /v1/moe: parallel reference expert dispatch
+- POST /v1/moe: score-based top-k expert selection and parallel reference dispatch
 - POST /v1/models/plan: explicit distributed weight-shard ownership
 - POST /v1/store/chunk and GET /v1/store/chunk/SHA256: authenticated chunk transfer and retrieval
 - POST /v1/replicas: discover workers advertising a model replica
@@ -65,7 +65,9 @@ validate exact flags against the pinned build. Keep RPC private.
 
 The built-in FP4 kernel implements MatrixFlow's 4-bit node domain (unsigned values
 0..15), packed two nibbles per byte, modulo-16 addition and widened integer matrix
-accumulation. It is not IEEE FP4 floating-point quantization. The pipeline and expert
+accumulation. It is not IEEE FP4 floating-point quantization. The worker reports CPU load, cache hierarchy and registration RTT estimates; the
+scheduler can prefer a worker whose cache can hold a requested working set. The MoE
+router accepts gate scores and dispatches the selected top-k expert set. The pipeline and expert
 kernels are reference workloads for testing placement and transport, not transformer
 kernels. The MoE endpoint qualifies sparse dispatch mechanics; it does not yet extract
 experts from arbitrary third-party checkpoints.
