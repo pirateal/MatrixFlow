@@ -6,6 +6,9 @@ on:
       - matrixflow-hypercloud-virtualization-v1
     paths:
       - .github/workflows/matrixflow-hypercloud-runner-preflight.yml
+      - experiments/hypercloud/ai_gateway.py
+      - experiments/hypercloud/test_ai_gateway.py
+      - experiments/hypercloud/provision_ai_identity.py
   workflow_dispatch:
 
 permissions:
@@ -72,3 +75,20 @@ jobs:
           fi
           echo
           echo "PREFLIGHT_RESULT=PASS"
+
+  gateway-tests:
+    name: AI gateway security tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch exact triggering commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "$GITHUB_SHA"
+          git -C "$GITHUB_WORKSPACE" checkout --detach FETCH_HEAD
+      - name: Run gateway tests
+        working-directory: experiments/hypercloud
+        run: python3 -m unittest -v test_ai_gateway
