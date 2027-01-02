@@ -17,7 +17,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-24.04
+            guest_arch: aarch64
+          - runner: ubuntu-24.04-arm
+            guest_arch: x86_64
+          - runner: ubuntu-24.04-arm
+            guest_arch: aarch64
+    name: profile (${{ matrix.runner }} / ${{ matrix.guest_arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     steps:
@@ -28,24 +35,42 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential git meson ninja-build pkg-config \
             libglib2.0-dev libpixman-1-dev libcapstone-dev python3 python3-venv curl
-          if [ "$(uname -m)" = x86_64 ]; then
-            CROSS=gcc-aarch64-linux-gnu
+          HOST_ARCH=$(uname -m)
+          GUEST_ARCH="${{ matrix.guest_arch }}"
+          CROSS=""
+          if [ "$GUEST_ARCH" = aarch64 ]; then
             GUEST=qemu-aarch64
             TARGET=aarch64-linux-user
-            GUEST_ARCH=aarch64
-          elif [ "$(uname -m)" = aarch64 ]; then
-            CROSS=gcc-x86-64-linux-gnu
+            if [ "$HOST_ARCH" = x86_64 ]; then
+              CROSS=gcc-aarch64-linux-gnu
+              GUEST_CC=aarch64-linux-gnu-gcc
+            elif [ "$HOST_ARCH" = aarch64 ]; then
+              GUEST_CC=cc
+            else
+              echo "Unsupported host architecture: $HOST_ARCH" >&2
+              exit 1
+            fi
+          elif [ "$GUEST_ARCH" = x86_64 ]; then
             GUEST=qemu-x86_64
             TARGET=x86_64-linux-user
-            GUEST_ARCH=x86_64
+            if [ "$HOST_ARCH" = aarch64 ]; then
+              CROSS=gcc-x86-64-linux-gnu
+              GUEST_CC=x86_64-linux-gnu-gcc
+            elif [ "$HOST_ARCH" = x86_64 ]; then
+              GUEST_CC=cc
+            else
+              echo "Unsupported host architecture: $HOST_ARCH" >&2
+              exit 1
+            fi
           else
-            echo "Unsupported host architecture: $(uname -m)" >&2
+            echo "Unsupported guest architecture: $GUEST_ARCH" >&2
             exit 1
           fi
-          sudo apt-get install -y "${CROSS}"
-          echo "GUEST_QEMU=${GUEST}" >> "$GITHUB_ENV"
-          echo "QEMU_TARGET=${TARGET}" >> "$GITHUB_ENV"
-          echo "GUEST_ARCH=${GUEST_ARCH}" >> "$GITHUB_ENV"
+          if [ -n "$CROSS" ]; then sudo apt-get install -y "$CROSS"; fi
+          echo "GUEST_QEMU=$GUEST" >> "$GITHUB_ENV"
+          echo "QEMU_TARGET=$TARGET" >> "$GITHUB_ENV"
+          echo "GUEST_ARCH=$GUEST_ARCH" >> "$GITHUB_ENV"
+          echo "GUEST_CC=$GUEST_CC" >> "$GITHUB_ENV"
       - name: Build QEMU user-mode TCG with plugin support
         run: |
           git clone --depth 1 --branch v8.2.2 https://gitlab.com/qemu-project/qemu.git qemu-src
@@ -64,15 +89,9 @@ jobs:
             $(pkg-config --cflags glib-2.0) \
             experiments/hypercloud/tcg_profile/matrixflow_tcg_profile.c \
             -o tcg-profile-results/matrixflow-tcg-profile.so
-          if [ "$(uname -m)" = x86_64 ]; then
-            aarch64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
-              experiments/hypercloud/tcg_profile/guest_workload.c \
-              -o tcg-profile-results/guest-workload
-          else
-            x86_64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
-              experiments/hypercloud/tcg_profile/guest_workload.c \
-              -o tcg-profile-results/guest-workload
-          fi
+          "$GUEST_CC" -O2 -static -std=c11 -Wall -Wextra -Werror \
+            experiments/hypercloud/tcg_profile/guest_workload.c \
+            -o tcg-profile-results/guest-workload
           file tcg-profile-results/matrixflow-tcg-profile.so tcg-profile-results/guest-workload
       - name: Run opposite-architecture guest through QEMU TCG plugin
         run: |
@@ -142,7 +161,7 @@ jobs:
       - name: Execute a live-profile-decoded AArch64 prefix through MatrixFlow FP4
         if: ${{ env.GUEST_ARCH == 'aarch64' }}
         run: |
-          aarch64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
+          "$GUEST_CC" -O2 -static -std=c11 -Wall -Wextra -Werror \
             experiments/hypercloud/tcg_profile/matrixflow_aarch64_guest_block.c \
             -o tcg-profile-results/matrixflow-aarch64-guest
           MATRIXFLOW_TCG_PROFILE_OUT="$PWD/tcg-profile-results/hot-prefix-profile.jsonl" \
@@ -210,10 +229,10 @@ jobs:
       - name: Verify mismatched instruction bytes fall back to QEMU TCG
         if: ${{ env.GUEST_ARCH == 'aarch64' }}
         run: |
-          aarch64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
+          "$GUEST_CC" -O2 -static -std=c11 -Wall -Wextra -Werror \
             experiments/hypercloud/tcg_profile/matrixflow_aarch64_guest_block_fallback.c \
             -o tcg-profile-results/matrixflow-aarch64-guest-fallback
-          original_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest | awk '$3 == "aarch64_hot_prefix" {print $1}')
+          original_fn=$(nm -n tcg-profile-results/matrixflow-aarch64-guest | awk '$3 == "aarch64_hot_prefix" {print $1}')
           fallback_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest-fallback | awk '$3 == "aarch64_hot_prefix" {print $1}')
           test -n "$original_fn" && test "$original_fn" = "$fallback_fn"
           ORIGINAL_FN="$original_fn" python3 - <<'PY'
