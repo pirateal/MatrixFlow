@@ -30,10 +30,16 @@ probe_qemu() {
     -display none -monitor none -serial none -nodefaults -no-reboot -S
     -qmp "unix:$sock,server=on,wait=off" -pidfile "$pidfile" -daemonize)
   if [[ "$numa" == "four-node" ]]; then
-    cmd+=(-object memory-backend-ram,id=ram0,size=25G
-          -object memory-backend-ram,id=ram1,size=25G
-          -object memory-backend-ram,id=ram2,size=25G
-          -object memory-backend-ram,id=ram3,size=25G
+    # Sparse files provide 100 GiB of file-backed guest address space without
+    # committing 100 GiB of resident RAM on the 16 GiB CI runner.
+    for node in 0 1 2 3; do
+      truncate -s 25G "$ROOT/ram$node.sparse"
+    done
+    log "SPARSE_BACKING logical_bytes=$(stat -c %s "$ROOT/ram0.sparse") allocated_bytes=$(du -B1 "$ROOT/ram0.sparse" | cut -f1)"
+    cmd+=(-object "memory-backend-file,id=ram0,size=25G,mem-path=$ROOT/ram0.sparse,share=on,prealloc=off"
+          -object "memory-backend-file,id=ram1,size=25G,mem-path=$ROOT/ram1.sparse,share=on,prealloc=off"
+          -object "memory-backend-file,id=ram2,size=25G,mem-path=$ROOT/ram2.sparse,share=on,prealloc=off"
+          -object "memory-backend-file,id=ram3,size=25G,mem-path=$ROOT/ram3.sparse,share=on,prealloc=off"
           -numa node,nodeid=0,cpus=0-15,memdev=ram0
           -numa node,nodeid=1,cpus=16-31,memdev=ram1
           -numa node,nodeid=2,cpus=32-47,memdev=ram2
@@ -115,27 +121,39 @@ log "host_cpu_count=$(nproc)"
 log "host_mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
 log "qemu_version=$(qemu-system-x86_64 --version | head -n1)"
 
-KVM_PASS=0
+KVM_CPU_PASS=0
+KVM_NUMA_100G_PASS=0
+TCG_NUMA_100G_PASS=0
 if [[ -c /dev/kvm ]] && sudo test -r /dev/kvm && sudo test -w /dev/kvm; then
-  if probe_qemu x86_64-kvm-64c-100g qemu-system-x86_64 q35 host 64 100G kvm four-node; then
-    KVM_PASS=1
+  if probe_qemu x86_64-kvm-64c-1g qemu-system-x86_64 q35 host 64 1G kvm none; then
+    KVM_CPU_PASS=1
   else
-    log "HARDWARE_KVM_64C_100G_NOT_QUALIFIED"
+    log "HARDWARE_KVM_64_VCPU_NOT_QUALIFIED"
+  fi
+  if probe_qemu x86_64-kvm-64c-100g-sparse qemu-system-x86_64 q35 host 64 100G kvm four-node; then
+    KVM_NUMA_100G_PASS=1
+  else
+    log "HARDWARE_KVM_100G_SPARSE_NUMA_NOT_QUALIFIED"
   fi
 else
   log "HARDWARE_KVM_UNAVAILABLE"
 fi
 
-if [[ "$KVM_PASS" != 1 ]]; then
-  probe_qemu x86_64-tcg-64c-100g qemu-system-x86_64 q35 max 64 100G tcg,thread=single four-node
+if [[ "$KVM_NUMA_100G_PASS" != 1 ]]; then
+  if probe_qemu x86_64-tcg-64c-100g-sparse qemu-system-x86_64 q35 max 64 100G tcg,thread=single four-node; then
+    TCG_NUMA_100G_PASS=1
+  fi
 fi
 
+# Cross-architecture system-emulator probes: create virtual CPUs and machine models;
+# these are not full operating-system boots and do not use hardware KVM on x86.
 probe_qemu arm64-tcg-smoke qemu-system-aarch64 virt max 4 512M tcg none
 probe_qemu riscv64-tcg-smoke qemu-system-riscv64 virt rv64 4 512M tcg none
 
-log "RESULT virtual_64_vcpu=PASS virtual_100gib=PASS numa_nodes=4"
-log "RESULT hardware_kvm_64c_100g=$KVM_PASS"
-log "LIMITATION host_cpu_count=$(nproc); guest was paused before executing instructions"
-log "LIMITATION 100GiB is guest-addressable virtual RAM; runner physical RAM is not 100GiB"
-log "LIMITATION NUMA is a single-host QEMU topology, not cross-server coherent memory"
-log "MATRIXFLOW_KVM_NUMA_LAB_PASS"
+log "RESULT kvm_64_vcpu_1g=$KVM_CPU_PASS"
+log "RESULT kvm_64_vcpu_100g_sparse_four_numa=$KVM_NUMA_100G_PASS"
+log "RESULT tcg_64_vcpu_100g_sparse_four_numa=$TCG_NUMA_100G_PASS"
+log "LIMITATION host_cpu_count=$(nproc); VM was paused before guest instructions executed"
+log "LIMITATION sparse 100GiB is addressable file-backed guest RAM, not 100GiB of resident physical RAM"
+log "LIMITATION single-host NUMA does not create cross-server coherent memory"
+log "MATRIXFLOW_KVM_NUMA_LAB_COMPLETE"
