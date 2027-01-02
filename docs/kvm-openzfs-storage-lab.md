@@ -48,3 +48,33 @@ This is a single-host virtual storage test. It does not establish physical-disk 
 - Test quota/reservation isolation for separate worker datasets.
 - Compare ZFS ARC behaviour with MatrixFlow cache-resident execution.
 - Evaluate an illumos/FreeBSD guest separately to compare Solaris-family ZFS implementations.
+
+
+## Completed qualification — 2027-01-02
+
+- Workflow run: [53291724015](https://github.com/pirateal/MatrixFlow/actions/runs/53291724015) — **success**.
+- Artifact: [matrixflow-kvm-openzfs-results](https://github.com/pirateal/MatrixFlow/actions/runs/53291724015/artifacts/18463935325) (ID `18463935325`).
+- Guest: Ubuntu 24.04, Linux 6.8.0-155-generic.
+- OpenZFS userland and kernel module: 2.2.2-0ubuntu9.5.
+- Guest boot, package install, and ZFS module load passed.
+- Both `tank` (two-device mirror) and `backup` (separate single-device pool) reached ONLINE with no known data errors.
+- Wrote 134,217,728 bytes (128 MiB); source SHA-256: `fc418a29e68d96fa1af4f65403f6aadeb2e9fe58795e2508e69d9f61c9ebb878`.
+- Snapshot, deliberate file mutation, rollback, and restored-file hash verification passed.
+- `zfs send | zfs receive` into the independent pool passed; destination file SHA-256 matched source.
+- Offlined one mirror member and successfully read/verified the payload; brought it online again.
+- Scrub completed with 0 bytes repaired, 0 errors; pool reported no known data errors.
+
+### fio sample (one short run)
+
+| Filesystem target | Sequential write | Sequential read |
+|---|---:|---:|
+| ZFS two-disk mirror | 64.58 MiB/s | 6,632.17 MiB/s |
+| ext4 single virtual disk | 164.69 MiB/s | 342.58 MiB/s |
+
+These figures are not an apples-to-apples filesystem ranking. The read result for ZFS is far above plausible backing-device throughput and is likely dominated by ARC/cache effects and the virtualized test path; the `direct=1` fio setting does not make this virtualized ZFS-vs-QCOW2 comparison a reliable physical-device measurement. ZFS write throughput was lower in this particular sample. Repeat with larger datasets than ARC, multiple runs, controlled cache conditions, and equivalent redundancy before drawing performance conclusions.
+
+### Qualification conclusion
+
+**OpenZFS core storage behaviour passed in an Ubuntu KVM guest.** This validates pool creation, mirrored availability after one virtual member is offlined, snapshot rollback, local pool-to-pool send/receive, and clean scrub in this test environment.
+
+It does **not** validate network replication between MatrixFlow nodes, host/power failure recovery, physical disk failure, or Oracle Solaris/illumos compatibility. The test is an OpenZFS-on-Linux qualification.
