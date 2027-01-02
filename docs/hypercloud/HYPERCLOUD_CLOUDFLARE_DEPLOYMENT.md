@@ -1,0 +1,167 @@
+# Deploy MatrixFlow HyperCloud AI access (Cloudflare Free + GitHub Actions)
+
+This is the public API design for AI access. Cloudflare Workers + D1 host the
+authenticated HTTPS API and durable task records; a narrowly permissioned
+GitHub App dispatches one fixed workflow; GitHub-hosted x86-64 or ARM64 runners
+execute reviewed CPU-only MatrixFlow tasks and post results back.
+
+No inbound tunnel or persistent VM is required. A workers.dev hostname is
+available after deployment if the Cloudflare account has Workers enabled.
+
+## Current status
+
+- Worker source, D1 schema, and deployment configuration are on the isolated
+  branch `matrixflow-hypercloud-virtualization-v1`.
+- The runner workflow and fixed CPU executor are also on that branch.
+- Gateway and task executor tests are being qualified in Actions.
+- **Not deployed:** no Cloudflare Worker/D1, GitHub App, hostname, production
+  secret, AI credential, or live task execution has been configured.
+- The runner workflow must be present on the repository default branch for
+  workflow_dispatch to work. The current branch is deliberately not merged.
+  Get explicit approval before merging the small reviewed deployment set to
+  `main`.
+
+## GitHub App (operator setup)
+
+Create a dedicated GitHub App for MatrixFlow HyperCloud. Install it only on
+`pirateal/MatrixFlow` and grant the minimum repository permissions:
+
+- Actions: Read and write (required to dispatch the fixed workflow).
+- Contents: Read-only (no source writes).
+
+Do not give the AI this App, its private key, or an installation token. Keep the
+private key only as a Cloudflare Worker secret. Record the App ID and the
+installation ID for the MatrixFlow repository installation.
+
+## Cloudflare Free setup
+
+From the Cloudflare dashboard or Wrangler CLI:
+
+1. Enable Workers and choose a `workers.dev` subdomain.
+2. Create a D1 database named `matrixflow-hypercloud`.
+3. Put its database ID into `cloudflare/hypercloud/wrangler.toml`.
+4. Apply the schema:
+
+   ```sh
+   npx wrangler d1 execute matrixflow-hypercloud --remote \
+     --file cloudflare/hypercloud/migrations/0001_init.sql
+   ```
+
+5. Deploy the Worker from `cloudflare/hypercloud`:
+
+   ```sh
+   npx wrangler deploy
+   ```
+
+6. Set Worker secrets (Wrangler prompts for values; never put them in Git):
+
+   ```sh
+   npx wrangler secret put GITHUB_APP_ID
+   npx wrangler secret put GITHUB_INSTALLATION_ID
+   npx wrangler secret put GITHUB_APP_PRIVATE_KEY
+   npx wrangler secret put PROVISIONING_SECRET
+   npx wrangler secret put CALLBACK_SECRET
+   ```
+
+Use a long random value for each of the last two secrets. The private key is
+the PEM downloaded from the dedicated GitHub App. Keep a secure copy outside
+the repository. Do not paste secrets into ChatGPT.
+
+## GitHub Actions secrets
+
+After the Worker has a stable HTTPS `workers.dev` address, add these repository
+Actions secrets:
+
+- `HYPERCLOUD_GATEWAY_URL`: the Worker HTTPS origin, without a trailing slash.
+- `HYPERCLOUD_CALLBACK_SECRET`: exactly the same random callback secret set
+  on the Worker.
+
+Only the fixed runner workflow receives the callback secret. It has
+`contents: read`, checks out the reviewed default branch, and runs the
+allowlisted CPU executor. The AI never receives a GitHub credential or the
+callback secret.
+
+## Create an AI identity
+
+Call the operator-only endpoint once, from a trusted admin machine:
+
+```sh
+curl -sS -X POST "https://YOUR-WORKER.workers.dev/v1/admin/identities" \
+  -H "Authorization: Bearer YOUR_PROVISIONING_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"identity":"research-agent","scopes":["status:read","tasks:submit","tasks:read"]}'
+```
+
+The response contains a one-time `mfai_...` token. Copy it directly into the
+AI's secret store. The database stores only its SHA-256 digest. Never put the
+token in a prompt, source file, issue, workflow log, or Git commit. Revoke it
+immediately if exposed:
+
+```sh
+curl -sS -X DELETE "https://YOUR-WORKER.workers.dev/v1/admin/identities/research-agent" \
+  -H "Authorization: Bearer YOUR_PROVISIONING_SECRET"
+```
+
+## AI API
+
+Base URL: `https://YOUR-WORKER.workers.dev`
+
+Every request uses:
+
+```
+Authorization: Bearer mfai_REDACTED
+Content-Type: application/json
+```
+
+Check service and capabilities:
+
+```sh
+curl -sS "$BASE_URL/v1/status" -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN"
+```
+
+Submit a fixed CPU health check:
+
+```sh
+curl -sS -X POST "$BASE_URL/v1/tasks" \
+  -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"task_type":"matrixflow.health_check","architecture":"x86_64","payload":{}}'
+```
+
+Submit an exhaustive FP4 Boolean truth-table qualification:
+
+```sh
+curl -sS -X POST "$BASE_URL/v1/tasks" \
+  -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"task_type":"matrixflow.fp4_truth_table","architecture":"aarch64","payload":{}}'
+```
+
+Poll a task:
+
+```sh
+curl -sS "$BASE_URL/v1/tasks/TASK_ID" \
+  -H "Authorization: Bearer $MATRIXFLOW_AI_TOKEN"
+```
+
+Allowed task types are `matrixflow.health_check`,
+`matrixflow.fp4_truth_table`, and `matrixflow.cpu_benchmark`. Benchmark
+payloads allow only `benchmark`, `iterations`, and `size`; supported
+benchmarks are `fp4_truth_table` and `matrix_multiply`. Requests are bounded
+and each AI identity may have at most three active tasks.
+
+## Important constraints
+
+- This is remote job execution, not a persistent SSH server. SSH remains
+  disabled; no host shell, sudo, Docker socket, or arbitrary command API exists.
+- Each task gets a fresh hosted runner. Its workspace disappears at job end.
+- The first release runs small fixed CPU workloads only. It does not yet expose
+  the complete MatrixFlow fabric, arbitrary model inference, CUDA, or a
+  persistent filesystem.
+- The worker dispatches only the fixed workflow using a dedicated GitHub App.
+  Never grant the AI the App credential or Actions write permission.
+- Configure repository and Cloudflare account billing/usage alerts. Stay within
+  free-tier quotas; reject requests that exceed concurrency and task limits.
+- Before handing the endpoint to an external AI, test authentication,
+  cross-identity isolation, revocation, dispatch failure, result callbacks,
+  and a full x86-64 and ARM64 task from outside the admin environment.
