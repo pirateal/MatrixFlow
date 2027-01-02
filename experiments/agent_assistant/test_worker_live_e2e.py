@@ -54,7 +54,8 @@ class LiveRemoteWorkerTest(unittest.TestCase):
                 print("MATRIXFLOW_REMOTE_WORKER_LIVE_PASS",{
                   "model":model,"worker_id":"live-agent-01",
                   "response_chars":len(snapshot["response"]),
-                  "elapsed_seconds":round(time.monotonic()-started,2)
+                  "elapsed_seconds":round(time.monotonic()-started,2),
+                  "metrics":snapshot.get("metrics")
                 })
             finally:
                 process.terminate()
