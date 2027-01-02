@@ -1,10 +1,10 @@
 """End-to-end local HTTP qualification using two independent worker servers."""
-import json,socket,threading,urllib.request,urllib.error,tempfile
+import json,socket,threading,urllib.request,urllib.error,tempfile,os,ssl
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from .controller import ControllerServer
 from .worker import WorkerServer
-from .protocol import request_json
+from .protocol import request_json,configure_server_tls
 from .memory_fabric import build_manifest,transfer_plan,verify_remote_chunk
 from .fp4_kernels import pack_nibbles,unpack_nibbles,add_packed,matmul as fp4_matmul
 from .scheduler import choose_worker
@@ -30,7 +30,7 @@ def run():
         try:
             worker_records=[]
             for w,p in zip(workers,[p1,p2]):
-                info=w.info(); info["endpoint"]=f"http://127.0.0.1:{p}"; info["rtt_ms"]=1
+                info=w.info(); info["endpoint"]=f"{scheme}://127.0.0.1:{p}"; info["rtt_ms"]=1
                 info["free_memory_bytes"]=8*1024**3; info["total_memory_bytes"]=16*1024**3
                 request_json(base+"/v1/register",info,key=KEY); worker_records.append(info)
             assert len(request_json(base+"/v1/workers")["workers"])==2
@@ -65,9 +65,12 @@ def run():
                     remote=verify_remote_chunk(by_id[place["worker_id"]],shard["sha256"],KEY)
                     assert remote==source.read_bytes()[shard["offset"]:shard["offset"]+shard["size_bytes"]]
             req=urllib.request.Request(base+"/v1/register",data=b"{}",headers={"Content-Type":"application/json"})
-            try: urllib.request.urlopen(req,timeout=3); raise AssertionError("unsigned request accepted")
+            context=None
+        if tls:
+            context=ssl.create_default_context(cafile=os.environ["MF_TLS_CA"]); context.load_cert_chain(os.environ["MF_TLS_CERT"],os.environ["MF_TLS_KEY"])
+        try: urllib.request.urlopen(req,timeout=3,context=context); raise AssertionError("unsigned request accepted")
             except urllib.error.HTTPError as exc: assert exc.code==401
-            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel","cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
+            print(json.dumps({"status":"PASS","workers":2,"checks":["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel","cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route","distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification","mutual_tls" if tls else "hmac_authentication","unsigned_request_rejected"],"transferred_shards":moved["transferred_shards"],"transferred_bytes":moved["transferred_bytes"]},sort_keys=True))
         finally:
             for server in [c,mock]+workers: server.shutdown(); server.server_close()
 if __name__=="__main__": run()
