@@ -5,6 +5,8 @@ on:
     branches: [matrixflow-native-kvm-vmm-v1]
     paths:
       - "experiments/hypercloud/native_vmm/**"
+      - "experiments/hypercloud/vm_worker.py"
+      - "experiments/hypercloud/test_native_vmm_worker.py"
       - "docs/hypercloud/MATRIXFLOW_NATIVE_KVM_VMM.md"
       - ".github/workflows/matrixflow-native-kvm-vmm.yml"
   pull_request:
@@ -43,6 +45,9 @@ jobs:
       - name: End-to-end control and guest qualification
         working-directory: experiments/hypercloud/native_vmm
         run: make e2e-test
+      - name: HyperCloud native VMM worker integration tests
+        working-directory: experiments/hypercloud
+        run: python3 -m unittest -v test_native_vmm_worker.py
       - name: Conditional hardware KVM guest test
         working-directory: experiments/hypercloud/native_vmm
         shell: bash
