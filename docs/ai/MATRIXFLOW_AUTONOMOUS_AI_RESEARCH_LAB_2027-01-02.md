@@ -75,3 +75,13 @@ The separate four-worker HyperCloud token-speed workflow currently fails before 
 6. Extend the agent task to inspect MatrixFlow source, propose a bounded change, compile it, and run tests with independent verification.
 
 No changes have been made to `main`; no merge has been performed.
+
+
+## Qwen 3.5 repeatability check
+
+A second independent execution of the same four-model workflow also passed Qwen 3.5 4B end-to-end: [run 53270522339](https://github.com/pirateal/MatrixFlow/actions/runs/53270522339).
+
+- All 13 independent checks passed again.
+- The model again used actual structured tool calls and produced the correct Python result and exact Wikipedia title.
+- This run generated more output (1,201 completion tokens versus 794 in the first pass) and took approximately 212.5 seconds, at 7.252 tokens/s versus 13.298 tokens/s in the first pass.
+- The correctness result is repeatable; throughput is not yet a stable benchmark. The extra generation and concurrent runner activity are confounding factors, so more controlled repetitions are needed before drawing performance conclusions.
