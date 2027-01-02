@@ -52,21 +52,33 @@ class NativeVmmControlTests(unittest.TestCase):
                 self.stop_server(proc)
             self.assertFalse(path.exists(), "graceful shutdown should unlink the owned socket")
 
-    def test_lifecycle_command_fails_closed(self):
+    def test_vm_create_destroy_when_kvm_is_available(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "vmm.sock"
             proc = self.start_server(path)
             try:
-                # VM_CREATE is defined in the ABI but is not implemented by this
-                # first control-plane milestone. It must return -ENOTSUP.
-                request = REQUEST.pack(MAGIC, VERSION, 24, REQUEST.size, 2, 0, 0, 0, 0, 0)
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-                    sock.settimeout(2)
-                    sock.connect(str(path))
-                    sock.sendall(request)
-                    response = RESULT.unpack(NativeVmmClient._recv_exact(sock, RESULT.size))
-                status = response[7] - (1 << 32) if response[7] >= (1 << 31) else response[7]
-                self.assertEqual(status, -95)  # Linux ENOTSUP
+                client = NativeVmmClient(str(path))
+                try:
+                    vm_id = client.create_vm()
+                except NativeVmmError as exc:
+                    # Hosted runners commonly do not expose /dev/kvm. The
+                    # service must fail cleanly rather than fabricate a VM.
+                    self.assertRegex(str(exc), r"status -(?:2|13|19|93|95)")
+                else:
+                    self.assertGreater(vm_id, 0)
+                    client.destroy_vm(vm_id)
+                    with self.assertRaisesRegex(NativeVmmError, "status -2"):
+                        client.destroy_vm(vm_id)
+            finally:
+                self.stop_server(proc)
+
+    def test_destroy_unknown_vm_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "vmm.sock"
+            proc = self.start_server(path)
+            try:
+                with self.assertRaisesRegex(NativeVmmError, "status -2"):
+                    NativeVmmClient(str(path)).destroy_vm(0x7ffffffffffffffe)
             finally:
                 self.stop_server(proc)
 
