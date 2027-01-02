@@ -4,7 +4,7 @@ import socket
 import struct
 
 MAGIC = 0x4D46564D
-VERSION = 1
+VERSION = 2
 CMD_QUERY = 9
 CMD_RAM_ALLOC = 10
 CMD_RAM_FREE = 11
