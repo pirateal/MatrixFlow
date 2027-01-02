@@ -89,3 +89,21 @@ Workflow run [53279534834](https://github.com/pirateal/MatrixFlow/actions/runs/5
 - Final harness report: `passed: true`.
 
 This qualifies distributed execution of the existing Python FP4 vector kernel across three KVM worker guests. It is not native C fabric execution and does not establish a performance advantage: the four guests share one hosted physical machine. A follow-up run adds a sequential same-kernel baseline on the controller guest so kernel-only scaling can be compared with the same task partition; the report explicitly labels this as a shared-host virtual comparison.
+
+
+## Sequential baseline comparison — passed
+
+The follow-up workflow [run 53279950972](https://github.com/pirateal/MatrixFlow/actions/runs/53279950972), commit `6c74d1cae7c201ee4d59dfb2e77a07f221ee207d`, completed successfully.
+
+The same three tile tasks were executed sequentially on the controller guest using the same `WorkerRuntime` FP4 kernel and compared against the three worker results:
+
+- Sequential controller-guest kernel time: `0.269210 s`.
+- Slowest of the three concurrent worker kernel times: `0.173768 s`.
+- Kernel-only ratio (sequential / slowest worker): `1.549×`.
+- Distributed controller-observed elapsed time, including dispatch, networking, checks and callbacks: `0.365463 s`.
+- All three sequential tile outputs matched the corresponding distributed worker outputs; independent reference validation passed.
+- All worker callbacks were received and matched their task responses; the full report passed.
+
+Interpretation: this run shows a `1.549×` kernel-only advantage for the concurrent worker execution over the single controller guest's sequential kernel execution. It does **not** show end-to-end speedup: total distributed elapsed time (`0.365463 s`) exceeded the sequential kernel-only time (`0.269210 s`). The comparison is within four VMs sharing one hosted machine, not four independent physical servers, and the measurements are preliminary.
+
+Next qualification should target native C FP4 fabric execution and a repeated, warmed-up benchmark with identical input, output validation, and end-to-end serial/distributed timing.
