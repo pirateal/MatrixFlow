@@ -24,6 +24,10 @@ typedef struct {
     uint8_t immediate_operand;
 } mf_guest_op;
 
+#ifdef MATRIXFLOW_GUEST_DECODED_STREAM_TEST
+#include "matrixflow_guest_decoded_stream.h"
+#endif
+
 static uint64_t width_mask(unsigned width) {
     return width == 32u ? UINT64_C(0xffffffff) : UINT64_MAX;
 }
@@ -286,12 +290,18 @@ int main(void) {
         mf_guest_state guest_lanes[LANES], guest_reference[LANES];
         uint64_t seed = UINT64_C(0x4d465f4755455354);
         uint64_t hash = UINT64_C(1469598103934665603);
+#ifdef MATRIXFLOW_GUEST_DECODED_STREAM_TEST
+        const mf_guest_op *guest_ops = mf_decoded_guest_ops;
+        const size_t guest_ops_count = MF_DECODED_GUEST_OP_COUNT;
+#else
         mf_guest_op guest_ops[] = {
             {MF_G_ADD, 0, 0, 0, 64, 17, 1},
             {MF_G_XOR, 1, 0, 1, 64, 0, 0},
             {MF_G_SHL, 2, 1, 0, 64, 13, 0},
             {MF_G_ASR, 2, 2, 0, 64, 1, 0}
         };
+        const size_t guest_ops_count = sizeof(guest_ops)/sizeof(guest_ops[0]);
+#endif
         for (unsigned lane = 0; lane < LANES; ++lane) {
             memset(&guest_lanes[lane], 0, sizeof(guest_lanes[lane]));
             guest_lanes[lane].isa = MF_GUEST_AARCH64;
@@ -303,10 +313,10 @@ int main(void) {
         memcpy(guest_reference, guest_lanes, sizeof(guest_lanes));
         for (unsigned lane = 0; lane < LANES; ++lane)
             CHECK(mf_guest_execute_transaction(&guest_reference[lane], guest_ops,
-                                                sizeof(guest_ops)/sizeof(guest_ops[0]),
+                                                guest_ops_count,
                                                 UINT64_C(0x6010)));
         CHECK(mf_guest_execute_fp4_batch(guest_lanes, guest_ops,
-                                         sizeof(guest_ops)/sizeof(guest_ops[0]),
+                                         guest_ops_count,
                                          UINT64_C(0x6010)));
         for (unsigned lane = 0; lane < LANES; ++lane) {
             CHECK(memcmp(&guest_lanes[lane], &guest_reference[lane],
