@@ -106,6 +106,8 @@ jobs:
           sudo zfs set compression=lz4 tank/data
           sudo zfs set atime=off tank/data
           sudo zfs set recordsize=128K tank/data
+          sudo mount -t zfs tank/data /mnt/zfsdata
+          sudo chown ubuntu:ubuntu /mnt/zfsdata
           sudo zpool create -f -o ashift=12 backup /dev/vdd
           sudo zfs create backup/replica
           sudo zfs set compression=lz4 backup/replica
@@ -121,8 +123,6 @@ jobs:
           print("PAYLOAD_BYTES",os.path.getsize(p))
           print("PAYLOAD_SHA256",hashlib.sha256(open(p,"rb").read()).hexdigest())
           PY
-          sudo mount -t zfs tank/data /mnt/zfsdata
-          sudo chown ubuntu:ubuntu /mnt/zfsdata
           python3 - <<'PY' | tee "$OUT/source.sha"
           import hashlib
           print(hashlib.sha256(open("/mnt/zfsdata/payload.bin","rb").read()).hexdigest())
@@ -144,6 +144,7 @@ jobs:
           test "$(sha256sum /mnt/zfsdata/payload.bin | awk '{print $1}')" = "$SRC"
           echo "MIRROR_SINGLE_DEVICE_READ_PASS"
           sudo zpool online tank /dev/vdc
+          while sudo zpool status tank | grep -Eq 'resilver in progress|scrub in progress'; do sleep 2; done
           sudo zpool scrub tank
           while sudo zpool status tank | grep -q 'scrub in progress'; do sleep 2; done
           sudo zpool status -v tank | tee "$OUT/zpool-status.txt"
