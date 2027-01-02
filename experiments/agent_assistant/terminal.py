@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Interactive streaming terminal for a local Ollama MatrixFlow agent.
+Agent conversation only; this program never executes OS shell commands.
+"""
+import argparse, json, os, time, urllib.request, urllib.error
+
+SYSTEM = ("You are a MatrixFlow technical agent. Help with engineering, code review, "
+         "debugging and research. Be concise, state assumptions, and never claim to have "
+         "run tests or accessed files unless you actually did so.")
+
+def ask(url, model, history, timeout):
+    body = {"model": model, "messages": [{"role":"system","content":SYSTEM}] + history[-24:],
+            "stream": True, "keep_alive": "15m",
+            "options": {"temperature":0.2,"num_ctx":4096,"num_predict":1200}}
+    req = urllib.request.Request(url.rstrip("/")+"/api/chat", data=json.dumps(body).encode(),
+          headers={"Content-Type":"application/json"}, method="POST")
+    started=time.monotonic(); first=None; chunks=[]
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        for raw in response:
+            if not raw.strip(): continue
+            event=json.loads(raw.decode("utf-8"))
+            part=event.get("message",{}).get("content","")
+            if part:
+                if first is None: first=time.monotonic()
+                chunks.append(part); print(part,end="",flush=True)
+            if event.get("done"):
+                return "".join(chunks), {
+                    "elapsed_ms":round((time.monotonic()-started)*1000),
+                    "ttft_ms":round((first-started)*1000) if first else None,
+                    "tokens":event.get("eval_count"), "tokens_per_second":event.get("eval_rate")}
+    raise RuntimeError("Ollama stream ended without a final response")
+
+def main():
+    p=argparse.ArgumentParser(description="MatrixFlow streaming agent terminal")
+    p.add_argument("--url",default=os.environ.get("OLLAMA_HOST","http://127.0.0.1:11434"))
+    p.add_argument("--model",default=os.environ.get("MATRIXFLOW_MODEL","qwen2.5-coder:3b"))
+    p.add_argument("--timeout",type=int,default=300); a=p.parse_args()
+    history=[]
+    print("MatrixFlow Agent Terminal |",a.model)
+    print("Commands: /model TAG, /clear, /help, /quit")
+    print("Agent conversation only; no OS shell execution.\n")
+    while True:
+        try: line=input("you> ").strip()
+        except (EOFError,KeyboardInterrupt): print("\nSession closed."); return 0
+        if not line: continue
+        if line=="/quit": return 0
+        if line=="/help": print("/model TAG changes model; /clear resets context; /quit exits."); continue
+        if line=="/clear": history.clear(); print("Context cleared."); continue
+        if line.startswith("/model "): a.model=line[7:].strip(); history.clear(); print("Model:",a.model); continue
+        history.append({"role":"user","content":line})
+        print("agent> ",end="",flush=True)
+        try:
+            answer,stats=ask(a.url,a.model,history,a.timeout); history.append({"role":"assistant","content":answer})
+            print("\n\n[%.2fs | first token %s ms | %s tokens | %s tok/s]\n" %
+                  (stats["elapsed_ms"]/1000,stats["ttft_ms"],stats["tokens"],stats["tokens_per_second"]))
+        except Exception as e:
+            history.pop(); print("\nERROR:",str(e))
+    return 0
+
+if __name__=="__main__": raise SystemExit(main())
