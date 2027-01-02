@@ -12,7 +12,7 @@ Add a small native C virtual-machine monitor using the Linux KVM API. This is a 
 
 Source: `experiments/hypercloud/native_vmm/mf_vmm.c`
 
-The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM and one vCPU, allocates a 4 KiB guest-memory region, loads a fixed real-mode guest program, and executes it with `KVM_RUN`. The guest emits a userspace PIO exit on port `0xF1` with byte value 42, then halts. The VMM validates both exits.\n\nThe ARM64 backend queries `KVM_ARM_PREFERRED_TARGET`, initializes one vCPU with `KVM_ARM_VCPU_INIT`, sets PC/PSTATE and general-purpose registers through `KVM_SET_ONE_REG`, and executes a fixed AArch64 program. The guest stores the value 42 to the first address beyond its 4 KiB RAM slot; the VMM validates the resulting `KVM_EXIT_MMIO` address, direction, width and payload.
+The x86-64 backend opens `/dev/kvm`, checks the KVM API version, creates a VM and one vCPU, allocates a 4 KiB guest-memory region, loads a fixed real-mode guest program, and executes it with `KVM_RUN`. The guest emits a userspace PIO exit on port `0xF1` with byte value 42, then halts. The VMM validates both exits.\n\nThe ARM64 backend queries `KVM_ARM_PREFERRED_TARGET`, initializes one vCPU with `KVM_ARM_VCPU_INIT`, sets PC/PSTATE and general-purpose registers through `KVM_SET_ONE_REG`, and executes a fixed AArch64 program. It registers RAM at guest physical addresses 0 and 8192, deliberately leaving the 4096 page unmapped. The guest stores the value 42 to that gap; the VMM validates the resulting `KVM_EXIT_MMIO` address, direction, width and payload.
 
 This is a minimal VMM proof, not a general-purpose hypervisor. It does not boot Linux, implement general virtual devices, provide guest networking, support multiple vCPUs, or isolate hostile guests.
 
@@ -81,3 +81,10 @@ The updated two-architecture workflow, including conditional ARM64 runtime execu
 Added `experiments/hypercloud/native_vmm/test_mock_kvm.c`. It supplies controlled responses for KVM device open, VM/vCPU creation, memory registration, register setup, vCPU run exits and cleanup. The x86-64 test drives the VMM through PIO value 42 followed by HLT. The ARM64 test drives the VMM through the expected 64-bit MMIO write of value 42 at guest physical address 4096. This exercises the VMM control flow and exit validation without claiming that a hardware hypervisor ran.
 
 **Run:** [53244926744](https://github.com/pirateal/MatrixFlow/actions/runs/53244926744) — both x86-64 and ARM64 jobs passed strict compilation, self-tests and mocked KVM execution. The real KVM device tests were still skipped on both GitHub runners (x86-64 permission denied; ARM64 device absent).
+
+
+## Multiple guest RAM slots — 2027-01-02
+
+The native VMM now registers two discontiguous 4 KiB guest RAM slots: slot 0 at guest physical address 0 and slot 1 at address 8192. The page at address 4096 remains unmapped, which is intentional for the ARM64 guest's MMIO-exit demonstration. Host backing storage is a three-page arena; only the two RAM pages are registered. A shared validator rejects invalid slot indices, zero or unaligned regions, unaligned host addresses and address-range overflow before issuing `KVM_SET_USER_MEMORY_REGION`.
+
+The mocked KVM harness now verifies both registrations, including slot number, guest address, page size and host alignment. It confirms the guest-exit tests still pass on x86-64 and ARM64. **Run:** [53245415517](https://github.com/pirateal/MatrixFlow/actions/runs/53245415517) — both jobs passed; real hardware KVM remained unavailable on the GitHub runners.
