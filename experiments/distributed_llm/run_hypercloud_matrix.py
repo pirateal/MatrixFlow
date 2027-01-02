@@ -17,12 +17,15 @@ def run(cmd, timeout, log):
     return p.stdout, elapsed
 
 def rate(text, label):
-    pat = (rf"{re.escape(label)}[^\\n]*?\\(\\s*([0-9]+(?:\\.[0-9]+)?)"
-           rf"\\s+tokens per second\\s*\\)")
-    m = re.search(pat, text, re.I)
-    if not m:
-        m = re.search(rf"{re.escape(label)}[^\\n]*?([0-9]+(?:\\.[0-9]+)?)\\s*(?:tokens per second|t/s)", text, re.I)
-    return float(m.group(1)) if m else None
+    patterns = [
+        rf"{re.escape(label)}[^\n]*?\(\s*([0-9]+(?:\.[0-9]+)?)\s+tokens per second\s*\)",
+        rf"{re.escape(label)}[^\n]*?([0-9]+(?:\.[0-9]+)?)\s*(?:tokens per second|t/s)",
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, text, re.I)
+        if m:
+            return float(m.group(1))
+    return None
 
 def sha256(path):
     h=hashlib.sha256()
