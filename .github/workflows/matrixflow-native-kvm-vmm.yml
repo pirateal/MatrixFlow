@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$(uname -m)" == "x86_64" && -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+          if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
             set +e
             output="$(./build/mf-vmm --run 2>&1)"
             rc=$?
@@ -60,6 +60,6 @@ jobs:
               exit "$rc"
             fi
           else
-            echo "KVM runtime skipped: this runner does not expose accessible KVM for this backend."
+            echo "KVM runtime skipped: this runner does not expose accessible KVM."
           fi
       - run: echo "MATRIXFLOW_NATIVE_VMM_CI_PASS arch=$(uname -m)"
