@@ -25,6 +25,16 @@ class RunnerTaskTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner_task.execute("shell.exec", {"command": "id"})
 
+    def test_payload_limits_are_enforced_inside_runner(self):
+        with self.assertRaises(ValueError):
+            runner_task.execute("matrixflow.health_check", {"command": "id"})
+        with self.assertRaises(ValueError):
+            runner_task.execute("matrixflow.cpu_benchmark", {
+                "benchmark": "matrix_multiply", "iterations": 4, "size": 32})
+        with self.assertRaises(ValueError):
+            runner_task.execute("matrixflow.cpu_benchmark", {
+                "benchmark": "matrix_multiply", "iterations": 1, "size": 10000})
+
 
 if __name__ == "__main__":
     unittest.main()
