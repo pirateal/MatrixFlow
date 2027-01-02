@@ -113,6 +113,8 @@ int main(int argc, char **argv) {
         unlink(path);
         return 1;
     }
+    (void)signal(SIGTERM, request_stop);
+    (void)signal(SIGINT, request_stop);
     printf("MATRIXFLOW_NATIVE_VMM_CONTROL_READY path=%s mode=0600\n", path);
     fflush(stdout);
     while (!stop_requested) {
