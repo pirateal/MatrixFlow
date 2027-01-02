@@ -39,8 +39,10 @@ def build_archive(busybox: Path, init_script: Path) -> bytes:
     entries.extend((
         ("bin/busybox", stat.S_IFREG | 0o755, busybox.read_bytes()),
         ("init", stat.S_IFREG | 0o755, init_script.read_bytes()),
-        ("bin/sh", stat.S_IFLNK | 0o777, b"busybox"),
     ))
+    # Keep the image independent of a host chroot; applets resolve via argv[0].
+    for applet in ("cat", "ip", "mount", "sed", "sh", "tail", "tr"):
+        entries.append((f"bin/{applet}", stat.S_IFLNK | 0o777, b"busybox"))
 
     output = bytearray()
     for ino, (name, mode, data) in enumerate(sorted(entries), start=1):
