@@ -22,7 +22,7 @@ The \`ca3d.py\` module contains:
 - A serial reference implementation.
 - A partitioned implementation with explicit one-cell halo exchange.
 - Periodic wraparound across global boundaries.
-- Deterministic initialization and SHA-256 state digests.
+- Deterministic initialization, packed-FP4 round trips, and SHA-256 digests for both logical and packed state.
 - A verification mode that compares partitioned output byte-for-byte against
   the serial reference.
 
