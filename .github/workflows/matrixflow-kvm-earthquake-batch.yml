@@ -45,7 +45,7 @@ jobs:
           cleanup() {
             for n in 0 1 2 3; do
               if [[ -s "$ROOT/qemu-$n.pid" ]]; then
-                pid="$(cat "$ROOT/qemu-$n.pid")"
+                pid="$(cat "$ROOT/qemu-$n.launch-pid")"
                 if kill -0 "$pid" 2>/dev/null; then
                   kill "$pid" 2>/dev/null || true
                   for attempt in $(seq 1 10); do
@@ -108,6 +108,7 @@ jobs:
           EOF
             cloud-localds --network-config="$ROOT/network-$n.yaml" "$ROOT/seed-$n.iso" "$ROOT/user-$n.yaml" "$ROOT/meta-$n.yaml"
             qemu-system-x86_64 -name "matrixflow-earthquake-node-$n" -machine q35,accel=kvm -cpu host -smp 1,sockets=1,cores=1,threads=1 -m 1024 -drive "file=$ROOT/guest-$n.qcow2,if=virtio,format=qcow2,cache=none" -drive "file=$ROOT/seed-$n.iso,if=virtio,format=raw,readonly=on" -netdev "tap,id=net0,ifname=tap-mf$n,script=no,downscript=no" -device "virtio-net-pci,netdev=net0,mac=$mac" -display none -serial "file:$ROOT/serial-$n.log" -monitor none -daemonize -pidfile "$ROOT/qemu-$n.pid"
+            cat "$ROOT/qemu-$n.pid" > "$ROOT/qemu-$n.launch-pid"
             echo "MATRIXFLOW_KVM_GUEST_LAUNCHED node=$n ip=$ip pid=$(cat "$ROOT/qemu-$n.pid")"
           done
           for n in 0 1 2 3; do
