@@ -172,8 +172,12 @@ jobs:
           t=time.perf_counter()
           with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
               rows=list(pool.map(parallel,[1,2,3]))
-          results["three_simultaneous_guest_to_guest_flows"]={"flows":rows,"wall_seconds":time.perf_counter()-t,
-              "aggregate_mib_per_second":sum(x["mib_per_second"] for x in rows)}
+          parallel_wall=time.perf_counter()-t
+          total_parallel_mib=sum(x["mib"] for x in rows)
+          results["three_simultaneous_guest_to_guest_flows"]={"flows":rows,"wall_seconds":parallel_wall,
+              "total_mib_transferred":total_parallel_mib,
+              "aggregate_mib_per_second":total_parallel_mib/parallel_wall,
+              "sum_of_individual_flow_rates_mib_per_second":sum(x["mib_per_second"] for x in rows)}
           results["all_transfers_verified"]=all(x["bytes_verified_by_receiver"]==64*1024*1024
               for group in [results["host_to_guest"],results["guest0_to_other_guests"],
                             results["other_guests_to_guest0"],rows] for x in group)
