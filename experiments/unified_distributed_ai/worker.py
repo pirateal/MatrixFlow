@@ -1,0 +1,95 @@
+"""CPU-only MatrixFlow worker service."""
+from __future__ import annotations
+import argparse,json,os,platform,socket,threading,time
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from .protocol import Authenticator,canonical,request_json
+def memory():
+    total=available=0
+    try:
+        for line in open("/proc/meminfo",encoding="utf-8"):
+            k,v=line.split(":",1)
+            if k=="MemTotal": total=int(v.split()[0])*1024
+            elif k=="MemAvailable": available=int(v.split()[0])*1024
+    except OSError: pass
+    return total,available
+def cpu_count():
+    try: return len(os.sched_getaffinity(0))
+    except (AttributeError,OSError): return os.cpu_count() or 1
+def execute(task):
+    op=task.get("op"); data=task.get("input",{})
+    if op=="echo": return {"echo":data}
+    if op=="fp4_add":
+        a,b=data.get("a",[]),data.get("b",[])
+        if len(a)!=len(b) or len(a)>100000: raise ValueError("invalid FP4 vector lengths")
+        return {"values":[(int(x)+int(y))&15 for x,y in zip(a,b)]}
+    if op=="matmul_i32":
+        a,b=data["a"],data["b"]
+        if not a or not b or len(a[0])!=len(b) or len(a)>256 or len(b[0])>256: raise ValueError("invalid matrix")
+        return {"c":[[sum(int(a[i][k])*int(b[k][j]) for k in range(len(b))) for j in range(len(b[0]))] for i in range(len(a))]}
+    if op=="expert":
+        x=[float(v) for v in data.get("values",[])]
+        if len(x)>65536: raise ValueError("expert input too large")
+        return {"values":[max(0.0,v*float(data.get("scale",1))+float(data.get("bias",0))) for v in x],"expert_id":data.get("expert_id")}
+    if op=="pipeline_stage":
+        x=[float(v) for v in data.get("values",[])]; stage=data.get("stage")
+        if stage=="scale": x=[v*float(data.get("factor",1)) for v in x]
+        elif stage=="relu": x=[max(0.0,v) for v in x]
+        elif stage=="bias": x=[v+float(data.get("bias",0)) for v in x]
+        else: raise ValueError("unsupported pipeline stage")
+        return {"values":x,"stage":stage}
+    if op=="health_probe": return {"ok":True,"cpu_count":cpu_count()}
+    raise ValueError(f"unsupported operation: {op}")
+class WorkerServer(ThreadingHTTPServer):
+    daemon_threads=True
+    def __init__(self,address,key,worker_id,controller=None,max_concurrency=4,locality_group="default"):
+        self.worker_id=worker_id; self.key=key; self.auth=Authenticator(key); self.controller=controller
+        self.max_concurrency=max(1,int(max_concurrency)); self.locality_group=locality_group
+        self.active=0; self.lock=threading.Lock(); self.loaded_models=[]; self.started=time.time()
+        super().__init__(address,Handler)
+    def info(self):
+        total,free=memory()
+        return {"worker_id":self.worker_id,"state":"ready","architecture":platform.machine(),"platform":platform.platform(),
+                "cpu_count":cpu_count(),"cpu_percent":0.0,"total_memory_bytes":total,"free_memory_bytes":free,
+                "active_tasks":self.active,"max_concurrency":self.max_concurrency,"loaded_models":self.loaded_models,
+                "locality_group":self.locality_group,"uptime_seconds":round(time.time()-self.started,2),
+                "backend":"cpu","cuda_visible_devices":os.environ.get("CUDA_VISIBLE_DEVICES","")}
+class Handler(BaseHTTPRequestHandler):
+    server:WorkerServer
+    def log_message(self,*args): pass
+    def send_json(self,status,value):
+        body=canonical(value); self.send_response(status); self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(body))); self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        if self.path in ("/health","/v1/metrics"): self.send_json(200,self.server.info())
+        else: self.send_json(404,{"error":"not found"})
+    def do_POST(self):
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if n<0 or n>8*1024*1024: self.send_json(413,{"error":"request too large"}); return
+            body=self.rfile.read(n)
+            if not self.server.auth.verify(self.headers,body): self.send_json(401,{"error":"authentication failed"}); return
+            task=json.loads(body or b"{}")
+        except Exception as exc: self.send_json(400,{"error":str(exc)}); return
+        if self.path!="/v1/execute": self.send_json(404,{"error":"not found"}); return
+        with self.server.lock:
+            if self.server.active>=self.server.max_concurrency: self.send_json(429,{"error":"worker busy"}); return
+            self.server.active+=1
+        start=time.perf_counter()
+        try: self.send_json(200,{"ok":True,"worker_id":self.server.worker_id,"result":execute(task),"elapsed_ms":round((time.perf_counter()-start)*1000,3)})
+        except Exception as exc: self.send_json(400,{"ok":False,"error":str(exc)})
+        finally:
+            with self.server.lock: self.server.active-=1
+def register_loop(server,controller,key):
+    while True:
+        try: request_json(controller.rstrip("/")+"/v1/register",server.info(),key=key,timeout=5)
+        except Exception: pass
+        time.sleep(15)
+def main():
+    p=argparse.ArgumentParser(); p.add_argument("--host",default="0.0.0.0"); p.add_argument("--port",type=int,default=8766)
+    p.add_argument("--id",default=socket.gethostname()); p.add_argument("--controller"); p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY"))
+    p.add_argument("--max-concurrency",type=int,default=4); p.add_argument("--locality-group",default="default"); a=p.parse_args()
+    if not a.key: p.error("set MF_SHARED_KEY (minimum 24 characters)")
+    os.environ["CUDA_VISIBLE_DEVICES"]=""; s=WorkerServer((a.host,a.port),a.key,a.id,a.controller,a.max_concurrency,a.locality_group)
+    if a.controller: threading.Thread(target=register_loop,args=(s,a.controller,a.key),daemon=True).start()
+    print(f"MatrixFlow CPU worker {a.id} listening on {a.host}:{a.port}",flush=True); s.serve_forever()
+if __name__=="__main__": main()
