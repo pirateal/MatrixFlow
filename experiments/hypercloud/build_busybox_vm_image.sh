@@ -41,6 +41,12 @@ if [[ -n "${HYPERCLOUD_GUEST_BENCH_BIN:-}" ]]; then
   [[ -f "$HYPERCLOUD_GUEST_BENCH_BIN" ]] || { echo "Guest benchmark binary not found." >&2; exit 8; }
   install -m 0755 "$HYPERCLOUD_GUEST_BENCH_BIN" "$ROOTFS/bin/guest-bench"
 fi
+if [[ -n "${HYPERCLOUD_GUEST_SERVICE_BIN:-}" ]]; then
+  [[ -f "$HYPERCLOUD_GUEST_SERVICE_BIN" ]] || { echo "Guest service binary not found." >&2; exit 9; }
+  busybox --list | grep -qx ip || { echo "BusyBox ip applet is required for guest networking." >&2; exit 10; }
+  install -m 0755 "$HYPERCLOUD_GUEST_SERVICE_BIN" "$ROOTFS/bin/guest-echo"
+  ln -s busybox "$ROOTFS/bin/ip"
+fi
 for applet in sh mount sleep uname; do ln -s busybox "$ROOTFS/bin/$applet"; done
 mknod -m 600 "$ROOTFS/dev/console" c 5 1
 mknod -m 666 "$ROOTFS/dev/null" c 1 3
@@ -56,6 +62,14 @@ if [ -x /bin/guest-bench ]; then
   echo "MATRIXFLOW_HYPERCLOUD_GUEST_BENCH_START"
   /bin/guest-bench
   echo "MATRIXFLOW_HYPERCLOUD_GUEST_BENCH_COMPLETE"
+fi
+if [ -x /bin/guest-echo ]; then
+  ip link set lo up
+  ip link set eth0 up
+  ip addr add 10.0.2.15/24 dev eth0
+  ip route add default via 10.0.2.2
+  /bin/guest-echo &
+  echo "MATRIXFLOW_HYPERCLOUD_GUEST_TCP_ECHO_READY port=19391"
 fi
 while true; do sleep 1; done
 INIT
