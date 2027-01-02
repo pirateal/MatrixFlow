@@ -8,7 +8,7 @@ ABI_TARGET := build/test-abi
 SANITIZED_MOCK_TARGET := build/test-mock-kvm-sanitized
 CONTROL_MOCK_TARGET := build/test-mock-control
 CONTROL_MOCK_SANITIZED_TARGET := build/test-mock-control-sanitized
-.PHONY: all test probe mock-test abi-test sanitized-test control-mock-test control-mock-sanitized-test control-test e2e-test kvm-smoke clean
+.PHONY: all test probe mock-test abi-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -43,9 +43,11 @@ control-mock-sanitized-test: $(CONTROL_MOCK_SANITIZED_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(CONTROL_MOCK_SANITIZED_TARGET)
 control-test: $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_control.py
+service-test:
+	$(PYTHON) -m unittest -v test_native_vmm_service.py
 e2e-test: $(TARGET) $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-mock-test control-mock-sanitized-test control-test e2e-test
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
