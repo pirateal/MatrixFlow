@@ -25,3 +25,11 @@ jobs:
         env:
           PYTHONPATH: experiments/agent_network
         run: python experiments/agent_network/test_public_api_live.py
+      - name: Upload live probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-public-tools-live-report
+          path: matrixflow-public-tools-live.json
+          if-no-files-found: warn
+          retention-days: 30
