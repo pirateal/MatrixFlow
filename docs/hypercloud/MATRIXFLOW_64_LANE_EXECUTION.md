@@ -22,15 +22,25 @@ Workflow: [MatrixFlow independent 64-lane CPU qualification](../.github/workflow
 
 The workflow runs the same strict C11 test on x86-64 and ARM64 and uploads timing output. No GPU/CUDA is used.
 
-## Initial measured result (2027-01-02)
+## Measured results (2027-01-02)
 
-Workflow: [run 53270971262](https://github.com/pirateal/MatrixFlow/actions/runs/53270971262). Both jobs passed, with identical output hash `52e1f65c51e40bb8` after 20,000 rounds over 64 independent inputs.
+Correctness workflow: [run 53271197873](https://github.com/pirateal/MatrixFlow/actions/runs/53271197873). Both x86-64 and ARM64 jobs passed with identical independent-lane output hash `52e1f65c51e40bb8` after 20,000 rounds.
 
-| Host | Scalar loop | Generic bit-sliced FP4 | Scalar / bit-sliced |
-|---|---:|---:|---:|
-| Ubuntu x86-64 | 0.292 ms | 5.018 ms | 0.0583× |
-| Ubuntu ARM64 | 0.702 ms | 2.958 ms | 0.2373× |
+| Host | Scalar | Generic FP4 bit-sliced | Fused FP4 bit-sliced | Fusion gain | Scalar / fused |
+|---|---:|---:|---:|---:|---:|
+| Ubuntu x86-64 | 0.416 ms | 4.246 ms | 2.260 ms | 1.88× | 0.184× |
+| Ubuntu ARM64 | 0.704 ms | 2.730 ms | 2.220 ms | 1.23× | 0.317× |
 
-The generic bit-sliced path was approximately 17.1× slower on x86-64 and 4.2× slower on ARM64 in this microbenchmark. This is a useful negative result: correctness and 64-lane semantics are established, but this implementation is not yet an acceleration technique for this workload.
+The fused implementation computes the three-stage xorshift dataflow as three bit-plane passes, avoiding six generic operation calls and their repeated output clearing. It improved the MatrixFlow software path by 1.88× on x86-64 and 1.23× on ARM64. This is a real optimization of the current software fabric.
 
-Likely cost centres to investigate next are the generic per-op zeroing, repeated full-width bit-plane passes, scalar packing/unpacking, and the host compiler's ability to vectorize the scalar reference. The next experiment should compare a fused bit-plane dataflow, compiler-vectorized scalar/SIMD baselines, and larger independent batches. Do not promote the FP4 adapter as an accelerator until end-to-end results beat those baselines.
+However, the fused path is still about 5.4× slower than scalar C on x86-64 and 3.2× slower on ARM64 for this small microbenchmark. Therefore, no end-to-end acceleration has been demonstrated. The scalar compiler baseline may also benefit from host SIMD auto-vectorization.
+
+## Interpretation and next experiments
+
+The result confirms 64 independent lane semantics and demonstrates that operation fusion reduces interpreter/dataflow overhead. The next acceleration candidates are:
+- compiler-generated AVX2/NEON kernels for the same 64 independent values, as a realistic CPU baseline;
+- larger batches and more compute per packed state, amortizing pack/unpack and dispatch costs;
+- a generated fused kernel from the typed MatrixFlow operation graph, rather than generic per-op evaluation;
+- cache-resident tiled execution and reuse of packed state across multiple operations.
+
+Do not describe this software FP4 path as faster than scalar CPU execution until a fair end-to-end comparison proves it. No OS threads, vCPUs, or physical parallelism are claimed by this test.
