@@ -1,6 +1,6 @@
 # MatrixFlow TCG Guest Profiling — First Instrumentation Experiment
 
-Status: profiler implementation added; hosted qualification in progress. The first attempt compiled the plugin and both guest binaries, but Ubuntu's packaged `qemu-user` binaries rejected `-plugin` because that build did not include plugin support. The workflow now builds pinned QEMU 8.2.2 user-mode TCG from source with `--enable-plugins`; the corrected x86-64 and ARM64 jobs are running. No profiler pass is claimed yet.
+Status: **qualified on Ubuntu x86-64 and ARM64 hosted runners**. QEMU 8.2.2 user-mode TCG was built from source with plugin support; both opposite-architecture guest workloads completed and the plugin emitted validated profiles.
 
 ## Scope
 
@@ -11,26 +11,41 @@ This experiment validates that a QEMU TCG plugin can observe real translated gue
 
 This is real cross-ISA TCG user-mode execution, **not** a full guest operating system or a full-system VM. The purpose is to qualify the profiling/instrumentation seam before adding a system guest image, guest kernel, device model, or MatrixFlow execution backend.
 
+## Qualified run
+
+Workflow: [MatrixFlow real-guest TCG profiling, run 53260824969](https://github.com/pirateal/MatrixFlow/actions/runs/53260824969)  
+Commit tested: `1d996f3b99b22ff61a3ac5d499f32f2cc451b8a5`  
+Result: completed successfully; both jobs passed.
+
+- `ubuntu-24.04` x86-64 host → AArch64 guest: 1,282 translated TBs, 4,053,743 TB executions, estimated 88,205,676 guest instructions.
+- `ubuntu-24.04-arm` ARM64 host → x86-64 guest: 1,061 translated TBs, 4,047,316 TB executions, estimated 68,154,948 guest instructions.
+- Both guests printed `MATRIXFLOW_GUEST_OK rounds=4000000 checksum=12129079218313585676`.
+- All translated TBs in these two profiles were executed at least once.
+- In both profiles the single hottest TB executed 3,999,999 times (the fixed four-million-iteration loop body). The top ten TBs accounted for approximately 99.3% of all TB executions. This gives us a sharply concentrated hot region for the next analysis stage.
+
+Artifacts were uploaded by the workflow:
+- `matrixflow-tcg-profile-ubuntu-24.04` — x86-64 host / AArch64 guest.
+- `matrixflow-tcg-profile-ubuntu-24.04-arm` — ARM64 host / x86-64 guest.
+
+These counts are profile observations, not speed measurements. The guest instruction total is estimated by multiplying each TB's guest instruction count by its execution count. It is not host instruction count, CPU cycles, or a performance result. The two guest ISAs are different, so their TB counts and instruction totals should not be compared as if they were the same program implementation.
+
 ## Instrumentation
 
-`matrixflow_tcg_profile.c` registers QEMU's translation-block translation callback and a per-vCPU TB execution callback. It records each translated block's guest virtual address, guest instruction count and execution count, then writes JSONL records at QEMU exit. A summary estimates executed guest instructions as the sum of translated-block instruction counts multiplied by block executions.
+`matrixflow_tcg_profile.c` registers QEMU's translation-block translation callback and a per-vCPU TB execution callback. It records each translated block's guest virtual address, guest instruction count and execution count, then writes JSONL records at QEMU exit.
 
-The estimate is a dynamic basic-block instruction count; it does not represent host instructions, cycles, or a direct performance metric. Translation-block records may include code translated but never executed; the execution count distinguishes these.
+The first attempt used Ubuntu's packaged `qemu-user`; that binary did not include plugin support. The workflow was corrected to build pinned QEMU 8.2.2 from source with `--enable-plugins`. The corrected build and plugin execution passed on both host architectures.
 
 ## Guest workload
 
-`guest_workload.c` performs a deterministic integer-heavy, memory-touching workload with a fixed four-million-iteration loop and prints a checksum. The workflow validates both guest completion and non-empty plugin output.
-
-## Workflow
-
-`.github/workflows/matrixflow-tcg-real-guest-profile.yml` runs on Ubuntu x86-64 and ARM64. It builds the plugin for the host architecture and statically cross-compiles the guest workload for the opposite architecture. QEMU 8.2.2 is built from its pinned source tag with plugin support enabled; the public plugin header comes from that same source checkout. This avoids relying on distro `qemu-user` build options.
+`guest_workload.c` performs a deterministic integer-heavy, memory-touching workload with a fixed four-million-iteration loop and prints a checksum. Both guest binaries produced the same expected checksum.
 
 ## What a pass proves
 
 - QEMU user-mode TCG executes the opposite-architecture guest workload on each host.
 - The plugin loads and receives translation-block and execution callbacks.
-- The recorded execution counts and guest instruction estimates are nonzero.
+- Recorded execution counts and guest instruction estimates are nonzero.
 - Both host architectures can produce a comparable block-profile artifact.
+- The hot-block distribution is highly concentrated for this workload.
 
 ## What it does not prove
 
@@ -38,7 +53,8 @@ The estimate is a dynamic basic-block instruction count; it does not represent h
 - MatrixFlow has replaced or accelerated TCG.
 - A performance improvement. Plugin instrumentation adds overhead, and these runs are for profile shape/correctness, not benchmarking.
 - That an identical guest virtual address denotes identical code across hosts or runs.
+- That the hot loop is eligible for MatrixFlow execution; instruction semantics and side effects have not yet been classified.
 
-## Next step after a clean run
+## Next step
 
-Use the profile to identify hot, pure integer blocks, then build a version-pinned differential harness that compares the existing MatrixFlow FP4 operation subset against scalar guest-state semantics. Only later consider a QEMU-internal execution backend patch. Keep unsupported operations on TCG.
+Extend the plugin to capture per-instruction disassembly (or instruction bytes with a versioned decoder) for the hottest TBs. Classify the hot loop's operations and side effects, then build a version-pinned differential harness comparing the existing MatrixFlow FP4 operation subset against scalar guest-state semantics. Keep unsupported operations on TCG. Only after exact state equivalence is established should we prototype an execution handoff.
