@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-autonomous-ai-engineering-challenge-\${{ github.ref }}
+  group: matrixflow-autonomous-ai-engineering-challenge-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Record CPU and memory inventory
         run: |
@@ -83,7 +83,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-ai-engineering-qwen35-4b-\${{ github.run_id }}
+          name: matrixflow-ai-engineering-qwen35-4b-${{ github.run_id }}
           path: |
             results/
             workspace/
