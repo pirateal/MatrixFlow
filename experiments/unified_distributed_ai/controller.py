@@ -1,6 +1,7 @@
 """MatrixFlow unified distributed AI controller."""
 from __future__ import annotations
-import argparse,json,os,time,threading
+import argparse,json,os,time,threading,sqlite3
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from .protocol import Authenticator,canonical,request_json,configure_server_tls
@@ -8,9 +9,19 @@ from .scheduler import choose_worker,plan_model
 from .adapters import ollama_chat,openai_chat
 class ControllerServer(ThreadingHTTPServer):
     daemon_threads=True
-    def __init__(self,address,key):
+    def __init__(self,address,key,state_db="matrixflow-controller.sqlite3"):
         self.key=key; self.auth=Authenticator(key); self.workers={}; self.reservations={}; self.lock=threading.RLock()
+        self.state_db=Path(state_db); self.state_db.parent.mkdir(parents=True,exist_ok=True)
+        self.db=sqlite3.connect(self.state_db,timeout=30,check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=FULL")
+        self.db.execute("CREATE TABLE IF NOT EXISTS workers(worker_id TEXT PRIMARY KEY,info_json TEXT NOT NULL,last_seen REAL NOT NULL)")
+        for worker_id,info_json,last_seen in self.db.execute("SELECT worker_id,info_json,last_seen FROM workers"):
+            info=json.loads(info_json); info["last_seen"]=float(last_seen); self.workers[worker_id]=info
+        self.db.commit()
         super().__init__(address,ControllerHandler)
+    def server_close(self):
+        try: super().server_close()
+        finally: self.db.close()
     def snapshot(self):
         with self.lock:
             now=time.time(); result=[]
@@ -32,7 +43,11 @@ class ControllerServer(ThreadingHTTPServer):
         if not isinstance(info["worker_id"],str) or len(info["worker_id"])>128: raise ValueError("invalid worker_id")
         if not str(info["endpoint"]).startswith(("http://","https://")): raise ValueError("invalid endpoint")
         record=dict(info); record["last_seen"]=time.time(); record["state"]="ready"
-        with self.lock: self.workers[record["worker_id"]]=record
+        with self.lock:
+            self.workers[record["worker_id"]]=record
+            self.db.execute("INSERT INTO workers(worker_id,info_json,last_seen) VALUES(?,?,?) ON CONFLICT(worker_id) DO UPDATE SET info_json=excluded.info_json,last_seen=excluded.last_seen",
+                            (record["worker_id"],json.dumps(record,sort_keys=True),record["last_seen"]))
+            self.db.commit()
         return {"registered":True,"worker_id":record["worker_id"]}
 class ControllerHandler(BaseHTTPRequestHandler):
     server:ControllerServer
@@ -118,9 +133,9 @@ class ControllerHandler(BaseHTTPRequestHandler):
         except Exception as exc: self.send_json(409,{"error":str(exc)})
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--host",default="0.0.0.0"); p.add_argument("--port",type=int,default=8765)
-    p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); p.add_argument("--tls-cert"); p.add_argument("--tls-key"); p.add_argument("--client-ca"); a=p.parse_args()
+    p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); p.add_argument("--state-db",default="matrixflow-controller.sqlite3"); p.add_argument("--tls-cert"); p.add_argument("--tls-key"); p.add_argument("--client-ca"); a=p.parse_args()
     if not a.key: p.error("set MF_SHARED_KEY (minimum 24 characters)")
-    s=ControllerServer((a.host,a.port),a.key)
+    s=ControllerServer((a.host,a.port),a.key,a.state_db)
     if a.tls_cert or a.tls_key: configure_server_tls(s,a.tls_cert,a.tls_key,a.client_ca)
     print(f"MatrixFlow controller listening on {a.host}:{a.port}",flush=True); s.serve_forever()
 if __name__=="__main__": main()
