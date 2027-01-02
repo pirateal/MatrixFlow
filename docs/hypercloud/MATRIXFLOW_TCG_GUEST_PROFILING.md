@@ -13,8 +13,8 @@ This is real cross-ISA TCG user-mode execution, **not** a full guest operating s
 
 ## Qualified run
 
-Workflow: [MatrixFlow real-guest TCG profiling, run 53260824969](https://github.com/pirateal/MatrixFlow/actions/runs/53260824969)  
-Commit tested: `1d996f3b99b22ff61a3ac5d499f32f2cc451b8a5`  
+Workflow: [MatrixFlow real-guest TCG profiling, Capstone/disassembly run 53261579329](https://github.com/pirateal/MatrixFlow/actions/runs/53261579329)  
+Commit tested: `13a04d81b850ab8a85dc2c9ab6f31500b8d117d7`  
 Result: completed successfully; both jobs passed.
 
 - `ubuntu-24.04` x86-64 host → AArch64 guest: 1,282 translated TBs, 4,053,743 TB executions, estimated 88,205,676 guest instructions.
