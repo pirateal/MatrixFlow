@@ -18,6 +18,21 @@ def memory():
 def cpu_count():
     try: return len(os.sched_getaffinity(0))
     except (AttributeError,OSError): return os.cpu_count() or 1
+def cpu_load_percent():
+    try: return round(min(100.0,os.getloadavg()[0]/max(1,cpu_count())*100),2)
+    except (AttributeError,OSError): return 0.0
+def cache_topology():
+    root=Path("/sys/devices/system/cpu/cpu0/cache"); entries=[]
+    for item in sorted(root.glob("index*")):
+        try:
+            level=int((item/"level").read_text().strip())
+            kind=(item/"type").read_text().strip()
+            raw=(item/"size").read_text().strip().upper()
+            multiplier=1024**2 if raw.endswith("M") else 1024 if raw.endswith("K") else 1
+            size=int(raw.rstrip("KM"))*multiplier
+            entries.append({"level":level,"type":kind,"size_bytes":size})
+        except (OSError,ValueError): continue
+    return entries
 def execute(task):
     op=task.get("op"); data=task.get("input",{})
     if op=="echo": return {"echo":data}
@@ -75,7 +90,7 @@ class WorkerServer(ThreadingHTTPServer):
     def info(self):
         total,free=memory()
         result={"worker_id":self.worker_id,"state":"ready","architecture":platform.machine(),"platform":platform.platform(),
-                "cpu_count":cpu_count(),"cpu_percent":0.0,"total_memory_bytes":total,"free_memory_bytes":free,
+                "cpu_count":cpu_count(),"cpu_percent":cpu_load_percent(),"cache_topology":cache_topology(),"largest_cache_bytes":max([x["size_bytes"] for x in cache_topology()] or [0]),"rtt_ms":getattr(self,"rtt_ms",10.0),"total_memory_bytes":total,"free_memory_bytes":free,
                 "active_tasks":self.active,"max_concurrency":self.max_concurrency,"loaded_models":self.loaded_models,
                 "locality_group":self.locality_group,"uptime_seconds":round(time.time()-self.started,2),
                 "backend":"cpu","cuda_visible_devices":os.environ.get("CUDA_VISIBLE_DEVICES",""),
@@ -125,7 +140,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.lock: self.server.active-=1
 def register_loop(server,controller,key):
     while True:
-        try: request_json(controller.rstrip("/")+"/v1/register",server.info(),key=key,timeout=5)
+        try:
+            started=time.perf_counter(); request_json(controller.rstrip("/")+"/v1/register",server.info(),key=key,timeout=5)
+            server.rtt_ms=round((time.perf_counter()-started)*1000,3)
         except Exception: pass
         time.sleep(15)
 def main():
