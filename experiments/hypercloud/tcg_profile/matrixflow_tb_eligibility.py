@@ -48,6 +48,7 @@ def classify_block(arch, row):
         return {"eligible": False, "reason": "missing-instruction-list",
                 "supported": [], "rejected": []}
     supported, rejected, typed_ops = [], [], []
+    decoded_by_index = []
     for insn in instructions:
         text = insn.get("disasm", "") if isinstance(insn, dict) else ""
         if arch == "aarch64":
@@ -55,17 +56,39 @@ def classify_block(arch, row):
             ok = decoded is not None
             reason = ("decoded-to-typed-operation" if ok
                       else "unsupported-or-unmodelled-aarch64-form")
-            if ok:
-                typed_ops.append(decoded)
         else:
+            decoded = None
             ok, reason = classify_instruction(arch, text)
+        decoded_by_index.append(decoded if ok else None)
+        if ok and decoded is not None:
+            typed_ops.append(decoded)
         item = {"disasm": text, "reason": reason}
         (supported if ok else rejected).append(item)
+
+    # A safe window is a contiguous run of fully decoded register-only ops.
+    # It is only a candidate descriptor: no partial TB dispatch occurs here.
+    safe_windows = []
+    run_start = None
+    for index in range(len(decoded_by_index) + 1):
+        decoded = decoded_by_index[index] if index < len(decoded_by_index) else None
+        if decoded is not None and run_start is None:
+            run_start = index
+        elif decoded is None and run_start is not None:
+            run_end = index
+            if run_end - run_start >= 2:
+                safe_windows.append({
+                    "start_index": run_start,
+                    "end_index_exclusive": run_end,
+                    "instruction_count": run_end - run_start,
+                    "typed_ops": decoded_by_index[run_start:run_end],
+                })
+            run_start = None
     return {"eligible": not rejected, "reason":
             "all-instructions-within-conservative-subset" if not rejected
             else "one-or-more-instructions-require-tcg",
             "supported": supported, "rejected": rejected,
-            "typed_ops": typed_ops if not rejected else []}
+            "typed_ops": typed_ops if not rejected else [],
+            "safe_windows": safe_windows}
 
 def main():
     ap = argparse.ArgumentParser()
