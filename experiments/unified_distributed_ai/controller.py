@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor,as_completed
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from .protocol import Authenticator,canonical,request_json
 from .scheduler import choose_worker,plan_model
+from .adapters import ollama_chat,openai_chat
 class ControllerServer(ThreadingHTTPServer):
     daemon_threads=True
     def __init__(self,address,key):
@@ -46,6 +47,16 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 worker=choose_worker(self.server.snapshot(),required_memory=int(data.get("required_memory",0)),model_id=data.get("model_id"))
                 result=request_json(worker["endpoint"].rstrip("/")+"/v1/execute",data["task"],key=self.server.key,timeout=int(data.get("timeout",60)))
                 self.send_json(200,{"strategy":"scheduled-single","worker_id":worker["worker_id"],"result":result}); return
+            if self.path=="/v1/infer":
+                model=data.get("model"); messages=data.get("messages")
+                if not isinstance(model,str) or len(model)>256 or not isinstance(messages,list) or not messages or len(messages)>128: raise ValueError("model and 1..128 messages are required")
+                replicas=[w for w in self.server.snapshot() if model in w.get("loaded_models",[]) and w.get("inference_endpoint") and w.get("inference_backend") in ("ollama","openai")]
+                worker=choose_worker(replicas,model_id=model)
+                if worker["inference_backend"]=="ollama":
+                    response=ollama_chat(worker["inference_endpoint"],model,messages,timeout=int(data.get("timeout",180)),options=data.get("options"))
+                else:
+                    response=openai_chat(worker["inference_endpoint"],model,messages,timeout=int(data.get("timeout",180)))
+                self.send_json(200,{"strategy":"replica-routing","worker_id":worker["worker_id"],"backend":worker["inference_backend"],"response":response}); return
             if self.path=="/v1/pipeline":
                 stages=data.get("stages",[])
                 if not stages or len(stages)>32: raise ValueError("pipeline requires 1..32 stages")
@@ -63,6 +74,8 @@ class ControllerHandler(BaseHTTPRequestHandler):
                 with ThreadPoolExecutor(max_workers=min(len(experts),32)) as pool:
                     for expert in experts:
                         worker=choose_worker(workers,required_memory=int(expert.get("required_memory",0)),model_id=expert.get("model_id"))
+                        # Spread simultaneous expert work by reserving a temporary scheduling slot.
+                        worker["active_tasks"]=int(worker.get("active_tasks",0))+1
                         payload={"op":"expert","input":{"values":values,"scale":expert.get("scale",1),"bias":expert.get("bias",0),"expert_id":expert["expert_id"]}}
                         futures[pool.submit(request_json,worker["endpoint"].rstrip("/")+"/v1/execute",payload,self.server.key)]=(expert,worker)
                     results=[]
