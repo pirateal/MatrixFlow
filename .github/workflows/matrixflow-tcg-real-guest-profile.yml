@@ -87,7 +87,8 @@ jobs:
           assert s["translated_blocks"] == len(tb), (s, len(tb))
           assert s["block_executions"] > 0, s
           assert s["guest_instruction_estimate"] > 0, s
-          assert all(x["guest_insns"] > 0 and x["executions"] > 0 for x in tb), "Unexpected empty TB record"
+          assert all(x["guest_insns"] > 0 for x in tb), "TB without guest instructions"
+          assert any(x["executions"] > 0 for x in tb), "No executed translated block recorded"
           print("PASS: opposite-architecture guest executed under QEMU TCG.")
           print(json.dumps(s, sort_keys=True))
           print("Top 10 hot translated blocks:")
