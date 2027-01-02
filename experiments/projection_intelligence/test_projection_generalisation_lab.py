@@ -57,7 +57,7 @@ def test_validation_query_set_contains_clean_conflict_and_missing_rows() -> None
     train = build_dataset(np.random.default_rng(9104), (8, 8))
     thresholds, _ = _build_calibration(train, "global", None)
     validation = build_dataset(np.random.default_rng(9105), (8, 8))
-    validation_memory, _ = _build_calibration(validation, "global", None)
+    _validation_thresholds, validation_memory = _build_calibration(validation, "global", None)
     rows = _query_rows(validation, validation_memory, "global", None)
     assert rows["clean"]
     assert rows["contradictory"]
