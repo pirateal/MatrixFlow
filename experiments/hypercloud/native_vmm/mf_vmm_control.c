@@ -37,6 +37,12 @@ static uint64_t next_backing_token = 1;
 static uint64_t total_guest_ram = 0;
 static volatile sig_atomic_t stop_requested = 0;
 
+static void audit_event(const char *event, uint32_t command, uint64_t object_id, int status) {
+    fprintf(stderr, "MATRIXFLOW_VMM_AUDIT event=%s command=%u object=%llu status=%d\\n",
+            event, command, (unsigned long long)object_id, status);
+    fflush(stderr);
+}
+
 static struct managed_vm *find_vm(uint64_t id) {
     for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
         if (id != 0 && managed_vms[i].id == id) return &managed_vms[i];
@@ -393,9 +399,15 @@ static int serve_client(int fd) {
                               command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE) ?
                              (uint32_t)sizeof(input.memory_slot) :
                              (uint32_t)sizeof(input.request);
-    if (input.request.header.struct_size != expected_size ||
-        read_full(fd, ((uint8_t *)&input) + sizeof(input.request.header),
-                  expected_size - sizeof(input.request.header)) != 1) return -1;
+    if (input.request.header.struct_size != expected_size) {
+        audit_event("reject_size", command, 0, -EPROTO);
+        return -1;
+    }
+    if (read_full(fd, ((uint8_t *)&input) + sizeof(input.request.header),
+                  expected_size - sizeof(input.request.header)) != 1) {
+        audit_event("reject_truncated", command, 0, -EPROTO);
+        return -1;
+    }
 
     struct mf_vmm_abi_result response;
     memset(&response, 0, sizeof(response));
@@ -452,6 +464,11 @@ static int serve_client(int fd) {
             response.status = -ENOTSUP;
         }
     }
+    uint64_t object_id = command == MF_VMM_ABI_CMD_MEMORY_SLOT_SET ||
+                         command == MF_VMM_ABI_CMD_MEMORY_SLOT_REMOVE ?
+                         input.memory_slot.vm_id : input.request.object_id;
+    audit_event(response.status == 0 ? "request_ok" : "request_error",
+                command, object_id, response.status);
     return write_full(fd, &response, sizeof(response));
 }
 int main(int argc, char **argv) {
@@ -518,6 +535,7 @@ int main(int argc, char **argv) {
         socklen_t peer_len = sizeof(peer);
         if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) < 0 ||
             peer.uid != geteuid()) {
+            audit_event("reject_peer", 0, 0, -EACCES);
             close(client);
             continue;
         }
