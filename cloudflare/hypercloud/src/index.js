@@ -15,7 +15,7 @@ async function auth(request, db, scope) {
   const header = request.headers.get("authorization") || "";
   if (!header.startsWith("Bearer ") || header.length > 512) return null;
   const tokenHash = await sha256(header.slice(7));
-  const row = await db.prepare("SELECT identity, scopes_json FROM identities WHERE token_sha256=? AND enabled=1").bind(tokenHash).first();
+  const row = await db.prepare("SELECT identity, scopes_json FROM identities WHERE token_sha256=? AND enabled=1 AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP)").bind(tokenHash).first();
   if (!row) return null;
   const scopes = JSON.parse(row.scopes_json);
   if (!scopes.includes(scope)) return { forbidden: true, identity: row.identity };
@@ -135,13 +135,17 @@ export default {
         return json({ error: "invalid_identity" }, 400);
       const allowed = ["status:read", "tasks:submit", "tasks:read"];
       const scopes = Array.isArray(body.scopes) ? [...new Set(body.scopes)] : allowed;
-      if (!scopes.length || scopes.some(s => !allowed.includes(s))) return json({ error: "invalid_scopes" }, 400);
+      const expiryHours = body.expiry_hours ?? 168;
+      if (!scopes.length || scopes.some(s => !allowed.includes(s)) ||
+          !Number.isInteger(expiryHours) || expiryHours < 1 || expiryHours > 720)
+        return json({ error: "invalid_scopes_or_expiry" }, 400);
       const token = "mfai_" + b64url(crypto.getRandomValues(new Uint8Array(36)));
       try {
-        await env.DB.prepare("INSERT INTO identities(identity,token_sha256,scopes_json,enabled) VALUES(?,?,?,1)")
-          .bind(body.identity, await sha256(token), JSON.stringify(scopes)).run();
+        await env.DB.prepare("INSERT INTO identities(identity,token_sha256,scopes_json,enabled,expires_at) VALUES(?,?,?,1,datetime('now', ?))")
+          .bind(body.identity, await sha256(token), JSON.stringify(scopes), "+" + expiryHours + " hours").run();
       } catch { return json({ error: "identity_exists_or_database_error" }, 409); }
-      return json({ identity: body.identity, scopes, token, warning: "Copy this token now; it cannot be recovered." }, 201);
+      return json({ identity: body.identity, scopes, expires_in_hours: expiryHours, token,
+        warning: "Copy this token now; it cannot be recovered." }, 201);
     }
     if (method === "DELETE" && path.startsWith("/v1/admin/identities/")) {
       if (!env.PROVISIONING_SECRET || request.headers.get("authorization") !== "Bearer " + env.PROVISIONING_SECRET)
