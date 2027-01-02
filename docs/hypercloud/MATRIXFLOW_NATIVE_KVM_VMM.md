@@ -120,3 +120,6 @@ Added `mf_vmm_abi.h` as a pointer-free, fixed-width control-message contract for
 
 
 The version-1 ABI also now validates memory-slot message semantics: slot range, reserved flags, nonzero opaque backing token, page-size power-of-two, guest-address and length alignment, nonzero length, and guest-address overflow. The ABI tests cover malformed slot messages on both architectures. **Run:** [53246585751](https://github.com/pirateal/MatrixFlow/actions/runs/53246585751) — x86-64 and ARM64 jobs passed.
+
+
+The native VMM mock qualification now also runs under AddressSanitizer and UndefinedBehaviorSanitizer, with leak detection and halt-on-error enabled. Both x86-64 and ARM64 sanitized executions passed in [run 53246684987](https://github.com/pirateal/MatrixFlow/actions/runs/53246684987); no sanitizer or undefined-behavior diagnostics were emitted. Hardware KVM remained unavailable to these hosted jobs.
