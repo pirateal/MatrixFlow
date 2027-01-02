@@ -9,6 +9,7 @@ from projection_conflict_lab import (
     local_transform,
     local_transform_inverse,
     run_case,
+    TOPOLOGIES,
     unbind,
     _unit_code,
 )
@@ -34,6 +35,13 @@ def test_keyed_local_binding_round_trips_one_value() -> None:
     stored = bind(key, local_transform(value))
     recovered = unbind(stored, key)
     assert np.linalg.norm(recovered - value) / np.linalg.norm(value) < 2e-6
+
+
+
+def test_2d_and_6d_layouts_have_equal_sample_counts_for_every_graph_size() -> None:
+    for size, layouts in TOPOLOGIES.items():
+        assert int(np.prod(layouts["2d"])) == int(np.prod(layouts["6d"])), (size, layouts)
+
 
 
 def test_graph_case_reports_conflicts_partial_cues_and_novel_paths() -> None:
