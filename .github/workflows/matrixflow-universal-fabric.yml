@@ -1,0 +1,79 @@
+name: MatrixFlow Universal Fabric CPU Tests
+
+on:
+  push:
+    branches:
+      - matrixflow-universal-fabric-exploration-v1
+    paths:
+      - "experiments/universal_fabric/**"
+      - ".github/workflows/matrixflow-universal-fabric.yml"
+  pull_request:
+    paths:
+      - "experiments/universal_fabric/**"
+      - ".github/workflows/matrixflow-universal-fabric.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Exhaustive CPU-only tests
+        working-directory: experiments/universal_fabric
+        run: python -m unittest -v
+      - name: Run demonstration
+        working-directory: experiments/universal_fabric
+        run: python run_demo.py
+
+      - name: Build native C11 fabric with strict warnings
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O2 -Wall -Wextra -Werror -pedantic fabric_native.c -o fabric_native
+      - name: Run native exhaustive CPU tests
+        working-directory: experiments/universal_fabric
+        run: ./fabric_native
+
+      - name: Build cache layout benchmark
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic cache_layout_bench.c -o cache_layout_bench
+      - name: Verify cache benchmark circuit equivalence
+        working-directory: experiments/universal_fabric
+        run: ./cache_layout_bench --quick
+
+      - name: Build packed FP4 descriptor benchmark
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic fp4_packed_bench.c -o fp4_packed_bench
+      - name: Verify packed FP4 descriptor equivalence
+        working-directory: experiments/universal_fabric
+        run: ./fp4_packed_bench --quick
+
+      - name: Build bit-sliced CPU logic engine
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic bitslice_native.c -o bitslice_native
+      - name: Run bit-sliced exhaustive and randomized tests
+        working-directory: experiments/universal_fabric
+        run: ./bitslice_native
+
+      - name: Build bit-sliced 8-bit ALU
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic bitslice_alu.c -o bitslice_alu
+      - name: Verify bit-sliced 8-bit ALU
+        working-directory: experiments/universal_fabric
+        run: ./bitslice_alu
+
+      - name: Build multi-stage bit-sliced 8-bit adder
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic multistage_bitslice.c -o multistage_bitslice
+      - name: Verify multi-stage bit-sliced adder
+        working-directory: experiments/universal_fabric
+        run: ./multistage_bitslice
