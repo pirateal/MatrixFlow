@@ -40,6 +40,7 @@ static void eval64(mf_opcode op,const mf_word64*a,const mf_word64*b,unsigned imm
  case MF_SLT:{mf_word64 nb,d;for(unsigned i=0;i<64;i++)nb.bit[i]=gn(b->bit[i]);addp(a,&nb,UINT64_MAX,&d,0);uint64_t sd=gx(a->bit[63],b->bit[63]);out->bit[0]=go(ga(sd,a->bit[63]),ga(gn(sd),d.bit[63]));break;}
  }
 }
+#ifndef MATRIXFLOW_FP4_ADAPTER_LIBRARY
 static uint64_t scalar(mf_opcode op,uint64_t a,uint64_t b,unsigned imm){
  switch(op){
  case MF_MOV:return a;case MF_MOVI:return(uint64_t)imm;case MF_AND:return a&b;case MF_OR:return a|b;case MF_XOR:return a^b;
@@ -70,3 +71,5 @@ int main(int argc,char**argv){
  puts("{\"type\":\"header\",\"schema\":\"matrixflow-tcg-fp4-adapter-prototype-v1\",\"guest_word_bits\":64,\"bit_sliced_lanes\":64,\"fp4_encoding\":\"4-bit LUT2 truth table; index=(A<<1)|B\",\"operations\":\"MOV,MOVI,AND,OR,XOR,ADD,SUB,SHL,SHR,SAR,EQ,NE,ULT,SLT\",\"execution\":\"host CPU software bit-slicing; not physical reconfigurable logic\"}");
  if(!check_luts()){fputs("LUT2 validation failed\n",stderr);return 1;}puts("{\"type\":\"correctness\",\"test\":\"all_16_LUT2_truth_tables\",\"status\":\"PASS\"}");return check_ops(iterations)?0:1;
 }
+
+#endif /* MATRIXFLOW_FP4_ADAPTER_LIBRARY */
