@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fixed, CPU-only task executor for the HyperCloud GitHub Actions runner."""
 from __future__ import annotations
-import json, os, platform, sys, time\nfrom pathlib import Path
+import json, os, platform, sys, time
+from pathlib import Path
 
 
 def fp4_truth_table():
