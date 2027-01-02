@@ -1,6 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #define main matrixflow_adapter_standalone_main
-#include "../../../emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+#include "../../emulator_overlay/matrixflow_tcg_fp4_adapter.c"
 #undef main
 
 static uint64_t next_value(uint64_t *state) {
