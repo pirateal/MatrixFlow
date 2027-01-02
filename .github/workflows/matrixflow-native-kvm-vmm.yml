@@ -15,6 +15,12 @@ on:
       - "docs/hypercloud/MATRIXFLOW_NATIVE_KVM_VMM.md"
       - ".github/workflows/matrixflow-native-kvm-vmm.yml"
   workflow_dispatch:
+    inputs:
+      run_kvm_hardware:
+        description: "Run real guest execution on registered self-hosted KVM hosts"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -71,3 +77,41 @@ jobs:
             echo "KVM runtime skipped: this runner does not expose accessible KVM."
           fi
       - run: echo "MATRIXFLOW_NATIVE_VMM_CI_PASS arch=$(uname -m)"
+
+  native-kvm-hardware-x86_64:
+    if: ${{ inputs.run_kvm_hardware }}
+    name: Native KVM hardware (x86_64)
+    runs-on: [self-hosted, linux, x64, kvm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require accessible KVM device
+        run: |
+          test -c /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          id
+      - name: Build and run full hardware qualification
+        working-directory: experiments/hypercloud/native_vmm
+        run: |
+          make clean all test
+          make kvm-smoke
+          make e2e-test
+
+  native-kvm-hardware-arm64:
+    if: ${{ inputs.run_kvm_hardware }}
+    name: Native KVM hardware (ARM64)
+    runs-on: [self-hosted, linux, ARM64, kvm]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require accessible KVM device
+        run: |
+          test -c /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          id
+      - name: Build and run full hardware qualification
+        working-directory: experiments/hypercloud/native_vmm
+        run: |
+          make clean all test
+          make kvm-smoke
+          make e2e-test
