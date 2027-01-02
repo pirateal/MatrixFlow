@@ -44,6 +44,35 @@ This is a valuable end-to-end networking baseline, but it is **QEMU guest
 execution**, not native MatrixFlow VMM guest execution. The GitHub Actions host
 and all four guests were ephemeral; this is not a persistent remote server.
 
+## TAP-backed virtual switch daemon
+
+The Linux host-side Ethernet forwarding process is now implemented as
+`mf_vswitchd`. It attaches to 2–16 pre-created TAP interfaces using
+`/dev/net/tun`, polls them without a helper thread, applies the MAC-learning
+switch core, and forwards Ethernet frames to the selected ports. It handles
+SIGINT/SIGTERM and closes all TAP descriptors on shutdown.
+
+Build it with `make all`; the binary is `build/mf-vswitchd`. Example,
+after creating isolated TAP devices and bringing them up:
+
+```bash
+sudo ip tuntap add dev mf-tap-a mode tap
+sudo ip tuntap add dev mf-tap-b mode tap
+sudo ip link set mf-tap-a up
+sudo ip link set mf-tap-b up
+sudo ./build/mf-vswitchd mf-tap-a mf-tap-b
+```
+
+The daemon does not create interfaces, assign IP addresses, add routes, or
+change firewall rules. The caller must provision TAP interfaces and host
+network policy explicitly. Do not attach these TAPs to a production bridge or
+external uplink during initial guest isolation tests.
+
+This completes a reusable host-side TAP switching component. It does not yet
+connect a native guest NIC: the VMM still needs an emulated virtio-net device,
+queue handling, and interrupt delivery before Linux guests can use these TAP
+ports.
+
 ## Native virtual-switch core
 
 A small, bounded Ethernet forwarding core has now been added in
