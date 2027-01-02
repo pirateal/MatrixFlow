@@ -125,6 +125,7 @@
  let activeRemoteWorker = null;
  let activeRemotePrompt = "";
  const remoteHistories = Object.create(null);
+ const remoteTranscripts = Object.create(null);
  const api = async (path, options={}) => {
   const headers = Object.assign({"Content-Type":"application/json"},options.headers||{});
   const response = await fetch(path,Object.assign({},options,{headers,cache:"no-store"}));
@@ -259,7 +260,8 @@
   if(!worker_id){$("agentJobState").textContent="No online worker selected.";return;}
   remoteJobBusy=true;$("sendAgentPrompt").disabled=true;$("clearAgentContext").disabled=true;$("agentJobState").textContent="Queuing…";
   activeRemoteWorker=worker_id;activeRemotePrompt=prompt;
-  $("agentOutput").textContent+="\n\nyou> "+prompt+"\nagent> ";
+  remoteTranscripts[worker_id]=(remoteTranscripts[worker_id]||"")+"\n\nyou> "+prompt+"\nagent> ";
+  $("agentOutput").textContent=remoteTranscripts[worker_id];
   const history=remoteHistories[worker_id]||[];
   try{
    const result=await api("/api/v1/agents/jobs",{method:"POST",body:JSON.stringify({prompt,worker_id,history})});
@@ -273,7 +275,11 @@
   try{
    const data=await api("/api/v1/agents/jobs/"+activeRemoteJob+"?after="+remoteChunkCursor);
    const job=data.job;
-   for(const chunk of job.chunks||[]){$("agentOutput").textContent+=chunk.content;remoteChunkCursor=chunk.id;}
+   for(const chunk of job.chunks||[]){
+    if(activeRemoteWorker)remoteTranscripts[activeRemoteWorker]=(remoteTranscripts[activeRemoteWorker]||"")+chunk.content;
+    if($("agentSelect").value===activeRemoteWorker)$("agentOutput").textContent=remoteTranscripts[activeRemoteWorker];
+    remoteChunkCursor=chunk.id;
+   }
    $("agentOutput").scrollTop=$("agentOutput").scrollHeight;
    const m=job.metrics||{};
    const speed=m.tokens_per_second?" · "+m.tokens_per_second+" tok/s":"";
@@ -285,7 +291,8 @@
      history.push({role:"user",content:activeRemotePrompt},{role:"assistant",content:job.response||""});
      remoteHistories[activeRemoteWorker]=history.slice(-8);
     }
-    $("agentOutput").textContent+="\n";
+    if(activeRemoteWorker)remoteTranscripts[activeRemoteWorker]=(remoteTranscripts[activeRemoteWorker]||"")+"\n";
+    if($("agentSelect").value===activeRemoteWorker)$("agentOutput").textContent=remoteTranscripts[activeRemoteWorker];
     remoteJobBusy=false;$("sendAgentPrompt").disabled=false;$("clearAgentContext").disabled=false;
     activeRemoteJob=null;activeRemotePrompt="";activeRemoteWorker=null;refreshAgents();return;
    }
@@ -400,11 +407,15 @@
  }
  $("refreshBtn").onclick=refreshAll;
  $("refreshAgents").onclick=refreshAgents;
+ $("agentSelect").onchange=()=>{
+  const worker_id=$("agentSelect").value;
+  $("agentOutput").textContent=remoteTranscripts[worker_id]||"No conversation yet for "+(worker_id||"this agent")+".";
+ };
  $("sendAgentPrompt").onclick=sendAgentPrompt;
  $("clearAgentContext").onclick=()=>{
   if(remoteJobBusy)return;
   const worker_id=$("agentSelect").value;
-  if(worker_id)delete remoteHistories[worker_id];
+  if(worker_id){delete remoteHistories[worker_id];delete remoteTranscripts[worker_id];}
   $("agentOutput").textContent="Conversation context cleared for "+(worker_id||"selected agent")+".";
   $("agentJobState").textContent="Context cleared";
  };
