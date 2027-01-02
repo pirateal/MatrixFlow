@@ -41,17 +41,11 @@ class NativeVmmEndToEndTests(unittest.TestCase):
                 if kvm_available:
                     vm_id = client.create_vm()
                     self.assertGreater(vm_id, 0)
-                    import os
-                    page = os.sysconf("SC_PAGE_SIZE")
-                    token = client.allocate_ram(vm_id, page)
-                    client.set_memory_slot(vm_id, 0, 0, page, token)
-                    client.remove_memory_slot(vm_id, 0)
-                    client.free_ram(vm_id, token)
+                    guest = client.run_demo_guest(vm_id)
+                    self.assertEqual(guest["value"], 42)
+                    self.assertIn(guest["exits"], (1, 2))
                     client.destroy_vm(vm_id)
-                    self.assertTrue(
-                        self._run_native_guest(),
-                        "KVM reported available but native guest did not complete")
-                    print("MATRIXFLOW_NATIVE_VMM_E2E_PASS control=ok vm_lifecycle=ok guest=ok")
+                    print("MATRIXFLOW_NATIVE_VMM_E2E_PASS control=ok vm_lifecycle=ok guest=42 exits=" + str(guest["exits"]))
                 else:
                     with self.assertRaises(NativeVmmError):
                         client.create_vm()
@@ -71,17 +65,7 @@ class NativeVmmEndToEndTests(unittest.TestCase):
                     server.communicate(timeout=3)
             self.assertFalse(socket_path.exists(), "control socket leaked after shutdown")
 
-    @staticmethod
-    def _run_native_guest():
-        result = subprocess.run(
-            [str(ROOT / "build" / "mf-vmm"), "--run"],
-            capture_output=True, text=True, timeout=20)
-        output = result.stdout + result.stderr
-        if result.returncode != 0:
-            raise AssertionError(f"native guest failed ({result.returncode}): {output}")
-        if "MATRIXFLOW_NATIVE_KVM_GUEST_PASS" not in output:
-            raise AssertionError(f"native guest omitted pass marker: {output}")
-        return True
+
 
 
 if __name__ == "__main__":
