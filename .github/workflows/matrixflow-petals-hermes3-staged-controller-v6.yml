@@ -32,6 +32,7 @@ env:
   MF_GENERATION_TOKENS: "4"
   MF_EXPECTED_BLOCKS: "32"
   MF_EXPECTED_WORKERS: "4"
+  # Each independently dispatched model server enforces four PyTorch CPU threads.
   MF_ROUTE_TIMEOUT: "900"
   MF_REQUEST_TIMEOUT: "120"
   MF_MAX_RETRIES: "1"
