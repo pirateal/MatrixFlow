@@ -1,0 +1,100 @@
+name: MatrixFlow HyperCloud Distributed Memory Fabric Probe
+
+on:
+  push:
+    branches:
+      - matrixflow-3d-cellular-automaton-hypercloud-v1
+    paths:
+      - "experiments/hypercloud/memory_fabric_probe.py"
+      - ".github/workflows/matrixflow-hypercloud-memory-fabric.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-hypercloud-memory-fabric
+  cancel-in-progress: false
+
+jobs:
+  memory-workers:
+    name: Resident memory probe — ${{ matrix.worker }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker: x86-1
+            runner: ubuntu-24.04
+          - worker: x86-2
+            runner: ubuntu-24.04
+          - worker: x86-3
+            runner: ubuntu-24.04
+          - worker: x86-4
+            runner: ubuntu-24.04
+          - worker: arm-1
+            runner: ubuntu-24.04-arm
+          - worker: arm-2
+            runner: ubuntu-24.04-arm
+          - worker: arm-3
+            runner: ubuntu-24.04-arm
+          - worker: arm-4
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record runner inventory
+        run: |
+          uname -a
+          nproc
+          free -b
+          cat /proc/meminfo | grep -E 'MemTotal|MemAvailable|SwapTotal|SwapFree'
+          if [ -f /sys/fs/cgroup/memory.max ]; then
+            printf 'cgroup memory.max='
+            cat /sys/fs/cgroup/memory.max
+            printf 'cgroup memory.current='
+            cat /sys/fs/cgroup/memory.current
+          fi
+      - name: Allocate, touch, hold and verify resident memory
+        run: |
+          python3 experiments/hypercloud/memory_fabric_probe.py \
+            --worker "${{ matrix.worker }}" \
+            --target-gib 8 \
+            --hold-seconds 20 \
+            --output "${{ matrix.worker }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hypercloud-memory-${{ matrix.worker }}
+          path: ${{ matrix.worker }}.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  aggregate:
+    name: Aggregate eight-worker memory report
+    needs: memory-workers
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hypercloud-memory-*
+          path: memory-reports
+          merge-multiple: true
+      - name: Summarise worker memory qualification
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, sys
+          files = sorted(glob.glob("memory-reports/*.json"))
+          reports = [json.load(open(p)) for p in files]
+          print("workers_reported:", len(reports))
+          print("workers_passed:", sum(r.get("status") == "passed" for r in reports))
+          print("aggregate_allocated_GiB:", round(sum(r.get("allocated_bytes", 0) for r in reports) / 1024**3, 2))
+          for r in reports:
+              print(r.get("worker"), r.get("machine"), r.get("status"),
+                    "allocated_GiB=", round(r.get("allocated_bytes", 0) / 1024**3, 2),
+                    "peak_RSS_GiB=", round(r.get("peak_rss_bytes", 0) / 1024**3, 2))
+          if len(reports) != 8 or any(r.get("status") != "passed" for r in reports):
+              sys.exit("Eight-worker memory qualification incomplete or failed")
+          PY
