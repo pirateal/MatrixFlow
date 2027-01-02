@@ -15,7 +15,7 @@ jobs:
   qemu-topology-probe:
     name: QEMU KVM/TCG NUMA and cross-architecture probes
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 20 # sparse-backed memory qualification
     steps:
       - uses: actions/checkout@v4
       - name: Install QEMU system emulators
