@@ -47,7 +47,30 @@ class NativeVmmEndToEndTests(unittest.TestCase):
                         self.assertEqual(guest["value"], 42)
                         expected_exits = 2 if platform.machine().lower() in ("x86_64", "amd64") else 1
                         self.assertEqual(guest["exits"], expected_exits)
-                        print("MATRIXFLOW_NATIVE_VMM_E2E_PASS control=ok vm_lifecycle=ok guest=42 exits=" + str(guest["exits"]))
+
+                        # Qualify two independently managed vCPUs sharing a
+                        # VMM-owned guest RAM slot in the same VM.
+                        page = __import__("os").sysconf("SC_PAGE_SIZE")
+                        token = client.allocate_ram(vm_id, page)
+                        slot_registered = False
+                        created_vcpus = []
+                        try:
+                            client.set_memory_slot(vm_id, 0, 0, page, token)
+                            slot_registered = True
+                            for vcpu_id in (0, 1):
+                                client.create_vcpu(vm_id, vcpu_id)
+                                created_vcpus.append(vcpu_id)
+                            for vcpu_id in created_vcpus:
+                                result = client.run_vcpu(vm_id, vcpu_id)
+                                self.assertEqual(result["value"], 42)
+                                self.assertEqual(result["exits"], expected_exits)
+                        finally:
+                            for vcpu_id in reversed(created_vcpus):
+                                client.stop_vcpu(vm_id, vcpu_id)
+                            if slot_registered:
+                                client.remove_memory_slot(vm_id, 0)
+                            client.free_ram(vm_id, token)
+                        print("MATRIXFLOW_NATIVE_VMM_E2E_PASS control=ok vm_lifecycle=ok guest=42 exits=" + str(guest["exits"]) + " managed_vcpus=2")
                     finally:
                         # Never leak a managed VM if an assertion or guest
                         # execution fails during qualification.
