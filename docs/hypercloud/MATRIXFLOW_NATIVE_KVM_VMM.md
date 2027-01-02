@@ -252,3 +252,8 @@ The Clang libFuzzer target `fuzz_protocol_libfuzzer.c` covers ABI header, comman
 The CI workflow now installs the service unit and binary into the ephemeral runner and runs `systemd-analyze verify` on both architectures. This validates unit syntax only; actual activation, KVM device permissions, service behavior and security review on dedicated target hosts remain mandatory before production use.
 
 Latest successful qualification including the timeout and libFuzzer changes: [run 53253650180](https://github.com/pirateal/MatrixFlow/actions/runs/53253650180). Real KVM hardware execution remains pending.
+
+
+## Control socket dispatcher fuzzing — 2027-01-02
+
+In addition to the ABI validator fuzzer, `fuzz_control_server.c` now feeds arbitrary frames into the actual one-request `serve_client` parser/dispatcher over a Unix socketpair. The harness stubs KVM open/ioctl access as unavailable and checks that each iteration leaves no managed VM or guest RAM behind. CI runs 100,000 coverage-guided mutations per architecture under ASan/UBSan. Run [53253887165](https://github.com/pirateal/MatrixFlow/actions/runs/53253887165) passed on x86-64 and ARM64; libFuzzer reported 48 coverage edges and 55 features on each. The outer accept loop, peer credential path, concurrent client handling and longer stateful VM lifecycle sequences are not yet fuzzed.
