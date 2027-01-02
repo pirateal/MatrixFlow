@@ -3,7 +3,7 @@ name: MatrixFlow HyperCloud 8K Mandelbrot
 on:
   push:
     branches:
-      - matrixflow-3d-cellular-automaton-hypercloud-v1
+      - matrixflow-hypercloud-mandelbrot-8k-v1
     paths:
       - "experiments/hypercloud_mandelbrot/**"
       - ".github/workflows/matrixflow-hypercloud-mandelbrot-8k.yml"
