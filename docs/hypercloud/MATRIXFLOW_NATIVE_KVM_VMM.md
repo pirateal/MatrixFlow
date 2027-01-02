@@ -45,7 +45,7 @@ Workflow: `.github/workflows/matrixflow-native-kvm-vmm.yml`. It builds and runs 
 
 ## Local control endpoint — 2027-01-02
 
-Added `mf_vmm_control.c`, a small Unix-domain control service using the version-1 ABI, plus `native_vmm_client.py` for the typed Python worker. The socket is created with mode 0600, refuses to replace an existing path, and on Linux accepts only clients with the same effective UID (`SO_PEERCRED`). Messages are fixed-size ABI records; partial messages are rejected by closing the connection.
+Added `mf_vmm_control.c`, a small Unix-domain control service using the version-2 ABI, plus `native_vmm_client.py` for the typed Python worker. The socket is created with mode 0600, refuses to replace an existing path, and on Linux accepts only clients with the same effective UID (`SO_PEERCRED`). Messages are fixed-size ABI records; partial messages are rejected by closing the connection.
 
 The implemented operations are `QUERY`, `VM_CREATE`, and `VM_DESTROY`. QUERY reports architecture, memory-slot support, the maximum slot count, and whether the process can open a compatible `/dev/kvm`. VM_CREATE opens and validates the KVM API, creates an empty KVM VM descriptor, and returns a VMM-assigned opaque handle. VM_DESTROY validates that handle and closes the VM and its KVM descriptor. The service owns up to 64 empty VM objects and destroys all remaining objects during graceful shutdown. Commands for memory slots and vCPUs remain unsupported until their backing-memory and execution ownership paths are implemented. The Python client validates the complete response header and reserved fields.
 
@@ -150,7 +150,7 @@ Added `mf_vmm_abi.h` as a pointer-free, fixed-width control-message contract for
 `test_abi.c` verifies valid messages and rejects invalid magic, version, header size, structure size, command, flags, reserved fields and null headers. **Run:** [53246358343](https://github.com/pirateal/MatrixFlow/actions/runs/53246358343) — both architecture jobs passed strict compilation, KVM mock tests, ABI tests and architecture self-tests. Real KVM device access remained unavailable.
 
 
-The version-1 ABI also now validates memory-slot message semantics: slot range, reserved flags, nonzero opaque backing token, page-size power-of-two, guest-address and length alignment, nonzero length, and guest-address overflow. The ABI tests cover malformed slot messages on both architectures. **Run:** [53246585751](https://github.com/pirateal/MatrixFlow/actions/runs/53246585751) — x86-64 and ARM64 jobs passed.
+The version-2 ABI also now validates memory-slot message semantics: slot range, reserved flags, nonzero opaque backing token, page-size power-of-two, guest-address and length alignment, nonzero length, and guest-address overflow. The ABI tests cover malformed slot messages on both architectures. **Run:** [53246585751](https://github.com/pirateal/MatrixFlow/actions/runs/53246585751) — x86-64 and ARM64 jobs passed.
 
 
 The native VMM mock qualification now also runs under AddressSanitizer and UndefinedBehaviorSanitizer, with leak detection and halt-on-error enabled. Both x86-64 and ARM64 sanitized executions passed in [run 53246684987](https://github.com/pirateal/MatrixFlow/actions/runs/53246684987); no sanitizer or undefined-behavior diagnostics were emitted. Hardware KVM remained unavailable to these hosted jobs.
@@ -177,3 +177,6 @@ These commands create an **empty VM object only**. No guest RAM is registered an
 
 
 The typed HyperCloud worker now has explicit opt-in wrappers for creating and destroying these empty native VM descriptors. This establishes the worker-to-VMM lifecycle control path without silently switching existing QEMU-backed guest operations.
+
+
+The control ABI version is now 2. This intentionally marks the VM-scoped memory-slot message layout and new RAM/guest-execution commands as incompatible with the earlier version-1 draft; the C server and Python client are updated together.
