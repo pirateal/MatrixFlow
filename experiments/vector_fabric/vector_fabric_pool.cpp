@@ -61,6 +61,7 @@ static void tile_per_frame(const std::vector<Primitive>&s,Frame&f,const Bins&b,u
  for(auto&t:ts)t.join();
 }
 static void direct(const std::vector<Primitive>&s,Frame&f,unsigned n){n=std::max(1u,std::min(n,static_cast<unsigned>(f.h)));std::vector<std::thread>ts;for(unsigned i=0;i<n;++i){int y0=static_cast<uint64_t>(f.h)*i/n,y1=static_cast<uint64_t>(f.h)*(i+1)/n;ts.emplace_back([&,y0,y1]{for(auto&p:s)paint(p,f,0,y0,f.w,y1);});}for(auto&t:ts)t.join();}
+static double med(std::vector<double>v);
 static void reset_frame(Frame&f){std::fill(f.pixels.begin(),f.pixels.end(),0xff101820u);}
 static void rebuild_bins(const std::vector<Primitive>&s,const Frame&f,Bins&b){
  for(auto&v:b.lists)v.clear();b.refs=0;b.nonempty=0;auto a=Clock::now();
