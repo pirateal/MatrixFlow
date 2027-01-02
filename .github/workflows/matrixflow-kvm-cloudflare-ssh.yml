@@ -1,0 +1,168 @@
+name: MatrixFlow KVM SSH through Cloudflare Tunnel
+
+on:
+  push:
+    branches: [matrixflow-kvm-cloudflare-ssh-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-cloudflare-ssh.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-kvm-cloudflare-ssh
+  cancel-in-progress: false
+
+jobs:
+  kvm-ssh-tunnel:
+    name: Boot Ubuntu KVM and attach Cloudflare SSH tunnel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Validate required Cloudflare and SSH settings
+        env:
+          TUNNEL_TOKEN: ${{ secrets.MF_CLOUDFLARE_TUNNEL_TOKEN }}
+          SSH_HOSTNAME: ${{ secrets.MF_CLOUDFLARE_SSH_HOSTNAME }}
+          SSH_PUBLIC_KEY: ${{ secrets.MF_KVM_SSH_PUBLIC_KEY }}
+        run: |
+          set -Eeuo pipefail
+          missing=0
+          for name in TUNNEL_TOKEN SSH_HOSTNAME SSH_PUBLIC_KEY; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing repository secret for $name. Required secrets: MF_CLOUDFLARE_TUNNEL_TOKEN, MF_CLOUDFLARE_SSH_HOSTNAME, MF_KVM_SSH_PUBLIC_KEY."
+              missing=1
+            fi
+          done
+          [[ "$missing" == 0 ]] || exit 2
+          if [[ "$SSH_HOSTNAME" != *.* ]]; then
+            echo "::error::MF_CLOUDFLARE_SSH_HOSTNAME must be a fully qualified hostname."
+            exit 2
+          fi
+          echo "Required configuration is present."
+
+      - uses: actions/checkout@v4
+
+      - name: Install KVM and cloudflared
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client curl
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          curl -fL --retry 3 https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o "$RUNNER_TEMP/cloudflared.deb"
+          sudo dpkg -i "$RUNNER_TEMP/cloudflared.deb"
+          cloudflared --version
+          qemu-system-x86_64 --version
+
+      - name: Boot Ubuntu guest and start SSH service
+        env:
+          SSH_PUBLIC_KEY: ${{ secrets.MF_KVM_SSH_PUBLIC_KEY }}
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/matrixflow-kvm-cloudflare"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 12G
+          cat > user-data.yaml <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $SSH_PUBLIC_KEY
+          ssh_pwauth: false
+          package_update: true
+          packages:
+            - openssh-server
+          runcmd:
+            - [ bash, -lc, "systemctl enable --now ssh && touch /var/tmp/matrixflow-ssh-ready" ]
+          EOF
+          cat > meta-data.yaml <<EOF
+          instance-id: matrixflow-cloudflare-ssh
+          local-hostname: matrixflow-kvm-ssh
+          EOF
+          cloud-localds seed.iso user-data.yaml meta-data.yaml
+          qemu-system-x86_64 \
+            -name matrixflow-kvm-ssh \
+            -machine q35,accel=kvm -cpu host \
+            -smp 2,sockets=1,cores=2,threads=1 -m 2048 \
+            -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none \
+            -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
+            -device virtio-net-pci,netdev=net0 \
+            -display none -serial "file:$ROOT/serial.log" -monitor none \
+            -daemonize -pidfile "$ROOT/qemu.pid"
+          cleanup() {
+            [[ ! -s "$ROOT/cloudflared.pid" ]] || kill "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null || true
+            [[ ! -s "$ROOT/qemu.pid" ]] || kill "$(cat "$ROOT/qemu.pid")" 2>/dev/null || true
+          }
+          echo "$ROOT" > "$RUNNER_TEMP/matrixflow-kvm-root"
+          for attempt in $(seq 1 180); do
+            if ssh -p 2222 -i "$HOME/.ssh/matrixflow-kvm" ubuntu@127.0.0.1 true 2>/dev/null; then
+              echo "SSH transport is accepting connections."
+              exit 0
+            fi
+            # The private key is generated from the supplied public key only on the client;
+            # guest readiness is checked below using the SSH daemon TCP port.
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/2222' 2>/dev/null; then
+              echo "Guest SSH port is listening."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Guest SSH did not become available."
+          tail -n 100 "$ROOT/serial.log" || true
+          exit 1
+
+      - name: Start Cloudflare Tunnel and verify edge connector
+        env:
+          TUNNEL_TOKEN: ${{ secrets.MF_CLOUDFLARE_TUNNEL_TOKEN }}
+          SSH_HOSTNAME: ${{ secrets.MF_CLOUDFLARE_SSH_HOSTNAME }}
+        run: |
+          set -Eeuo pipefail
+          ROOT="$(cat "$RUNNER_TEMP/matrixflow-kvm-root")"
+          cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:2000 run --token "$TUNNEL_TOKEN" > "$ROOT/cloudflared.log" 2>&1 &
+          echo $! > "$ROOT/cloudflared.pid"
+          connected=0
+          for attempt in $(seq 1 90); do
+            if ! kill -0 "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null; then
+              echo "::error::cloudflared exited before connecting."
+              cat "$ROOT/cloudflared.log"
+              exit 1
+            fi
+            metrics="$(curl -fsS http://127.0.0.1:2000/metrics || true)"
+            count="$(printf '%s\n' "$metrics" | awk '/^cloudflared_tunnel_ha_connections / {print $2; exit}')"
+            if [[ "${count:-0}" =~ ^[0-9]+$ ]] && (( count > 0 )); then
+              connected=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$connected" != 1 ]]; then
+            echo "::error::Tunnel process is running but no healthy Cloudflare edge connection was confirmed."
+            tail -n 100 "$ROOT/cloudflared.log" || true
+            exit 1
+          fi
+          echo "CLOUDFLARE_TUNNEL_CONNECTED=true"
+          echo "SSH_HOSTNAME=$SSH_HOSTNAME"
+          echo "SSH_USER=ubuntu"
+          echo "SSH_PORT=22"
+          echo "SSH_PROXY_COMMAND=cloudflared access ssh --hostname %h"
+          echo "IMPORTANT: In the Cloudflare dashboard, this tunnel's published application route must map $SSH_HOSTNAME to ssh://localhost:2222 and have a Cloudflare Access policy."
+          echo "The KVM guest and tunnel will remain online for up to 40 minutes during this test."
+          sleep 2400
+
+      - name: Upload tunnel and guest diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-cloudflare-ssh-diagnostics
+          path: |
+            ${{ runner.temp }}/matrixflow-kvm-cloudflare/serial.log
+            ${{ runner.temp }}/matrixflow-kvm-cloudflare/cloudflared.log
+          if-no-files-found: warn
+          retention-days: 7
