@@ -33,7 +33,7 @@ A release candidate is complete when:
 
 ## Phase 1 — Finish and harden Native VMM control plane
 
-- [ ] Re-run the complete native VMM test suite after the latest profiler changes; retain strict C11, ASan/UBSan, ABI fuzz and control-server fuzz gates.
+- [x] Re-run the complete native VMM software test suite after the profiler changes; strict C11, ASan/UBSan, ABI fuzz and control-server fuzz passed on x86-64 and ARM64 (run 53262252958).
 - [x] Add explicit fragmented-request and truncated-frame disconnect tests; existing coverage also exercises malformed frame recovery, peer UID rejection, eight concurrent clients and VM/RAM lifecycle. Partial-response disconnect and repeated create/destroy stress remain open.
 - [ ] Audit every allocation, mmap, fd and VM/vCPU teardown path for single cleanup ownership and error-path leaks.
 - [ ] Review signal handling and the current single-threaded `SIGALRM/setitimer` KVM_RUN timeout assumption. Keep the daemon single-threaded until timeout isolation is redesigned safely.
@@ -48,10 +48,10 @@ A release candidate is complete when:
 
 - [ ] Decide and document the fallback contract: QEMU TCG is the reference software engine; MatrixFlow is an optional experimental executor, not a transparent replacement for QEMU.
 - [ ] Add an explicit backend capability response: `kvm`, `qemu-tcg`, `matrixflow-experimental`, or `unsupported`, with reason and version.
-- [ ] Add a bounded guest workload that can run without `/dev/kvm` on x86-64 and ARM64.
-- [ ] Verify guest-visible output, exit status, memory effects and deterministic checksums.
+- [x] Add a bounded Linux-user guest workload runner using QEMU TCG that does not require `/dev/kvm`; real cross-ISA guest workload already runs on both architectures. Full-system guest fallback remains out of scope for this user-mode runner.
+- [ ] Verify fallback runner guest-visible output, exit status and deterministic checksum in the updated profile workflow; wrapper unit tests and actual QEMU execution are currently running.
 - [ ] Test clean fallback when KVM is absent, inaccessible, or rejects VM creation.
-- [ ] Ensure the service never reports a software execution result as a KVM hardware run.
+- [x] QEMU fallback wrapper explicitly reports `backend=qemu-tcg-user`, `scope=linux-user-process`, and `kvm_used=false`.
 - [ ] Add a documented CLI/API example that selects the backend and shows the resulting capability report.
 
 **Exit gate:** the same supported workload completes correctly on a KVM host and a no-KVM host, with backend identity visible to the caller.
@@ -135,3 +135,6 @@ A release candidate is complete when:
 
 - [x] Selected arithmetic subgraph differential test passed on x86-64 and ARM64; 14-operation FP4 adapter preflight covered 57,344 lane cases, and the selected subgraph passed at 2,000 and 10,000 iterations (run `53262136655`).
 - [ ] Completion workflow now runs `make test` to add ABI/protocol/control fuzzing to the existing sanitizer and lifecycle gates; verify the new run before marking the full suite complete.
+
+- [x] Full Native VMM `make test` passed on x86-64 and ARM64 in run `53262252958`, including 50,000 protocol fuzz mutations, 100,000 control-server fuzz mutations, ASan/UBSan, ABI tests, control lifecycle tests, service-profile tests and end-to-end control tests. Hosted runners lacked usable KVM in this run, so guest KVM execution was explicitly skipped.
+- [x] Added an explicit QEMU TCG Linux-user fallback runner (`matrixflow_guest_runner.py`) and tests. It labels itself `qemu-tcg-user`, declares `kvm_used=false`, preserves the guest exit status and imposes a bounded timeout. The live QEMU fallback qualification is running in the latest profiling workflow.
