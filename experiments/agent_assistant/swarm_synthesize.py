@@ -34,6 +34,7 @@ def main():
         "Kafka/RabbitMQ/Redis unless the evidence proves they are needed. Distinguish measured facts "
         "from recommendations. Do not claim the workers communicated directly."
     )
+    print("SWARM_SYNTHESIS_INPUTS",json.dumps({"workers":len(workers),"task":TASK}))
     body={"model":os.environ.get("SWARM_COORDINATOR_MODEL","qwen2.5-coder:3b"),
           "messages":[{"role":"user","content":prompt}],"stream":True,"keep_alive":"15m",
           "options":{"temperature":0.1,"num_ctx":8192,"num_predict":1200}}
