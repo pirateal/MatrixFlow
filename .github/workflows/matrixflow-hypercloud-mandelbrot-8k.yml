@@ -11,9 +11,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: matrixflow-hypercloud-mandelbrot-8k
-  cancel-in-progress: false
 
 jobs:
   compute:
