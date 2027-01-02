@@ -42,12 +42,15 @@ jobs:
       - name: Install compiler and KVM UAPI headers
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential linux-libc-dev clang
+          sudo apt-get install -y build-essential linux-libc-dev clang busybox-static
       - name: Compile and deterministic self-tests
         working-directory: experiments/hypercloud/native_vmm
         run: |
           make clean all test
+          make guest-initramfs-test
+          make guest-initramfs BUSYBOX=/bin/busybox
           file build/mf-vmm
+          file build/matrixflow-guest-initramfs.cpio
       - name: End-to-end control and guest qualification
         working-directory: experiments/hypercloud/native_vmm
         run: make e2e-test
