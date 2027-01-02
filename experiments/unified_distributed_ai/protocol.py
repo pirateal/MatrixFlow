@@ -1,6 +1,6 @@
 """Authenticated, bounded JSON transport for the unified AI fabric."""
 from __future__ import annotations
-import hashlib, hmac, json, time, uuid
+import hashlib, hmac, json, time, uuid, ssl, os
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 MAX_BODY=8*1024*1024
@@ -29,11 +29,32 @@ class Authenticator:
         if not hmac.compare_digest(expected,sig): return False
         self.seen[nonce]=now+self.skew
         return True
+def configure_server_tls(server,certfile,keyfile,client_ca=None):
+    """Enable TLS; client_ca enforces mutual TLS when supplied."""
+    if not certfile or not keyfile: raise ValueError("both TLS certificate and key are required")
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certfile,keyfile)
+    if client_ca:
+        context.load_verify_locations(client_ca)
+        context.verify_mode=ssl.CERT_REQUIRED
+    server.socket=context.wrap_socket(server.socket,server_side=True)
+    return server
+
+def client_ssl_context():
+    ca=os.environ.get("MF_TLS_CA")
+    cert=os.environ.get("MF_TLS_CERT")
+    key=os.environ.get("MF_TLS_KEY")
+    if bool(cert)!=bool(key): raise ValueError("MF_TLS_CERT and MF_TLS_KEY must be set together")
+    context=ssl.create_default_context(cafile=ca or None)
+    if cert: context.load_cert_chain(cert,key)
+    return context
+
 def request_json(url,payload=None,key=None,timeout=30,method=None):
     body=b"" if payload is None else canonical(payload); headers=signed_headers(body,key) if key else {}
     req=Request(url,data=body if payload is not None else None,headers=headers,method=method or ("POST" if payload is not None else "GET"))
     try:
-        with urlopen(req,timeout=timeout) as response:
+        context=client_ssl_context() if url.lower().startswith("https://") else None
+        with urlopen(req,timeout=timeout,context=context) as response:
             raw=response.read(MAX_BODY+1)
             if len(raw)>MAX_BODY: raise ProtocolError("response exceeds limit")
             return json.loads(raw.decode()) if raw else {}
