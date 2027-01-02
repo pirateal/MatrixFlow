@@ -46,3 +46,12 @@ Do not create a parallel VPN or require Tailscale.
 A passing workflow qualifies the local worker runtime across two architectures.
 It does not yet qualify remote pool connectivity, persistent daemons, durable
 queues or controller failover.
+
+
+## 2027-01-02 — KVM guest multi-distribution runtime qualification
+
+The existing worker runtime was transferred into Debian 12, Ubuntu 24.04.5 LTS and Fedora Cloud 45 KVM guests and passed on all three in [workflow run 53274889966](https://github.com/pirateal/MatrixFlow/actions/runs/53274889966).
+
+Each guest passed 14 tests (the 9 worker runtime tests and 5 distributed compute tests), including the complete 53-task deterministic compute suite. The same guest also compiled `experiments/cache_circuits/fp4_logic_fabric.c` with GCC using strict warnings, passed exhaustive LUT2/ALU/MF4-0 correctness checks, and matched scalar-reference and 64-lane bit-sliced checksums at six input sizes. All six checksums were identical across all three distributions.
+
+This qualifies local runtime and native FP4 execution portability across these three x86-64 Linux guests. It does not yet qualify guest-to-guest remote dispatch, long-running services, durable queues, persistent guest disks or controller failover. The existing reverse-link/Mux transport remains the intended network path; no parallel VPN or arbitrary remote shell is introduced.
