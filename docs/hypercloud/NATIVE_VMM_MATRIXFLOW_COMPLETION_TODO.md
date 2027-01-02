@@ -140,4 +140,7 @@ A release candidate is complete when:
 - The real-profile fail-closed classifier passed on both architectures (run `53263615515`); the observed hot mixed-effect blocks remain on TCG.
 
 - [x] Execute a real four-instruction AArch64 guest block on both x86-64 (QEMU user-mode TCG) and ARM64 (native) and compare all 64 results with MatrixFlow FP4 batch output; both produced hash `5d5ab3822cdb2683` in run `53264956294`.
-- [ ] Connect the decoded operation stream to the C FP4 guest-state batch and verify actual guest state/register mapping end to end.
+- [x] Connect the decoded four-instruction fixture to the C FP4 guest-state batch; compare its 64-lane output with the same real AArch64 guest assembly under QEMU TCG and native ARM64 (run `53265292093`). This is fixture-level register mapping, not automatic extraction from QEMU.
+
+- [x] Both x86-64 and ARM64 completion jobs passed the generated typed-op stream, FP4 batch, guest hash comparison, decoder tests, and full Native VMM software qualification in run `53265292093`.
+- [ ] Replace the fixture-fed disassembly input with actual instruction bytes or QEMU TCG IR extracted from the profiled guest, and add a QEMU-side state handoff/rollback path.
