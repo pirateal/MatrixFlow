@@ -146,5 +146,7 @@ A release candidate is complete when:
 
 - [x] Added `matrixflow_tb_eligibility.py`: a fail-closed policy prototype that rejects memory, branches, flag-setting or unknown operations and never dispatches code.
 - [x] Added synthetic positive/negative policy tests for x86-64 and AArch64.
-- [x] Added profile-workflow validation that the hottest mixed-effect real guest TB remains on QEMU TCG. Live workflow qualification is pending run `53263296650`.
+- [x] Added profile-workflow validation that the hottest mixed-effect real guest TB remains on QEMU TCG. Synthetic x86-64/ARM64 policy tests passed in run `53263283975`; live profile validation is pending run `53263615515` (an earlier attempt exposed and fixed a shell line-continuation issue).
 - [ ] Implement a typed architectural-state ABI and transactional dispatch/rollback; the current eligibility label is not sufficient for execution.
+
+- [x] Added `matrixflow_guest_state_txn.c`: typed minimal guest-state reference and all-or-nothing transaction/rollback tests. Strict C11 x86-64 and ARM64 qualification passed in run `53263650960` (`MATRIXFLOW_GUEST_STATE_TXN_PASS`). This is not yet a QEMU state bridge or MatrixFlow execution backend.
