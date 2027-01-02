@@ -31,8 +31,6 @@ def main() -> int:
         if matched:
             for key in left:
                 a, b = left[key], right[key]
-                if abs(a["full_mask_reference"]["median_seconds"] - b["full_mask_reference"]["median_seconds"]) < 0:
-                    matched = False
                 for ar, br in zip(a["tiled"], b["tiled"]):
                     if ar["tile_size"] != br["tile_size"]:
                         matched = False
