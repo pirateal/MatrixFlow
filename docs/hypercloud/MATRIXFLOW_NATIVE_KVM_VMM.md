@@ -4,6 +4,14 @@
 **Status:** minimal native C prototype; x86-64 PIO and ARM64 MMIO guest execution backends implemented; hardware KVM runtime qualification pending  
 **Base:** matrixflow-hypercloud-virtualization-v1
 
+## Prototype security boundary and deployment status
+
+**This implementation is an experimental VMM prototype, not a production hypervisor.** It currently executes only the fixed, built-in architecture-specific demonstration guest. It does not accept arbitrary guest images, caller-supplied guest code, or configurable initial CPU register state. Do not use it to run untrusted guest content or expose its control socket to untrusted users.
+
+The control service is intentionally single-threaded and uses a process-wide `ITIMER_REAL` deadline to bound `KVM_RUN`. That timeout mechanism must be replaced with per-vCPU cancellation before any multithreaded service design. The Unix control socket is restricted to the daemon UID and checks Linux peer credentials; this is local access control, not a substitute for a full multi-tenant isolation boundary.
+
+The supplied systemd unit is a hardening profile. Static parsing and hosted process-level tests do not, by themselves, prove that the kernel enforces every sandbox/device restriction on a deployment host. The unit must be activated and inspected under a real systemd manager on both target architectures, and real KVM guest execution must pass on trusted KVM-enabled hosts, before considering operational deployment. Hosted GitHub Actions without `/dev/kvm` do not qualify the hardware execution path.
+
 ## Objective
 
 Add a small native C virtual-machine monitor using the Linux KVM API. This is a separate experimental engine; it does not replace QEMU, MicroVmManager, the HyperCloud worker queue, or the dashboard.
