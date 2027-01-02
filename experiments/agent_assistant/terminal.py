@@ -41,6 +41,8 @@ def main():
     p.add_argument("--url",default=os.environ.get("OLLAMA_HOST","http://127.0.0.1:11434"))
     p.add_argument("--model",default=os.environ.get("MATRIXFLOW_MODEL","qwen2.5-coder:3b"))
     p.add_argument("--timeout",type=int,default=300); a=p.parse_args()
+    if "://" not in a.url:
+        a.url="http://"+a.url
     history=[]
     print("MatrixFlow Agent Terminal |",a.model)
     print("Commands: /model TAG, /clear, /help, /quit")
