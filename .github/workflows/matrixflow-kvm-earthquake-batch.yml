@@ -1,0 +1,12 @@
+name: MatrixFlow KVM ETL
+on:
+  push:
+    branches: [matrixflow-kvm-ephemeral-earthquake-batch-v1]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo MATRIXFLOW_KVM_ETL_BOOTSTRAP
