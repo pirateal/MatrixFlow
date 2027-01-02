@@ -1,0 +1,49 @@
+name: MatrixFlow HyperCloud Worker Checks
+
+on:
+  push:
+    paths:
+      - "cloudflare/hypercloud/**"
+      - "scripts/hypercloud/**"
+      - ".github/workflows/matrixflow-hypercloud-worker-check.yml"
+  pull_request:
+    paths:
+      - "cloudflare/hypercloud/**"
+      - "scripts/hypercloud/**"
+      - ".github/workflows/matrixflow-hypercloud-worker-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate Worker JavaScript syntax
+        run: node --check cloudflare/hypercloud/src/index.js
+      - name: Validate deployment script syntax
+        run: bash -n scripts/hypercloud/deploy-cloudflare.sh
+      - name: Validate D1 migration SQL
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          sql = Path("cloudflare/hypercloud/migrations/0001_init.sql").read_text()
+          db = sqlite3.connect(":memory:")
+          db.executescript(sql)
+          tables = {row[0] for row in db.execute(
+              "SELECT name FROM sqlite_master WHERE type='table'"
+          )}
+          assert {"identities", "tasks"} <= tables, tables
+          print("D1 schema validated:", ", ".join(sorted(tables)))
+          PY
