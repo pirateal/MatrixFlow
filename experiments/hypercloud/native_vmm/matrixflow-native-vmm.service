@@ -1,0 +1,46 @@
+[Unit]
+Description=MatrixFlow Native KVM VMM Control Service
+Documentation=https://github.com/pirateal/MatrixFlow/blob/matrixflow-native-kvm-vmm-v1/docs/hypercloud/MATRIXFLOW_NATIVE_KVM_VMM.md
+After=local-fs.target
+
+[Service]
+Type=simple
+User=matrixflow-vmm
+Group=matrixflow-vmm
+SupplementaryGroups=kvm
+UMask=0077
+RuntimeDirectory=matrixflow-vmm
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/libexec/matrixflow/mf-vmm-control --serve /run/matrixflow-vmm/control.sock
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=5
+KillSignal=SIGTERM
+LimitNOFILE=128
+TasksMax=32
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @network-io ioctl
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
