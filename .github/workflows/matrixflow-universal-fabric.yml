@@ -1,0 +1,37 @@
+name: MatrixFlow Universal Fabric CPU Tests
+
+on:
+  push:
+    branches:
+      - matrixflow-universal-fabric-exploration-v1
+    paths:
+      - "experiments/universal_fabric/**"
+      - ".github/workflows/matrixflow-universal-fabric.yml"
+  pull_request:
+    paths:
+      - "experiments/universal_fabric/**"
+      - ".github/workflows/matrixflow-universal-fabric.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python-version: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Exhaustive CPU-only tests
+        working-directory: experiments/universal_fabric
+        run: python -m unittest -v
+      - name: Run demonstration
+        working-directory: experiments/universal_fabric
+        run: python run_demo.py
