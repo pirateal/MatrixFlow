@@ -1,0 +1,29 @@
+name: MatrixFlow Free Public API Probe Final
+
+on:
+  push:
+    branches:
+      - matrixflow-free-public-api-probe-v1
+    paths:
+      - ".github/workflows/free-public-api-probe-final.yml"
+      - "experiments/external_apis/free_public_api_probe.py"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run final no-registration probes
+        run: python3 experiments/external_apis/free_public_api_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-free-public-api-probe-final
+          path: |
+            free-api-probe.json
+            free-api-probe.md
+          retention-days: 30
