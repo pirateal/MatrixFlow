@@ -125,7 +125,7 @@ jobs:
 
   workers:
     needs: preflight
-    name: ${{ matrix.node_id }} (${{ matrix.architecture }})
+    name: workers (${{ matrix.node_id }}, ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     permissions:
