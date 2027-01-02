@@ -6,7 +6,7 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
 
 ## Current verified baseline
 
-Latest complete two-architecture CI: [run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811) — success on x86-64 and ARM64. The optional physical-KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
+Latest complete two-architecture CI: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530) — success on x86-64 and ARM64. The optional physical-KVM jobs were skipped because no trusted KVM-labelled self-hosted runners are registered.
 
 - [x] Native C11 x86-64 and AArch64 KVM backends compile with strict warnings.
 - [x] Fixed guest execution paths exist: x86-64 PIO value 42 then HLT; AArch64 MMIO write value 42.
@@ -14,7 +14,7 @@ Latest complete two-architecture CI: [run 53254512811](https://github.com/pirate
 - [x] Pointer-free versioned control ABI and same-UID Unix socket service.
 - [x] QUERY, VM lifecycle, VMM-owned RAM, memory slots and fixed guest execution are implemented.
 - [x] Python client exposes RAM, slots, fixed guest execution and managed vCPU lifecycle; opt-in HyperCloud worker guest-execution wrapper exists.
-- [x] Latest x86-64 and ARM64 full qualification, including coverage-guided control-dispatch fuzzing, KVM_RUN cancellation, systemd unit parsing and dedicated-account service runtime smoke test: [53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811).
+- [x] Latest x86-64 and ARM64 full qualification, including coverage-guided control-dispatch fuzzing, KVM_RUN cancellation, systemd unit parsing and dedicated-account service runtime smoke test: [53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530).
 - [x] End-to-end qualification harness added for control-plane query, VM lifecycle, and explicit KVM-unavailable behavior.
 - [x] VMM-owned page-aligned anonymous guest RAM allocation with opaque per-process tokens (maximum 256 MiB per VM, 1 GiB process-wide; bounded backing count).
 - [x] Memory-slot SET/REMOVE through `KVM_SET_USER_MEMORY_REGION`, with VM-scoped backing ownership, GPA overlap checks, duplicate-slot rejection, and backing lifetime protection.
@@ -179,12 +179,14 @@ The same run passed the ABI validator fuzzer, two-second KVM_RUN timeout regress
 
 ## Dedicated-account service runtime qualification — 2027-01-02
 
-The CI workflow now installs the built control binary and service unit, creates the dedicated `matrixflow-vmm` account and `kvm` group, verifies the unit with `systemd-analyze verify`, then launches the daemon as the dedicated account without systemd. It checks the socket is mode 0600, sends a QUERY request from a client running under the same UID, verifies the ABI capability response, sends SIGTERM, and checks the socket is removed. Both x86-64 and ARM64 passed this process-level runtime test in [run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811). This does not exercise systemd's runtime sandbox or `/dev/kvm` device policy; actual unit activation on trusted target hosts remains open.
+The CI workflow now installs the built control binary and service unit, creates the dedicated `matrixflow-vmm` account and `kvm` group, verifies the unit with `systemd-analyze verify`, then launches the daemon as the dedicated account without systemd. It checks the socket is mode 0600, sends a QUERY request from a client running under the same UID, verifies the ABI capability response, sends SIGTERM, and checks the socket is removed. Both x86-64 and ARM64 passed this process-level runtime test in [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530). This does not exercise systemd's runtime sandbox or `/dev/kvm` device policy; actual unit activation on trusted target hosts remains open.
 
 
 ## Latest complete qualification summary
 
-[Run 53254512811](https://github.com/pirateal/MatrixFlow/actions/runs/53254512811) passed both architecture jobs with the coverage-guided socket-dispatch fuzzer, ABI mutation fuzzer, wall-clock KVM_RUN timeout regression, systemd unit parser validation and dedicated-account control-service runtime smoke test. Physical KVM hardware jobs remained skipped. `main` has not been changed; development remains isolated on `matrixflow-native-kvm-vmm-v1`.
+[Run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530) passed both architecture jobs with the coverage-guided socket-dispatch fuzzer, ABI mutation fuzzer, wall-clock KVM_RUN timeout regression, systemd unit parser validation and dedicated-account control-service runtime smoke test. Physical KVM hardware jobs remained skipped. `main` has not been changed; development remains isolated on `matrixflow-native-kvm-vmm-v1`.
 
 
 The hardened service seccomp allowlist explicitly permits `getitimer` and `setitimer` for the KVM_RUN wall-clock deadline handler; static profile tests assert both entries. The latest workflow will re-run systemd unit parser validation with this tightened allowlist.
+
+The latest CI run also verifies that the hardened service seccomp allowlist explicitly permits the `getitimer` and `setitimer` calls used by vCPU run deadlines: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530), both architecture jobs successful.
