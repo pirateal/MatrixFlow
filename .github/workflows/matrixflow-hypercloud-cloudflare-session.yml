@@ -19,6 +19,12 @@ jobs:
   cloudflare-mcp:
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    env:
+      MATRIXFLOW_HYPERCLOUD_MCP_TOKEN: ${{ secrets.MATRIXFLOW_HYPERCLOUD_MCP_TOKEN }}
+      MATRIXFLOW_HYPERCLOUD_API_TOKEN: ${{ secrets.MATRIXFLOW_HYPERCLOUD_API_TOKEN }}
+      MATRIXFLOW_POOL_DB: ${{ runner.temp }}/matrixflow-hypercloud/pool.sqlite3
+      MATRIXFLOW_HYPERCLOUD_MCP_HOST: 127.0.0.1
+      MATRIXFLOW_HYPERCLOUD_MCP_PORT: "8766"
     steps:
       - name: Check out HyperCloud
         uses: actions/checkout@v4
@@ -28,20 +34,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Start authenticated MCP service
+      - name: Validate private credentials and start MCP
         shell: bash
         run: |
           set -euo pipefail
+          if [ "${#MATRIXFLOW_HYPERCLOUD_MCP_TOKEN}" -lt 32 ] || [ "${#MATRIXFLOW_HYPERCLOUD_API_TOKEN}" -lt 32 ]; then
+            echo "::error::Add repository Actions secrets MATRIXFLOW_HYPERCLOUD_MCP_TOKEN and MATRIXFLOW_HYPERCLOUD_API_TOKEN (each at least 32 characters)."
+            exit 1
+          fi
           mkdir -p "$RUNNER_TEMP/matrixflow-hypercloud"
-          python - <<'PY' >> "$GITHUB_ENV"
-          import secrets
-          print("MATRIXFLOW_HYPERCLOUD_MCP_TOKEN=" + secrets.token_urlsafe(48))
-          print("MATRIXFLOW_HYPERCLOUD_API_TOKEN=" + secrets.token_urlsafe(48))
-          PY
-          echo "MATRIXFLOW_POOL_DB=$RUNNER_TEMP/matrixflow-hypercloud/pool.sqlite3" >> "$GITHUB_ENV"
-          echo "MATRIXFLOW_HYPERCLOUD_MCP_HOST=127.0.0.1" >> "$GITHUB_ENV"
-          echo "MATRIXFLOW_HYPERCLOUD_MCP_PORT=8766" >> "$GITHUB_ENV"
-          echo "MATRIXFLOW_HYPERCLOUD_ALLOWED_ORIGINS=" >> "$GITHUB_ENV"
           python -m py_compile experiments/hardware_pool/hypercloud_api.py experiments/hardware_pool/hypercloud_mcp.py
           nohup python experiments/hardware_pool/hypercloud_mcp.py --host 127.0.0.1 --port 8766 > "$RUNNER_TEMP/matrixflow-hypercloud/mcp.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/matrixflow-hypercloud/mcp.pid"
@@ -72,14 +73,12 @@ jobs:
           URL=""
           for i in $(seq 1 60); do
             URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$RUNNER_TEMP/matrixflow-hypercloud/cloudflared.log" | head -n 1 || true)
-            if [ -n "$URL" ]; then
-              if curl --fail --silent "$URL/health" > /dev/null; then
-                break
-              fi
+            if [ -n "$URL" ] && curl --fail --silent "$URL/health" > /dev/null; then
+              break
             fi
             sleep 2
           done
-          if [ -z "$URL" ]; then
+          if [ -z "$URL" ] || ! curl --fail --silent "$URL/health" > /dev/null; then
             cat "$RUNNER_TEMP/matrixflow-hypercloud/cloudflared.log"
             exit 1
           fi
@@ -88,22 +87,15 @@ jobs:
             echo
             echo "- **MCP URL:** `$URL/mcp`"
             echo "- **Health:** `$URL/health`"
-            echo "- **Authentication:** Bearer token (shown below; share privately)"
-            echo "- **Lifetime:** this GitHub Actions session, up to 350 minutes; the URL and token stop working when the job ends or is cancelled."
-            echo "- **Worker status:** this session starts a fresh local pool database. It does not automatically attach the separate eight-worker qualification runners; workers will show as zero until a live worker controller/agent is connected."
-            echo
-            echo "### Bearer token"
-            echo
-            echo ' ```text'
-            printf '%s\n' "$MATRIXFLOW_HYPERCLOUD_MCP_TOKEN"
-            echo ' ```'
+            echo "- **Authentication:** Bearer token stored privately in repository Actions secrets; retrieve the same value you set for MATRIXFLOW_HYPERCLOUD_MCP_TOKEN."
+            echo "- **Lifetime:** this GitHub Actions session, up to 350 minutes; URL stops working when the job ends or is cancelled."
+            echo "- **Worker status:** this session uses a fresh local pool database. It does not automatically attach the separate eight-worker qualification runners; workers will show as zero until a live worker controller/agent is connected."
             echo
             echo "### Claude setup"
             echo
-            echo "Add a remote MCP server using the URL above and the bearer token above. Confirm the Claude client supports remote Streamable HTTP MCP with bearer-token authentication."
+            echo "Add a remote MCP server using the URL above and the bearer token you set as MATRIXFLOW_HYPERCLOUD_MCP_TOKEN. Confirm the Claude client supports remote Streamable HTTP MCP with bearer-token authentication."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "Cloudflare tunnel is live: $URL"
-          echo "The bearer token is only placed in the access-controlled Actions job summary, not printed to the console."
 
       - name: Keep temporary Cloudflare session alive
         shell: bash
@@ -114,4 +106,3 @@ jobs:
             kill -0 "$(cat "$RUNNER_TEMP/matrixflow-hypercloud/mcp.pid")"
             kill -0 "$(cat "$RUNNER_TEMP/matrixflow-hypercloud/cloudflared.pid")"
             sleep 1
-          done
