@@ -1,0 +1,72 @@
+# MatrixFlow cache and lattice experiment — 2027-01-02
+
+## Question
+
+Does replacing a simple row-major evaluation schedule with multidimensional
+wavefront tiles improve locality for a connected MatrixFlow-style lattice?
+
+## Circuit
+
+The benchmark constructs a 2-D directed acyclic circuit. Every node is a
+4-bit LUT2 descriptor and consumes the computed output of its north and west
+neighbours. The top row and left column consume primary boundary inputs.
+This is a genuine dependency graph, not an independent per-element loop.
+
+Two schedules evaluate exactly the same circuit:
+
+1. Row-major topological traversal.
+2. Anti-diagonal wavefront traversal of square tiles (8, 16, 32, or 64).
+   North and west predecessor tiles are complete before a tile is evaluated.
+
+Every run compares the complete output arrays and checksum. A mismatch fails
+the benchmark. Seven paired timings are collected per tile size, alternating
+which schedule runs first. Reported ratios are paired medians.
+
+## Host and method
+
+The available execution host reported x86_64, Intel Xeon Platinum 8573C,
+3 visible vCPUs, 96 KiB L1d (reported as 2 instances), 4 MiB L2 (2 instances),
+and 260 MiB L3. It is a virtualised KVM environment. These are host-reported
+properties, not proof of dedicated physical-core access.
+
+Compiled with:
+
+```sh
+cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic cache_layout_bench.c -o cache_layout_bench
+./cache_layout_bench
+```
+
+## Initial observations
+
+The full run passed output-equivalence checks at every tested grid size:
+32² through 4096² (up to 16,777,216 LUT nodes).
+
+The results were mixed and noisy. Small tile sizes occasionally helped around
+128²–1024², but no tile size showed a stable advantage across the full range.
+At 4096², wavefront scheduling was substantially slower than row-major on this
+host. Larger tiles were generally worse because of block-scheduling overhead
+and disrupted sequential memory traversal.
+
+This is a useful negative result: multidimensional representation does not
+automatically improve CPU cache behaviour. For a simple north/west dependency
+lattice, row-major traversal is a very strong baseline. A more complex fabric
+needs evidence that its connectivity and reuse pattern justify tile scheduling.
+
+## Limitations
+
+- Single virtualised x86 host; not yet repeated on ARM.
+- No hardware performance counters were available in this experiment, so cache
+  misses and actual cache residency were not measured.
+- LUT state is byte-addressed in this benchmark; it does not yet test packed
+  FP4 descriptor storage in the hot loop.
+- This is a combinational DAG benchmark, not a stateful or cyclic fabric.
+- Timing results are exploratory, not portable performance claims.
+
+## Next hypotheses
+
+1. Compare row-major, Morton/Z-order storage, and cache-oblivious recursive
+   traversal while preserving the exact circuit graph.
+2. Test packed descriptors and bit-sliced/vector evaluation.
+3. Build larger interconnected circuit motifs with fanout and shared
+   intermediates, where fusion can eliminate real memory traffic.
+4. Repeat on ARM and collect cache-miss counters where permitted.
