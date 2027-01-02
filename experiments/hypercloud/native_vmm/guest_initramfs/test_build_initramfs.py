@@ -34,7 +34,7 @@ class InitramfsTests(unittest.TestCase):
             busybox.write_bytes(b"test-static-busybox")
             busybox.chmod(0o755)
             init = root / "init"
-            init.write_text("#!/bin/sh\\necho boot\\n")
+            init.write_text("#!/bin/sh\necho boot\n")
             archive = build_archive(busybox, init)
             entries = parse_newc(archive)
             self.assertIn("TRAILER!!!", entries)
@@ -42,6 +42,8 @@ class InitramfsTests(unittest.TestCase):
             self.assertEqual(entries["init"][1], init.read_bytes())
             self.assertEqual(stat.S_IFMT(entries["bin/sh"][0]), stat.S_IFLNK)
             self.assertEqual(entries["bin/sh"][1], b"busybox")
+            for applet in ("cat", "ip", "mount", "sed", "tail", "tr"):
+                self.assertEqual(stat.S_IFMT(entries[f"bin/{applet}"][0]), stat.S_IFLNK)
             self.assertEqual(stat.S_IFMT(entries["proc"][0]), stat.S_IFDIR)
 
     def test_rejects_non_executable_busybox(self):
@@ -50,7 +52,7 @@ class InitramfsTests(unittest.TestCase):
             busybox = root / "busybox"
             busybox.write_text("not executable")
             init = root / "init"
-            init.write_text("#!/bin/sh\\n")
+            init.write_text("#!/bin/sh\n")
             with self.assertRaisesRegex(ValueError, "executable"):
                 build_archive(busybox, init)
 
