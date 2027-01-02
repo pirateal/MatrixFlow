@@ -6,30 +6,42 @@ explicit model-weight placement and verified content-addressed shard transfer.
 MatrixFlow owns discovery, scheduling, routing and resource placement; established
 inference engines retain model semantics.
 
-## Start
+## Start with mutual TLS
 
-Set the same high-entropy key on every node (at least 24 characters). Keep ports on a
-trusted private network; HMAC authenticates requests but does not encrypt them.
+Use a private CA to issue a server/client certificate for the controller and each
+worker. Certificates need appropriate DNS/IP subject alternative names and clientAuth
+plus serverAuth extended key usages. Set the same high-entropy HMAC key on every node.
 
-Controller (with mutual TLS):
+Controller:
 \`\`\`bash
 export MF_SHARED_KEY='replace-with-a-random-secret-of-at-least-32-characters'
-export MF_TLS_CA=/etc/matrixflow/ca.crt MF_TLS_CERT=/etc/matrixflow/controller.crt MF_TLS_KEY=/etc/matrixflow/controller.key
-python -m experiments.unified_distributed_ai.controller --host 0.0.0.0 --port 8765 --tls-cert /etc/matrixflow/controller.crt --tls-key /etc/matrixflow/controller.key --client-ca /etc/matrixflow/ca.crt
+export MF_TLS_CA=/etc/matrixflow/ca.crt
+export MF_TLS_CERT=/etc/matrixflow/controller.crt
+export MF_TLS_KEY=/etc/matrixflow/controller.key
+python -m experiments.unified_distributed_ai.controller --host 0.0.0.0 --port 8765 \
+  --tls-cert /etc/matrixflow/controller.crt --tls-key /etc/matrixflow/controller.key \
+  --client-ca /etc/matrixflow/ca.crt
 \`\`\`
 
 Worker with a local Ollama CPU model:
 \`\`\`bash
 export MF_SHARED_KEY='same-secret-as-controller'
+export MF_TLS_CA=/etc/matrixflow/ca.crt
+export MF_TLS_CERT=/etc/matrixflow/node-a.crt
+export MF_TLS_KEY=/etc/matrixflow/node-a.key
 CUDA_VISIBLE_DEVICES='' python -m experiments.unified_distributed_ai.worker \
-  --id node-a --controller http://CONTROLLER:8765 \
-  --advertise http://NODE_A_PRIVATE_IP:8766 --port 8766 \
+  --id node-a --controller https://CONTROLLER:8765 \
+  --advertise https://NODE_A_PRIVATE_IP:8766 --port 8766 \
+  --tls-cert /etc/matrixflow/node-a.crt --tls-key /etc/matrixflow/node-a.key \
+  --client-ca /etc/matrixflow/ca.crt \
   --inference-backend ollama --inference-endpoint http://NODE_A_PRIVATE_IP:11434 \
   --model qwen3.5:4b --storage-dir /var/lib/matrixflow/worker
 \`\`\`
-Start additional workers with unique IDs and their own reachable advertise and
-inference-endpoint addresses. The controller receives model replica inventory
-from each worker and routes requests to the least-loaded compatible replica.
+Start additional workers with unique IDs, certificates and reachable endpoints. Each
+worker advertises the model replicas it already hosts. The controller routes requests
+to the least-loaded compatible replica. Outbound HTTPS calls use MF_TLS_CA,
+MF_TLS_CERT and MF_TLS_KEY. HMAC authenticates requests and prevents replay; TLS
+provides transport confidentiality and peer authentication.
 
 ## API
 - GET /health, GET /v1/workers
@@ -45,13 +57,13 @@ from each worker and routes requests to the least-loaded compatible replica.
 ## Model memory and transfer
 Build a manifest without reading a complete model into RAM:
 \`\`\`python
+import os
 from experiments.unified_distributed_ai.memory_fabric import build_manifest, transfer_plan
 from experiments.unified_distributed_ai.scheduler import plan_model
 from experiments.unified_distributed_ai.protocol import request_json
-import os
 
 manifest = build_manifest("my-model", ["/models/part-1.gguf", "/models/part-2.gguf"])
-workers = request_json("http://CONTROLLER:8765/v1/workers")["workers"]
+workers = request_json("https://CONTROLLER:8765/v1/workers")["workers"]
 plan = plan_model(manifest, workers)
 files = {"part-1.gguf": "/models/part-1.gguf", "part-2.gguf": "/models/part-2.gguf"}
 shared_key = os.environ["MF_SHARED_KEY"]
@@ -61,41 +73,35 @@ Each shard is SHA-256 verified before transfer and again on retrieval. The worke
 chunks by content hash and atomically writes them to disk. This moves model bytes to
 assigned workers; the plan does not yet inject arbitrary shards into a model runtime.
 
-## Existing inference engines
+## Existing inference engines and native kernels
 Ollama and OpenAI-compatible adapters route requests to existing CPU model servers.
 The llama.cpp RPC profile provides a launch configuration for dense model partitioning;
 validate exact flags against the pinned build. Keep RPC private.
 
 The built-in FP4 kernel implements MatrixFlow's 4-bit node domain (unsigned values
 0..15), packed two nibbles per byte, modulo-16 addition and widened integer matrix
-accumulation. It is not IEEE FP4 floating-point quantization. The worker reports CPU load, cache hierarchy and registration RTT estimates; the
-scheduler can prefer a worker whose cache can hold a requested working set. The MoE
-router accepts gate scores and dispatches the selected top-k expert set. The pipeline and expert
-kernels are reference workloads for testing placement and transport, not transformer
-kernels. The MoE endpoint qualifies sparse dispatch mechanics; it does not yet extract
-experts from arbitrary third-party checkpoints.
+accumulation. It is not IEEE FP4 floating-point quantization. The worker reports CPU
+load, cache hierarchy and registration RTT estimates; the scheduler can prefer a worker
+whose cache can hold a requested working set. The MoE router accepts gate scores and
+dispatches the selected top-k expert set. These are reference kernels and routing
+mechanics, not transformer kernels or arbitrary checkpoint expert extraction.
 
 ## CPU-only and security
 Workers clear CUDA visibility and built-in kernels are CPU-only. Control-plane code
-supports x86_64 and aarch64; performance equivalence is not assumed. Use a private
-network or mutually authenticated TLS for untrusted networks. Configure server-side
-TLS with --tls-cert, --tls-key and --client-ca; set MF_TLS_CA, MF_TLS_CERT and
-MF_TLS_KEY for outbound HTTPS calls. HMAC provides request
-authentication and integrity, not confidentiality. Do not expose worker RPC ports
-publicly. Durable leases, encrypted transport, controller election and
-checkpoint-aware expert extraction remain hardening/integration work.
+supports x86_64 and aarch64; performance equivalence is not assumed. HMAC provides
+request authentication/integrity; mutually authenticated TLS provides confidentiality
+and peer authentication. Do not expose worker RPC ports publicly. Durable leases,
+controller election and checkpoint-aware expert extraction remain hardening/integration
+work.
 
 ## Qualification
-Run:
-\`\`\`bash
-python -m experiments.unified_distributed_ai.smoke_test
-python -m experiments.unified_distributed_ai.real_model_smoke
-\`\`\`
-The CI smoke test covers worker registration, authenticated dispatch, packed FP4,
-FP4 matrix arithmetic, cross-worker pipeline, parallel expert placement, replica
-routing, distributed weight placement, content-addressed shard transfer and remote
-SHA-256 verification. A separate CPU Ollama job loads Qwen2.5 0.5B on two independent
-model servers and checks that simultaneous requests are routed to both replicas.
+Run the local test with the optional MF_TEST_TLS=1 environment and TLS identity
+variables set, or run the GitHub Actions workflow. CI covers authenticated dispatch,
+mutual TLS in both directions, packed FP4, FP4 matrix arithmetic, cross-worker pipeline,
+top-k expert placement, cache-aware scheduling, replica routing, distributed weight
+placement, content-addressed shard transfer and remote SHA-256 verification. A separate
+CPU Ollama job loads Qwen2.5 0.5B on two independent model servers and checks that
+simultaneous requests are routed to both replicas.
 
 Passing these tests proves the listed fabric mechanics. It does not prove distributed
 transformer layer execution, lower token latency, or arbitrary checkpoint MoE
