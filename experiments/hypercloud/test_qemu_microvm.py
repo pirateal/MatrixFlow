@@ -59,9 +59,27 @@ class QemuMicroVmTests(unittest.TestCase):
         with self.assertRaises(VmSpecError):
             validate_spec({**self.spec, "acceleration": ["tcg", "kvm"]})
 
-    def test_rejects_network_enablement(self):
+    def test_rejects_unsafe_network_enablement(self):
         with self.assertRaises(VmSpecError):
             validate_spec({**self.spec, "network": "user"})
+        with self.assertRaises(VmSpecError):
+            validate_spec({**self.spec, "network": {
+                "mode": "user",
+                "services": [{"name": "echo", "guest_port": 19391, "host_port": 29191}],
+                "bind": "0.0.0.0",
+            }})
+
+    def test_loopback_guest_service_network_is_typed_and_bounded(self):
+        profile = {"mode": "user", "services": [
+            {"name": "echo", "guest_port": 19391, "host_port": 29191}
+        ]}
+        vm = validate_spec({**self.spec, "network": profile})
+        self.assertEqual(vm["network"]["mode"], "user")
+        argv = build_command({**self.spec, "network": profile},
+                             qemu_binary="/usr/bin/qemu-system-x86_64",
+                             host_architecture="x86_64")
+        self.assertIn("hostfwd=tcp:127.0.0.1:29191-:19391", argv)
+        self.assertIn("virtio-net-pci,netdev=net0", argv)
 
     def test_rejects_resource_oversubscription(self):
         with self.assertRaises(VmSpecError):
