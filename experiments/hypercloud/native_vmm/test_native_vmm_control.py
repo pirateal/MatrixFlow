@@ -6,6 +6,7 @@ import struct
 import subprocess
 import tempfile
 import time
+import threading
 import unittest
 
 from native_vmm_client import NativeVmmClient, NativeVmmError
@@ -13,6 +14,7 @@ from native_vmm_client import NativeVmmClient, NativeVmmError
 ROOT = pathlib.Path(__file__).resolve().parent
 REQUEST = struct.Struct("=IHHIIIIQQQ")
 RESULT = struct.Struct("=IHHIIIIIIQQ")
+MEMORY_SLOT = struct.Struct("=IHHIIIIQIIQQQ")
 MAGIC = 0x4D46564D
 VERSION = 2
 
@@ -38,6 +40,71 @@ class NativeVmmControlTests(unittest.TestCase):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate(timeout=3)
+
+    def test_python_client_encodes_control_managed_guest_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "client.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            server.listen(1)
+            observed = []
+            def serve():
+                conn, _ = server.accept()
+                with conn:
+                    raw = bytearray()
+                    while len(raw) < REQUEST.size:
+                        part = conn.recv(REQUEST.size - len(raw))
+                        if not part:
+                            raise AssertionError("client closed before full request")
+                        raw.extend(part)
+                    observed.append(REQUEST.unpack(raw))
+                    conn.sendall(RESULT.pack(MAGIC, VERSION, 24, RESULT.size,
+                                             12, 0, 0, 0, 0, 42, 2))
+            thread = threading.Thread(target=serve)
+            thread.start()
+            try:
+                result = NativeVmmClient(str(path)).run_demo_guest(77)
+            finally:
+                thread.join(timeout=3)
+                server.close()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(result, {"value": 42, "exits": 2})
+            fields = observed[0]
+            self.assertEqual(fields[3], REQUEST.size)
+            self.assertEqual(fields[4], 12)
+            self.assertEqual(fields[7:], (77, 0, 0))
+
+    def test_python_client_encodes_vm_scoped_memory_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "client.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            server.listen(1)
+            observed = []
+            def serve():
+                conn, _ = server.accept()
+                with conn:
+                    raw = bytearray()
+                    while len(raw) < MEMORY_SLOT.size:
+                        part = conn.recv(MEMORY_SLOT.size - len(raw))
+                        if not part:
+                            raise AssertionError("client closed before full slot message")
+                        raw.extend(part)
+                    observed.append(MEMORY_SLOT.unpack(raw))
+                    conn.sendall(RESULT.pack(MAGIC, VERSION, 24, RESULT.size,
+                                             4, 0, 0, 0, 0, 0, 0))
+            thread = threading.Thread(target=serve)
+            thread.start()
+            try:
+                NativeVmmClient(str(path)).set_memory_slot(77, 3, 0x2000, 4096, 99)
+            finally:
+                thread.join(timeout=3)
+                server.close()
+            self.assertFalse(thread.is_alive())
+            fields = observed[0]
+            self.assertEqual(fields[3], MEMORY_SLOT.size)
+            self.assertEqual(fields[4], 4)
+            self.assertEqual(fields[7:], (77, 3, 0, 0x2000, 4096, 99))
 
     def test_query_round_trip_and_socket_permissions(self):
         with tempfile.TemporaryDirectory() as tmp:
