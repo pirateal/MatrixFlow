@@ -88,3 +88,21 @@ gateway/relay.
    partition, and verify the final global SHA-256 digest.
 
 No CUDA or GPU runtime is used.
+
+
+## Authenticated relay framing prototype
+
+`relay_transport.py` defines the first application-level frame contract for
+moving halo faces over the existing MatrixFlow Cloudflare WSS relay. Frames are
+bound to a run ID, generation, source and destination; include a payload
+length and SHA-256 digest; and carry an HMAC-SHA-256 authenticator. The receiver
+checks the route, run, digest, MAC, message ID and monotonically increasing
+sequence number. The bearer-authenticated WSS session remains the transport
+layer; the per-frame MAC is an additional integrity/authentication boundary.
+
+The protocol unit tests pass in the CPU-only correctness workflow. **This is
+not yet a live cellular-automaton network run:** the current CA driver still
+uses artifact exchange, and the frame protocol has not yet been wired to
+persistent worker sessions or six-face neighbour routing. The next step is to
+connect this tested framing layer to the relay client and replace artifact
+transfers with per-neighbour halo messages.
