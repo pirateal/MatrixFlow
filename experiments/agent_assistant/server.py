@@ -117,6 +117,37 @@ def json_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+def validate_github_worker_token(token: str, repository: str, run_id: str,
+                               expected_repository: str, expected_run_id: str,
+                               worker_id: str) -> bool:
+    """Validate the calling Actions job token against this exact controller run."""
+    if not isinstance(token,str) or len(token)<32:
+        return False
+    if repository != expected_repository or str(run_id) != str(expected_run_id):
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}",str(worker_id)):
+        return False
+    headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json",
+             "X-GitHub-Api-Version":"2022-11-28"}
+    base="https://api.github.com/repos/"+repository+"/actions/runs/"+str(run_id)
+    try:
+        req=urllib.request.Request(base,headers=headers)
+        with urllib.request.urlopen(req,timeout=8) as response:
+            run=json.loads(response.read(256*1024).decode("utf-8"))
+        if (run.get("status")!="in_progress" or
+            run.get("path")!=".github/workflows/matrixflow-project-assistant.yml" or
+            run.get("head_branch")!="matrixflow-project-assistant-v1"):
+            return False
+        req=urllib.request.Request(base+"/jobs?per_page=100",headers=headers)
+        with urllib.request.urlopen(req,timeout=8) as response:
+            jobs=json.loads(response.read(512*1024).decode("utf-8")).get("jobs",[])
+        expected_name="Remote "+worker_id+" ·"
+        return any(j.get("name","").startswith(expected_name) and
+                   j.get("status")=="in_progress" and j.get("conclusion") is None for j in jobs)
+    except (OSError,ValueError,KeyError,urllib.error.URLError):
+        return False
+
+
 class AssistantStore:
     def __init__(self, path: str):
         self.path = path
@@ -759,7 +790,11 @@ def make_handler(
     public_mode: bool = False,
     worker_pool: WorkerPool | None = None,
     worker_token: str = "",
+    github_run_id: str = "",
+    github_repository: str = "",
+    github_token_validator=None,
 ):
+    token_validator = github_token_validator or validate_github_worker_token
     rate_lock = threading.Lock()
     rate_buckets = defaultdict(deque)
 
@@ -842,14 +877,19 @@ def make_handler(
             return True
 
         def _worker_authorized(self) -> bool:
-            if not worker_token or len(worker_token) < 32:
-                self._error(503, "Worker registration is not enabled.")
-                return False
             auth = self.headers.get("Authorization", "")
             supplied = auth[7:] if auth.startswith("Bearer ") else ""
-            if not secrets.compare_digest(supplied.encode(), worker_token.encode()):
+            if worker_token and len(worker_token) >= 32:
+                if not secrets.compare_digest(supplied.encode(), worker_token.encode()):
+                    self._error(401, "Worker authentication failed.")
+                    return False
+                self.worker_identity = None
+                return True
+            identity = worker_pool.authenticate_token(supplied) if worker_pool and supplied else None
+            if not identity:
                 self._error(401, "Worker authentication failed.")
                 return False
+            self.worker_identity = identity
             return True
 
         def _body(self) -> dict:
@@ -879,6 +919,9 @@ def make_handler(
                     return
                 worker_id = parse_qs(urlsplit(self.path).query).get("worker_id", [""])[0]
                 try:
+                    if getattr(self,"worker_identity",None) and worker_id != self.worker_identity:
+                        self._error(403, "Worker identity does not match this session.")
+                        return
                     job = worker_pool.claim(worker_id)
                     self._send(200, {"job": job})
                 except ValueError as exc:
@@ -976,13 +1019,27 @@ def make_handler(
 
         def do_POST(self):
             worker_route = self.path.split("?", 1)[0].startswith("/api/v1/worker/")
-            if not (self._worker_authorized() if worker_route else self._authorized()):
+            worker_enroll = self.path.split("?", 1)[0] == "/api/v1/worker/enroll"
+            if not (worker_enroll or (self._worker_authorized() if worker_route else self._authorized())):
                 return
             try:
                 data = self._body()
                 if worker_route:
                     if worker_pool is None:
                         self._error(503, "Worker pool is not configured.")
+                        return
+                    if self.path == "/api/v1/worker/enroll":
+                        valid = token_validator(
+                            data.get("github_token"), data.get("repository"), data.get("run_id"),
+                            github_repository, github_run_id, data.get("worker_id"))
+                        if not valid:
+                            self._error(401, "GitHub Actions worker identity could not be validated.")
+                            return
+                        result = worker_pool.register(data.get("worker_id"), data.get("role"), data.get("model"))
+                        self._send(201, {"agent": result})
+                        return
+                    if getattr(self,"worker_identity",None) and data.get("worker_id") != self.worker_identity:
+                        self._error(403, "Worker identity does not match this session.")
                         return
                     if self.path == "/api/v1/worker/register":
                         result = worker_pool.register(data.get("worker_id"), data.get("role"), data.get("model"))
@@ -1112,11 +1169,14 @@ def main(argv=None) -> int:
     agent = AgentService(store, model)
     public_mode = os.environ.get("MATRIXFLOW_ASSISTANT_PUBLIC_MODE") == "1"
     worker_token = os.environ.get("MATRIXFLOW_WORKER_TOKEN", "")
+    github_run_id = os.environ.get("MATRIXFLOW_GITHUB_RUN_ID", "")
+    github_repository = os.environ.get("MATRIXFLOW_GITHUB_REPOSITORY", "")
     worker_pool = WorkerPool(args.database)
     httpd = ThreadingHTTPServer(
         (args.host, args.port),
         make_handler(store, model, token, started_at, agent, public_mode=public_mode,
-                     worker_pool=worker_pool, worker_token=worker_token),
+                     worker_pool=worker_pool, worker_token=worker_token,
+                     github_run_id=github_run_id, github_repository=github_repository),
     )
     httpd.daemon_threads = True
     agent.start()
