@@ -12,6 +12,7 @@ on:
       - "experiments/hypercloud/build_busybox_vm_image.sh"
       - "experiments/hypercloud/qemu_guest_network_worker.py"
       - "experiments/hypercloud/test_guest_network.py"
+      - "experiments/hypercloud/test_qemu_microvm.py"
       - "experiments/network_node/reverse_tcp_bridge.py"
       - ".github/workflows/matrixflow-hypercloud-vm-guest-fabric.yml"
 
