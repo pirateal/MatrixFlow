@@ -4,9 +4,47 @@ This is the first runnable Hypercloud operations surface. It is a **read-only li
 observer**, not a simulated topology and not yet the complete Hypercloud control
 plane.
 
+## External AI gateway (tested, not publicly deployed)
+
+A separate scoped API is implemented in `ai_gateway.py`. It binds to loopback
+only, authenticates each AI with its own bearer token, enforces scopes, and
+accepts only fixed MatrixFlow task types. Tasks are stored in a local SQLite
+queue; they are **not yet dispatched to a live runner**. The gateway has no
+shell endpoint and no GitHub workflow-dispatch endpoint.
+
+Run the isolated gateway locally:
+
+```bash
+python3 experiments/hypercloud/ai_gateway.py
+```
+
+Provision a distinct credential for each AI (the token is printed once; keep
+it private and never commit the identity file):
+
+```bash
+python3 experiments/hypercloud/provision_ai_identity.py research-agent
+```
+
+The identity file is written to `var/hypercloud/ai_identities.json` with
+mode 0600 and contains token hashes, not plaintext credentials. The default
+gateway address is `http://127.0.0.1:8787`; it is intentionally loopback-only.
+Do not change it to a public bind. Cloudflare Tunnel, a DNS hostname, external
+authentication, and a runner-side task executor must be configured and tested
+before giving an AI a public address or production credential.
+
+Security tests:
+
+```bash
+python3 -m unittest discover -s experiments/hypercloud -p 'test_ai_gateway.py' -v
+```
+
+The AI gateway test workflow currently passes on GitHub Actions. The current
+API accepts allowlisted task requests into a queue but does not execute them;
+a successful HTTP 202 is not proof of remote execution.
+
 ## Launch
 
-From the repository root on Ubuntu x86-64 or ARM64:
+From the repository root on Ubuntu x86-64 or ARM64. **Do not expose this legacy dashboard server directly to the public Internet**: its read-only GET routes are unauthenticated and its VM control API uses a single shared token. Use the separate scoped AI gateway for future external integrations.
 
 ```bash
 python3 experiments/hypercloud/server.py --host 0.0.0.0 --port 8787
