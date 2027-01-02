@@ -32,6 +32,7 @@ typedef struct {
 static uint64_t width_mask(unsigned width) {
     return width == 32u ? UINT64_C(0xffffffff) : UINT64_MAX;
 }
+#ifdef MATRIXFLOW_GUEST_STATE_TEST
 static uint64_t arithmetic_shift_right(uint64_t value, unsigned width,
                                        unsigned amount) {
     uint64_t mask = width_mask(width);
@@ -105,6 +106,8 @@ static int execute_one(mf_guest_state *s, const mf_guest_op *op) {
 
 /* Execute a supported AArch64 operation stream across 64 states using the
  * existing FP4 bit-sliced adapter. Every lane is staged and committed together. */
+#endif /* MATRIXFLOW_GUEST_STATE_TEST */
+
 static int mf_guest_execute_fp4_batch(mf_guest_state states[LANES],
                                       const mf_guest_op *ops, size_t count,
                                       uint64_t next_pc) {
