@@ -17,6 +17,7 @@ typedef struct {
     mf_guest_opcode opcode;
     uint8_t dst, src_a, src_b, width;
     uint64_t immediate;
+    uint8_t immediate_operand;
 } mf_guest_op;
 
 static uint64_t width_mask(unsigned width) {
@@ -45,8 +46,14 @@ static int execute_one(mf_guest_state *s, const mf_guest_op *op) {
         s->regs[op->dst] = a;
         return 1;
     }
-    if (op->src_b >= s->register_count) return 0;
-    b = s->regs[op->src_b] & width_mask(op->width);
+    if (op->opcode == MF_G_SHL || op->opcode == MF_G_LSR || op->opcode == MF_G_ASR) {
+        b = 0; /* Shift amount is carried in immediate. */
+    } else if (op->immediate_operand) {
+        b = op->immediate & width_mask(op->width);
+    } else {
+        if (op->src_b >= s->register_count) return 0;
+        b = s->regs[op->src_b] & width_mask(op->width);
+    }
     mask = width_mask(op->width);
     switch (op->opcode) {
     case MF_G_ADD: value = (a + b) & mask; break;
@@ -79,6 +86,8 @@ static int mf_guest_execute_transaction(mf_guest_state *state,
                                         uint64_t next_pc) {
     mf_guest_state candidate;
     if (state == NULL || (count != 0 && ops == NULL)) return 0;
+    if (state->register_count == 0 || state->register_count > 32u) return 0;
+    if (state->isa != MF_GUEST_X86_64 && state->isa != MF_GUEST_AARCH64) return 0;
     candidate = *state;
     for (size_t i = 0; i < count; ++i)
         if (!execute_one(&candidate, &ops[i])) return 0;
@@ -116,10 +125,25 @@ int main(void) {
     CHECK(mf_guest_execute_transaction(&s, x86_ok, 2, 0x2008));
     CHECK(s.regs[0] == UINT64_C(0xffffffff) && s.regs[1] == UINT64_C(0xffffffff));
     before = s;
-    mf_guest_op x86_arith = {MF_G_ADD, 2, 0, 1, 64, 0};
+    mf_guest_op x86_arith = {MF_G_ADD, 2, 0, 1, 64, 0, 0};
     CHECK(!mf_guest_execute_transaction(&s, &x86_arith, 1, 0x2010));
     CHECK(memcmp(&s, &before, sizeof(s)) == 0);
-    puts("MATRIXFLOW_GUEST_STATE_TXN_PASS commit=atomic reject=rollback flags=preserved");
+    s.isa = MF_GUEST_AARCH64; s.register_count = 31;
+    s.regs[0] = 100; s.regs[1] = UINT64_C(0xf0);
+    mf_guest_op imm_ops[] = {
+        {MF_G_ADD, 2, 0, 0, 64, 17, 1},
+        {MF_G_OR, 3, 1, 0, 64, 0x0f, 1},
+        {MF_G_SHL, 4, 2, 0, 64, 3, 0},
+        {MF_G_ASR, 5, 4, 0, 64, 1, 0}
+    };
+    CHECK(mf_guest_execute_transaction(&s, imm_ops, 4, 0x3000));
+    CHECK(s.regs[2] == 117 && s.regs[3] == 0xff && s.regs[4] == 936 && s.regs[5] == 468);
+    before = s;
+    s.register_count = 33;
+    CHECK(!mf_guest_execute_transaction(&s, good, 4, 0x4000));
+    s.register_count = 31;
+    CHECK(s.pc == before.pc && s.regs[2] == before.regs[2]);
+    puts("MATRIXFLOW_GUEST_STATE_TXN_PASS commit=atomic reject=rollback flags=preserved immediate=checked");
     return 0;
 }
 #endif
