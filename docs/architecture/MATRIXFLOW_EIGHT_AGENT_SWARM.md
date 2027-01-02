@@ -19,7 +19,7 @@ The initial matrix uses eight modest Ollama models to keep CPU RAM and download 
 On Windows, install Ollama and Python, then double-click `experiments/agent_assistant/run_terminal.bat`. It starts Ollama if needed, pulls the default `deepseek-coder:1.3b` model, and opens the terminal. Set `MATRIXFLOW_MODEL` before launch to select another model. On Linux/macOS, run:
 
 ```bash
-python experiments/agent_assistant/terminal.py --model qwen2.5-coder:3b
+python experiments/agent_assistant/terminal.py --model deepseek-coder:1.3b
 ```
 
 The terminal streams tokens as they arrive and reports time-to-first-token, total latency, token count and the server-reported generation rate. Commands are limited to `/model TAG`, `/clear`, `/help`, and `/quit`. The measured fast coding model reached about 33 tokens/s on the hosted CPU runner; `/model qwen2.5-coder:3b` selects the larger, slower model when you want to compare quality. It is an agent conversation terminal, not an operating-system shell; it does not execute arbitrary commands.
