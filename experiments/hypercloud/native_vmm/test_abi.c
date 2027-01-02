@@ -23,6 +23,31 @@ int main(void) {
         return 1;
     }
 
+    if (!mf_vmm_abi_memory_slot_valid(&slot, 4096u)) return 1;
+    struct mf_vmm_abi_memory_slot bad_slot = slot;
+    bad_slot.slot = MF_VMM_ABI_MAX_MEMORY_SLOTS;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.guest_phys_addr = 1;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.memory_size = 0;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.memory_size = 4097;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.guest_phys_addr = UINT64_MAX - 4095u;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.backing_token = 0;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    bad_slot = slot;
+    bad_slot.slot_flags = 1u;
+    if (mf_vmm_abi_memory_slot_valid(&bad_slot, 4096u)) return 1;
+    if (mf_vmm_abi_memory_slot_valid(&slot, 0u) ||
+        mf_vmm_abi_memory_slot_valid(&slot, 3000u)) return 1;
+
     struct mf_vmm_abi_header bad = slot.header;
     bad.magic ^= 1u;
     if (!expect_invalid(bad)) return 1;
@@ -48,6 +73,6 @@ int main(void) {
     if (mf_vmm_abi_header_valid(NULL, MF_VMM_ABI_CMD_MEMORY_SLOT_SET,
                                 sizeof(slot))) return 1;
 
-    puts("MATRIXFLOW_NATIVE_VMM_ABI_PASS version=1 fixed_width=1 pointer_free=1 malformed_headers=rejected");
+    puts("MATRIXFLOW_NATIVE_VMM_ABI_PASS version=1 fixed_width=1 pointer_free=1 malformed_headers=rejected invalid_memory_slots=rejected");
     return 0;
 }
