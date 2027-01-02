@@ -2,7 +2,7 @@ name: MatrixFlow Native KVM VMM
 
 on:
   push:
-    branches: [matrixflow-native-kvm-vmm-v1]
+    branches: [matrixflow-native-kvm-vmm-v1, matrixflow-native-kvm-linux-lab-v1]
     paths:
       - "experiments/hypercloud/native_vmm/**"
       - "experiments/hypercloud/vm_worker.py"
