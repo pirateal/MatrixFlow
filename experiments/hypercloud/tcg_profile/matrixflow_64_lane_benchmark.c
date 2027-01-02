@@ -13,8 +13,8 @@ static uint64_t ns_now(void) {
     if (clock_gettime(CLOCK_MONOTONIC,&t)!=0) return 0;
     return (uint64_t)t.tv_sec*UINT64_C(1000000000)+(uint64_t)t.tv_nsec;
 }
-static void apply(mf_opcode op,const mf_word64 *a,unsigned imm,mf_word64 *o) {
-    eval64(op,a,a,imm,o);
+static void apply(mf_opcode op,const mf_word64 *a,const mf_word64 *b,unsigned imm,mf_word64 *o) {
+    eval64(op,a,b,imm,o);
 }
 static uint64_t hash_words(const uint64_t *v) {
     uint64_t h=UINT64_C(1469598103934665603);
@@ -40,13 +40,12 @@ int main(int argc,char **argv) {
     pack64(&x,input);
     start=ns_now();
     for(unsigned r=0;r<rounds;r++) {
-        apply(MF_SHL,&x,13,&t0); apply(MF_XOR,&x,0,&t1); /* overwritten below */
-        apply(MF_XOR,&x,0,&t1);
-        apply(MF_SHR,&t1,7,&t2);
-        apply(MF_XOR,&t1,0,&x); /* preserve an explicit dependency */
-        apply(MF_SHL,&x,17,&t0);
-        apply(MF_XOR,&x,0,&t1);
-        x=t1;
+        apply(MF_SHL,&x,&x,13,&t0);
+        apply(MF_XOR,&x,&t0,0,&t1);
+        apply(MF_SHR,&t1,&t1,7,&t0);
+        apply(MF_XOR,&t1,&t0,0,&t2);
+        apply(MF_SHL,&t2,&t2,17,&t0);
+        apply(MF_XOR,&t2,&t0,0,&x);
     }
     uint64_t fabric_ns=ns_now()-start;
     unpack64(&x,actual);
