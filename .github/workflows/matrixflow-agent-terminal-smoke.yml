@@ -1,0 +1,50 @@
+name: MatrixFlow Streaming Agent Terminal Smoke Test
+
+on:
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - "experiments/agent_assistant/terminal.py"
+      - "experiments/agent_assistant/run_terminal.bat"
+      - ".github/workflows/matrixflow-agent-terminal-smoke.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  terminal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      HIP_VISIBLE_DEVICES: "-1"
+      ROCR_VISIBLE_DEVICES: "-1"
+      OLLAMA_HOST: "127.0.0.1:11434"
+      OLLAMA_KEEP_ALIVE: "15m"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile terminal
+        run: python -m py_compile experiments/agent_assistant/terminal.py
+      - name: Install and start CPU-only Ollama
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull qwen2.5:1.5b
+      - name: Exercise interactive streaming terminal
+        run: |
+          set -euo pipefail
+          printf 'Reply with exactly MATRIXFLOW_TERMINAL_OK and nothing else.\n/quit\n' |
+            python experiments/agent_assistant/terminal.py --model qwen2.5:1.5b --timeout 180 |
+            tee "$RUNNER_TEMP/terminal.log"
+          grep -q 'MATRIXFLOW_TERMINAL_OK' "$RUNNER_TEMP/terminal.log"
+          grep -Eq 'first token [0-9]+ ms' "$RUNNER_TEMP/terminal.log"
+          grep -Eq '[0-9]+ tok/s' "$RUNNER_TEMP/terminal.log"
+          echo "MATRIXFLOW_STREAMING_TERMINAL_PASS"
