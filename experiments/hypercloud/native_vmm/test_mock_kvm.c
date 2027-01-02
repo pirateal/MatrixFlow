@@ -39,7 +39,7 @@ static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
 static unsigned int mock_memory_region_count;
 static bool mock_memory_region_failure;
-static bool mock_bad_exit;
+static unsigned int mock_bad_exit;
 
 static int mock_open(const char *path, int flags, ...) {
     (void)flags;
@@ -96,7 +96,8 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         if (mock_run_count++ == 0) {
             mock_run_area->exit_reason = KVM_EXIT_IO;
             mock_run_area->io.direction = KVM_EXIT_IO_OUT;
-            mock_run_area->io.port = mock_bad_exit ? 0x00f2u : 0x00f1u;
+            mock_run_area->io.port = mock_bad_exit == 1u ? 0x00f2u : 0x00f1u;
+            if (mock_bad_exit == 2u) mock_run_area->io.data_offset = UINT64_MAX;
             mock_run_area->io.size = 1;
             mock_run_area->io.count = 1;
             mock_run_area->io.data_offset = sizeof(struct kvm_run);
@@ -107,9 +108,9 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
 #elif defined(__aarch64__)
         mock_run_area->exit_reason = KVM_EXIT_MMIO;
         mock_run_area->mmio.phys_addr = 4096;
-        mock_run_area->mmio.len = 8;
+        mock_run_area->mmio.len = mock_bad_exit == 2u ? 9u : 8u;
         mock_run_area->mmio.is_write = 1;
-        const uint64_t sentinel = mock_bad_exit ? 43u : 42u;
+        const uint64_t sentinel = mock_bad_exit == 1u ? 43u : 42u;
         memcpy(mock_run_area->mmio.data, &sentinel, sizeof(sentinel));
         ++mock_run_count;
 #else
@@ -162,7 +163,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     return -1;
 }
 
-static int run_mock_case(bool bad_exit) {
+static int run_mock_case(unsigned int bad_exit) {
     mock_run_count = 0;
     mock_memory_region_count = 0;
     mock_memory_region_failure = false;
@@ -203,14 +204,14 @@ static int run_mock_case(bool bad_exit) {
 }
 
 int main(void) {
-    if (run_mock_case(false) != 0 || run_mock_case(true) != 0) {
+    if (run_mock_case(0u) != 0 || run_mock_case(1u) != 0 || run_mock_case(2u) != 0) {
         puts("MATRIXFLOW_NATIVE_KVM_MOCK_FAIL");
         return 1;
     }
 #if defined(__x86_64__)
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected invalid_offset=rejected");
 #elif defined(__aarch64__)
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2 malformed_mmio=rejected");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2 malformed_mmio=rejected invalid_width=rejected");
 #endif
     return 0;
 }
