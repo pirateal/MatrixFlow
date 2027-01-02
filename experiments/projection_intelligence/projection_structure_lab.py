@@ -302,8 +302,9 @@ def evaluate_method(dataset: dict, method: str, rng: np.random.Generator) -> dic
         "association_field_bytes": int(memory_spectrum.nbytes),
         "entity_codebook_bytes": int(candidate_matrix.nbytes),
         "local_kernel_bytes": int(
-            sum(x.nbytes for x in dataset["local_kernels"])
-            + sum(left.nbytes + right.nbytes for left, right in dataset["local_feedback_masks"])
+            sum(x.nbytes for x in dataset["local_kernels"]) if method == "axis_local"
+            else sum(left.nbytes + right.nbytes for left, right in dataset["local_feedback_masks"])
+            if method == "axis_local_feedback" else 0
         ),
         "fact_count": len(dataset["facts"]),
         "known_pair_count": len(known_queries),
@@ -358,6 +359,7 @@ def run_worker(shard_index: int, arch: str, output_dir: Path) -> dict:
         "methodology": {
             "global_phase": "global circular-convolution relation binding",
             "axis_local": "relation-specific invertible three-tap coupling along one tensor axis, followed by associative superposition",
+            "axis_local_feedback": "two iterations of spatially heterogeneous nearest-neighbour coupling on one tensor axis, with phase-manifold projection after each iteration",
             "fact_types": [
                 "single-target known relation",
                 "equal-support contradictory relation",
