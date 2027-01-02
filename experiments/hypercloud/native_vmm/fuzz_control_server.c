@@ -150,7 +150,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (data == NULL || size > sizeof(struct mf_vmm_abi_memory_slot)) return 0;
     struct mf_vmm_abi_result response;
     (void)fuzz_dispatch(data, size, &response);
+    vm_destroy_all();
     fuzz_accept_path(data, size);
+    vm_destroy_all();
     if (total_guest_ram != 0) __builtin_trap();
     for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
         if (managed_vms[i].id != 0) __builtin_trap();
