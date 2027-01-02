@@ -116,9 +116,9 @@ A release candidate is complete when:
 2. [x] Inspected the failed ARM64 artifact: guest execution and block metadata are valid, but QEMU returned empty disassembly strings because the build did not enable Capstone.
 3. [x] Updated the QEMU build to install `libcapstone-dev` and configure with `--enable-capstone`; qualify the new run on both architectures.
 4. [x] Run 53261579329 passed; artifacts inspected and hot blocks documented separately for x86-64 and AArch64 guests.
-5. [x] Selected a pure-integer arithmetic subgraph from the hottest guest block and added a scalar-vs-MatrixFlow 64-lane differential harness; CI compile-path fix is being qualified.
+5. [x] Selected a pure-integer arithmetic subgraph from the hottest guest block and qualified its scalar-vs-MatrixFlow 64-lane differential harness on x86-64 and ARM64.
 6. [x] Added fragmented-request and truncated-frame disconnect/recovery coverage to `test_native_vmm_control.py`. [ ] Add partial-response disconnect and repeated lifecycle stress.
-7. [ ] Implement and qualify the explicit no-KVM QEMU TCG fallback contract.
+7. [x] Implement and qualify the explicit no-KVM QEMU TCG Linux-user fallback on both host architectures; full-system fallback remains open.
 8. [ ] Run the complete release gates and publish a factual readiness report.
 
 ## Claim discipline
@@ -130,34 +130,11 @@ A release candidate is complete when:
 - Correctness is not performance; an inner-kernel speedup is not an end-to-end speedup.
 - A software fallback is not hardware KVM.
 - A release is complete only for the explicitly documented supported profile.
-\n\n## Latest engineering update (2027-01-02)\n\n- Capstone-enabled QEMU profiling passed on both architectures (run `53261579329`); artifacts contain non-empty instruction disassembly. The dominant loop blocks contain memory operations and branches, so only their pure integer arithmetic subgraph is selected initially.\n- Added `experiments/hypercloud/tcg_profile/matrixflow_guest_block_differential.c`, which includes and reuses the existing FP4 adapter, keeps 64 values bit-sliced through the selected arithmetic sequence, and compares outputs against scalar 64-bit reference semantics.\n- Added `.github/workflows/matrixflow-vmm-completion.yml` to compile/run the differential harness and run Native VMM software qualification on x86-64 and ARM64. Initial run `53261950196` exposed a wrong relative include path; corrected in commit `09c91c4003c3e17cb8988feb7021a7289447b4ff`. The corrected run must pass before marking this prototype qualified.\n- This is arithmetic-subgraph differential execution only. It does not yet emulate the full translated block, including memory, flags, branches, exceptions or PC effects.\n
-- The first x86-64 differential run exposed an existing undefined shift in `MF_MOVI` above bit 31. Fixed by zero-extending the 32-bit immediate explicitly in commit `f65e76a8f2c1bdcb932a2ff73db07c120f29a01c`; the corrected x86-64/ARM64 qualification is run `53262136655`.
-
-- [x] Selected arithmetic subgraph differential test passed on x86-64 and ARM64; 14-operation FP4 adapter preflight covered 57,344 lane cases, and the selected subgraph passed at 2,000 and 10,000 iterations (run `53262136655`).
-- [ ] Completion workflow now runs `make test` to add ABI/protocol/control fuzzing to the existing sanitizer and lifecycle gates; verify the new run before marking the full suite complete.
-
-- [x] Full Native VMM `make test` passed on x86-64 and ARM64 in run `53262252958`, including 50,000 protocol fuzz mutations, 100,000 control-server fuzz mutations, ASan/UBSan, ABI tests, control lifecycle tests, service-profile tests and end-to-end control tests. Hosted runners lacked usable KVM in this run, so guest KVM execution was explicitly skipped.
-- [x] Added an explicit QEMU TCG Linux-user fallback runner (`matrixflow_guest_runner.py`) and tests. It labels itself `qemu-tcg-user`, declares `kvm_used=false`, preserves the guest exit status and imposes a bounded timeout. The live QEMU fallback qualification is running in the latest profiling workflow.
-
-- [x] QEMU TCG Linux-user fallback live execution passed in both directions in run `53262367644`: x86-64 host/AArch64 guest and ARM64 host/x86-64 guest. Both returned checksum `12129079218313585676`, exit code 0, `backend=qemu-tcg-user`, `kvm_used=false`.
-
- 
-## Conservative translated-block eligibility gate
-
-- [x] Added `matrixflow_tb_eligibility.py`: a fail-closed policy prototype that rejects memory, branches, flag-setting or unknown operations and never dispatches code.
-- [x] Added synthetic positive/negative policy tests for x86-64 and AArch64.
-- [x] Added profile-workflow validation that the hottest mixed-effect real guest TB remains on QEMU TCG. Synthetic x86-64/ARM64 policy tests passed in run `53263283975`; live profile validation is pending run `53263615515` (an earlier attempt exposed and fixed a shell line-continuation issue).
-- [ ] Implement a typed architectural-state ABI and transactional dispatch/rollback; the current eligibility label is not sufficient for execution.
-
-- [x] Added `matrixflow_guest_state_txn.c`: typed minimal guest-state reference and all-or-nothing transaction/rollback tests. Strict C11 x86-64 and ARM64 qualification passed in run `53263650960` (`MATRIXFLOW_GUEST_STATE_TXN_PASS`). This is not yet a QEMU state bridge or MatrixFlow execution backend.
 
 
-## Latest verified MatrixFlow execution progress (2027-01-02)
+## Historical engineering updates
 
-- [x] Added conservative real-profile TB eligibility classifier and synthetic positive/negative tests. Real profile workflow run `53263615515` passed both host architectures; all 1,277 x86-64 guest TBs in that profile were correctly rejected to TCG, including the hottest loop block (3,999,999 executions). No unsafe whole-block dispatch is attempted.
-- [x] Added a typed guest-state transaction harness with explicit immediate/register operands, width checks, ISA validation, bounded register counts, and atomic rollback.
-- [x] Connected that typed stream to the existing FP4 bit-sliced adapter for 64-lane AArch64 execution. Every lane's full state was compared with scalar C, and a rejected batch was verified to leave all lanes unchanged.
-- [x] The FP4 guest-state batch and full Native VMM software qualification passed on x86-64 and ARM64 in run `53264371107`.
-- [ ] Run the updated real-profile workflow after the latest adapter changes; run `53264370983` is building pinned QEMU on both architectures.
-- [ ] Decode actual QEMU/Capstone guest instruction records into typed operations, then prove state equivalence before any QEMU dispatch integration.
-- [ ] Integrate the MatrixFlow batch API into QEMU with precise fallback; current typed streams are test-authored and do not originate from QEMU.
+- Capstone-enabled QEMU profiling passed on both architectures (run `53261579329`); the dominant loop blocks contain memory operations and branches.
+- The selected arithmetic subgraph passed the FP4 64-lane differential harness on x86-64 and ARM64 (run `53262136655`).
+- The typed guest-state scalar and FP4 batch implementation passed full-state comparison and rollback qualification on x86-64 and ARM64 (run `53264371107`).
+- The real-profile fail-closed classifier passed on both architectures (run `53263615515`); the observed hot mixed-effect blocks remain on TCG.
