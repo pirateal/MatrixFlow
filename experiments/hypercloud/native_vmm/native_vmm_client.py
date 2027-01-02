@@ -8,6 +8,7 @@ VERSION = 1
 CMD_QUERY = 9
 CMD_RAM_ALLOC = 10
 CMD_RAM_FREE = 11
+CMD_VM_RUN_DEMO = 12
 CMD_MEMORY_SLOT_SET = 4
 CMD_MEMORY_SLOT_REMOVE = 5
 HEADER = struct.Struct("=IHHIIII")
@@ -100,6 +101,15 @@ class NativeVmmClient:
         status, _, _ = self._request(3, vm_id)
         if status != 0:
             raise NativeVmmError(f"VM destruction failed with status {status}")
+
+    def run_demo_guest(self, vm_id: int) -> dict:
+        self._uint(vm_id, "vm_id")
+        status, value, exits = self._request(CMD_VM_RUN_DEMO, vm_id)
+        if status != 0:
+            raise NativeVmmError(f"native demo guest failed with status {status}")
+        if value != 42 or exits not in (1, 2):
+            raise NativeVmmError("native demo guest returned an invalid exit result")
+        return {"value": value, "exits": exits}
 
     def allocate_ram(self, vm_id: int, size: int) -> int:
         self._uint(vm_id, "vm_id")
