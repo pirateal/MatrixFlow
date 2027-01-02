@@ -72,3 +72,9 @@ Run `53262136655` also passed the current Native VMM software qualification on b
 - end-to-end control test, with KVM guest execution explicitly skipped where the hosted runner lacked usable `/dev/kvm`.
 
 The E2E marker was `MATRIXFLOW_NATIVE_VMM_E2E_LIMITED control=ok kvm=unavailable guest=not-executed` on these ordinary hosted jobs. This is not a real-KVM pass; the separate privileged hosted x86-64 run remains the evidence for real KVM guest execution. The completion workflow is being expanded to run the complete `make test` suite, including protocol fuzz targets.
+
+## Bounded no-KVM software runner
+
+Added `matrixflow_guest_runner.py` for an explicit `qemu-tcg-user` backend. It launches a guest Linux ELF under the pinned QEMU user-mode TCG executable, preserves stdout/stderr and exit status, enforces a timeout, and reports `scope=linux-user-process` plus `kvm_used=false`. Unit tests cover backend identity and nonzero guest exit propagation. The profiling workflow now runs the same deterministic four-million-iteration guest under this wrapper without `/dev/kvm`.
+
+This is a useful no-KVM guest-process execution fallback, **not** a full-system VM fallback: it relies on the host Linux kernel for syscalls and does not boot a guest kernel or provide virtual devices. The Native VMM KVM service remains a separate bare-metal micro-guest path. A unified full-system KVM/TCG backend for the same guest image remains future work.
