@@ -16,29 +16,38 @@ export MF_SHARED_KEY='replace-with-a-random-secret-of-at-least-32-characters'
 python -m experiments.unified_distributed_ai.controller --host 0.0.0.0 --port 8765
 \`\`\`
 
-Workers:
+Worker with a local Ollama CPU model:
 \`\`\`bash
 export MF_SHARED_KEY='same-secret-as-controller'
-CUDA_VISIBLE_DEVICES='' python -m experiments.unified_distributed_ai.worker --id node-a --controller http://CONTROLLER:8765 --port 8766
+CUDA_VISIBLE_DEVICES='' python -m experiments.unified_distributed_ai.worker \
+  --id node-a --controller http://CONTROLLER:8765 \
+  --advertise http://NODE_A_PRIVATE_IP:8766 --port 8766 \
+  --inference-backend ollama --inference-endpoint http://NODE_A_PRIVATE_IP:11434 \
+  --model qwen3.5:4b
 \`\`\`
-Run a second worker with a distinct ID and reachable endpoint. Then run:
+Start additional workers with unique IDs and their own reachable advertise and
+inference-endpoint addresses. The controller receives model replica inventory
+from each worker and routes requests to the least-loaded compatible replica.
+
+Run local qualification:
 \`\`\`bash
 python -m experiments.unified_distributed_ai.smoke_test
 \`\`\`
 
 ## API
-- \`GET /health\`, \`GET /v1/workers\`
-- \`POST /v1/register\` authenticated worker registration
-- \`POST /v1/dispatch\` resource-aware single-task scheduling
-- \`POST /v1/pipeline\` sequential activation pipeline
-- \`POST /v1/moe\` parallel reference expert dispatch
-- \`POST /v1/models/plan\` explicit distributed weight-shard ownership
-- \`POST /v1/replicas\` discover workers advertising a model replica
+- GET /health, GET /v1/workers
+- POST /v1/register: authenticated worker registration
+- POST /v1/dispatch: resource-aware single-task scheduling
+- POST /v1/infer: route a chat request to an advertised Ollama/OpenAI-compatible replica
+- POST /v1/pipeline: sequential activation pipeline
+- POST /v1/moe: parallel reference expert dispatch
+- POST /v1/models/plan: explicit distributed weight-shard ownership
+- POST /v1/replicas: discover workers advertising a model replica
 
 ## Existing inference engines
-The Ollama and OpenAI-compatible adapters route requests to existing CPU model
-servers. The llama.cpp RPC profile provides a launch configuration for dense model
-partitioning; validate exact flags against the pinned build. Keep RPC private.
+Ollama and OpenAI-compatible adapters route requests to existing CPU model servers.
+The llama.cpp RPC profile provides a launch configuration for dense model partitioning;
+validate exact flags against the pinned build. Keep RPC private.
 
 The built-in FP4 vector, integer matrix, pipeline and expert kernels are reference
 workloads for testing placement and transport, not transformer kernels. The MoE
@@ -55,6 +64,6 @@ checkpoint-aware expert extraction are hardening/integration work.
 
 ## Qualification boundary
 A passing local two-worker test proves registration, authenticated dispatch, basic
-FP4 arithmetic, pipeline, reference expert dispatch, shard placement and rejection
-of unsigned requests. It does not prove transformer speedup, model accuracy or
-real-checkpoint MoE partitioning. Those require pinned real-model comparisons.
+FP4 arithmetic, pipeline, reference expert dispatch, replica routing, shard placement
+and rejection of unsigned requests. It does not prove transformer speedup, model
+accuracy or real-checkpoint MoE partitioning. Those require pinned real-model comparisons.
