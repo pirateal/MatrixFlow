@@ -73,16 +73,17 @@ def main() -> int:
             for item in report["results"]:
                 if item["topology"] != topology:
                     continue
-                key = (topology, tuple(item["block_shape"]))
+                key = (topology, tuple(item["block_shape"]), bool(item["is_global_control"]))
                 if key not in seen:
                     seen.add(key)
                     configs.append(key)
 
-        for _, block_shape in sorted(configs):
+        for _, block_shape, is_global_control in sorted(configs):
             entries = [
                 item for report in reports for item in report["results"]
                 if item["topology"] == topology
                 and tuple(item["block_shape"]) == block_shape
+                and bool(item["is_global_control"]) == is_global_control
             ]
             if len(entries) != 2:
                 raise SystemExit(f"expected x86/ARM pair for {topology}/{block_shape}; got {len(entries)}")
@@ -184,12 +185,12 @@ def main() -> int:
         "",
         "## Retrieval, rejection and projection timing",
         "",
-        "| Layout | Block shape | Block volume | Blocks | Clean accuracy | Clean coverage | Accepted accuracy | Missing rejection | Contradiction rejection | Projection ms |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Layout | Mode | Block shape | Block volume | Blocks | Clean accuracy | Clean coverage | Accepted accuracy | Missing rejection | Contradiction rejection | Projection ms |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"
     ]
     for x in results:
         lines.append(
-            f"| {x['topology']} | {x['block_shape']} | {x['block_volume']} | {x['block_count']} | "
+            f"| {x['topology']} | {'global control' if x['is_global_control'] else 'block-local'} | {x['block_shape']} | {x['block_volume']} | {x['block_count']} | "
             f"{x['known_heldout']['accuracy_before_abstention']:.1%} | "
             f"{x['known_heldout']['coverage']:.1%} | "
             f"{x['known_heldout']['accepted_accuracy']:.1%} | "
@@ -201,13 +202,13 @@ def main() -> int:
         "",
         "## Noisy known-query results",
         "",
-        "| Layout | Block shape | Noise σ | Accuracy before abstention | Coverage | Accepted accuracy |",
-        "|---|---|---:|---:|---:|---:|",
+        "| Layout | Mode | Block shape | Noise σ | Accuracy before abstention | Coverage | Accepted accuracy |",
+        "|---|---|---|---:|---:|---:|---:|"
     ]
     for x in results:
         for n in x["noisy_known"]:
             lines.append(
-                f"| {x['topology']} | {x['block_shape']} | {n['noise_sigma']:.2f} | "
+                f"| {x['topology']} | {'global control' if x['is_global_control'] else 'block-local'} | {x['block_shape']} | {n['noise_sigma']:.2f} | "
                 f"{n['accuracy_before_abstention']:.1%} | {n['coverage']:.1%} | "
                 f"{n['accepted_accuracy']:.1%} |"
             )
