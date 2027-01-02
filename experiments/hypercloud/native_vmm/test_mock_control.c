@@ -39,6 +39,7 @@ static unsigned int unmap_calls;
 static unsigned int close_calls;
 static bool bad_region;
 static bool vm_fd_closed;
+static bool mock_run_hang;
 static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
 static uintptr_t registered_host_addr;
@@ -64,6 +65,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     if (request == KVM_CREATE_VCPU) return next_mock_vcpu_fd++;
     if (request == KVM_GET_VCPU_MMAP_SIZE) return 8192;
     if (request == KVM_RUN) {
+        if (mock_run_hang) { (void)pause(); errno = EINTR; return -1; }
         struct mock_vcpu_area *vcpu_area = NULL;
         for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i)
             if (mock_vcpu_areas[i].fd == fd && mock_vcpu_areas[i].area != NULL) {
@@ -350,6 +352,13 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0 || mock_run_area != NULL ||
         total_guest_ram != 0 || !vm_fd_closed) return 1;
+
+    /* Prove that a KVM_RUN which does not return is interrupted by the
+       wall-clock guard and reported as a timeout, not an indefinite hang. */
+    mock_run_hang = true;
+    if (kvm_run_bounded(99, 25) != -ETIMEDOUT) return 1;
+    mock_run_hang = false;
+    if (kvm_run_bounded(99, 0) != -EINVAL) return 1;
 
     puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 multi_vcpu=2 active_vcpu_vm_cleanup=ok vcpu_cleanup=ok");
     return 0;
