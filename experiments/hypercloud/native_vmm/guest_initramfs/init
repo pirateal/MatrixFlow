@@ -1,0 +1,33 @@
+#!/bin/sh
+# Minimal MatrixFlow native-KVM guest initramfs entrypoint.
+set -eu
+
+PATH=/bin:/sbin
+export PATH
+
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+
+echo "[matrixflow-guest] INITRAMFS_BOOT_OK"
+cmdline="$(cat /proc/cmdline 2>/dev/null || true)"
+role="$(printf '%s\n' "$cmdline" | tr ' ' '\n' | sed -n 's/^mf.role=//p' | tail -n 1)"
+case "$role" in
+  a) address=10.77.0.11 ;;
+  b) address=10.77.0.12 ;;
+  *) address=10.77.0.99 ;;
+esac
+
+if command -v ip >/dev/null 2>&1; then
+  ip link set lo up 2>/dev/null || true
+  ip link set eth0 up 2>/dev/null || true
+  ip address flush dev eth0 2>/dev/null || true
+  ip address add "$address/24" dev eth0 2>/dev/null || true
+  echo "[matrixflow-guest] ROLE=$role ADDRESS=$address"
+  ip -brief address show eth0 2>/dev/null || true
+else
+  echo "[matrixflow-guest] WARNING: busybox ip applet unavailable"
+fi
+
+echo "[matrixflow-guest] READY; interactive serial shell follows"
+exec sh </dev/console >/dev/console 2>&1
