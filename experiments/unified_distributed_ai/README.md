@@ -37,7 +37,7 @@ CUDA_VISIBLE_DEVICES='' python -m experiments.unified_distributed_ai.worker \
   --inference-backend ollama --inference-endpoint http://NODE_A_PRIVATE_IP:11434 \
   --model qwen3.5:4b --storage-dir /var/lib/matrixflow/worker
 \`\`\`
-Start additional workers with unique IDs, certificates and reachable endpoints. Each
+The controller persists its worker registry in SQLite WAL mode; choose a durable state-db path. Workers refresh their registrations periodically, so they reappear after a controller restart. Start additional workers with unique IDs, certificates and reachable endpoints. Each
 worker advertises the model replicas it already hosts. The controller routes requests
 to the least-loaded compatible replica. Outbound HTTPS calls use MF_TLS_CA,
 MF_TLS_CERT and MF_TLS_KEY. HMAC authenticates requests and prevents replay; TLS
