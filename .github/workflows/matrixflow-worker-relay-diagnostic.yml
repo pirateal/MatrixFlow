@@ -29,31 +29,18 @@ jobs:
           import json,os,urllib.request,urllib.error
           with open(os.environ["CONTROLLER_FILE"],encoding="utf-8") as f: c=json.load(f)
           url=c["controller_url"].rstrip("/")
-          token=c["worker_token"]
-          body=json.dumps({"worker_id":"diagnostic-01","role":"relay diagnostic","model":"test-only"}).encode()
-          req=urllib.request.Request(url+"/api/v1/worker/register",data=body,method="POST",
-            headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","User-Agent":"curl/8.5.0"})
-          try:
-              with urllib.request.urlopen(req,timeout=15) as response:
-                  result=json.load(response)
-                  agent=result.get("agent",{})
-                  session=agent.get("session_token","")
-                  print("REGISTER_HTTP",response.status,"AGENT",agent.get("worker_id"),
-                        "SESSION_TOKEN_ISSUED",bool(session))
-          except urllib.error.HTTPError as exc:
-              print("REGISTER_HTTP",exc.code,"BODY",exc.read(1500).decode("utf-8","replace"))
-              raise
-          req=urllib.request.Request(url+"/api/v1/worker/claim?worker_id=diagnostic-01",
-            headers={"Authorization":"Bearer "+session,"Accept":"application/json","User-Agent":"curl/8.5.0"})
-          try:
-              with urllib.request.urlopen(req,timeout=15) as response:
-                  print("SESSION_CLAIM_HTTP",response.status,response.read(1000).decode("utf-8","replace"))
-          except urllib.error.HTTPError as exc:
-              print("SESSION_CLAIM_HTTP",exc.code,"BODY",exc.read(1500).decode("utf-8","replace"))
-              raise
           req=urllib.request.Request(url+"/api/v1/agents",headers={"Accept":"application/json","User-Agent":"curl/8.5.0"})
           with urllib.request.urlopen(req,timeout=15) as response:
               data=json.load(response)
-              print("DASHBOARD_AGENT_LIST_HTTP",response.status,"AGENTS",len(data.get("agents",[])))
-          print("MATRIXFLOW_RELAY_DIAGNOSTIC_PASS")
+          agents=data.get("agents",[])
+          expected={"agent-01","agent-02","agent-03","agent-04","agent-05","agent-06","agent-07","agent-08"}
+          live={a["worker_id"]:a for a in agents if a.get("worker_id") in expected}
+          print("DASHBOARD_AGENT_LIST_HTTP",200,"TOTAL_AGENTS",len(agents))
+          for worker_id in sorted(expected):
+              agent=live.get(worker_id,{})
+              print("WORKER_REGISTRY",worker_id,agent.get("status"),agent.get("model"),agent.get("current_job"))
+          if set(live)!=expected: raise SystemExit("Not all eight specialist workers are registered.")
+          offline=[worker_id for worker_id,agent in live.items() if agent.get("status")!="online"]
+          if offline: raise SystemExit("Workers are not online: "+",".join(offline))
+          print("MATRIXFLOW_EIGHT_WORKERS_ONLINE_PASS")
           PY
