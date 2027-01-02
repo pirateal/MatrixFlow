@@ -15,7 +15,7 @@ OPCODES = {
     "NOP": "MF_G_NOP",
 }
 
-def extract(profile_path, output_path, minimum=8):
+def extract(profile_path, output_path, minimum=8, limit=8):
     rows = [json.loads(line) for line in
             Path(profile_path).read_text(encoding="utf-8").splitlines()
             if line.strip()]
@@ -31,7 +31,7 @@ def extract(profile_path, output_path, minimum=8):
         raise SystemExit(f"no AArch64 TB with a safe prefix of at least {minimum} ops")
     candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
     count, executions, row, window = candidates[0]
-    ops = window["typed_ops"]
+    ops = window["typed_ops"][:limit]
     lines = []
     for op in ops:
         lines.append("    {%s, %d, %d, %d, %d, UINT64_C(%d), %d}," % (
@@ -46,8 +46,8 @@ def extract(profile_path, output_path, minimum=8):
               "(sizeof(mf_decoded_guest_ops) / sizeof(mf_decoded_guest_ops[0]))\n"
               "#endif\n")
     Path(output_path).write_text(header, encoding="utf-8")
-    print("MATRIXFLOW_PROFILE_STREAM_PASS pc=%s executions=%d instructions=%d" %
-          (row.get("pc"), executions, count))
+    print("MATRIXFLOW_PROFILE_STREAM_PASS pc=%s executions=%d instructions=%d window=%d" %
+          (row.get("pc"), executions, len(ops), count))
     return row, window
 
 def main():
@@ -55,8 +55,9 @@ def main():
     ap.add_argument("--profile", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--minimum", type=int, default=8)
+    ap.add_argument("--limit", type=int, default=8)
     args = ap.parse_args()
-    extract(args.profile, args.output, args.minimum)
+    extract(args.profile, args.output, args.minimum, args.limit)
 
 if __name__ == "__main__":
     main()
