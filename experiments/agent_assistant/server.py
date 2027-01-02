@@ -8,7 +8,7 @@ modify project files, or push commits.
 from __future__ import annotations
 
 import argparse
-import hmac
+import secrets
 import json
 import os
 import platform
@@ -23,9 +23,11 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
+import ipaddress
 
 from protocol import TaskRequest
 from public_tools import PublicApiExecutor, PublicApiError
@@ -685,7 +687,43 @@ def resource_snapshot(started_at: float, model: OllamaClient, store: AssistantSt
     }
 
 
-def make_handler(store: AssistantStore, model: OllamaClient, token: str, started_at: float):
+def make_handler(
+    store: AssistantStore,
+    model: OllamaClient,
+    token: str,
+    started_at: float,
+    public_mode: bool = False,
+):
+    rate_lock = threading.Lock()
+    rate_buckets = defaultdict(deque)
+
+    def client_ip(handler) -> str:
+        # The origin listens on loopback and is reachable only through cloudflared.
+        candidate = handler.headers.get("CF-Connecting-IP", "")
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            return str(handler.client_address[0])
+
+    def rate_allowed(handler, scope: str, limit: int, window_seconds: int) -> bool:
+        now = time.monotonic()
+        key = (client_ip(handler), scope)
+        with rate_lock:
+            bucket = rate_buckets[key]
+            while bucket and now - bucket[0] > window_seconds:
+                bucket.popleft()
+            if len(bucket) >= limit:
+                return False
+            bucket.append(now)
+            if len(rate_buckets) > 5000:
+                for old_key in list(rate_buckets.keys()):
+                    old_bucket = rate_buckets[old_key]
+                    while old_bucket and now - old_bucket[0] > 3600:
+                        old_bucket.popleft()
+                    if not old_bucket:
+                        rate_buckets.pop(old_key, None)
+            return True
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "MatrixFlowProjectAssistant/0.1"
 
@@ -708,9 +746,6 @@ def make_handler(store: AssistantStore, model: OllamaClient, token: str, started
             self._send(status, {"error": message})
 
         def _authorized(self) -> bool:
-            if not token:
-                self._error(503, "Dashboard control is disabled: configure MATRIXFLOW_ASSISTANT_TOKEN in GitHub Actions secrets.")
-                return False
             origin = self.headers.get("Origin")
             host = self.headers.get("Host", "")
             if origin:
@@ -721,10 +756,22 @@ def make_handler(store: AssistantStore, model: OllamaClient, token: str, started
                 except ValueError:
                     self._error(403, "Invalid request origin.")
                     return False
+
+            if public_mode:
+                scope = "read" if self.command == "GET" else "write"
+                limit = 180 if scope == "read" else 30
+                if not rate_allowed(self, scope, limit, 60):
+                    self._error(429, "Temporary public-session rate limit reached. Try again shortly.")
+                    return False
+                return True
+
+            if not token:
+                self._error(503, "Dashboard access is not configured.")
+                return False
             auth = self.headers.get("Authorization", "")
             supplied = auth[7:] if auth.startswith("Bearer ") else ""
-            if not hmac.compare_digest(supplied.encode(), token.encode()):
-                self._error(401, "Enter the dashboard access token to continue.")
+            if not secrets.compare_digest(supplied.encode(), token.encode()):
+                self._error(401, "Authentication required.")
                 return False
             return True
 
@@ -756,7 +803,8 @@ def make_handler(store: AssistantStore, model: OllamaClient, token: str, started
                 return
             if self.path == "/api/v1/health":
                 self._send(200, {"ok": True, "service": "matrixflow-project-assistant",
-                                 "authenticated_controls": bool(token)})
+                                 "authenticated_controls": bool(token) and not public_mode,
+                                 "public_access": bool(public_mode)})
                 return
             if not self._authorized():
                 return
@@ -789,6 +837,14 @@ def make_handler(store: AssistantStore, model: OllamaClient, token: str, started
             try:
                 data = self._body()
                 if self.path == "/api/v1/tasks":
+                    if public_mode:
+                        if not rate_allowed(self, "create-task", 4, 600):
+                            self._error(429, "Public session limit: at most four new tasks per IP every ten minutes.")
+                            return
+                        counts = store.counts()
+                        if counts.get("queued", 0) + counts.get("planning", 0) >= 3:
+                            self._error(429, "The assistant task queue is full. Wait for an active task to finish.")
+                            return
                     prompt = bounded_text(data.get("prompt"), "prompt", MAX_TASK_TEXT)
                     allow_public_tools = data.get("allow_public_tools", False)
                     if not isinstance(allow_public_tools, bool):
@@ -805,6 +861,9 @@ def make_handler(store: AssistantStore, model: OllamaClient, token: str, started
                     self._error(404, "Task not found.")
                     return
                 if parts[4:] == ["messages"]:
+                    if public_mode and not rate_allowed(self, "chat-message", 20, 60):
+                        self._error(429, "Public session limit: too many chat messages. Try again shortly.")
+                        return
                     content = bounded_text(data.get("content"), "content", MAX_CHAT_TEXT)
                     message = store.add_message(task_id, content)
                     if message is None:
@@ -853,7 +912,11 @@ def main(argv=None) -> int:
     model = OllamaClient(args.model_url, args.model)
     started_at = time.monotonic()
     agent = AgentService(store, model)
-    httpd = ThreadingHTTPServer((args.host, args.port), make_handler(store, model, token, started_at))
+    public_mode = os.environ.get("MATRIXFLOW_ASSISTANT_PUBLIC_MODE") == "1"
+    httpd = ThreadingHTTPServer(
+        (args.host, args.port),
+        make_handler(store, model, token, started_at, public_mode=public_mode),
+    )
     httpd.daemon_threads = True
     agent.start()
     store.event(None, "dashboard.started", {
@@ -863,7 +926,7 @@ def main(argv=None) -> int:
     })
     print("MATRIXFLOW_ASSISTANT_READY " + json.dumps({
         "port": args.port, "model": args.model, "token_configured": bool(token),
-        "execution_mode": "planning-only", "cpu_only": True,
+        "public_mode": public_mode, "execution_mode": "planning-only", "cpu_only": True,
     }), flush=True)
     try:
         httpd.serve_forever(poll_interval=0.5)
