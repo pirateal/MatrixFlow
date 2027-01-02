@@ -4,10 +4,13 @@ from __future__ import annotations
 import hashlib, platform, re, shutil, sys
 from pathlib import Path
 _STORAGE_PATH=str(Path(__file__).resolve().parents[1]/"distributed_storage")
+_NATIVE_VMM_PATH=str(Path(__file__).resolve().parent/"native_vmm")
 if _STORAGE_PATH not in sys.path: sys.path.insert(0,_STORAGE_PATH)
+if _NATIVE_VMM_PATH not in sys.path: sys.path.insert(0,_NATIVE_VMM_PATH)
 from microvm_manager import MicroVmManager, MicroVmManagerError
 from vm_disk_checkpoint import CHECKPOINT_KIND, MAX_DISK_BYTES, MIN_DISK_BYTES, checkpoint_stopped_vm
 from vm_replica_restore import restore_and_start, GUEST_READY_MARKER
+from native_vmm_client import NativeVmmClient
 
 IMAGE_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 VM_RE=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,47}$")
@@ -17,15 +20,30 @@ def host_arch():
 
 class VmWorkerExecutor:
     """Resolve immutable local image IDs; never accept caller-supplied host paths."""
-    def __init__(self,image_root,state_root,database,log_root,*,storage_root=None,max_vcpus=4,max_memory_mb=4096,storage_client=None):
+    def __init__(self,image_root,state_root,database,log_root,*,storage_root=None,max_vcpus=4,max_memory_mb=4096,storage_client=None,native_vmm_socket=None):
         self.image_root=Path(image_root).expanduser().resolve()
         self.state_root=Path(state_root).expanduser().resolve()
         self.state_root.mkdir(parents=True,exist_ok=True)
         self.storage_root=Path(storage_root).expanduser().resolve() if storage_root is not None else self.state_root.parent / "storage"
         self.storage_root.mkdir(parents=True,exist_ok=True)
         self.storage_client=storage_client
+        self.native_vmm_client=(NativeVmmClient(str(native_vmm_socket))
+                                if native_vmm_socket is not None else None)
         self.manager=MicroVmManager(database,log_root,max_total_vcpus=max_vcpus,
                                     max_total_memory_mb=max_memory_mb)
+    def native_vmm_status(self):
+        """Query the optional local native VMM control endpoint.
+
+        This is capability discovery only: VM create/stop still use the existing
+        QEMU manager until native lifecycle commands are implemented and qualified.
+        """
+        if self.native_vmm_client is None:
+            return {"configured":False,"available":False,"backend":"not-configured"}
+        result=self.native_vmm_client.query()
+        caps=result["capabilities"]
+        return {"configured":True,"available":True,"kvm_usable":bool(caps & 1),
+                "capabilities":caps,"max_memory_slots":result["max_memory_slots"]}
+
     def set_storage_client(self,storage_client):
         """Attach the StorageClient bound to this worker's current authenticated Mux session."""
         if storage_client is None or not callable(getattr(storage_client,"manifest",None)):
