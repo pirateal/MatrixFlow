@@ -1,4 +1,4 @@
-"""Small synchronous client for the MatrixFlow native VMM local control ABI."""
+"""Synchronous client for the MatrixFlow native VMM local control ABI."""
 from __future__ import annotations
 import socket
 import struct
@@ -6,19 +6,29 @@ import struct
 MAGIC = 0x4D46564D
 VERSION = 1
 CMD_QUERY = 9
+CMD_RAM_ALLOC = 10
+CMD_RAM_FREE = 11
+CMD_MEMORY_SLOT_SET = 4
+CMD_MEMORY_SLOT_REMOVE = 5
 HEADER = struct.Struct("=IHHIIII")
 REQUEST = struct.Struct("=IHHIIIIQQQ")
+MEMORY_SLOT = struct.Struct("=IHHIIIIQIIQQQ")
 RESULT = struct.Struct("=IHHIIIIIIQQ")
 MAX_MEMORY_SLOTS = 32
+MAX_GUEST_RAM_PER_VM = 256 * 1024 * 1024
+
 
 class NativeVmmError(RuntimeError):
     pass
 
-class NativeVmmClient:
-    """Connect to a same-UID Unix-domain VMM control socket.
 
-    The server implements capability QUERY and empty-VM create/destroy. Guest memory and vCPU operations are not yet implemented.
+class NativeVmmClient:
+    """Client for same-UID local VMM control.
+
+    RAM is allocated by the VMM process. Only opaque allocation tokens cross
+    the socket; host virtual addresses are never accepted from the client.
     """
+
     def __init__(self, socket_path: str, timeout: float = 2.0):
         if not isinstance(socket_path, str) or not socket_path:
             raise ValueError("socket_path must be a non-empty string")
@@ -37,24 +47,39 @@ class NativeVmmClient:
             chunks.extend(part)
         return bytes(chunks)
 
-    def _request(self, command: int, object_id: int = 0, arg0: int = 0, arg1: int = 0):
-        expected_command = command
-        header = (MAGIC, VERSION, HEADER.size, REQUEST.size, command, 0, 0)
-        message = REQUEST.pack(*header, object_id, arg0, arg1)
+    def _exchange(self, command: int, message: bytes):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(self.timeout)
             sock.connect(self.socket_path)
             sock.sendall(message)
             raw = self._recv_exact(sock, RESULT.size)
         fields = RESULT.unpack(raw)
-        magic, version, header_size, struct_size, command, flags, reserved, status, result_reserved, value0, value1 = fields
+        magic, version, header_size, struct_size, response_command, flags, reserved, status, result_reserved, value0, value1 = fields
         if (magic != MAGIC or version != VERSION or header_size != HEADER.size
-                or struct_size != RESULT.size or command != expected_command
+                or struct_size != RESULT.size or response_command != command
                 or flags != 0 or reserved != 0 or result_reserved != 0):
             raise NativeVmmError("invalid VMM ABI response header")
         if status >= (1 << 31):
-            status -= (1 << 32)  # ABI status is signed int32_t.
+            status -= (1 << 32)
         return status, value0, value1
+
+    def _request(self, command: int, object_id: int = 0, arg0: int = 0, arg1: int = 0):
+        header = (MAGIC, VERSION, HEADER.size, REQUEST.size, command, 0, 0)
+        return self._exchange(command, REQUEST.pack(*header, object_id, arg0, arg1))
+
+    def _slot_request(self, command: int, vm_id: int, slot: int,
+                      guest_phys_addr: int = 0, memory_size: int = 0,
+                      backing_token: int = 0):
+        header = (MAGIC, VERSION, HEADER.size, MEMORY_SLOT.size, command, 0, 0)
+        message = MEMORY_SLOT.pack(*header, vm_id, slot, 0,
+                                   guest_phys_addr, memory_size, backing_token)
+        return self._exchange(command, message)
+
+    @staticmethod
+    def _uint(value: int, name: str, allow_zero: bool = False):
+        minimum = 0 if allow_zero else 1
+        if not isinstance(value, int) or value < minimum or value >= (1 << 64):
+            raise ValueError(f"{name} must be a {'non-zero ' if not allow_zero else ''}uint64")
 
     def query(self) -> dict:
         status, capabilities, max_slots = self._request(CMD_QUERY)
@@ -71,8 +96,48 @@ class NativeVmmClient:
         return vm_id
 
     def destroy_vm(self, vm_id: int) -> None:
-        if not isinstance(vm_id, int) or vm_id <= 0 or vm_id >= (1 << 64):
-            raise ValueError("vm_id must be a non-zero uint64")
+        self._uint(vm_id, "vm_id")
         status, _, _ = self._request(3, vm_id)
         if status != 0:
             raise NativeVmmError(f"VM destruction failed with status {status}")
+
+    def allocate_ram(self, vm_id: int, size: int) -> int:
+        self._uint(vm_id, "vm_id")
+        if not isinstance(size, int) or size <= 0 or size > MAX_GUEST_RAM_PER_VM:
+            raise ValueError("size must be between 1 and 256 MiB")
+        status, token, allocated = self._request(CMD_RAM_ALLOC, vm_id, size)
+        if status != 0:
+            raise NativeVmmError(f"guest RAM allocation failed with status {status}")
+        if token == 0 or allocated != size:
+            raise NativeVmmError("VMM returned an invalid RAM allocation")
+        return token
+
+    def free_ram(self, vm_id: int, backing_token: int) -> None:
+        self._uint(vm_id, "vm_id")
+        self._uint(backing_token, "backing_token")
+        status, _, _ = self._request(CMD_RAM_FREE, vm_id, backing_token)
+        if status != 0:
+            raise NativeVmmError(f"guest RAM release failed with status {status}")
+
+    def set_memory_slot(self, vm_id: int, slot: int, guest_phys_addr: int,
+                        memory_size: int, backing_token: int) -> None:
+        self._uint(vm_id, "vm_id")
+        self._uint(backing_token, "backing_token")
+        if not isinstance(slot, int) or not 0 <= slot < MAX_MEMORY_SLOTS:
+            raise ValueError("slot is outside the supported range")
+        for value, name in ((guest_phys_addr, "guest_phys_addr"),
+                            (memory_size, "memory_size")):
+            if not isinstance(value, int) or value < 0 or value >= (1 << 64):
+                raise ValueError(f"{name} must be a uint64")
+        status, _, _ = self._slot_request(CMD_MEMORY_SLOT_SET, vm_id, slot,
+                                          guest_phys_addr, memory_size, backing_token)
+        if status != 0:
+            raise NativeVmmError(f"memory-slot registration failed with status {status}")
+
+    def remove_memory_slot(self, vm_id: int, slot: int) -> None:
+        self._uint(vm_id, "vm_id")
+        if not isinstance(slot, int) or not 0 <= slot < MAX_MEMORY_SLOTS:
+            raise ValueError("slot is outside the supported range")
+        status, _, _ = self._slot_request(CMD_MEMORY_SLOT_REMOVE, vm_id, slot)
+        if status != 0:
+            raise NativeVmmError(f"memory-slot removal failed with status {status}")
