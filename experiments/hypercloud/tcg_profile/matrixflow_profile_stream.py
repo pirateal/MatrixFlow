@@ -51,6 +51,14 @@ def extract(profile_path, output_path, minimum=8, limit=8):
         raise SystemExit(f"no AArch64 TB with the expected pure-op prefix of at least {minimum} ops")
     candidates.sort(key=lambda x: (x[1], x[0]), reverse=True)
     count, executions, row, start_index, ops, window = candidates[0]
+    insns = row.get("instructions", [])
+    def pc_value(value):
+        return int(value, 0) if isinstance(value, str) else int(value)
+    tb_pc = pc_value(row.get("pc", 0))
+    start_pc = pc_value(insns[start_index].get("pc", tb_pc))
+    resume_index = start_index + len(ops)
+    resume_pc = (pc_value(insns[resume_index].get("pc"))
+                 if resume_index < len(insns) else start_pc + 4 * len(ops))
     lines = []
     for op in ops:
         lines.append("    {%s, %d, %d, %d, %d, UINT64_C(%d), %d}," % (
@@ -63,12 +71,13 @@ def extract(profile_path, output_path, minimum=8, limit=8):
               "\n".join(lines) + "\n};\n"
               "#define MF_DECODED_GUEST_OP_COUNT "
               "(sizeof(mf_decoded_guest_ops) / sizeof(mf_decoded_guest_ops[0]))\n"
-              "#endif\n")
+              "#define MF_DECODED_GUEST_TB_PC UINT64_C(%d)\n"
+              "#define MF_DECODED_GUEST_START_PC UINT64_C(%d)\n"
+              "#define MF_DECODED_GUEST_RESUME_PC UINT64_C(%d)\n"
+              "#endif\n") % (tb_pc, start_pc, resume_pc)
     Path(output_path).write_text(header, encoding="utf-8")
-    insns = row.get("instructions", [])
-    start_pc = insns[start_index].get("pc") if start_index < len(insns) else row.get("pc")
-    print("MATRIXFLOW_PROFILE_STREAM_PASS tb_pc=%s start_pc=%s executions=%d instructions=%d window=%d" %
-          (row.get("pc"), start_pc, executions, len(ops), count))
+    print("MATRIXFLOW_PROFILE_STREAM_PASS tb_pc=0x%x start_pc=0x%x resume_pc=0x%x executions=%d instructions=%d window=%d" %
+          (tb_pc, start_pc, resume_pc, executions, len(ops), count))
     return row, {"start_index": start_index, "instruction_count": len(ops),
                  "typed_ops": ops, "source_window": window}
 
