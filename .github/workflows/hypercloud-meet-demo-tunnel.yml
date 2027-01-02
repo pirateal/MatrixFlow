@@ -42,6 +42,8 @@ jobs:
           curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
           sudo dpkg -i /tmp/cloudflared.deb
       - name: Publish temporary HTTPS address
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > /tmp/cloudflared.log 2>&1 &
           echo $! > /tmp/cloudflared.pid
