@@ -90,6 +90,23 @@ cd experiments/hypercloud/native_vmm
 make vswitch-test
 ```
 
+## Latest build qualification
+
+GitHub Actions run `53284971852` completed successfully on both Ubuntu
+24.04 x86-64 and ARM64 build runners. The run compiled the TAP daemon with
+`-Wall -Wextra -Werror -pedantic`, passed the virtual-switch unit test,
+passed the initramfs builder tests, and generated a valid 2,127,852-byte
+SVR4 newc archive with SHA-256
+`b9d5f712dfa1c0209ca6a40687e453d52299c1657763b488e0c71963f6821726`.
+The existing VMM, control-service, and worker integration tests also passed
+on both architectures.
+
+The hardware KVM qualification jobs requiring self-hosted runners were
+skipped, and the hosted build runners did not expose an accessible
+`/dev/kvm`. Thus this run proves compilation and deterministic tests, not
+native Linux boot on hardware. The earlier four-guest QEMU LAN remains the
+only completed multi-Linux-guest network demonstration.
+
 ## Implemented preparation work
 
 The branch now contains a deterministic `newc` initramfs builder under
