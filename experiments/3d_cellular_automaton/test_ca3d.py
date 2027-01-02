@@ -61,6 +61,8 @@ class CellularAutomaton3DTests(unittest.TestCase):
         for coord in sorted(blocks):
             payload = build_worker_payload(blocks, dims, grid, coord)
             result = runner_task.execute("matrixflow.ca3d.partition_step", payload)
+            self.assertEqual(result["execution_device"], "CPU")
+            self.assertEqual(result["core_cells"], 64)
             observed = worker_result_to_block(coord, result, (4, 4, 4))
             self.assertEqual(observed.core, local_next[coord].core)
 
