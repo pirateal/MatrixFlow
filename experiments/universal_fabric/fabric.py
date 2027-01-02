@@ -82,8 +82,9 @@ class Fabric:
     def _validate_acyclic(self) -> None:
         indegree = {node.name: 0 for node in self.nodes}
         for node in self.nodes:
-            indegree[node.name] += int(node.input_a in self._node_by_name)
-            indegree[node.name] += int(node.input_b in self._node_by_name)
+            dependencies = {wire for wire in (node.input_a, node.input_b)
+                            if wire in self._node_by_name}
+            indegree[node.name] += len(dependencies)
         ready = deque(name for name, degree in indegree.items() if degree == 0)
         visited = 0
         while ready:
