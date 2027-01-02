@@ -155,6 +155,7 @@ class NativeVmmControlTests(unittest.TestCase):
                 result = NativeVmmClient(str(path)).query()
                 self.assertEqual(result["max_memory_slots"], 32)
                 self.assertTrue(result["capabilities"] & (1 << 3))
+                self.assertTrue(result["capabilities"] & (1 << 6))
             finally:
                 self.stop_server(proc)
             self.assertFalse(path.exists(), "graceful shutdown should unlink the owned socket")
