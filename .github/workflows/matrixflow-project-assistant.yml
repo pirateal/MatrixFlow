@@ -173,6 +173,31 @@ jobs:
           done
           if [ -z "$DASH_URL" ]; then cat "$RUNNER_TEMP/assistant-tunnel.log"; exit 1; fi
 
+          # Do not publish a Quick Tunnel hostname until the public Cloudflare edge
+          # can reach the local assistant and return the dashboard successfully.
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/api/v1/health" > "$RUNNER_TEMP/public-health.json"; then
+              if grep -q '"public_access":true' "$RUNNER_TEMP/public-health.json"; then
+                if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/" -o "$RUNNER_TEMP/public-dashboard.html" &&
+                   grep -q 'MatrixFlow' "$RUNNER_TEMP/public-dashboard.html"; then
+                  PUBLIC_READY=1
+                  break
+                fi
+              fi
+            fi
+            sleep 2
+          done
+          if [ "$PUBLIC_READY" != "1" ]; then
+            echo "Cloudflare tunnel hostname was allocated but public health verification failed."
+            echo "--- Assistant server log ---"
+            cat "$RUNNER_TEMP/assistant-server.log"
+            echo "--- Cloudflare tunnel log ---"
+            cat "$RUNNER_TEMP/assistant-tunnel.log"
+            exit 1
+          fi
+          echo "PUBLIC_DASHBOARD_HEALTH_CHECK_PASSED $DASH_URL"
+
           {
             echo "## MatrixFlow Project Assistant is live — no login"
             echo ""
