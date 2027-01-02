@@ -127,6 +127,11 @@ class WorkerPool:
             for item in expired:
                 db.execute("UPDATE pool_workers SET status='online',current_job=NULL WHERE worker_id=? AND current_job=?",
                            (item["worker_id"],item["job_id"]))
+            # Jobs queued for a worker that vanished before claiming are also made available.
+            stale=db.execute("SELECT worker_id FROM pool_workers WHERE last_seen<?",(t-45,)).fetchall()
+            for item in stale:
+                db.execute("UPDATE pool_jobs SET worker_id=NULL,updated_at=? WHERE status='queued' AND worker_id=?",
+                           (now(),item["worker_id"]))
             row=db.execute("""SELECT * FROM pool_jobs WHERE status='queued' AND (worker_id=? OR worker_id IS NULL)
               ORDER BY created_at LIMIT 1""",(worker_id,)).fetchone()
             if not row:
