@@ -169,9 +169,9 @@ jobs:
               "ubuntu@$ip:/home/ubuntu/"
             "${SSH[@]}" "ubuntu@$ip" "gcc -O2 -std=c11 -Wall -Wextra -Wno-unused-function -Werror -o /home/ubuntu/fp4_native_tile /home/ubuntu/fp4_native_tile.c"
           done
-          python3 - <<'PY' | tee "$ROOT/native-fp4-report.json"
-          import json, subprocess
-          root = "$ROOT"
+          ROOT="$ROOT" python3 - <<'PY' | tee "$ROOT/native-fp4-report.json"
+          import json, subprocess, os
+          root = os.environ["ROOT"]
           key = root + "/guest_key"
           workers = [("worker-1", "10.203.0.11", 341, 1701),
                      ("worker-2", "10.203.0.12", 341, 1702),
