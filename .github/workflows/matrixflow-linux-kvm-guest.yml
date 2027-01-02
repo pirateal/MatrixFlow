@@ -1,0 +1,44 @@
+name: MatrixFlow Linux KVM Guest Boot and Benchmarks
+
+on:
+  push:
+    branches: [matrixflow-linux-kvm-guest-benchmark-v1]
+    paths:
+      - "experiments/hypercloud/native_vmm/boot_linux_kvm.sh"
+      - ".github/workflows/matrixflow-linux-kvm-guest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boot-and-benchmark:
+    name: Debian Linux guest on hardware KVM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host virtualization and benchmark tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client sysbench
+      - name: Verify KVM availability
+        run: |
+          ls -l /dev/kvm
+          sudo test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          sudo qemu-system-x86_64 --version
+      - name: Boot Debian Linux guest and benchmark
+        run: |
+          chmod +x experiments/hypercloud/native_vmm/boot_linux_kvm.sh
+          sudo -E experiments/hypercloud/native_vmm/boot_linux_kvm.sh
+      - name: Upload guest benchmark report and serial log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-linux-kvm-guest-report
+          path: |
+            matrixflow-linux-kvm-report.txt
+            ${{ runner.temp }}/matrixflow-linux-kvm/serial.log
+          if-no-files-found: warn
