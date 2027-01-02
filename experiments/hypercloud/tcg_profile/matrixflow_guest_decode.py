@@ -57,6 +57,21 @@ def decode_aarch64(text):
                     "src_b": 0, "width": dst[1], "immediate": imm,
                     "immediate_operand": False}
         return None
+    if mnemonic == "eor" and len(operands) == 4:
+        dst, a, b = _reg(operands[0]), _reg(operands[1]), _reg(operands[2])
+        shift_parts = operands[3].split()
+        if (dst is None or a is None or b is None or
+                dst[1] != a[1] or dst[1] != b[1] or len(shift_parts) != 2):
+            return None
+        shift_name = shift_parts[0]
+        imm = _imm(shift_parts[1])
+        shift_opcode = {"lsl": "EOR_LSL", "lsr": "EOR_LSR",
+                        "asr": "EOR_ASR"}.get(shift_name)
+        if shift_opcode is None or imm is None or imm < 0 or imm >= dst[1]:
+            return None
+        return {"opcode": shift_opcode, "dst": dst[0], "src_a": a[0],
+                "src_b": b[0], "width": dst[1], "immediate": imm,
+                "immediate_operand": False}
     if mnemonic in BINARY and len(operands) == 3:
         dst, a = _reg(operands[0]), _reg(operands[1])
         if dst is None or a is None or dst[1] != a[1]:
@@ -103,7 +118,9 @@ def main():
     opcodes = {"MOV": "MF_G_MOV", "MOVI": "MF_G_MOVI", "ADD": "MF_G_ADD",
                "SUB": "MF_G_SUB", "XOR": "MF_G_XOR", "AND": "MF_G_AND",
                "OR": "MF_G_OR", "SHL": "MF_G_SHL", "LSR": "MF_G_LSR",
-               "ASR": "MF_G_ASR", "NOP": "MF_G_NOP"}
+               "ASR": "MF_G_ASR", "EOR_LSL": "MF_G_EOR_LSL",
+               "EOR_LSR": "MF_G_EOR_LSR", "EOR_ASR": "MF_G_EOR_ASR",
+               "NOP": "MF_G_NOP"}
     rows = []
     for op in decoded:
         rows.append("    {%s, %d, %d, %d, %d, UINT64_C(%d), %d}," % (
