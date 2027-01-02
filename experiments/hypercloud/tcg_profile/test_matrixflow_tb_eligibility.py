@@ -18,9 +18,12 @@ class EligibilityTests(unittest.TestCase):
 
     def test_partial_decode_is_not_exported_for_fallback_block(self):
         result = classify_block("aarch64", {"instructions": [
-            {"disasm": "add x0, x1, #3"}, {"disasm": "ldr x2, [x3]"}]})
+            {"disasm": "add x0, x1, #3"}, {"disasm": "eor x2, x2, x3"},
+            {"disasm": "ldr x2, [x3]"}]})
         self.assertFalse(result["eligible"])
         self.assertEqual(result["typed_ops"], [])
+        self.assertEqual(len(result["safe_windows"]), 1)
+        self.assertEqual(result["safe_windows"][0]["instruction_count"], 2)
 
     def test_memory_access_forces_tcg(self):
         for arch, insn in [("x86_64", "mov rax, qword ptr [rbx]"),
