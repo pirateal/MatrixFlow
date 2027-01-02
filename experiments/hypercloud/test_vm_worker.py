@@ -41,6 +41,40 @@ class VmWorkerExecutorTests(unittest.TestCase):
         self.executor=VmWorkerExecutor(self.root/"images",self.root/"state",
             self.root/"db.sqlite",self.root/"logs")
     def tearDown(self): self.patch.stop(); self.temp.cleanup()
+    def test_native_vmm_worker_runs_fixed_guest_and_destroys_vm(self):
+        class FakeNative:
+            def __init__(self):
+                self.calls=[]
+            def create_vm(self):
+                self.calls.append(("create",))
+                return 77
+            def run_demo_guest(self,vm_id):
+                self.calls.append(("run",vm_id))
+                return {"value":42,"exits":2}
+            def destroy_vm(self,vm_id):
+                self.calls.append(("destroy",vm_id))
+        fake=FakeNative()
+        self.executor.native_vmm_client=fake
+        result=self.executor.native_vmm_run_demo_guest()
+        self.assertEqual(result,{"value":42,"exits":2})
+        self.assertEqual(fake.calls,[("create",),("run",77),("destroy",77)])
+
+    def test_native_vmm_worker_cleans_up_vm_when_guest_run_fails(self):
+        class FakeNative:
+            def __init__(self):
+                self.destroyed=[]
+            def create_vm(self):
+                return 88
+            def run_demo_guest(self,vm_id):
+                raise RuntimeError("simulated guest failure")
+            def destroy_vm(self,vm_id):
+                self.destroyed.append(vm_id)
+        fake=FakeNative()
+        self.executor.native_vmm_client=fake
+        with self.assertRaisesRegex(RuntimeError,"simulated guest failure"):
+            self.executor.native_vmm_run_demo_guest()
+        self.assertEqual(fake.destroyed,[88])
+
     def test_lease_stop_path_terminates_real_managed_qemu_process_group(self):
         root=self.root/"real-lease-stop"
         root.mkdir()
