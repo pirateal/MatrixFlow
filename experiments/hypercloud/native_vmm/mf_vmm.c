@@ -160,7 +160,7 @@ static int run_guest(void) {
 
     int mmap_size = ioctl(kvm_fd, KVM_GET_VCPU_MMAP_SIZE, 0);
     if (mmap_size < (int)sizeof(struct kvm_run)) {
-        fprintf(stderr, "KVM vCPU run mapping is smaller than struct kvm_run\\n");
+        fprintf(stderr, "KVM vCPU run mapping is smaller than struct kvm_run\n");
         goto cleanup;
     }
     run_size = (size_t)mmap_size;
@@ -212,7 +212,7 @@ static int run_guest(void) {
             }
             if (run->io.data_offset < sizeof(*run) ||
                 run->io.data_offset > run_size - sizeof(uint8_t)) {
-                fprintf(stderr, "Guest PIO data offset is outside the vCPU run mapping\\n");
+                fprintf(stderr, "Guest PIO data offset is outside the vCPU run mapping\n");
                 goto cleanup;
             }
             uint8_t value = *((uint8_t *)run_area + run->io.data_offset);
