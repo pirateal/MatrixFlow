@@ -57,3 +57,9 @@ A second qualification, [run 53271291501](https://github.com/pirateal/MatrixFlow
 At `-O3 -march=native`, the generic MatrixFlow kernel improved substantially compared with its `-O2` timing, while the hand-fused variant was slower than the generic kernel on both hosts. This indicates the compiler is already transforming the straightforward loops effectively; our manual fusion inhibits some of those optimizations. The native-optimized MatrixFlow path remains slower than scalar C by roughly 3.0–9.5× in this workload.
 
 **Finding:** operation fusion is not universally beneficial. Keep the fused kernel as an experimental variant, but do not make it the default. The next step is to inspect compiler vectorization/disassembly and compare against explicit host SIMD, then test larger batches and multi-operation reuse before considering any guest-level offload.
+
+## Explicit host SIMD comparison (new qualification)
+
+The benchmark now includes an explicit native SIMD implementation of the same 64-lane xorshift dataflow: four 64-bit lanes per AVX2 vector on x86-64, and two 64-bit lanes per NEON vector on AArch64. The SIMD path is checked lane-by-lane against the scalar reference after the full requested round count. Both baseline and native-optimized builds use `-march=native` so the correct host SIMD path is compiled.
+
+This is the next experiment because it distinguishes a MatrixFlow-specific advantage from ordinary CPU vectorization. Results are pending; no performance conclusion is claimed until both hosted architectures pass and timings are inspected.
