@@ -1,0 +1,35 @@
+name: MatrixFlow Public Tools Tests
+on:
+  push:
+    branches: [matrixflow-public-tools-network-v1]
+    paths: ["experiments/agent_network/**",".github/workflows/matrixflow-public-tools-tests.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit-and-api-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile agent modules
+        run: python -m compileall -q experiments/agent_network
+      - name: Run unit tests
+        env:
+          PYTHONPATH: experiments/agent_network
+        run: python -m unittest discover -s experiments/agent_network -p "test_*.py" -v
+      - name: Probe public API adapters without registration
+        env:
+          PYTHONPATH: experiments/agent_network
+        run: python experiments/agent_network/test_public_api_live.py
+      - name: Upload live probe report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-public-tools-live-report
+          path: matrixflow-public-tools-live.json
+          if-no-files-found: warn
+          retention-days: 30

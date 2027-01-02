@@ -96,3 +96,33 @@ The default endpoint is loopback only. Keep the inference server bound to
 `127.0.0.1` for this first test. Do not expose the unauthenticated local
 inference endpoint to the public internet. Remote workers and authenticated
 transport are a later milestone.
+
+
+## Public API skills (no registration)
+
+The agent tool catalogue also includes bounded public-service adapters for
+Open-Meteo, OSV.dev, Jina Reader, arXiv/OpenAlex, Wikipedia/Wikidata,
+Pollinations and GitHub's public REST API. See
+`docs/architecture/MATRIXFLOW_PUBLIC_TOOL_NETWORK.md` for the tool list,
+privacy boundaries and terms.
+
+Public data tools are opt-in:
+
+```bash
+PYTHONPATH=experiments/agent_network python experiments/agent_network/run_local_demo.py --enable-public-tools "Research matrix computation"
+```
+
+Pollinations emergency inference is a separate opt-in because the prompt is
+sent to a public third party:
+
+```bash
+PYTHONPATH=experiments/agent_network python experiments/agent_network/run_local_demo.py --enable-public-ai-fallback "Explain matrix multiplication briefly"
+```
+
+Live smoke test (no API keys or accounts):
+
+```bash
+PYTHONPATH=experiments/agent_network python experiments/agent_network/test_public_api_live.py
+```
+
+Never send secrets, private code or personal information to public providers.
