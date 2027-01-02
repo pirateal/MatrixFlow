@@ -30,7 +30,8 @@ import ipaddress
 from protocol import TaskRequest
 from workspace import ProjectWorkspace, WorkspaceError
 from public_tools import PublicApiExecutor, PublicApiError
-from tool_catalog import TOOL_REGISTRY\nfrom worker_pool import WorkerPool
+from tool_catalog import TOOL_REGISTRY
+from worker_pool import WorkerPool
 
 
 ROOT = Path(__file__).resolve().parents[2]
