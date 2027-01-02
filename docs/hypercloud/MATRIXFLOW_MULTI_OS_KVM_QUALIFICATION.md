@@ -76,3 +76,41 @@ The Fedora job ran on an AMD EPYC 9V74 host; Debian and Ubuntu ran on Intel Xeon
 The common KVM boot/provisioning/benchmark harness now works on Debian, Ubuntu and Fedora. This is enough to proceed with the next compatibility layer: build and run the same existing MatrixFlow native worker/runtime smoke workload inside all three guests, with identical inputs, deterministic output/checksum validation, and clear reporting of OS/kernel/compiler/runtime versions. Keep the CPU-only execution path. Do not begin a custom kernel yet; the Linux runtime approach remains the correct next engineering step. FreeBSD and Windows are later cross-kernel targets, not prerequisites for the first portable Linux worker.
 
 **Still not proven:** MatrixFlow runtime portability, guest-to-guest networking, persistent VM state, controller/worker recovery, or any performance advantage from virtualization.
+
+
+## Second-stage qualification — MatrixFlow runtime inside each guest
+
+**Workflow:** [run 53274889966](https://github.com/pirateal/MatrixFlow/actions/runs/53274889966)  
+**Result:** all three guest jobs passed the MatrixFlow runtime and native FP4 qualification in addition to the original KVM/OS checks.
+
+Inside each guest, the workflow transfers the repository's existing `experiments/hardware_pool/` runtime, then runs:
+- 9 worker-runtime tests covering inventory, lifecycle, bounded capabilities, FP4 validation, architecture-aware pool selection and default-deny behavior.
+- 5 distributed-compute tests, including all 53 deterministic campaign tasks across FP4 vector operations, INT32 GEMM, Mandelbrot tiles, SHA-256, memory scan, prime sieve, sort, Monte Carlo and all 16 LUT2 truth-table functions. The workload outputs are checked against the runtime's reference results; repeatability and invalid-limit handling are also tested.
+- A guest-side GCC build of `experiments/cache_circuits/fp4_logic_fabric.c` with `-O2 -std=c11 -Wall -Wextra -Werror`.
+- Exhaustive correctness checks for all 16 LUT2 functions, 1,024 four-bit ALU combinations and the MF4-0 CPU program.
+- Six input-size benchmark cases comparing scalar-reference and 64-lane bit-sliced outputs. Each pair must produce the same checksum.
+
+| Guest OS | Python tests | Native C build | FP4/ALU correctness | Scalar/bit-slice checksums |
+|---|---:|---|---|---|
+| Debian 12 | 14/14 pass | pass | pass | 6/6 match |
+| Ubuntu 24.04.5 LTS | 14/14 pass | pass | pass | 6/6 match |
+| Fedora Linux 45 Cloud | 14/14 pass | pass | pass | 6/6 match |
+
+The six matching 64-bit output checksums were identical across all three guests:
+
+| Logical input bytes | Scalar and bit-sliced checksum |
+|---:|---|
+| 4,096 | `849a6848dab6cfb1` |
+| 16,384 | `6153e7a7b1dc5404` |
+| 65,536 | `8b41890e4ebbf454` |
+| 262,144 | `ea7459509914b950` |
+| 1,048,576 | `1435eaa34c8406b5` |
+| 4,194,304 | `e92963d144aa0a28` |
+
+Each OS job emitted `MATRIXFLOW_GUEST_RUNTIME_QUALIFICATION_PASS` and `MATRIXFLOW_NATIVE_FP4_C_QUALIFICATION_PASS`. The full test output and checksum lines are in the workflow's job logs. The downloadable per-OS artifacts still contain the OS/sysbench report and serial console log; they do not currently bundle the runtime test log.
+
+### Interpretation
+
+This is the first direct evidence that the existing MatrixFlow worker runtime and native FP4 C fabric compile and execute consistently inside Debian, Ubuntu and Fedora KVM guests. It verifies the same fixed workload suite and exact output checksums across all three distributions. It does not show that virtualization accelerates the workload, nor does it qualify persistent worker daemons, guest-to-guest routing, controller failover or production deployment.
+
+**Next:** move from local guest runtime qualification to authenticated worker-to-controller registration and task dispatch over the already-established MatrixFlow reverse-link/Mux transport, keeping the service outbound-only and default-deny. Add persistence/reconnect tests after the guest networking path is proven. FreeBSD and Windows remain later cross-kernel targets.
