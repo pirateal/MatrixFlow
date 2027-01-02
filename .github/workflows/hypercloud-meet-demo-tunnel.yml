@@ -1,0 +1,73 @@
+name: HyperCloud Meet temporary public demo
+on:
+  push:
+    branches: [hypercloud-meet-v1]
+    paths:
+      - 'experiments/hypercloud_meet/**'
+      - '.github/workflows/hypercloud-meet-demo-tunnel.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: hypercloud-meet-v1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install app dependencies
+        working-directory: experiments/hypercloud_meet
+        run: pip install -r requirements.txt
+      - name: Start HyperCloud Meet
+        working-directory: experiments/hypercloud_meet
+        env:
+          COOKIE_SECURE: "true"
+          MEET_DB: /tmp/hypercloud-meet.sqlite3
+        run: |
+          uvicorn app:app --host 127.0.0.1 --port 8080 > /tmp/hypercloud-meet.log 2>&1 &
+          echo $! > /tmp/hypercloud-meet.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/api/health; then exit 0; fi
+            sleep 2
+          done
+          cat /tmp/hypercloud-meet.log
+          exit 1
+      - name: Install Cloudflare Tunnel
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+      - name: Publish temporary HTTPS address
+        run: |
+          cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > /tmp/cloudflared.log 2>&1 &
+          echo $! > /tmp/cloudflared.pid
+          for i in $(seq 1 60); do
+            URL=$(grep -Eo 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -n 1 || true)
+            if [ -n "$URL" ]; then
+              echo "## HyperCloud Meet is online" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "**Temporary HTTPS address:** $URL" >> "$GITHUB_STEP_SUMMARY"
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "This demo runs only while this GitHub-hosted runner is alive. Its SQLite data is temporary and will be lost when the run ends. Do not use real/private meeting data." >> "$GITHUB_STEP_SUMMARY"
+              echo "MEET_URL=$URL" >> "$GITHUB_ENV"
+              echo "Temporary public URL: $URL"
+              break
+            fi
+            sleep 2
+          done
+          test -n "${URL:-}"
+      - name: Keep demo available
+        run: |
+          echo "HyperCloud Meet temporary demo will stay online until this runner job ends."
+          for i in $(seq 1 340); do
+            if ! kill -0 "$(cat /tmp/hypercloud-meet.pid)" 2>/dev/null; then
+              echo "Application stopped unexpectedly"
+              cat /tmp/hypercloud-meet.log
+              exit 1
+            fi
+            sleep 60
+          done
