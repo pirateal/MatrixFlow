@@ -12,8 +12,13 @@ from projection_block_lab import (
 from projection_structure_lab import (
     phase_code,
     phase_projection,
-    similarity,
 )
+
+
+def similarity(left: np.ndarray, right: np.ndarray) -> float:
+    a = np.asarray(left, dtype=np.complex128).ravel()
+    b = np.asarray(right, dtype=np.complex128).ravel()
+    return float(abs(np.vdot(a, b)) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-15))
 
 
 def test_block_fft_round_trip() -> None:
