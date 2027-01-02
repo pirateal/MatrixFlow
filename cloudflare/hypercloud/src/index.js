@@ -109,12 +109,16 @@ export default {
       if (!body || Object.keys(body).sort().join(",") !== "architecture,payload,task_type" ||
           !TASKS.has(body.task_type) || !ARCHES.has(body.architecture) || !validPayload(body.task_type, body.payload))
         return json({ error: "task_request_not_allowed" }, 400);
-      const active = await env.DB.prepare("SELECT COUNT(*) AS n FROM tasks WHERE identity=? AND state IN ('queued','running')").bind(principal.identity).first();
-      if (active.n >= 3) return json({ error: "identity_concurrency_limit" }, 429);
       const task = { task_id: crypto.randomUUID(), identity: principal.identity,
         task_type: body.task_type, architecture: body.architecture, payload: body.payload };
-      await env.DB.prepare("INSERT INTO tasks(task_id,identity,task_type,architecture,payload_json,state) VALUES(?,?,?,?,?,'queued')")
-        .bind(task.task_id, task.identity, task.task_type, task.architecture, JSON.stringify(task.payload)).run();
+      // Enforce the per-identity limit in the INSERT itself to avoid a
+      // check-then-insert race when concurrent API requests arrive.
+      const inserted = await env.DB.prepare(
+        "INSERT INTO tasks(task_id,identity,task_type,architecture,payload_json,state) " +
+        "SELECT ?,?,?,?,?, 'queued' WHERE (SELECT COUNT(*) FROM tasks WHERE identity=? AND state IN ('queued','running')) < 3"
+      ).bind(task.task_id, task.identity, task.task_type, task.architecture,
+        JSON.stringify(task.payload), task.identity).run();
+      if (!inserted.meta.changes) return json({ error: "identity_concurrency_limit" }, 429);
       await env.DB.prepare("UPDATE tasks SET state='running', updated_at=CURRENT_TIMESTAMP WHERE task_id=?").bind(task.task_id).run();
       try {
         await dispatchTask(env, task);
