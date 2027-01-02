@@ -38,6 +38,8 @@ static int mock_munmap(void *addr, size_t length);
 static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
 static unsigned int mock_memory_region_count;
+static unsigned int mock_close_count;
+static unsigned int mock_munmap_count;
 static bool mock_memory_region_failure;
 static unsigned int mock_bad_exit;
 
@@ -52,6 +54,7 @@ static int mock_open(const char *path, int flags, ...) {
 
 static int mock_close(int fd) {
     (void)fd;
+    ++mock_close_count;
     return 0;
 }
 
@@ -74,6 +77,7 @@ static void *mock_mmap(void *addr, size_t length, int prot, int flags, int fd, o
 
 static int mock_munmap(void *addr, size_t length) {
     (void)length;
+    ++mock_munmap_count;
     if (addr == (void *)mock_run_area) {
         mock_run_area = NULL;
     }
@@ -168,6 +172,8 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
 static int run_mock_case(unsigned int bad_exit) {
     mock_run_count = 0;
     mock_memory_region_count = 0;
+    mock_close_count = 0;
+    mock_munmap_count = 0;
     mock_memory_region_failure = false;
     mock_bad_exit = bad_exit;
 
@@ -179,6 +185,12 @@ static int run_mock_case(unsigned int bad_exit) {
         return 1;
     }
 
+    unsigned int expected_unmaps = bad_exit == 3u ? 1u : 2u;
+    if (mock_close_count != 3u || mock_munmap_count != expected_unmaps) {
+        fprintf(stderr, "VMM cleanup mismatch: closes=%u unmaps=%u\\n",
+                mock_close_count, mock_munmap_count);
+        return 1;
+    }
     if (!bad_exit) {
         if (rc != 0) {
             fprintf(stderr, "MATRIXFLOW_NATIVE_KVM_MOCK_FAIL rc=%d\n", rc);
@@ -212,7 +224,7 @@ int main(void) {
         return 1;
     }
 #if defined(__x86_64__)
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected invalid_offset=rejected undersized_mapping=rejected");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2 malformed_pio=rejected invalid_offset=rejected undersized_mapping=rejected cleanup=verified");
 #elif defined(__aarch64__)
     puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2 malformed_mmio=rejected invalid_width=rejected undersized_mapping=rejected");
 #endif
