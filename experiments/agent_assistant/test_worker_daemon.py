@@ -50,6 +50,8 @@ class WorkerDaemonIntegrationTests(unittest.TestCase):
         snapshot=self.pool.get_job(job["job_id"])
         self.assertEqual(snapshot["status"],"complete")
         self.assertEqual(snapshot["response"],"Hello from worker")
+        self.assertEqual(snapshot["metrics"]["tokens_per_second"],30.0)
+        self.assertIsNotNone(snapshot["metrics"]["time_to_first_token_ms"])
     def test_remote_controller_requires_https(self):
         with self.assertRaisesRegex(ValueError,"requires HTTPS"):
             RelayClient("http://example.com",TOKEN)
