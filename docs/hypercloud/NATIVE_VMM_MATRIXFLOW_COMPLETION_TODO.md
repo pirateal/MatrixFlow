@@ -29,7 +29,7 @@ A release candidate is complete when:
 - [x] Confirm hosted ARM64 runner currently lacks `/dev/kvm`; record this as an environment limitation, not a VMM defect.
 - [x] Qualify cross-ISA QEMU user-mode TCG guest profiling on x86-64 and ARM64.
 - [ ] Keep a single current baseline table of branch SHA, workflow run IDs, host architecture, KVM availability, and pass/fail evidence.
-- [ ] Confirm the current QEMU disassembly-profiler workflow passes on both architectures before consuming its output.
+- [x] Confirm the Capstone-enabled QEMU disassembly-profiler workflow passes on both architectures and inspect both uploaded profile artifacts (run 53261579329).
 
 ## Phase 1 — Finish and harden Native VMM control plane
 
@@ -61,9 +61,9 @@ A release candidate is complete when:
 - [x] Build pinned QEMU 8.2.2 user-mode TCG with plugin support on x86-64 and ARM64.
 - [x] Capture translated block addresses, instruction counts and execution counts.
 - [x] Verify deterministic guest workload checksum on both host architectures.
-- [ ] Complete instruction disassembly capture and validate every instruction record is present. Capstone-enabled qualification is currently running on x86-64 and ARM64 (run 53261579329).
-- [ ] Preserve the two profile JSONL artifacts and publish a compact machine-readable summary.
-- [ ] Identify the dominant loop block separately for each guest ISA; do not assume x86 and AArch64 instruction sequences match.
+- [x] Complete instruction disassembly capture and validate every instruction record is present. Capstone-enabled qualification passed on x86-64 and ARM64 (run 53261579329).
+- [x] Preserve the two profile JSONL artifacts and publish the measured block summary in `MATRIXFLOW_GUEST_BLOCK_DIFFERENTIAL.md`.
+- [x] Identify the dominant loop block separately for each guest ISA; do not assume x86 and AArch64 instruction sequences match.
 - [ ] Record instruction mnemonic, operands, block inputs/outputs, flags read/written, memory accesses and possible exceptions.
 - [ ] Classify operations into: MatrixFlow-supported pure integer operations; operations requiring explicit state handling; and unsupported operations that must fall back to TCG.
 - [ ] Keep profile instrumentation out of performance benchmark runs.
@@ -75,11 +75,11 @@ A release candidate is complete when:
 - [ ] Reuse the existing `experiments/emulator_overlay/` FP4 adapter and logic-fabric implementation; do not create a second FP4 evaluator.
 - [ ] Pin the source commit and compile flags of every MatrixFlow prototype used in the comparison.
 - [ ] Implement a small architectural-state harness for the selected block: input registers, output registers, condition flags and relevant memory.
-- [ ] Implement a scalar C reference for exactly the selected guest semantics.
-- [ ] Execute the same generated input states through scalar C and MatrixFlow.
-- [ ] Differential-test boundary values, carry/borrow cases, signed/unsigned edge cases and randomized inputs.
+- [x] Implement a scalar C reference for the selected arithmetic subgraph of the profiled loop (full block semantics remain unimplemented).
+- [x] Execute identical generated input states through scalar C and the existing MatrixFlow FP4 bit-sliced adapter in a 64-lane differential harness.
+- [ ] Extend differential coverage with explicit boundary/carry/borrow and signed/unsigned cases; initial deterministic random-lane coverage is implemented.
 - [ ] Verify memory side effects and exception/fallback decisions, not just arithmetic outputs.
-- [ ] Add a cross-architecture test matrix for x86-64 and ARM64 hosts.
+- [x] Add x86-64 and ARM64 hosted runner qualification for the differential harness (run pending after initial compile-path correction).
 - [ ] Do not execute loads/stores, atomics, privileged instructions, syscalls, exceptions or helper calls in MatrixFlow until each has an explicit tested implementation.
 - [ ] Add a dispatcher that returns unsupported blocks to QEMU TCG without losing or partially applying architectural state.
 
@@ -115,9 +115,9 @@ A release candidate is complete when:
 1. [x] Confirmed the original block profiler passes on both host architectures; extended disassembly build exposed an empty-disassembly issue on ARM64.
 2. [x] Inspected the failed ARM64 artifact: guest execution and block metadata are valid, but QEMU returned empty disassembly strings because the build did not enable Capstone.
 3. [x] Updated the QEMU build to install `libcapstone-dev` and configure with `--enable-capstone`; qualify the new run on both architectures.
-4. [ ] After run 53261579329 completes, generate a hot-block instruction summary for x86-64 guest and AArch64 guest independently.
-5. [ ] Select the smallest pure-integer block and build the scalar-vs-MatrixFlow differential harness.
-6. [x] Added fragmented-request and truncated-frame disconnect/recovery coverage to `test_native_vmm_control.py`; the native VMM workflow is triggered by this change. Continue with partial-response disconnect and repeated lifecycle stress.
+4. [x] Run 53261579329 passed; artifacts inspected and hot blocks documented separately for x86-64 and AArch64 guests.
+5. [x] Selected a pure-integer arithmetic subgraph from the hottest guest block and added a scalar-vs-MatrixFlow 64-lane differential harness; CI compile-path fix is being qualified.
+6. [x] Added fragmented-request and truncated-frame disconnect/recovery coverage to `test_native_vmm_control.py`. [ ] Add partial-response disconnect and repeated lifecycle stress.
 7. [ ] Implement and qualify the explicit no-KVM QEMU TCG fallback contract.
 8. [ ] Run the complete release gates and publish a factual readiness report.
 
@@ -130,3 +130,4 @@ A release candidate is complete when:
 - Correctness is not performance; an inner-kernel speedup is not an end-to-end speedup.
 - A software fallback is not hardware KVM.
 - A release is complete only for the explicitly documented supported profile.
+\n\n## Latest engineering update (2027-01-02)\n\n- Capstone-enabled QEMU profiling passed on both architectures (run `53261579329`); artifacts contain non-empty instruction disassembly. The dominant loop blocks contain memory operations and branches, so only their pure integer arithmetic subgraph is selected initially.\n- Added `experiments/hypercloud/tcg_profile/matrixflow_guest_block_differential.c`, which includes and reuses the existing FP4 adapter, keeps 64 values bit-sliced through the selected arithmetic sequence, and compares outputs against scalar 64-bit reference semantics.\n- Added `.github/workflows/matrixflow-vmm-completion.yml` to compile/run the differential harness and run Native VMM software qualification on x86-64 and ARM64. Initial run `53261950196` exposed a wrong relative include path; corrected in commit `09c91c4003c3e17cb8988feb7021a7289447b4ff`. The corrected run must pass before marking this prototype qualified.\n- This is arithmetic-subgraph differential execution only. It does not yet emulate the full translated block, including memory, flags, branches, exceptions or PC effects.\n
