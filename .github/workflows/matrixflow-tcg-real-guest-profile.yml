@@ -89,11 +89,17 @@ jobs:
           assert s["guest_instruction_estimate"] > 0, s
           assert all(x["guest_insns"] > 0 for x in tb), "TB without guest instructions"
           assert any(x["executions"] > 0 for x in tb), "No executed translated block recorded"
-          print("PASS: opposite-architecture guest executed under QEMU TCG.")
+          assert all(len(x.get("instructions", [])) == x["guest_insns"] for x in tb), "Incomplete instruction metadata"
+          assert any(i.get("disasm") for x in tb for i in x["instructions"]), "No disassembly captured"
+          print("PASS: opposite-architecture guest executed under QEMU TCG with instruction disassembly.")
           print(json.dumps(s, sort_keys=True))
           print("Top 10 hot translated blocks:")
           for row in sorted(tb, key=lambda x: x["executions"], reverse=True)[:10]:
-              print(json.dumps(row, sort_keys=True))
+              print(json.dumps({
+                  "pc": row["pc"],
+                  "executions": row["executions"],
+                  "instructions": [i["disasm"] for i in row["instructions"]]
+              }, sort_keys=True))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
