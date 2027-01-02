@@ -11,7 +11,8 @@ CONTROL_MOCK_TARGET := build/test-mock-control
 CONTROL_MOCK_SANITIZED_TARGET := build/test-mock-control-sanitized
 ABI_FUZZ_TARGET := build/fuzz-abi
 PROTOCOL_FUZZ_TARGET := build/fuzz-protocol
-.PHONY: all test probe mock-test abi-test abi-fuzz-test protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
+CONTROL_FUZZ_TARGET := build/fuzz-control-server
+.PHONY: all test probe mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -45,6 +46,11 @@ $(PROTOCOL_FUZZ_TARGET): fuzz_protocol_libfuzzer.c mf_vmm_abi.h
 	$(CLANG) -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -o $@ fuzz_protocol_libfuzzer.c
 protocol-fuzz-smoke: $(PROTOCOL_FUZZ_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(PROTOCOL_FUZZ_TARGET) -runs=50000 -max_len=128 -timeout=2
+$(CONTROL_FUZZ_TARGET): fuzz_control_server.c mf_vmm_control.c mf_vmm_abi.h
+	mkdir -p build
+	$(CLANG) -O1 -g -std=c11 -Wall -Wextra -Werror -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -pthread -o $@ fuzz_control_server.c
+control-protocol-fuzz-smoke: $(CONTROL_FUZZ_TARGET)
+	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(CONTROL_FUZZ_TARGET) -runs=100000 -max_len=64 -timeout=2
 sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
 control-mock-test: $(CONTROL_MOCK_TARGET)
@@ -60,7 +66,7 @@ service-test:
 	$(PYTHON) -m unittest -v test_native_vmm_service.py
 e2e-test: $(TARGET) $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
