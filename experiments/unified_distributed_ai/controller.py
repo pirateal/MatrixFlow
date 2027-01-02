@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse,json,os,time,threading
 from concurrent.futures import ThreadPoolExecutor,as_completed
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from .protocol import Authenticator,canonical,request_json
+from .protocol import Authenticator,canonical,request_json,configure_server_tls
 from .scheduler import choose_worker,plan_model
 from .adapters import ollama_chat,openai_chat
 class ControllerServer(ThreadingHTTPServer):
@@ -118,7 +118,9 @@ class ControllerHandler(BaseHTTPRequestHandler):
         except Exception as exc: self.send_json(409,{"error":str(exc)})
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--host",default="0.0.0.0"); p.add_argument("--port",type=int,default=8765)
-    p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); a=p.parse_args()
+    p.add_argument("--key",default=os.environ.get("MF_SHARED_KEY")); p.add_argument("--tls-cert"); p.add_argument("--tls-key"); p.add_argument("--client-ca"); a=p.parse_args()
     if not a.key: p.error("set MF_SHARED_KEY (minimum 24 characters)")
-    s=ControllerServer((a.host,a.port),a.key); print(f"MatrixFlow controller listening on {a.host}:{a.port}",flush=True); s.serve_forever()
+    s=ControllerServer((a.host,a.port),a.key)
+    if a.tls_cert or a.tls_key: configure_server_tls(s,a.tls_cert,a.tls_key,a.client_ca)
+    print(f"MatrixFlow controller listening on {a.host}:{a.port}",flush=True); s.serve_forever()
 if __name__=="__main__": main()
