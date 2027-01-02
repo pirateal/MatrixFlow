@@ -136,6 +136,37 @@ jobs:
               "hottest_fallback_reasons": sorted({x["reason"] for x in hot["rejected"]})
           }, sort_keys=True))
           PY
+      - name: Execute a live-profile-decoded AArch64 prefix through MatrixFlow FP4
+        if: ${{ env.GUEST_ARCH == 'aarch64' }}
+        run: |
+          aarch64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
+            experiments/hypercloud/tcg_profile/matrixflow_aarch64_guest_block.c \
+            -o tcg-profile-results/matrixflow-aarch64-guest
+          MATRIXFLOW_TCG_PROFILE_OUT="$PWD/tcg-profile-results/hot-prefix-profile.jsonl" \
+            "$PWD/tcg-profile-results/qemu/$GUEST_QEMU" \
+            -plugin "file=$PWD/tcg-profile-results/matrixflow-tcg-profile.so" \
+            "$PWD/tcg-profile-results/matrixflow-aarch64-guest" \
+            | tee tcg-profile-results/hot-prefix-guest.stdout
+          grep -q '^MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=' tcg-profile-results/hot-prefix-guest.stdout
+          python3 experiments/hypercloud/tcg_profile/matrixflow_profile_stream.py \
+            --profile tcg-profile-results/hot-prefix-profile.jsonl \
+            --output tcg-profile-results/matrixflow_guest_decoded_stream.h \
+            --minimum 8 --limit 8
+          cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
+            -I tcg-profile-results \
+            -DMATRIXFLOW_GUEST_STATE_TEST -DMATRIXFLOW_GUEST_DECODED_STREAM_TEST \
+            experiments/hypercloud/tcg_profile/matrixflow_guest_state_txn.c \
+            -o tcg-profile-results/matrixflow-profile-fp4
+          tcg-profile-results/matrixflow-profile-fp4 | tee tcg-profile-results/matrixflow-profile-fp4.stdout
+          python3 - <<'PY'
+          import re
+          guest = open("tcg-profile-results/hot-prefix-guest.stdout", encoding="utf-8").read()
+          host = open("tcg-profile-results/matrixflow-profile-fp4.stdout", encoding="utf-8").read()
+          g = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", guest)
+          h = re.search(r"MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=([0-9a-f]+)", host)
+          assert g and h and g.group(1) == h.group(1), (guest, host)
+          print(f"MATRIXFLOW_LIVE_PROFILE_FP4_MATCH lanes=64 hash={g.group(1)}")
+          PY
       - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
         run: |
           python3 experiments/hypercloud/tcg_profile/test_matrixflow_guest_runner.py
