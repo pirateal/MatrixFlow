@@ -59,3 +59,24 @@ The current worker's hardware inventory implementation reads Linux `/proc` and `
 ## Later candidates
 
 After these runs, consider OpenBSD, NetBSD, DragonFly BSD, Oracle Solaris 11.4, and additional CPU architectures. Add targets in small batches and require repeatable guest boot plus the same deterministic task/checksum suite before calling them supported.
+
+
+## Native macOS and Windows results — 2027-01-02
+
+The native runner matrix has begun to pass:
+
+| Native OS | Evidence run | Python tests | Native FP4 C | Two-worker FP4 dispatch | Result |
+|---|---|---:|---|---|---|
+| macOS 26 Intel | [53275415669](https://github.com/pirateal/MatrixFlow/actions/runs/53275415669) | 14/14 | Clang build and six checksum pairs passed | pass | Pass |
+| macOS 26 Apple Silicon | [53275658326](https://github.com/pirateal/MatrixFlow/actions/runs/53275658326) | 14/14 | Clang build and six checksum pairs passed | pass | Pass |
+| Windows Server 2025 | [53275719955](https://github.com/pirateal/MatrixFlow/actions/runs/53275719955) | 14/14 | Not attempted in this first Windows pass | pass | Pass |
+
+macOS Intel and Apple Silicon both produced the same six scalar/bit-sliced checksums as the Linux guests. Windows passed the complete Python worker/compute tests and the two-worker FP4 dispatch smoke test. Windows native C is deliberately not marked passed; the initial Windows qualification is Python runtime portability only.
+
+The first Windows checkout attempt exposed a repository filename containing a colon, which Windows cannot materialize. The workflow was corrected to package only the portable worker source on Linux and transfer it as an artifact to the Windows runner. The subsequent Windows run passed. This preserves the repository content without renaming or modifying the original file.
+
+## BSD and Solaris-derived guest status
+
+The FreeBSD 15.2 and OpenIndiana Hipster 2026.10 (illumos) KVM jobs are still being debugged. The first FreeBSD attempt exposed a difference in the official checksum manifest format; the parser was corrected to support FreeBSD's `SHA256 (filename) = digest` format and a rerun is underway. OpenIndiana uses its official NoCloud metadata-agent image; its first guest boot/provisioning attempt remains in progress and is not yet counted as a pass.
+
+OpenIndiana is an illumos distribution with Solaris heritage, not Oracle Solaris itself. Oracle Solaris 11.4 remains a separate future qualification requiring the official Oracle distribution and license-compliant access.
