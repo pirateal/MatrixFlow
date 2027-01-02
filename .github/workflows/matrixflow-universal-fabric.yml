@@ -63,3 +63,10 @@ jobs:
       - name: Run bit-sliced exhaustive and randomized tests
         working-directory: experiments/universal_fabric
         run: ./bitslice_native
+
+      - name: Build multi-stage bit-sliced 8-bit adder
+        working-directory: experiments/universal_fabric
+        run: cc -std=c11 -O3 -Wall -Wextra -Werror -pedantic multistage_bitslice.c -o multistage_bitslice
+      - name: Verify multi-stage bit-sliced adder
+        working-directory: experiments/universal_fabric
+        run: ./multistage_bitslice
