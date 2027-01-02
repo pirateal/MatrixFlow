@@ -121,7 +121,7 @@ def execute(task_type, payload):
         raise ValueError("task_type_not_allowed")
     if task_type == "matrixflow.health_check":
         return {"ok": True, "platform": platform.platform(), "machine": platform.machine(),
-                "processor": platform.processor(), "logical_cpus": os.cpu_count(),
+                "processor": platform.processor(), **hardware_inventory(),
                 "python": platform.python_version(), "execution_device": "CPU"}
     if task_type == "matrixflow.fp4_truth_table":
         return fp4_truth_table()
