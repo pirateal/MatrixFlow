@@ -42,6 +42,7 @@ class ProfileStreamTests(unittest.TestCase):
         self.assertIn("MF_QEMU_MATRIXFLOW_START_PC UINT64_C(0x400670)", dispatch)
         self.assertIn("MF_QEMU_MATRIXFLOW_RESUME_PC UINT64_C(0x400690)", dispatch)
         self.assertIn("MF_QEMU_MATRIXFLOW_EXPECTED_WORD_COUNT 8", dispatch)
+        self.assertGreater(len(dispatch.splitlines()), 8)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
