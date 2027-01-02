@@ -168,6 +168,11 @@ int main(void) {
         fprintf(stderr, "MATRIXFLOW_NATIVE_KVM_MOCK_FAIL rc=%d\n", rc);
         return 1;
     }
+    if (mock_memory_region_failure || mock_memory_region_count != 2u) {
+        fprintf(stderr, "Expected two valid discontiguous guest memory slots, got %u\n",
+                mock_memory_region_count);
+        return 1;
+    }
 #if defined(__x86_64__)
     if (mock_run_count != 2) {
         fprintf(stderr, "Expected x86 KVM mock to observe two exits, got %u\n", mock_run_count);
