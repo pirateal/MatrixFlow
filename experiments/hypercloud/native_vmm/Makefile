@@ -12,7 +12,8 @@ CONTROL_MOCK_SANITIZED_TARGET := build/test-mock-control-sanitized
 ABI_FUZZ_TARGET := build/fuzz-abi
 PROTOCOL_FUZZ_TARGET := build/fuzz-protocol
 CONTROL_FUZZ_TARGET := build/fuzz-control-server
-.PHONY: all test probe guest-initramfs-test guest-initramfs mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
+VSWITCH_TARGET := build/test-vswitch
+.PHONY: all test probe vswitch-test guest-initramfs-test guest-initramfs mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test kvm-smoke clean
 all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
@@ -23,6 +24,9 @@ $(CONTROL_TARGET): mf_vmm_control.c mf_vmm_abi.h
 $(MOCK_TARGET): test_mock_kvm.c mf_vmm.c
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ test_mock_kvm.c
+$(VSWITCH_TARGET): test_vswitch.c mf_vswitch.c mf_vswitch.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ test_vswitch.c mf_vswitch.c
 $(ABI_TARGET): test_abi.c mf_vmm_abi.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ test_abi.c
@@ -53,6 +57,8 @@ control-protocol-fuzz-smoke: $(CONTROL_FUZZ_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(CONTROL_FUZZ_TARGET) -runs=100000 -max_len=64 -timeout=2
 sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
+vswitch-test: $(VSWITCH_TARGET)
+	./$(VSWITCH_TARGET)
 control-mock-test: $(CONTROL_MOCK_TARGET)
 	./$(CONTROL_MOCK_TARGET)
 $(CONTROL_MOCK_SANITIZED_TARGET): test_mock_control.c mf_vmm_control.c mf_vmm_abi.h
@@ -66,7 +72,7 @@ service-test:
 	$(PYTHON) -m unittest -v test_native_vmm_service.py
 e2e-test: $(TARGET) $(CONTROL_TARGET)
 	$(PYTHON) -m unittest -v test_native_vmm_e2e.py
-test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
+test: $(TARGET) $(CONTROL_TARGET) vswitch-test mock-test abi-test abi-fuzz-test protocol-fuzz-smoke control-protocol-fuzz-smoke sanitized-test control-mock-test control-mock-sanitized-test control-test service-test e2e-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
