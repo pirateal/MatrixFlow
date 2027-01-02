@@ -49,6 +49,20 @@ class WorkerApiTests(unittest.TestCase):
         self.assertEqual(finished["job"]["status"],"complete")
         self.assertEqual(finished["job"]["metrics"]["tokens_per_second"],24.5)
 
+    def test_worker_switches_to_scoped_session_token(self):
+        _,registered=self.call("POST","/api/v1/worker/register",
+          {"worker_id":"agent-02","role":"performance","model":"tiny"},TOKEN)
+        session=registered["agent"]["session_token"]
+        job=self.pool.create_job("hello","agent-02")
+        _,claimed=self.call("GET","/api/v1/worker/claim?worker_id=agent-02",token=session)
+        self.assertEqual(claimed["job"]["job_id"],job["job_id"])
+        self.call("POST","/api/v1/worker/chunk",
+          {"worker_id":"agent-02","job_id":job["job_id"],"content":"secure"},session)
+        with self.assertRaises(urllib.error.HTTPError) as error:
+            self.call("POST","/api/v1/worker/chunk",
+              {"worker_id":"agent-01","job_id":job["job_id"],"content":"wrong owner"},session)
+        self.assertEqual(error.exception.code,403)
+
     def test_bad_worker_token_rejected(self):
         with self.assertRaises(urllib.error.HTTPError) as error:
             self.call("POST","/api/v1/worker/register",
