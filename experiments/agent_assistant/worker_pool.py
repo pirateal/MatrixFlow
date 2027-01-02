@@ -31,7 +31,7 @@ class WorkerPool:
               job_id TEXT PRIMARY KEY, worker_id TEXT, prompt TEXT NOT NULL,
               status TEXT NOT NULL, response TEXT NOT NULL DEFAULT '', error TEXT,
               created_at TEXT NOT NULL, started_at TEXT, updated_at TEXT NOT NULL,
-              completed_at TEXT, lease_until REAL, metrics_json TEXT
+              completed_at TEXT, lease_until REAL, metrics_json TEXT, context_json TEXT
             );
             CREATE INDEX IF NOT EXISTS ix_pool_jobs_queue ON pool_jobs(status,created_at);
             CREATE TABLE IF NOT EXISTS pool_chunks(
@@ -46,6 +46,8 @@ class WorkerPool:
             columns={r["name"] for r in db.execute("PRAGMA table_info(pool_jobs)").fetchall()}
             if "metrics_json" not in columns:
                 db.execute("ALTER TABLE pool_jobs ADD COLUMN metrics_json TEXT")
+            if "context_json" not in columns:
+                db.execute("ALTER TABLE pool_jobs ADD COLUMN context_json TEXT")
 
     def connect(self):
         db=sqlite3.connect(self.database, timeout=20)
@@ -109,9 +111,24 @@ class WorkerPool:
                  "current_job":r["current_job"],"job_status":r["job_status"],
                  "last_seen_seconds":max(0,int(time.time()-r["last_seen"]))} for r in rows]
 
-    def create_job(self, prompt: str, worker_id: str | None = None) -> dict:
+    def create_job(self, prompt: str, worker_id: str | None = None,
+                   history: list[dict] | None = None) -> dict:
         if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>6000:
             raise ValueError("prompt must contain 1 to 6000 characters")
+        history=history or []
+        if not isinstance(history,list) or len(history)>8:
+            raise ValueError("history must contain at most 8 messages")
+        safe_history=[]; total=0
+        for item in history:
+            if not isinstance(item,dict) or item.get("role") not in ("user","assistant"):
+                raise ValueError("history messages must have user or assistant role")
+            text=item.get("content")
+            if not isinstance(text,str) or not text or len(text)>3000:
+                raise ValueError("history message content must contain 1 to 3000 characters")
+            total+=len(text)
+            if total>8000: raise ValueError("conversation history exceeds 8000 characters")
+            safe_history.append({"role":item["role"],"content":text})
+        context_json=json.dumps(safe_history,ensure_ascii=False)
         job_id=uuid.uuid4().hex
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -126,8 +143,8 @@ class WorkerPool:
                   (time.time()-45,)).fetchone()
                 if not row: raise ValueError("no online workers")
                 worker_id=row["worker_id"]
-            db.execute("""INSERT INTO pool_jobs(job_id,worker_id,prompt,status,created_at,updated_at)
-              VALUES(?,?,?,'queued',?,?)""",(job_id,worker_id,prompt,now(),now()))
+            db.execute("""INSERT INTO pool_jobs(job_id,worker_id,prompt,status,created_at,updated_at,context_json)
+              VALUES(?,?,?,'queued',?,?,?)""",(job_id,worker_id,prompt,now(),now(),context_json))
         return {"job_id":job_id,"worker_id":worker_id,"status":"queued"}
 
     def claim(self, worker_id: str) -> dict | None:
@@ -161,8 +178,10 @@ class WorkerPool:
             db.execute("UPDATE pool_workers SET last_seen=?,status='busy',current_job=? WHERE worker_id=?",
                        (t,row["job_id"],worker_id))
             db.commit()
+        try: history=json.loads(row["context_json"]) if row["context_json"] else []
+        except (ValueError,TypeError): history=[]
         return {"job_id":row["job_id"],"worker_id":worker_id,"prompt":row["prompt"],
-                "status":"running","lease_seconds":self.lease_seconds}
+                "history":history,"status":"running","lease_seconds":self.lease_seconds}
 
     def _owned_running(self, db, worker_id: str, job_id: str):
         row=db.execute("SELECT * FROM pool_jobs WHERE job_id=? AND worker_id=? AND status='running'",
