@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 PORT = 9340
-MAX_TOP_PER_WORKER = 10
+MAX_TOP_PER_WORKER = 20
 GLOBAL_TOP = 20
 
 
