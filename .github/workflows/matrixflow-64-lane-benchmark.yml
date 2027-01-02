@@ -1,0 +1,37 @@
+name: MatrixFlow independent 64-lane CPU qualification
+on:
+  push:
+    branches: [matrixflow-native-kvm-vmm-v1]
+    paths:
+      - "experiments/hypercloud/tcg_profile/matrixflow_64_lane_benchmark.c"
+      - ".github/workflows/matrixflow-64-lane-benchmark.yml"
+      - "experiments/emulator_overlay/matrixflow_tcg_fp4_adapter.c"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lane-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile strict C11 independent-lane harness
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
+            experiments/hypercloud/tcg_profile/matrixflow_64_lane_benchmark.c \
+            -o /tmp/matrixflow-64-lane
+      - name: Verify 64 independent lanes and benchmark
+        run: |
+          /tmp/matrixflow-64-lane --rounds 20000 | tee /tmp/matrixflow-64-lane.log
+          grep -q '^MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=64 rounds=20000 hash=' /tmp/matrixflow-64-lane.log
+          grep -q '^MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1' /tmp/matrixflow-64-lane.log
+      - name: Upload benchmark result
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-64-lane-${{ matrix.runner }}
+          path: /tmp/matrixflow-64-lane.log
+          retention-days: 30
