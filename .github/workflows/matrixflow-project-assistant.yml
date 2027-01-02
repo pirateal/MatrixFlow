@@ -1,14 +1,8 @@
 name: MatrixFlow Project Assistant — Open 30-Minute CPU Session
 
 on:
-  push:
-    branches:
-      - matrixflow-project-assistant-v1
-    paths:
-      - "experiments/agent_assistant/**"
-      - "experiments/agent_network/**"
-      - "docs/assistant/**"
-      - ".github/workflows/matrixflow-project-assistant.yml"
+  # Launching a live public session is an explicit action. Code pushes must not
+  # start a replacement session and terminate the one currently being used.
   workflow_dispatch:
     inputs:
       model:
@@ -28,7 +22,7 @@ permissions:
 
 concurrency:
   group: matrixflow-project-assistant-session
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   qualify:
