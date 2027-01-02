@@ -108,6 +108,44 @@ class NativeVmmControlTests(unittest.TestCase):
             self.assertEqual(fields[4], 4)
             self.assertEqual(fields[7:], (77, 3, 0, 0x2000, 4096, 99))
 
+    def test_python_client_encodes_managed_vcpu_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "client.sock"
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(str(path))
+            server.listen(3)
+            observed = []
+            def serve():
+                replies = {6: (1, 0), 7: (42, 2), 8: (0, 0)}
+                for _ in range(3):
+                    conn, _ = server.accept()
+                    with conn:
+                        raw = bytearray()
+                        while len(raw) < REQUEST.size:
+                            part = conn.recv(REQUEST.size - len(raw))
+                            if not part:
+                                raise AssertionError("client closed before full vCPU request")
+                            raw.extend(part)
+                        fields = REQUEST.unpack(raw)
+                        observed.append(fields)
+                        command = fields[4]
+                        value0, value1 = replies[command]
+                        conn.sendall(RESULT.pack(MAGIC, VERSION, 24, RESULT.size,
+                                                 command, 0, 0, 0, 0, value0, value1))
+            thread = threading.Thread(target=serve)
+            thread.start()
+            try:
+                client = NativeVmmClient(str(path))
+                self.assertEqual(client.create_vcpu(77, 1), 1)
+                self.assertEqual(client.run_vcpu(77, 1), {"value": 42, "exits": 2})
+                client.stop_vcpu(77, 1)
+            finally:
+                thread.join(timeout=3)
+                server.close()
+            self.assertFalse(thread.is_alive())
+            self.assertEqual([item[4] for item in observed], [6, 7, 8])
+            self.assertTrue(all(item[7:] == (77, 1, 0) for item in observed))
+
     def test_query_round_trip_and_socket_permissions(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "vmm.sock"
