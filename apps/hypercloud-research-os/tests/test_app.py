@@ -72,3 +72,27 @@ def test_database_survives_application_restart(tmp_path, monkeypatch):
     restarted = TestClient(module.app)
     state = restarted.get("/api/state").json()
     assert any(task["id"] == task_id for task in state["tasks"])
+
+
+def test_heartbeat_renews_active_task_lease(tmp_path, monkeypatch):
+    module, client = load_app(tmp_path, monkeypatch)
+    client.post("/api/workers/register", json={
+        "id": "worker-heartbeat", "name": "Heartbeat worker", "architecture": "x86_64"
+    })
+    task = client.post("/api/workers/worker-heartbeat/claim").json()["task"]
+    with module.db() as conn:
+        conn.execute("UPDATE tasks SET lease_until=? WHERE id=?", (time.time() + 1, task["id"]))
+    response = client.post("/api/workers/worker-heartbeat/heartbeat")
+    assert response.status_code == 200
+    with module.db() as conn:
+        lease = conn.execute("SELECT lease_until FROM tasks WHERE id=?", (task["id"],)).fetchone()[0]
+    assert lease > time.time() + 100
+
+
+def test_worker_token_is_enforced_when_configured(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKER_TOKEN", "test-secret")
+    module, client = load_app(tmp_path, monkeypatch)
+    payload = {"id": "worker-secure", "name": "Secure worker", "architecture": "x86_64"}
+    assert client.post("/api/workers/register", json=payload).status_code == 401
+    assert client.post("/api/workers/register", json=payload,
+                       headers={"X-Worker-Token": "test-secret"}).status_code == 200
