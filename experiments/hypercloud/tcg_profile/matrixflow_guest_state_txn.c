@@ -9,7 +9,8 @@
 
 typedef enum { MF_GUEST_X86_64=1, MF_GUEST_AARCH64=2 } mf_guest_isa;
 typedef enum { MF_G_MOV=1, MF_G_MOVI, MF_G_ADD, MF_G_SUB, MF_G_XOR,
-               MF_G_AND, MF_G_OR, MF_G_SHL, MF_G_LSR, MF_G_ASR, MF_G_NOP } mf_guest_opcode;
+               MF_G_AND, MF_G_OR, MF_G_SHL, MF_G_LSR, MF_G_ASR,
+               MF_G_EOR_LSL, MF_G_EOR_LSR, MF_G_EOR_ASR, MF_G_NOP } mf_guest_opcode;
 typedef struct {
     uint64_t regs[32];
     uint64_t pc;
@@ -31,12 +32,23 @@ typedef struct {
 static uint64_t width_mask(unsigned width) {
     return width == 32u ? UINT64_C(0xffffffff) : UINT64_MAX;
 }
+static uint64_t arithmetic_shift_right(uint64_t value, unsigned width,
+                                       unsigned amount) {
+    uint64_t mask = width_mask(width);
+    uint64_t sign = UINT64_C(1) << (width - 1u);
+    value &= mask;
+    if (amount == 0) return value;
+    if (value & sign) return (value >> amount) | (mask ^ (mask >> amount));
+    return value >> amount;
+}
 static int op_allowed(mf_guest_isa isa, mf_guest_opcode op) {
     if (op == MF_G_MOV || op == MF_G_MOVI || op == MF_G_NOP) return 1;
     return isa == MF_GUEST_AARCH64 &&
         (op == MF_G_ADD || op == MF_G_SUB || op == MF_G_XOR ||
          op == MF_G_AND || op == MF_G_OR || op == MF_G_SHL ||
-         op == MF_G_LSR || op == MF_G_ASR);
+         op == MF_G_LSR || op == MF_G_ASR ||
+         op == MF_G_EOR_LSL || op == MF_G_EOR_LSR ||
+         op == MF_G_EOR_ASR);
 }
 static int execute_one(mf_guest_state *s, const mf_guest_op *op) {
     uint64_t a, b, value, mask;
@@ -67,21 +79,24 @@ static int execute_one(mf_guest_state *s, const mf_guest_op *op) {
     case MF_G_ADD: value = (a + b) & mask; break;
     case MF_G_SUB: value = (a - b) & mask; break;
     case MF_G_XOR: value = a ^ b; break;
+    case MF_G_EOR_LSL:
+        if (op->immediate >= op->width) return 0;
+        value = a ^ ((b << op->immediate) & mask); break;
+    case MF_G_EOR_LSR:
+        if (op->immediate >= op->width) return 0;
+        value = a ^ (b >> op->immediate); break;
+    case MF_G_EOR_ASR:
+        if (op->immediate >= op->width) return 0;
+        value = a ^ arithmetic_shift_right(b, op->width,
+                                           (unsigned)op->immediate); break;
     case MF_G_AND: value = a & b; break;
     case MF_G_OR: value = a | b; break;
     case MF_G_SHL: value = op->immediate < op->width ? (a << op->immediate) & mask : 0; break;
     case MF_G_LSR: value = op->immediate < op->width ? a >> op->immediate : 0; break;
     case MF_G_ASR:
-        if (op->immediate >= op->width) {
-            value = (a & (UINT64_C(1) << (op->width - 1u))) ? mask : 0;
-        } else if (op->immediate == 0) {
-            value = a;
-        } else {
-            value = a >> op->immediate;
-            if (a & (UINT64_C(1) << (op->width - 1u)))
-                value |= mask ^ (mask >> op->immediate);
-        }
-        break;
+        if (op->immediate >= op->width) return 0;
+        value = arithmetic_shift_right(a, op->width,
+                                       (unsigned)op->immediate); break;
     default: return 0;
     }
     s->regs[op->dst] = value & mask;
