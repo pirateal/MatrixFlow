@@ -55,8 +55,10 @@ class WorkerPool:
 
     def register(self, worker_id: str, role: str, model: str) -> dict:
         worker_id=self.valid_worker(worker_id)
-        role=str(role)[:100].strip() or "specialist"
-        model=str(model)[:120].strip() or "unknown"
+        if not isinstance(role,str) or not isinstance(model,str):
+            raise ValueError("role and model must be strings")
+        role=role[:100].strip() or "specialist"
+        model=model[:120].strip() or "unknown"
         with self.connect() as db:
             db.execute("""INSERT INTO pool_workers(worker_id,role,model,status,last_seen,current_job,registered_at)
               VALUES(?,?,?,'online',?,NULL,?)
