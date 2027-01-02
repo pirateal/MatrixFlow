@@ -14,12 +14,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: matrixflow-hypercloud-warm-lab-\${{ github.ref }}
+  group: matrixflow-hypercloud-warm-lab-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   warm-lab-tests:
-    name: warm-lab (\${{ matrix.arch }})
+    name: warm-lab (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -28,11 +28,11 @@ jobs:
             runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
-    runs-on: \${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     env:
       PYTHONPATH: experiments
-      MATRIXFLOW_WARM_LAB_ROOT: \${{ runner.temp }}/matrixflow-warm-lab
+      MATRIXFLOW_WARM_LAB_ROOT: ${{ runner.temp }}/matrixflow-warm-lab
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -43,7 +43,7 @@ jobs:
           python - <<'PY'
           import platform
           print("machine:", platform.machine())
-          expected = "\${{ matrix.arch }}"
+          expected = "${{ matrix.arch }}"
           actual = platform.machine().lower()
           if expected == "aarch64" and actual not in ("aarch64", "arm64"):
               raise SystemExit(f"expected ARM64, got {actual}")
