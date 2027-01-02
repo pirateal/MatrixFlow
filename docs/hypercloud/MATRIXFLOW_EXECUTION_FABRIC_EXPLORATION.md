@@ -2,7 +2,7 @@
 
 Date: 2027-01-02
 Branch: `matrixflow-native-kvm-vmm-v1`
-Status: research and implementation plan; no MatrixFlow/QEMU integration claimed yet
+Status: first narrow MatrixFlow FP4-to-QEMU AArch64 mid-TB dispatch now works; general execution and performance qualification remain open.
 
 ## Objective
 
@@ -137,7 +137,13 @@ A narrow 64-lane MatrixFlow differential harness reuses the existing FP4 adapter
 
 The Native VMM full software suite, including ASan/UBSan and ABI/protocol/control fuzzing, passed on both architectures (run `53262252958`). A bounded QEMU TCG Linux-user runner has also been added to provide an explicitly identified no-KVM guest-process fallback; it is not a full-system VM backend. Both live cross-architecture directions passed in run `53262367644`, with the same deterministic checksum and explicit `kvm_used=false` report.
 
-Remaining before a release candidate: add precise guest-state/flags/memory handling and transactional TCG fallback boundaries for MatrixFlow; integrate a common workload across KVM and full-system TCG if full VM fallback is required; run lifecycle/resource/security review on a KVM-capable host; benchmark full end-to-end cost. The MatrixFlow arithmetic subgraph is currently a correctness prototype, not a QEMU execution handoff and not yet a performance win. Reuse `experiments/emulator_overlay/`; do not create a duplicate FP4 evaluator or a second full emulator.
+## Latest implementation milestone — QEMU mid-TB dispatch
+
+The QEMU 8.2.2 AArch64 translator now has a narrow byte-verified MatrixFlow dispatch hook. Run `53269218436` passed on x86-64 host / AArch64 guest: the translator verified eight instruction words captured from the live plugin profile, called the MatrixFlow FP4 helper at guest PC `0x4008b4`, and resumed QEMU TCG at `0x4008d4`. The patched guest produced the same deterministic hash `749148c5fb084bec` as the unpatched TCG baseline. See `MATRIXFLOW_QEMU_MIDTB_DISPATCH.md`.
+
+This is a correctness integration, not a performance result: the helper currently replicates one guest state across 64 FP4 lanes, and only the selected register-only prefix is accelerated. All other code continues through QEMU TCG. The same-PC altered-instruction-byte fallback qualification is pending run `53269892197`.
+
+Remaining before a release candidate: prove byte-mismatch fallback at the same PC; expand architectural-state semantics for flags, memory, exceptions and register aliases; replace the single fixed dispatch site with a safe generated dispatch table and invalidation rules; benchmark complete end-to-end cost; and separately complete full-system KVM/TCG lifecycle and security qualification where required. Reuse `experiments/emulator_overlay/`; do not create a duplicate FP4 evaluator or a second full emulator.
 
 
 The new fail-closed eligibility classifier and its policy tests are documented in `MATRIXFLOW_TB_ELIGIBILITY.md`. It is deliberately not a dispatcher: the real hottest blocks are rejected because they contain memory/control-flow/flag effects outside the current verified subset.
