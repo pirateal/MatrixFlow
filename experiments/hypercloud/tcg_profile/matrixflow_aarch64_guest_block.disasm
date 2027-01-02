@@ -1,4 +1,8 @@
-add x0, x0, #17
-eor x1, x0, x1
-lsl x2, x1, #13
-asr x2, x2, #1
+eor x0, x0, x0, lsl #13
+eor x0, x0, x0, lsr #7
+and x6, x0, #0xff
+and w1, w0, #0xff
+add w1, w1, #0x11
+eor x0, x0, x0, lsl #17
+eor x3, x0, x2
+and x1, x1, #0xff
