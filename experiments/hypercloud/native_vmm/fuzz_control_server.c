@@ -108,12 +108,49 @@ static void fuzz_valid_lifecycle(void) {
         if (managed_vms[i].id != 0) __builtin_trap();
 }
 
+
+static uint64_t fuzz_accept_sequence;
+
+static void fuzz_accept_path(const uint8_t *data, size_t size) {
+    int server = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (server < 0) return;
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    int name_length = snprintf(address.sun_path + 1, sizeof(address.sun_path) - 1,
+                               "mf-vmm-fuzz-%llu",
+                               (unsigned long long)fuzz_accept_sequence++);
+    if (name_length <= 0 ||
+        (size_t)name_length >= sizeof(address.sun_path) - 1) __builtin_trap();
+    socklen_t address_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path) +
+                                            1u + (size_t)name_length);
+    if (bind(server, (struct sockaddr *)&address, address_length) < 0 ||
+        listen(server, 1) < 0) __builtin_trap();
+
+    int client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (client < 0) __builtin_trap();
+    if (connect(client, (struct sockaddr *)&address, address_length) < 0)
+        __builtin_trap();
+    size_t sent = 0;
+    while (sent < size) {
+        ssize_t count = send(client, data + sent, size - sent, MSG_NOSIGNAL);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) __builtin_trap();
+        sent += (size_t)count;
+    }
+    if (shutdown(client, SHUT_WR) < 0) __builtin_trap();
+    if (accept_one_client(server) != 0) __builtin_trap();
+    (void)close(client);
+    (void)close(server);
+}
+
 /* Fuzz arbitrary request frames after the valid stateful lifecycle. */
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     fuzz_valid_lifecycle();
     if (data == NULL || size > sizeof(struct mf_vmm_abi_memory_slot)) return 0;
     struct mf_vmm_abi_result response;
     (void)fuzz_dispatch(data, size, &response);
+    fuzz_accept_path(data, size);
     if (total_guest_ram != 0) __builtin_trap();
     for (size_t i = 0; i < MAX_MANAGED_VMS; ++i)
         if (managed_vms[i].id != 0) __builtin_trap();
