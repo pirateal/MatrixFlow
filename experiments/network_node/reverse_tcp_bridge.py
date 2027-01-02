@@ -1000,7 +1000,7 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
             raise TimeoutError("controller did not close the worker session")
         if role in ("source", "peer"):
             return {"worker": node_id, "role": role, "route_pass": True,
-                    "service_pass": echo_server is not None,
+                    "service_pass": echo_address is not None,
                     "streams": streams, "results": return_after_streams}
         return {"worker": node_id, "role": role, "service_pass": True}
     finally:
