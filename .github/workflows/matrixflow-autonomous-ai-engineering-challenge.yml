@@ -52,6 +52,9 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential curl python3
           curl -fsSL https://ollama.com/install.sh | sh
+          if ! curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+            nohup ollama serve > "$RUNNER_TEMP/ollama-server.log" 2>&1 &
+          fi
           ready=0
           for attempt in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:11434/api/version > results/ollama-api-version.json; then
