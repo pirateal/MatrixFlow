@@ -1,19 +1,28 @@
 import os, json, sqlite3, time, uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
-DB_PATH = os.getenv("DB_PATH", "/data/research_os.db")
+DB_PATH = os.getenv("DB_PATH", "./data/research_os.db")
 os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 app = FastAPI(title="HyperCloud Research OS", version="0.1.0")
 
+@contextmanager
 def db():
     c = sqlite3.connect(DB_PATH, timeout=20)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA foreign_keys=ON")
-    return c
+    try:
+        yield c
+        c.commit()
+    except Exception:
+        c.rollback()
+        raise
+    finally:
+        c.close()
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -130,6 +139,6 @@ PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <script>
 async function refresh(){try{let r=await fetch('/api/state');let d=await r.json();for(let k of ['queued','running','completed'])document.getElementById(k).textContent=d.counts[k];document.getElementById('workers').textContent=d.workers.length;document.getElementById('updated').textContent='Updated '+new Date().toLocaleTimeString();document.getElementById('tasks').innerHTML=d.tasks.map(t=>'<div class="task"><div><strong>'+esc(t.title)+'</strong><small>'+esc(t.objective)+'</small><small>'+esc(t.role)+' · '+t.attempts+' attempts</small></div><span class="tag">'+esc(t.status)+'</span></div>').join('')||'<div class="empty">No tasks queued.</div>';document.getElementById('workerlist').innerHTML=d.workers.map(w=>'<div class="worker"><strong><span class="dot"></span>'+esc(w.name)+'</strong><div class="muted">'+esc(w.architecture)+' · '+esc(w.status)+'</div></div>').join('')||'No external workers connected yet.';document.getElementById('events').innerHTML=d.events.map(e=>'<div class="event">'+esc(e.message)+'<small>'+new Date(e.created_at).toLocaleString()+'</small></div>').join('')||'<div class="empty">No activity yet.</div>'}catch(e){document.getElementById('updated').textContent='API unavailable'}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-document.getElementById('taskform').addEventListener('submit',async e=>{e.preventDefault();let b=e.target.querySelector('button');b.disabled=true;try{let r=await fetch('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:title.value,objective:objective.value,role:role.value})});if(!r.ok)throw Error(await r.text());e.target.reset();await refresh()}catch(x){alert('Could not queue task: '+x.message)}finally{b.disabled=false}});
+document.getElementById('taskform').addEventListener('submit',async e=>{e.preventDefault();let b=e.target.querySelector('button');b.disabled=true;try{let r=await fetch('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:document.getElementById('title').value,objective:document.getElementById('objective').value,role:document.getElementById('role').value})});if(!r.ok)throw Error(await r.text());e.target.reset();await refresh()}catch(x){alert('Could not queue task: '+x.message)}finally{b.disabled=false}});
 refresh();setInterval(refresh,7000);
 </script></body></html>"""
