@@ -1,0 +1,34 @@
+name: MatrixFlow Solaris KVM Provisioner Static Validation
+
+on:
+  push:
+    branches: [matrixflow-kvm-hardware-benchmark-v1]
+    paths:
+      - "experiments/hypercloud/native_vmm/create_solaris114_guest.sh"
+      - "docs/hypercloud/SOLARIS_KVM_LAB.md"
+      - ".github/workflows/matrixflow-solaris-kvm-preflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell syntax
+        run: bash -n experiments/hypercloud/native_vmm/create_solaris114_guest.sh
+      - name: Check safety guards and documented Solaris settings
+        run: |
+          set -eu
+          SCRIPT=experiments/hypercloud/native_vmm/create_solaris114_guest.sh
+          grep -Fq 'VM_VCPUS >= 2' "$SCRIPT"
+          grep -Fq 'VM_MEMORY_MIB >= 4096' "$SCRIPT"
+          grep -Fq 'pc-i440fx-4.2' "$SCRIPT"
+          grep -Fq 'refusing to overwrite' "$SCRIPT"
+          grep -Fq '10.77.0.0/24' docs/hypercloud/SOLARIS_KVM_LAB.md
+          grep -Fq 'SRU 33' docs/hypercloud/SOLARIS_KVM_LAB.md
+          ! grep -Eq 'virsh (undefine|destroy)|rm -rf' "$SCRIPT"
+          echo MATRIXFLOW_SOLARIS_KVM_PROVISIONER_STATIC_PASS
