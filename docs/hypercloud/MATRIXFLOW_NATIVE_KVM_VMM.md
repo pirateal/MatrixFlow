@@ -278,3 +278,10 @@ Latest full x86-64 and ARM64 CI after the dedicated-account runtime smoke test: 
 The service seccomp allowlist explicitly includes `getitimer` and `setitimer`, required by the bounded KVM_RUN wall-clock cancellation path, in addition to the system-service, network-I/O and ioctl syscall groups. Static service-profile tests enforce these entries.
 
 Latest qualification including the explicit timer syscall seccomp allowlist: [run 53254750530](https://github.com/pirateal/MatrixFlow/actions/runs/53254750530), successful on x86-64 and ARM64.
+
+
+## Systemd activation qualification — 2027-01-02
+
+The hardened service unit has now been installed and activated through a running systemd manager in hosted CI on both Ubuntu x86-64 and ARM64. The workflow verifies the unit reaches active state, the protected `/run/matrixflow-vmm/control.sock` endpoint exists as a mode-0600 Unix socket, a client running under the dedicated `matrixflow-vmm` UID completes QUERY and receives the expected ABI capability bit, and stopping the unit removes the socket. The test inspects the mode-0700 runtime directory with privileged metadata checks; it does not weaken the service's directory permissions.
+
+[Run 53259617511](https://github.com/pirateal/MatrixFlow/actions/runs/53259617511) passed on both architectures with actual systemd activation. This supersedes earlier notes that only static unit parsing and direct-process runtime had been tested. The hosted runners still lack usable `/dev/kvm`, so the systemd device policy has not yet been qualified against real KVM access, and no physical guest execution is claimed. Physical x86-64/ARM64 KVM runs and two-vCPU hardware E2E remain outstanding.
