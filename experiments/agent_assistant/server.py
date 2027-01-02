@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""MatrixFlow project assistant: authenticated dashboard + transparent task planner.
+"""MatrixFlow project assistant with transparent planning and bounded static project generation.
 
-This first milestone plans tasks, executes explicitly requested public read tools,
-and supports bounded follow-up chat. It does NOT run arbitrary shell commands,
-modify project files, or push commits.
+Generated files stay in a per-task workspace. No shell commands or GitHub writes are exposed.
 """
 from __future__ import annotations
 
@@ -513,13 +511,17 @@ class AgentService:
         self.model = model
         self.tools = PublicApiExecutor()
         self.workspace = ProjectWorkspace(str(Path(store.path).resolve().parent / "workspace"))
+        self.build_lock = threading.Lock()
         self.stop_event = threading.Event()
         self.thread = threading.Thread(target=self._loop, name="matrixflow-assistant-agent", daemon=True)
 
-    def build_project(self, task_id: str, prompt: str):
+    def build_project(self, task_id: str, prompt: str) -> bool:
+        if not self.build_lock.acquire(blocking=False):
+            return False
         worker = threading.Thread(target=self._process_build, args=(task_id, prompt),
                                   name="matrixflow-project-build", daemon=True)
         worker.start()
+        return True
 
     def _process_build(self, task_id: str, prompt: str):
         self.store.event(task_id, "workspace.build_started", {
@@ -549,6 +551,8 @@ class AgentService:
             }, "error")
             self.store.add_assistant_message(task_id, "Project build failed: " + str(exc)[:800]
                                               + ". The error is recorded in the execution trace.")
+        finally:
+            self.build_lock.release()
 
     def start(self):
         self.thread.start()
@@ -852,6 +856,8 @@ def make_handler(
 
         def do_GET(self):
             if self.path.startswith("/preview/"):
+                if not public_mode and not self._authorized():
+                    return
                 parts = self.path.split("?", 1)[0].strip("/").split("/")
                 if len(parts) < 2 or len(parts) > 10:
                     self._error(404, "Preview not found.")
@@ -956,7 +962,9 @@ def make_handler(
                         self._error(404, "Task not found.")
                         return
                     store.event(task_id, "workspace.build_requested", {"prompt": prompt})
-                    agent.build_project(task_id, prompt)
+                    if not agent.build_project(task_id, prompt):
+                        self._error(429, "A project build is already running. Wait for it to finish.")
+                        return
                     self._send(202, {"status": "building", "task_id": task_id})
                     return
                 if parts[4:] == ["messages"]:
