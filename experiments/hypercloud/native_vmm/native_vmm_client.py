@@ -17,8 +17,7 @@ class NativeVmmError(RuntimeError):
 class NativeVmmClient:
     """Connect to a same-UID Unix-domain VMM control socket.
 
-    The current server implements QUERY only. VM lifecycle operations remain
-    intentionally unavailable until their resource ownership is implemented.
+    The server implements capability QUERY and empty-VM create/destroy. Guest memory and vCPU operations are not yet implemented.
     """
     def __init__(self, socket_path: str, timeout: float = 2.0):
         if not isinstance(socket_path, str) or not socket_path:
@@ -39,6 +38,7 @@ class NativeVmmClient:
         return bytes(chunks)
 
     def _request(self, command: int, object_id: int = 0, arg0: int = 0, arg1: int = 0):
+        expected_command = command
         header = (MAGIC, VERSION, HEADER.size, REQUEST.size, command, 0, 0)
         message = REQUEST.pack(*header, object_id, arg0, arg1)
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -49,7 +49,7 @@ class NativeVmmClient:
         fields = RESULT.unpack(raw)
         magic, version, header_size, struct_size, command, flags, reserved, status, result_reserved, value0, value1 = fields
         if (magic != MAGIC or version != VERSION or header_size != HEADER.size
-                or struct_size != RESULT.size or command != CMD_QUERY
+                or struct_size != RESULT.size or command != expected_command
                 or flags != 0 or reserved != 0 or result_reserved != 0):
             raise NativeVmmError("invalid VMM ABI response header")
         if status >= (1 << 31):
