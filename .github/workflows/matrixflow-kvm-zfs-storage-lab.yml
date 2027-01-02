@@ -1,0 +1,185 @@
+name: MatrixFlow KVM OpenZFS storage lab
+on:
+  push:
+    branches: [matrixflow-kvm-zfs-storage-lab-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-zfs-storage-lab.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zfs-lab:
+    name: Ubuntu KVM guest OpenZFS pool, snapshot, replication and integrity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Provision isolated Ubuntu KVM guest and test OpenZFS
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          ROOT="$RUNNER_TEMP/mf-zfs-lab"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          PUBKEY="$(cat guest_key.pub)"
+          cat > user-data.yaml <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys: [$PUBKEY]
+          ssh_pwauth: false
+          EOF
+          cat > meta-data.yaml <<EOF
+          instance-id: matrixflow-zfs-lab-1
+          local-hostname: matrixflow-zfs-lab
+          EOF
+          cloud-localds seed.iso user-data.yaml meta-data.yaml
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img os.qcow2 16G
+          for n in 1 2 3 4; do qemu-img create -q -f qcow2 "data$n.qcow2" 3G; done
+          sudo ip link add br-mfzfs type bridge
+          sudo ip address add 10.207.0.1/24 dev br-mfzfs
+          sudo ip link set br-mfzfs up
+          UPLINK="$(ip route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+          sudo sysctl -w net.ipv4.ip_forward=1
+          sudo iptables -t nat -A POSTROUTING -s 10.207.0.0/24 -o "$UPLINK" -j MASQUERADE
+          sudo iptables -A FORWARD -i br-mfzfs -o "$UPLINK" -j ACCEPT
+          sudo iptables -A FORWARD -i "$UPLINK" -o br-mfzfs -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+          cleanup() {
+            [[ -s "$ROOT/qemu.pid" ]] && kill "$(cat "$ROOT/qemu.pid")" 2>/dev/null || true
+            sudo ip link del tap-mfzfs 2>/dev/null || true
+            sudo ip link del br-mfzfs 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          sudo ip tuntap add dev tap-mfzfs mode tap user "$USER"
+          sudo ip link set tap-mfzfs master br-mfzfs
+          sudo ip link set tap-mfzfs up
+          taskset -c 0-3 qemu-system-x86_64 \
+            -name matrixflow-zfs-lab -machine q35,accel=kvm -cpu host \
+            -smp 4,sockets=1,cores=4,threads=1 -m 6144 \
+            -drive file=os.qcow2,if=virtio,format=qcow2,cache=none,aio=native \
+            -drive file=data1.qcow2,if=virtio,format=qcow2,cache=none,aio=native \
+            -drive file=data2.qcow2,if=virtio,format=qcow2,cache=none,aio=native \
+            -drive file=data3.qcow2,if=virtio,format=qcow2,cache=none,aio=native \
+            -drive file=data4.qcow2,if=virtio,format=qcow2,cache=none,aio=native \
+            -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2227-:22 \
+            -device virtio-net-pci,netdev=net0 \
+            -display none -serial "file:$ROOT/serial.log" -monitor none \
+            -daemonize -pidfile "$ROOT/qemu.pid"
+          SSH=(ssh -i "$ROOT/guest_key" -p 2227 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5)
+          SCP=(scp -i "$ROOT/guest_key" -P 2227 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+          READY=0
+          for attempt in $(seq 1 120); do
+            if "${SSH[@]}" ubuntu@127.0.0.1 "cloud-init status --wait >/dev/null 2>&1" >/dev/null 2>&1; then READY=1; break; fi
+            sleep 5
+          done
+          if [[ "$READY" != 1 ]]; then echo "Guest SSH/cloud-init failed"; tail -n 160 "$ROOT/serial.log" || true; exit 1; fi
+          echo "GUEST_BOOT_PASS Ubuntu 24.04 KVM guest"
+          "${SSH[@]}" ubuntu@127.0.0.1 "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y zfsutils-linux fio"
+          "${SSH[@]}" ubuntu@127.0.0.1 "sudo modprobe zfs && zfs version"
+          cat > "$ROOT/zfs-test.sh" <<'GUEST'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+          OUT=/var/tmp/matrixflow-zfs-results
+          mkdir -p "$OUT" /mnt/zfsdata /mnt/ext4baseline
+          exec > >(tee -a "$OUT/test.log") 2>&1
+          echo "=== PLATFORM ==="
+          uname -a
+          zfs version
+          lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+          echo "=== FORMAT EXT4 BASELINE DISK ==="
+          sudo mkfs.ext4 -F /dev/vde
+          sudo mount /dev/vde /mnt/ext4baseline
+          echo "=== CREATE MIRRORED ZFS POOL ==="
+          sudo zpool create -f -o ashift=12 tank mirror /dev/vdb /dev/vdc
+          sudo zfs create tank/data
+          sudo zfs set compression=lz4 tank/data
+          sudo zfs set atime=off tank/data
+          sudo zfs set recordsize=128K tank/data
+          sudo zpool create -f -o ashift=12 backup /dev/vdd
+          sudo zfs create backup/replica
+          sudo zfs set compression=lz4 backup/replica
+          sudo zfs list
+          sudo zpool status -v
+          echo "=== WRITE DATA AND VERIFY CHECKSUM ==="
+          sudo python3 - <<'PY'
+          import hashlib,os
+          p="/mnt/zfsdata/payload.bin"
+          with open(p,"wb") as f:
+              for i in range(32):
+                  b=os.urandom(4*1024*1024); f.write(b)
+          print("PAYLOAD_BYTES",os.path.getsize(p))
+          print("PAYLOAD_SHA256",hashlib.sha256(open(p,"rb").read()).hexdigest())
+          PY
+          sudo mount -t zfs tank/data /mnt/zfsdata
+          sudo chown ubuntu:ubuntu /mnt/zfsdata
+          python3 - <<'PY' | tee "$OUT/source.sha"
+          import hashlib
+          print(hashlib.sha256(open("/mnt/zfsdata/payload.bin","rb").read()).hexdigest())
+          PY
+          echo "=== SNAPSHOT AND ROLLBACK ==="
+          sudo zfs snapshot tank/data@known-good
+          echo "MUTATION" | sudo tee -a /mnt/zfsdata/payload.bin >/dev/null
+          sudo zfs rollback -r tank/data@known-good
+          test "$(sha256sum /mnt/zfsdata/payload.bin | awk '{print $1}')" = "$(cat "$OUT/source.sha")"
+          echo "SNAPSHOT_ROLLBACK_PASS"
+          echo "=== SEND/RECEIVE TO INDEPENDENT POOL ==="
+          sudo zfs send tank/data@known-good | sudo zfs receive -F backup/replica
+          SRC="$(sha256sum /mnt/zfsdata/payload.bin | awk '{print $1}')"
+          DST="$(sudo sha256sum /backup/replica/payload.bin | awk '{print $1}')"
+          test "$SRC" = "$DST"
+          echo "ZFS_SEND_RECEIVE_PASS sha256=$SRC"
+          echo "=== MIRROR DEGRADED READ TEST ==="
+          sudo zpool offline tank /dev/vdc
+          test "$(sha256sum /mnt/zfsdata/payload.bin | awk '{print $1}')" = "$SRC"
+          echo "MIRROR_SINGLE_DEVICE_READ_PASS"
+          sudo zpool online tank /dev/vdc
+          sudo zpool scrub tank
+          while sudo zpool status tank | grep -q 'scrub in progress'; do sleep 2; done
+          sudo zpool status -v tank | tee "$OUT/zpool-status.txt"
+          echo "=== FIO COMPARISON: ZFS MIRROR VS EXT4 SINGLE VIRTUAL DISK ==="
+          for target in zfs ext4; do
+            if [[ "$target" == zfs ]]; then file=/mnt/zfsdata/fio.dat; else file=/mnt/ext4baseline/fio.dat; fi
+            fio --name="mf-$target" --filename="$file" --size=256M --rw=write --bs=1M --iodepth=4 --ioengine=libaio --direct=1 --runtime=8 --time_based --group_reporting --output-format=json > "$OUT/fio-$target-write.json"
+            fio --name="mf-$target" --filename="$file" --size=256M --rw=read --bs=1M --iodepth=4 --ioengine=libaio --direct=1 --runtime=8 --time_based --group_reporting --output-format=json > "$OUT/fio-$target-read.json"
+          done
+          python3 - "$OUT" <<'PY'
+          import json,sys,os
+          root=sys.argv[1]
+          for target in ("zfs","ext4"):
+            for op in ("write","read"):
+              j=json.load(open(f"{root}/fio-{target}-{op}.json")); x=j["jobs"][0][op]
+              print(f"FIO target={target} op={op} MiB_s={x['bw']/1024:.2f} iops={x['iops']:.2f} avg_latency_us={x['lat_ns']['mean']/1000:.1f}")
+          PY
+          echo "=== FINAL DATASET/POOL STATE ==="
+          sudo zfs get all tank/data | grep -E 'compression|checksum|recordsize|used|available|referenced'
+          sudo zpool status -v tank backup
+          sudo zpool list
+          echo "MATRIXFLOW_OPENZFS_LAB_PASS mirror=2disks snapshot=rollback send_receive=verified scrub=complete"
+          GUEST
+          "${SCP[@]}" "$ROOT/zfs-test.sh" ubuntu@127.0.0.1:/home/ubuntu/zfs-test.sh
+          "${SSH[@]}" ubuntu@127.0.0.1 "chmod +x /home/ubuntu/zfs-test.sh && sudo /home/ubuntu/zfs-test.sh"
+          "${SSH[@]}" ubuntu@127.0.0.1 "sudo cat /var/tmp/matrixflow-zfs-results/test.log" > "$ROOT/test.log"
+          "${SSH[@]}" ubuntu@127.0.0.1 "sudo tar -C /var/tmp -czf /tmp/matrixflow-zfs-results.tar.gz matrixflow-zfs-results"
+          "${SCP[@]}" ubuntu@127.0.0.1:/tmp/matrixflow-zfs-results.tar.gz "$ROOT/"
+          mkdir -p "$GITHUB_WORKSPACE/zfs-results"
+          cp "$ROOT/test.log" "$ROOT/serial.log" "$ROOT/matrixflow-zfs-results.tar.gz" "$GITHUB_WORKSPACE/zfs-results/"
+          echo "KVM_OPENZFS_GUEST_TEST_COMPLETED"
+      - name: Upload ZFS evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-openzfs-results
+          path: zfs-results/
+          if-no-files-found: warn
+          retention-days: 30
