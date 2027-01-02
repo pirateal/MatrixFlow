@@ -12,7 +12,15 @@ class EligibilityTests(unittest.TestCase):
         row = {"instructions": [{"disasm": "eor x0, x0, x1"},
                                 {"disasm": "add x2, x2, #17"},
                                 {"disasm": "lsl x3, x3, #13"}]}
-        self.assertTrue(classify_block("aarch64", row)["eligible"])
+        result = classify_block("aarch64", row)
+        self.assertTrue(result["eligible"])
+        self.assertEqual(len(result["typed_ops"]), 3)
+
+    def test_partial_decode_is_not_exported_for_fallback_block(self):
+        result = classify_block("aarch64", {"instructions": [
+            {"disasm": "add x0, x1, #3"}, {"disasm": "ldr x2, [x3]"}]})
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["typed_ops"], [])
 
     def test_memory_access_forces_tcg(self):
         for arch, insn in [("x86_64", "mov rax, qword ptr [rbx]"),
