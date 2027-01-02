@@ -1,4 +1,4 @@
-name: MatrixFlow Linux KVM Guest Boot and Benchmarks (retry 1)
+name: MatrixFlow Linux KVM Guest Boot and Benchmarks
 
 on:
   push:
@@ -32,7 +32,7 @@ jobs:
       - name: Boot Debian Linux guest and benchmark
         run: |
           chmod +x experiments/hypercloud/native_vmm/boot_linux_kvm.sh
-          sudo -E experiments/hypercloud/native_vmm/boot_linux_kvm.sh
+          experiments/hypercloud/native_vmm/boot_linux_kvm.sh
       - name: Upload guest benchmark report and serial log
         if: always()
         uses: actions/upload-artifact@v4
