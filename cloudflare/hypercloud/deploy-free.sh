@@ -3,7 +3,7 @@ set -euo pipefail
 
 # One-time operator bootstrap for MatrixFlow HyperCloud.
 # Requires Node.js/npm, Python 3, OpenSSL, and an authenticated Wrangler session.
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT/cloudflare/hypercloud"
 
 command -v npx >/dev/null || { echo "Node.js/npm is required." >&2; exit 1; }
