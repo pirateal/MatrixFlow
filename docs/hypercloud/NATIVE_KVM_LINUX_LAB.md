@@ -30,6 +30,37 @@ The preflight is read-only. It reports CPU architecture, `/dev/kvm` permissions,
 
 A usable host must expose a readable and writable `/dev/kvm` to the VMM service identity. Initial native guest qualification is x86-64; AArch64 follows with its separate Linux boot protocol and device-tree path.
 
+## Existing network baseline
+
+A previous four-guest KVM qualification is already available in GitHub Actions
+run `53279019623`. It booted four Ubuntu guests on the same ephemeral x86-64
+host, each with 1 vCPU and 1 GiB RAM, and connected them on a private
+`10.203.0.0/24` LAN using QEMU TAP interfaces attached to a Linux bridge.
+The controller at `10.203.0.10` exchanged 1 MiB tasks with workers
+`.11`, `.12`, and `.13`; all three workers returned callbacks, and the
+workflow reported `MATRIXFLOW_FOUR_GUEST_CLUSTER_PASS`.
+
+This is a valuable end-to-end networking baseline, but it is **QEMU guest
+execution**, not native MatrixFlow VMM guest execution. The GitHub Actions host
+and all four guests were ephemeral; this is not a persistent remote server.
+
+## Native virtual-switch core
+
+A small, bounded Ethernet forwarding core has now been added in
+`mf_vswitch.c` / `mf_vswitch.h`. It provides a 16-port bitmap, a fixed
+256-entry MAC learning table, 5-minute entry expiry, unicast forwarding,
+unknown-unicast flooding, broadcast/multicast flooding, and no ingress-port
+reflection. The unit test covers learning, forwarding, flooding, expiry, and
+invalid frames. It is currently a tested-core target only: a TAP frontend and
+guest virtio-net device/interrupt integration are still outstanding.
+
+Run the switch test with:
+
+```bash
+cd experiments/hypercloud/native_vmm
+make vswitch-test
+```
+
 ## Implemented preparation work
 
 The branch now contains a deterministic `newc` initramfs builder under
