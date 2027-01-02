@@ -15,10 +15,20 @@ on:
         required: true
         default: "30"
         type: string
+      enable_swarm:
+        description: "Automatically launch eight specialist CPU workers"
+        required: true
+        default: true
+        type: boolean
 
 permissions:
   contents: read
+  actions: read
   pull-requests: write
+
+concurrency:
+  group: matrixflow-project-assistant-live-session
+  cancel-in-progress: false
 
 concurrency:
   group: matrixflow-project-assistant-session
@@ -227,8 +237,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           GH_TOKEN="${{ github.token }}" gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Includes bounded static project builder; no shell or GitHub writes."
+          python - "$RUNNER_TEMP/matrixflow-worker-connection.json" "$DASH_URL" "$WORKER_TOKEN" <<'PY'
+          import json,sys,time
+          path,url,token=sys.argv[1:]
+          with open(path,"w",encoding="utf-8") as f:
+              json.dump({"controller_url":url,"worker_token":token,"created_at":time.time()},f)
+          PY
           echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY $DASH_URL"
-          sleep "$((MATRIXFLOW_SESSION_MINUTES * 60))"
+
+      - name: Publish temporary worker connection artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/matrixflow-worker-connection.json
+          retention-days: 1
+
+      - name: Keep controller session alive
+        env:
+          SESSION_MINUTES: ${{ inputs.duration_minutes }}
+        run: |
+          DURATION="${SESSION_MINUTES:-30}"
+          sleep "$((DURATION * 60))"
 
       - name: Stop local services
         if: always()
