@@ -1,0 +1,184 @@
+name: MatrixFlow KVM CPU and storage performance lab
+on:
+  push:
+    branches: [matrixflow-kvm-performance-lab-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-performance-lab.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kvm-performance:
+    name: Four-guest CPU scheduling and storage benchmarks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Provision KVM guests and benchmark CPU and disks
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client iptables
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          ROOT="$RUNNER_TEMP/mf-kvm-perf"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          echo "=== HOST INVENTORY ===" | tee host-inventory.txt
+          lscpu | tee -a host-inventory.txt
+          free -h | tee -a host-inventory.txt
+          df -h "$RUNNER_TEMP" | tee -a host-inventory.txt
+          cat /sys/fs/cgroup/cpu.max 2>/dev/null | tee cgroup-cpu-max.txt || true
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          PUBKEY="$(cat guest_key.pub)"
+          sudo ip link add br-mfperf type bridge
+          sudo ip address add 10.205.0.1/24 dev br-mfperf
+          sudo ip link set br-mfperf up
+          UPLINK="$(ip route get 1.1.1.1 | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+          sudo sysctl -w net.ipv4.ip_forward=1
+          sudo iptables -t nat -A POSTROUTING -s 10.205.0.0/24 -o "$UPLINK" -j MASQUERADE
+          sudo iptables -A FORWARD -i br-mfperf -o "$UPLINK" -j ACCEPT
+          sudo iptables -A FORWARD -i "$UPLINK" -o br-mfperf -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+          cleanup() {
+            for n in 0 1 2 3; do
+              [[ -s "$ROOT/qemu-$n.pid" ]] && kill "$(cat "$ROOT/qemu-$n.pid")" 2>/dev/null || true
+              sudo ip link del "tap-mfperf$n" 2>/dev/null || true
+            done
+            sudo ip link del br-mfperf 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for n in 0 1 2 3; do
+            ip="10.205.0.$((20+n))"
+            mac=$(printf '52:54:00:20:50:%02x' "$n")
+            sudo ip tuntap add dev "tap-mfperf$n" mode tap user "$USER"
+            sudo ip link set "tap-mfperf$n" master br-mfperf
+            sudo ip link set "tap-mfperf$n" up
+            qemu-img create -q -f qcow2 -F qcow2 -b base.img "guest-$n.qcow2" 16G
+            cat > "user-$n.yaml" <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys: [$PUBKEY]
+          ssh_pwauth: false
+          packages: [sysbench, fio, python3]
+          runcmd:
+            - [ bash, -lc, "touch /var/tmp/mf-perf-ready" ]
+          EOF
+            cat > "network-$n.yaml" <<EOF
+          version: 2
+          ethernets:
+            mf0:
+              match: {macaddress: "$mac"}
+              set-name: mf0
+              addresses: ["$ip/24"]
+              routes: [{to: default, via: 10.205.0.1}]
+              nameservers: {addresses: [1.1.1.1]}
+          EOF
+            cat > "meta-$n.yaml" <<EOF
+          instance-id: mf-kvm-perf-$n
+          local-hostname: matrixflow-perf-$n
+          EOF
+            cloud-localds --network-config="network-$n.yaml" "seed-$n.iso" "user-$n.yaml" "meta-$n.yaml"
+            echo "Starting guest $n with 4 vCPUs, 1536 MiB RAM; QEMU shares host CPUs 0-3"
+            taskset -c 0-3 qemu-system-x86_64 \
+              -name "matrixflow-perf-$n" -machine q35,accel=kvm -cpu host \
+              -smp 4,sockets=1,cores=4,threads=1 -m 1536 \
+              -drive "file=guest-$n.qcow2,if=virtio,format=qcow2,cache=none,aio=native" \
+              -drive "file=seed-$n.iso,if=virtio,format=raw,readonly=on" \
+              -netdev "tap,id=net0,ifname=tap-mfperf$n,script=no,downscript=no" \
+              -device "virtio-net-pci,netdev=net0,mac=$mac" \
+              -display none -serial "file:$ROOT/serial-$n.log" -monitor none \
+              -daemonize -pidfile "$ROOT/qemu-$n.pid"
+          done
+          SSH=(ssh -i "$ROOT/guest_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4)
+          for n in 0 1 2 3; do
+            ip="10.205.0.$((20+n))"
+            ready=0
+            for attempt in $(seq 1 180); do
+              if "${SSH[@]}" "ubuntu@$ip" "test -f /var/tmp/mf-perf-ready && command -v sysbench >/dev/null && command -v fio >/dev/null" >/dev/null 2>&1; then ready=1; break; fi
+              sleep 5
+            done
+            if [[ "$ready" != 1 ]]; then
+              echo "Guest $n failed readiness"; tail -n 100 "$ROOT/serial-$n.log" || true; exit 1
+            fi
+            echo "GUEST_READY node=$n ip=$ip"
+            "${SSH[@]}" "ubuntu@$ip" "nproc; free -h; lsblk"
+          done
+          python3 - <<'PY' > "$ROOT/host-cpu-before.txt"
+          print(open("/proc/stat").read().splitlines()[0])
+          PY
+          echo "=== CPU SCALING: four guests run simultaneously at 1, 2, 4, then 8 threads each ==="
+          for threads in 1 2 4 8; do
+            echo "CPU_SCENARIO threads_per_guest=$threads total_guest_threads=$((threads*4))"
+            pids=()
+            for n in 0 1 2 3; do
+              ip="10.205.0.$((20+n))"
+              "${SSH[@]}" "ubuntu@$ip" "sysbench cpu --threads=$threads --time=15 --cpu-max-prime=20000 run" > "$ROOT/cpu-$threads-vm-$n.txt" 2>&1 &
+              pids+=("$!")
+            done
+            failed=0
+            for p in "${pids[@]}"; do wait "$p" || failed=1; done
+            for n in 0 1 2 3; do
+              echo "--- threads=$threads guest=$n ---"
+              grep -E "events per second|total time|latency|CPU speed" "$ROOT/cpu-$threads-vm-$n.txt" || cat "$ROOT/cpu-$threads-vm-$n.txt"
+            done
+            [[ "$failed" == 0 ]] || { echo "CPU scenario failed"; exit 1; }
+          done
+          echo "=== DISK BENCHMARK: independent virtio QCOW2 disks ==="
+          for rw in write read randrw; do
+            echo "DISK_SCENARIO rw=$rw"
+            pids=()
+            for n in 0 1 2 3; do
+              ip="10.205.0.$((20+n))"
+              "${SSH[@]}" "ubuntu@$ip" "fio --name=mf-$rw --filename=/var/tmp/mf-fio.dat --size=256M --rw=$rw --bs=1M --iodepth=8 --ioengine=libaio --direct=1 --runtime=8 --time_based --group_reporting --output-format=json" > "$ROOT/fio-$rw-vm-$n.json" 2> "$ROOT/fio-$rw-vm-$n.err" &
+              pids+=("$!")
+            done
+            failed=0
+            for p in "${pids[@]}"; do wait "$p" || failed=1; done
+            [[ "$failed" == 0 ]] || { cat "$ROOT"/fio-$rw-vm-*.err; exit 1; }
+            python3 - "$rw" "$ROOT" <<'PY'
+          import json,sys,glob,os
+          rw,root=sys.argv[1:]
+          for f in sorted(glob.glob(root+f"/fio-{rw}-vm-*.json")):
+              try:
+                  j=json.load(open(f)); x=j["jobs"][0]
+                  op="write" if rw=="write" else "read"
+                  d=x[op]
+                  print(os.path.basename(f), "IOPS",round(d["iops"],1),"MiB/s",round(d["bw"]/1024,1),"lat_avg_us",round(d["lat_ns"]["mean"]/1000,1))
+              except Exception as e: print(f,"PARSE_ERROR",e)
+          PY
+          done
+          python3 - <<'PY' > "$ROOT/host-cpu-after.txt"
+          print(open("/proc/stat").read().splitlines()[0])
+          PY
+          echo "=== QEMU THREAD AFFINITY ==="
+          for n in 0 1 2 3; do
+            pid="$(cat "$ROOT/qemu-$n.pid")"
+            python3 - "$n" "$pid" <<'PY'
+          import os,sys
+          n,pid=int(sys.argv[1]),int(sys.argv[2])
+          tasks=os.listdir(f"/proc/{pid}/task")
+          masks={tuple(sorted(os.sched_getaffinity(int(t)))) for t in tasks}
+          print({"guest":n,"qemu_pid":pid,"qemu_threads":len(tasks),"thread_affinity_masks":[list(x) for x in sorted(masks)]})
+          if masks != {(0,1,2,3)}: raise SystemExit("Unexpected QEMU thread affinity")
+          PY
+          done
+          echo "=== HOST CPU ACCOUNTING ==="
+          cat "$ROOT/host-cpu-before.txt" "$ROOT/host-cpu-after.txt"
+          echo "MATRIXFLOW_KVM_PERFORMANCE_LAB_PASS guests=4 guest_vcpus=16 host_logical_cpus=4 cpu_thread_scenarios=1,2,4,8 disk_modes=write,read,randrw"
+          mkdir -p "$GITHUB_WORKSPACE/kvm-performance-results"
+          cp "$ROOT"/* "$GITHUB_WORKSPACE/kvm-performance-results/" || true
+      - name: Upload performance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-performance-lab
+          path: kvm-performance-results/
+          if-no-files-found: warn
+          retention-days: 30
