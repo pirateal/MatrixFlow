@@ -137,3 +137,59 @@ jobs:
             --role "$MATRIXFLOW_WORKER_ROLE" \
             --model "$SWARM_MODEL" \
             --minutes "$WORKER_MINUTES"
+
+  terminal-smoke:
+    name: Live remote agent terminal round trip
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Verify live remote terminal round trip' }}
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/controller
+          run-id: 53255316406
+          github-token: ${{ github.token }}
+      - name: Submit and verify a real remote worker response
+        env:
+          CONTROLLER_FILE: ${{ runner.temp }}/controller/matrixflow-worker-connection.json
+        run: |
+          python - <<'PY'
+          import json,os,time,urllib.request,urllib.error
+          with open(os.environ["CONTROLLER_FILE"],encoding="utf-8") as f: c=json.load(f)
+          base=c["controller_url"].rstrip("/")
+          headers={"Accept":"application/json","User-Agent":"curl/8.5.0"}
+          def call(path,method="GET",body=None):
+              raw=json.dumps(body).encode() if body is not None else None
+              h=dict(headers)
+              if raw is not None: h["Content-Type"]="application/json"
+              req=urllib.request.Request(base+path,data=raw,method=method,headers=h)
+              with urllib.request.urlopen(req,timeout=20) as response:return json.load(response)
+          agents=call("/api/v1/agents")["agents"]
+          expected={"agent-01","agent-02","agent-03","agent-04","agent-05","agent-06","agent-07","agent-08"}
+          live={a["worker_id"]:a for a in agents if a.get("worker_id") in expected}
+          print("ONLINE_WORKERS",[(k,live[k]["model"],live[k]["status"]) for k in sorted(live)])
+          if set(live)!=expected or any(live[k]["status"]!="online" for k in expected):
+              raise SystemExit("Not all eight specialist workers are online.")
+          job=call("/api/v1/agents/jobs","POST",{
+              "worker_id":"agent-02",
+              "prompt":"Reply with exactly MATRIXFLOW_REMOTE_SWARM_OK and nothing else.",
+              "history":[]})
+          job_id=job["job"]["job_id"]; cursor=0; deadline=time.monotonic()+150; snapshot=None
+          while time.monotonic()<deadline:
+              snapshot=call("/api/v1/agents/jobs/"+job_id+"?after="+str(cursor))["job"]
+              for chunk in snapshot.get("chunks",[]): cursor=chunk["id"]
+              if snapshot["status"] in ("complete","failed"): break
+              time.sleep(1)
+          if not snapshot or snapshot["status"]!="complete":
+              raise SystemExit("Remote agent job did not complete: "+str(snapshot and snapshot.get("error")))
+          if "MATRIXFLOW_REMOTE_SWARM_OK" not in snapshot["response"]:
+              raise SystemExit("Worker response did not contain expected marker: "+snapshot["response"][:500])
+          print("MATRIXFLOW_EIGHT_AGENT_TERMINAL_LIVE_PASS",json.dumps({
+              "worker_id":snapshot["worker_id"],"metrics":snapshot.get("metrics"),
+              "response_chars":len(snapshot["response"])}))
+          PY
