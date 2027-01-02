@@ -140,3 +140,8 @@ The native VMM mock qualification now also runs under AddressSanitizer and Undef
 ## Native control endpoint qualification — 2027-01-02
 
 The local ABI is now exercised end-to-end between the compiled C Unix-socket service and the Python client. The test verifies a successful QUERY response, the 0600 socket mode, the memory-slot capability and the advertised slot limit. The HyperCloud worker can optionally query this endpoint through `native_vmm_status()`; this does not yet change its VM execution backend. The next step is implementing lifecycle dispatch with owned KVM resources, not forwarding existing QEMU commands into the prototype.
+
+
+The control service now handles SIGTERM/SIGINT by interrupting the accept loop, closing the listener and removing only the socket path it created. Responses use `MSG_NOSIGNAL` so a disconnected client cannot terminate the service with SIGPIPE. The control tests cover four cases: successful QUERY and 0600 permissions, fail-closed VM_CREATE (`-ENOTSUP`), refusal to replace an existing filesystem path, and clean handling of a missing socket. The shutdown test also verifies that the owned socket is removed.
+
+**Two-architecture control qualification:** [GitHub Actions run 53247796410](https://github.com/pirateal/MatrixFlow/actions/runs/53247796410) — x86-64 and ARM64 both passed strict compilation, the existing KVM mock/ABI/sanitizer tests, and all four Python↔C control-service tests. Actual KVM execution was skipped on both hosted runners because usable `/dev/kvm` was not exposed.
