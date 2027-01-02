@@ -19,6 +19,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from guest_network import GuestNetworkError, qemu_network_args, validate_network_profile
+
 QEMU_BINARIES = {
     "x86_64": "qemu-system-x86_64",
     "aarch64": "qemu-system-aarch64",
@@ -82,8 +84,10 @@ def validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
     acceleration = raw["acceleration"]
     if not isinstance(acceleration, str) or acceleration not in {"tcg", "kvm"}:
         raise VmSpecError("acceleration must be 'tcg' or 'kvm'")
-    if raw["network"] != "none":
-        raise VmSpecError("Only network='none' is currently supported")
+    try:
+        network = validate_network_profile(raw["network"])
+    except GuestNetworkError as exc:
+        raise VmSpecError(str(exc)) from exc
 
     kernel = existing_file(raw["kernel_path"], "kernel_path")
     initramfs = existing_file(raw["initramfs_path"], "initramfs_path")
@@ -102,7 +106,7 @@ def validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
         "disk_path": str(disk),
         "acceleration": acceleration,
         "timeout_seconds": timeout_seconds,
-        "network": "none",
+        "network": network,
     }
 
 
@@ -158,6 +162,7 @@ def build_command(
         "-monitor", "none",
         "-no-reboot",
     ]
+    args.extend(qemu_network_args(vm["network"], vm["architecture"]))
     return args
 
 
@@ -180,7 +185,7 @@ def main() -> int:
         "vm_id": vm["vm_id"],
         "architecture": vm["architecture"],
         "acceleration": vm["acceleration"],
-        "network": "none",
+        "network": vm["network"],
         "execution": "launch" if args.execute else "dry_run",
         "argv": argv,
     }, indent=2), flush=True)
