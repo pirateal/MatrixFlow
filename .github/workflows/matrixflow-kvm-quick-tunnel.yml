@@ -22,7 +22,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl openssh-client sshpass
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -31,19 +31,33 @@ jobs:
           qemu-system-x86_64 --version
           cloudflared --version
 
-      - name: Launch Ubuntu KVM guest with temporary test login
+      - name: Launch Ubuntu KVM guest with temporary SSH and OpenCode
         run: |
           set -Eeuo pipefail
           ROOT="$RUNNER_TEMP/matrixflow-kvm-quick"
           mkdir -p "$ROOT"
+          SSH_PASSWORD="$(openssl rand -hex 16)"
+          SSH_PASSWORD_HASH="$(openssl passwd -6 "$SSH_PASSWORD")"
+          printf 'Host: pending\nPort: pending\nUsername: matrixflow\nPassword: %s\n' "$SSH_PASSWORD" > "$ROOT/ssh-test-credentials.txt"
+          chmod 600 "$ROOT/ssh-test-credentials.txt"
           cd "$ROOT"
           curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
           qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 12G
-          cat > user-data.yaml <<'EOF'
+          cat > user-data.yaml <<EOF
           #cloud-config
           package_update: true
+          ssh_pwauth: true
+          disable_root: true
+          users:
+            - default
+            - name: matrixflow
+              groups: [sudo]
+              shell: /bin/bash
+              lock_passwd: false
+              passwd: '$SSH_PASSWORD_HASH'
           packages:
             - nginx
+            - openssh-server
           write_files:
             - path: /var/www/html/index.html
               permissions: '0644'
@@ -71,15 +85,73 @@ jobs:
                 </html>
           runcmd:
             - [ systemctl, enable, --now, nginx ]
+            - [ systemctl, enable, --now, ssh ]
+            - [ bash, -lc, "runuser -u matrixflow -- bash -lc 'curl -fsSL https://opencode.ai/v2/install | bash' && runuser -u matrixflow -- bash -lc 'export PATH=\$HOME/.opencode/bin:\$PATH; opencode --version > /var/lib/matrixflow-opencode-version'" ]
           EOF
           cat > meta-data.yaml <<'EOF'
           instance-id: matrixflow-kvm-quick-test
           local-hostname: matrixflow-kvm-test
           EOF
           cloud-localds seed.iso user-data.yaml meta-data.yaml
-          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:18080-:80 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
+          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:12222-:22 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
           echo "$ROOT" > "$RUNNER_TEMP/matrixflow-kvm-quick-root"
           echo "KVM_GUEST_BOOT_REQUESTED=PASS"
+
+      - name: Publish SSH access through temporary TCP reverse tunnel
+        run: |
+          set -Eeuo pipefail
+          ROOT="$(cat "$RUNNER_TEMP/matrixflow-kvm-quick-root")"
+          # Wait for sshd inside the guest via QEMU's host-only port forward.
+          ssh_ready=0
+          for attempt in $(seq 1 120); do
+            if timeout 2 bash -c '</dev/tcp/127.0.0.1/12222' 2>/dev/null; then
+              ssh_ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$ssh_ready" != 1 ]]; then
+            echo "::error::OpenSSH did not become available on the KVM guest."
+            tail -n 120 "$ROOT/serial.log" || true
+            exit 1
+          fi
+          echo "KVM_GUEST_OPENSSH_PORT_CHECK=PASS"
+          ssh -p 443 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -N -R0:127.0.0.1:12222 tcp@free.pinggy.io > "$ROOT/pinggy-ssh.log" 2>&1 &
+          echo $! > "$ROOT/pinggy-ssh.pid"
+          HOST=""
+          PORT=""
+          for attempt in $(seq 1 90); do
+            ENDPOINT="$(grep -Eo 'tcp://[^[:space:]]+:[0-9]+' "$ROOT/pinggy-ssh.log" | head -n 1 || true)"
+            if [[ -n "$ENDPOINT" ]]; then
+              HOST="$(printf '%s' "$ENDPOINT" | sed -E 's#tcp://(.*):[0-9]+#\1#')"
+              PORT="$(printf '%s' "$ENDPOINT" | sed -E 's#.*:([0-9]+)$#\1#')"
+              break
+            fi
+            if ! kill -0 "$(cat "$ROOT/pinggy-ssh.pid")" 2>/dev/null; then
+              cat "$ROOT/pinggy-ssh.log"
+              exit 1
+            fi
+            sleep 2
+          done
+          if [[ -z "$HOST" || -z "$PORT" ]]; then
+            echo "::error::Pinggy did not provide a TCP endpoint."
+            cat "$ROOT/pinggy-ssh.log"
+            exit 1
+          fi
+          PASSWORD="$(sed -n 's/^Password: //p' "$ROOT/ssh-test-credentials.txt")"
+          sshpass -p "$PASSWORD" ssh -p "$PORT" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 matrixflow@"$HOST" 'hostname; opencode --version' > "$ROOT/ssh-verification.txt" 2>&1
+          sed -i "s#^Host: .*#Host: $HOST#; s#^Port: .*#Port: $PORT#" "$ROOT/ssh-test-credentials.txt"
+          chmod 600 "$ROOT/ssh-test-credentials.txt"
+          echo "KVM_GUEST_REMOTE_SSH_AND_OPENCODE_CHECK=PASS"
+          {
+            echo "## MatrixFlow temporary SSH test"
+            echo
+            echo "- Host: `$HOST`"
+            echo "- Port: `$PORT`"
+            echo "- Username: `matrixflow`"
+            echo "- SSH authentication and remote OpenCode version check: PASS"
+            echo "- Password: stored in the short-lived `matrixflow-kvm-ssh-credentials` artifact (not printed in public logs)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish KVM guest web page through Cloudflare Quick Tunnel
         run: |
@@ -151,9 +223,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: matrixflow-kvm-quick-tunnel-diagnostics
+          name: matrixflow-kvm-ssh-credentials-and-diagnostics
           path: |
             ${{ runner.temp }}/matrixflow-kvm-quick/serial.log
             ${{ runner.temp }}/matrixflow-kvm-quick/cloudflared.log
+            ${{ runner.temp }}/matrixflow-kvm-quick/pinggy-ssh.log
+            ${{ runner.temp }}/matrixflow-kvm-quick/ssh-verification.txt
+            ${{ runner.temp }}/matrixflow-kvm-quick/ssh-test-credentials.txt
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 1
