@@ -1000,7 +1000,7 @@ def make_handler(
                         self._send(200, result)
                         return
                     if self.path == "/api/v1/worker/complete":
-                        result = worker_pool.complete(data.get("worker_id"), data.get("job_id"), data.get("error"))
+                        result = worker_pool.complete(data.get("worker_id"), data.get("job_id"), data.get("error"), data.get("metrics"))
                         self._send(200, result)
                         return
                     self._error(404, "Unknown worker endpoint.")
