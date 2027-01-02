@@ -1,0 +1,212 @@
+name: MatrixFlow 3D Cellular Automaton — Eight Worker Run
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - matrixflow-3d-cellular-automaton-hypercloud-v1
+    paths:
+      - "experiments/3d_cellular_automaton/distributed_cli.py"
+      - ".github/workflows/matrixflow-3d-cellular-automaton-eight-worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-3d-ca-eight-worker
+  cancel-in-progress: true
+
+jobs:
+  initialize:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run-distributed-ca]') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Create packed FP4 initial universe
+        run: |
+          mkdir -p artifacts
+          python experiments/3d_cellular_automaton/distributed_cli.py init \
+            --size 32 --seed 1 --density 18 --output artifacts/state.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ca3d-state-g0
+          path: artifacts/state.bin
+          retention-days: 2
+
+  generation-1-workers:
+    needs: initialize
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker: x86-1
+            runner: ubuntu-24.04
+            coord: 0-0-0
+          - worker: x86-2
+            runner: ubuntu-24.04
+            coord: 1-0-0
+          - worker: x86-3
+            runner: ubuntu-24.04
+            coord: 0-1-0
+          - worker: x86-4
+            runner: ubuntu-24.04
+            coord: 1-1-0
+          - worker: arm-1
+            runner: ubuntu-24.04-arm
+            coord: 0-0-1
+          - worker: arm-2
+            runner: ubuntu-24.04-arm
+            coord: 1-0-1
+          - worker: arm-3
+            runner: ubuntu-24.04-arm
+            coord: 0-1-1
+          - worker: arm-4
+            runner: ubuntu-24.04-arm
+            coord: 1-1-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ca3d-state-g0
+          path: artifacts
+      - name: Compute assigned 3D partition on ${{ matrix.worker }}
+        run: |
+          mkdir -p artifacts/out
+          python experiments/3d_cellular_automaton/distributed_cli.py worker \
+            --size 32 --grid 2x2x2 --coord "${{ matrix.coord }}" \
+            --input artifacts/state.bin \
+            --output "artifacts/out/part-${{ matrix.coord }}.bin" \
+            --metadata "artifacts/out/meta-${{ matrix.coord }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ca3d-g1-part-${{ matrix.coord }}
+          path: artifacts/out/*
+          retention-days: 2
+
+  generation-1-merge:
+    needs: generation-1-workers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ca3d-g1-part-*
+          path: artifacts/parts
+          merge-multiple: true
+      - name: Merge eight worker partitions
+        run: |
+          python experiments/3d_cellular_automaton/distributed_cli.py merge \
+            --size 32 --grid 2x2x2 --parts-dir artifacts/parts \
+            --output artifacts/state-g1.bin --metadata artifacts/merge-g1.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ca3d-state-g1
+          path: artifacts/state-g1.bin
+          retention-days: 2
+
+  generation-2-workers:
+    needs: generation-1-merge
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - worker: x86-1
+            runner: ubuntu-24.04
+            coord: 0-0-0
+          - worker: x86-2
+            runner: ubuntu-24.04
+            coord: 1-0-0
+          - worker: x86-3
+            runner: ubuntu-24.04
+            coord: 0-1-0
+          - worker: x86-4
+            runner: ubuntu-24.04
+            coord: 1-1-0
+          - worker: arm-1
+            runner: ubuntu-24.04-arm
+            coord: 0-0-1
+          - worker: arm-2
+            runner: ubuntu-24.04-arm
+            coord: 1-0-1
+          - worker: arm-3
+            runner: ubuntu-24.04-arm
+            coord: 0-1-1
+          - worker: arm-4
+            runner: ubuntu-24.04-arm
+            coord: 1-1-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ca3d-state-g1
+          path: artifacts
+      - name: Compute assigned 3D partition on ${{ matrix.worker }}
+        run: |
+          mkdir -p artifacts/out
+          python experiments/3d_cellular_automaton/distributed_cli.py worker \
+            --size 32 --grid 2x2x2 --coord "${{ matrix.coord }}" \
+            --input artifacts/state-g1.bin \
+            --output "artifacts/out/part-${{ matrix.coord }}.bin" \
+            --metadata "artifacts/out/meta-${{ matrix.coord }}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ca3d-g2-part-${{ matrix.coord }}
+          path: artifacts/out/*
+          retention-days: 2
+
+  generation-2-merge:
+    needs: generation-2-workers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ca3d-g2-part-*
+          path: artifacts/parts
+          merge-multiple: true
+      - name: Merge eight worker partitions
+        run: |
+          python experiments/3d_cellular_automaton/distributed_cli.py merge \
+            --size 32 --grid 2x2x2 --parts-dir artifacts/parts \
+            --output artifacts/state-g2.bin --metadata artifacts/merge-g2.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ca3d-state-g2
+          path: artifacts/state-g2.bin
+          retention-days: 2
+
+  verify:
+    needs: generation-2-merge
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ca3d-state-g2
+          path: artifacts
+      - name: Verify distributed universe against serial reference
+        run: |
+          python experiments/3d_cellular_automaton/distributed_cli.py verify \
+            --size 32 --steps 2 --seed 1 --density 18 --input artifacts/state-g2.bin
