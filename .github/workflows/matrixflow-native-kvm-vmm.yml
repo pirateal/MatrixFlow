@@ -8,6 +8,7 @@ on:
       - "experiments/hypercloud/vm_worker.py"
       - "experiments/hypercloud/test_native_vmm_worker.py"
       - "docs/hypercloud/MATRIXFLOW_NATIVE_KVM_VMM.md"
+      - "docs/hypercloud/NATIVE_KVM_VMM_TODO.md"
       - ".github/workflows/matrixflow-native-kvm-vmm.yml"
   pull_request:
     paths:
