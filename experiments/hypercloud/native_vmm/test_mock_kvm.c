@@ -37,6 +37,8 @@ static int mock_munmap(void *addr, size_t length);
 
 static struct kvm_run *mock_run_area;
 static unsigned int mock_run_count;
+static unsigned int mock_memory_region_count;
+static bool mock_memory_region_failure;
 
 static int mock_open(const char *path, int flags, ...) {
     (void)flags;
@@ -125,6 +127,21 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
         memset(arg, 0, sizeof(struct kvm_sregs));
         return 0;
     }
+
+    if (request == KVM_SET_USER_MEMORY_REGION) {
+        const struct kvm_userspace_memory_region *region =
+            (const struct kvm_userspace_memory_region *)arg;
+        const uint64_t expected_gpa = (uint64_t)region->slot * 8192u;
+        if (region->slot > 1u || region->guest_phys_addr != expected_gpa ||
+            region->memory_size != 4096u ||
+            (region->userspace_addr % 4096u) != 0) {
+            mock_memory_region_failure = true;
+            errno = EINVAL;
+            return -1;
+        }
+        ++mock_memory_region_count;
+        return 0;
+    }
 #if defined(__aarch64__)
     if (request == KVM_ARM_PREFERRED_TARGET) {
         struct kvm_vcpu_init *init = (struct kvm_vcpu_init *)arg;
@@ -137,8 +154,7 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
     }
     if (request == KVM_ARM_VCPU_INIT || request == KVM_SET_ONE_REG) return 0;
 #endif
-    if (request == KVM_SET_USER_MEMORY_REGION ||
-        request == KVM_SET_SREGS ||
+    if (request == KVM_SET_SREGS ||
         request == KVM_SET_REGS) return 0;
 
     errno = ENOTTY;
@@ -157,13 +173,13 @@ int main(void) {
         fprintf(stderr, "Expected x86 KVM mock to observe two exits, got %u\n", mock_run_count);
         return 1;
     }
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=x86_64 exits=PIO,HLT memory_slots=2");
 #elif defined(__aarch64__)
     if (mock_run_count != 1) {
         fprintf(stderr, "Expected ARM64 KVM mock to observe one exit, got %u\n", mock_run_count);
         return 1;
     }
-    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO");
+    puts("MATRIXFLOW_NATIVE_KVM_MOCK_PASS arch=aarch64 exit=MMIO memory_slots=2");
 #endif
     return 0;
 }
