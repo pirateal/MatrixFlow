@@ -97,10 +97,10 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
             mock_run_area->exit_reason = KVM_EXIT_IO;
             mock_run_area->io.direction = KVM_EXIT_IO_OUT;
             mock_run_area->io.port = mock_bad_exit == 1u ? 0x00f2u : 0x00f1u;
-            if (mock_bad_exit == 2u) mock_run_area->io.data_offset = UINT64_MAX;
             mock_run_area->io.size = 1;
             mock_run_area->io.count = 1;
-            mock_run_area->io.data_offset = sizeof(struct kvm_run);
+            mock_run_area->io.data_offset = mock_bad_exit == 2u ?
+                UINT64_MAX : sizeof(struct kvm_run);
             *((uint8_t *)mock_run_area + mock_run_area->io.data_offset) = 0x2au;
         } else {
             mock_run_area->exit_reason = KVM_EXIT_HLT;
