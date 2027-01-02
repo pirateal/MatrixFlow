@@ -2,7 +2,7 @@ name: MatrixFlow FreeBSD and illumos KVM Guest Qualification
 
 on:
   push:
-    branches: [matrixflow-multi-os-kvm-qualification-v1]
+    branches: [matrixflow-multi-os-kvm-qualification-v1, matrixflow-kvm-hardware-benchmark-v1]
     paths:
       - "experiments/hypercloud/native_vmm/boot_bsd_illumos_matrix.sh"
       - "experiments/hardware_pool/**"
