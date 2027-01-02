@@ -15,6 +15,9 @@ def run():
     try:
         for w,p in zip(workers,[p1,p2]):
             info=w.info(); info["endpoint"]=f"http://127.0.0.1:{p}"; info["rtt_ms"]=1
+            # Synthetic per-node capacity validates the placement algorithm only;
+            # the two local test processes intentionally share one physical host.
+            info["free_memory_bytes"]=8*1024**3; info["total_memory_bytes"]=16*1024**3
             request_json(base+"/v1/register",info,key=KEY)
         assert len(request_json(base+"/v1/workers")["workers"])==2
         r=request_json(base+"/v1/dispatch",{"task":{"op":"fp4_add","input":{"a":[15,1,7],"b":[1,2,10]}}},key=KEY)
