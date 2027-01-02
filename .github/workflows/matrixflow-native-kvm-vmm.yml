@@ -54,6 +54,17 @@ jobs:
       - name: HyperCloud native VMM worker integration tests
         working-directory: experiments/hypercloud
         run: python3 -m unittest -v test_native_vmm_worker.py
+      - name: Validate hardened systemd service unit
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v systemd-analyze || sudo apt-get install -y systemd
+          getent group kvm >/dev/null || sudo groupadd kvm
+          id matrixflow-vmm >/dev/null 2>&1 || sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin matrixflow-vmm
+          sudo usermod -aG kvm matrixflow-vmm
+          sudo install -D -m 0755 experiments/hypercloud/native_vmm/build/mf-vmm-control /usr/local/libexec/matrixflow/mf-vmm-control
+          sudo install -m 0644 experiments/hypercloud/native_vmm/matrixflow-native-vmm.service /etc/systemd/system/matrixflow-native-vmm.service
+          sudo systemd-analyze verify /etc/systemd/system/matrixflow-native-vmm.service
       - name: Conditional hardware KVM guest test
         working-directory: experiments/hypercloud/native_vmm
         shell: bash
