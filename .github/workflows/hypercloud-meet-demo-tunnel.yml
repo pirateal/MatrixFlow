@@ -57,8 +57,14 @@ jobs:
               echo "This demo runs only while this GitHub-hosted runner is alive. Its SQLite data is temporary and will be lost when the run ends. Do not use real/private meeting data." >> "$GITHUB_STEP_SUMMARY"
               echo "MEET_URL=$URL" >> "$GITHUB_ENV"
               echo "Temporary public URL: $URL"
-              printf '%s\\n' "$URL" | base64 -w0 > /tmp/meet-url.b64
-              gh api --method PUT "repos/pirateal/MatrixFlow/contents/.hypercloud-meet-demo-url" -f message="Publish temporary HyperCloud Meet demo URL" -f content="$(cat /tmp/meet-url.b64)" -f branch="hypercloud-meet-v1" >/dev/null
+              printf '%s\n' "$URL" | base64 -w0 > /tmp/meet-url.b64
+              API="repos/pirateal/MatrixFlow/contents/.hypercloud-meet-demo-url"
+              SHA=$(gh api "$API?ref=hypercloud-meet-v1" --jq .sha 2>/dev/null || true)
+              if [ -n "$SHA" ]; then
+                gh api --method PUT "$API" -f message="Publish temporary HyperCloud Meet demo URL" -f content="$(cat /tmp/meet-url.b64)" -f branch="hypercloud-meet-v1" -f sha="$SHA" >/dev/null
+              else
+                gh api --method PUT "$API" -f message="Publish temporary HyperCloud Meet demo URL" -f content="$(cat /tmp/meet-url.b64)" -f branch="hypercloud-meet-v1" >/dev/null
+              fi
               break
             fi
             sleep 2
