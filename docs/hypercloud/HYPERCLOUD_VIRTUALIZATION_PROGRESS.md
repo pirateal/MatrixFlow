@@ -164,3 +164,25 @@ Next:
 5. Add controlled guest-to-guest networking and multiple guest workers after single-guest persistence and isolation are qualified.
 
 No changes to `main`; no PR or merge created.
+
+## 2027-01-02 follow-up — multi-distribution KVM qualification launched
+
+**Branch:** `matrixflow-multi-os-kvm-qualification-v1` (branched from the successful Debian KVM baseline; no changes to `main`)  
+**Workflow:** [MatrixFlow Multi-OS KVM Guest Qualification](https://github.com/pirateal/MatrixFlow/actions/workflows/matrixflow-multi-os-kvm.yml)  
+**Scope:** three independent x86-64 Linux guest jobs, all using explicit QEMU hardware KVM acceleration.
+
+### OS matrix
+
+1. Debian 12 Bookworm — retain the already-qualified Debian baseline and retest through the common harness.
+2. Ubuntu 24.04 LTS (Noble) — Canonical's official server cloud image.
+3. Fedora Cloud 45 — Fedora Project's official Cloud Base qcow2 image; the workflow checks its SHA-256 against the published image digest.
+
+Each job provisions cloud-init and SSH, records OS/kernel/compiler identity, runs matching CPU/memory/virtio-disk tests, compares the guest CPU test with its host runner and uploads an OS-specific report and serial console.
+
+### New files
+
+- `experiments/hypercloud/native_vmm/boot_linux_matrix.sh` — parameterized cloud-image/KVM boot, provisioning, benchmark and cleanup harness.
+- `.github/workflows/matrixflow-multi-os-kvm.yml` — parallel Debian/Ubuntu/Fedora qualification matrix.
+- `docs/hypercloud/MATRIXFLOW_MULTI_OS_KVM_QUALIFICATION.md` — test matrix, pass criteria, interpretation and runtime/OS boundary.
+
+**Status at log entry:** implementation committed; execution results are pending. No distribution is marked passed until its individual GitHub Actions job completes and its artifacts are checked. This test validates Linux portability and guest compatibility; it does not yet install or benchmark the MatrixFlow runtime.
