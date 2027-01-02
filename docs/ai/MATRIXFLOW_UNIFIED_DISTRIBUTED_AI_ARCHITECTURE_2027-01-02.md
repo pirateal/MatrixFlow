@@ -9,38 +9,56 @@ permits, aggregate request throughput and native MatrixFlow FP4/cache-aware/spar
 execution. A single execution strategy is not imposed on every workload.
 
 ## Planes
-1. Control: authenticated worker registration, resource telemetry, liveness, scheduling.
+1. Control: authenticated worker registration, resource telemetry, liveness, request
+   reservations, replica selection and resource-aware scheduling.
 2. Execution: replicated inference through existing engines, dense partitioning via
    existing llama.cpp RPC, sequential pipeline, sparse expert dispatch and native CPU
    reference kernels.
 3. Memory: immutable model-shard manifests, free-memory accounting, deterministic
-   ownership. This is not transparent shared RAM.
+   ownership, content-addressed chunk storage, direct worker transfer and SHA-256
+   verification on write/read. This is not transparent shared RAM.
 4. Adapters: existing model servers retain tokenizer, model graph, quantization and
    numerical semantics. MatrixFlow controls placement and transport.
-5. Native research: FP4, cache-resident tiles, fusion, SIMD and expert routing.
+5. Native research: packed FP4 node arithmetic (0..15), modulo-16 add, widened
+   accumulator matrix kernels, cache-resident tiles, fusion, SIMD and expert routing.
 
 ## Scheduling
 Filter unhealthy workers, insufficient free memory and exhausted concurrency first.
-Then score queue pressure, RTT, CPU load, memory pressure and model residency. Initial
-policy is deterministic and explainable.
+Then score queue pressure, RTT, CPU load, memory pressure and model residency. Request
+reservations make simultaneous requests visible to the scheduler. Shard placement
+balances shard counts while respecting per-worker capacity.
+
+## Execution modes
+- Replicas: independent requests routed to model replicas; throughput objective.
+- Dense partitioning: use a proven external runtime's RPC/layer-split support; capacity
+  objective. Cross-worker tensor parallelism is not enabled by default.
+- Pipeline: sequential stages move bounded activations between workers.
+- Expert parallel: selected expert work is dispatched concurrently and results
+  returned to the caller. The included expert kernel is a reference workload, not a
+  claim of full checkpoint integration.
+- Memory placement: immutable model shards receive explicit worker ownership and can
+  be transferred to worker content-addressed stores with integrity verification.
+
+## Qualification
+The x86_64 and ARM64 workflow validates registration, authenticated dispatch, packed
+FP4 operations, matrix arithmetic, cross-worker pipeline, parallel expert placement,
+replica routing, model-shard placement, content-addressed transfer and remote digest
+verification. A separate CPU-only Ollama qualification loads Qwen2.5 0.5B on two
+independent replicas and verifies concurrent requests are routed to both nodes.
+
+This does not prove a model larger than one worker can yet be loaded into a transformer
+runtime from the distributed shards. It proves shard ownership, transfer and integrity.
+A real model-runtime adapter is still required for that final capacity objective.
 
 ## Security
 HMAC-SHA256 canonical-body signatures, timestamp windows and nonce replay protection
 provide request authentication/integrity, not confidentiality. Deploy only on private
 trusted networks or behind mutually authenticated TLS. Public exposure, certificate
-rotation, durable leases, replicated registry and controller election are not yet
-implemented.
-
-## Qualification
-The workflow runs the same two-worker HTTP fabric test on Ubuntu x86_64 and ARM64.
-It checks registration, authenticated dispatch, FP4 vector correctness, pipeline
-execution, parallel reference experts, distributed shard placement and unsigned
-request rejection. Passing does not prove transformer speedup, model accuracy or
-arbitrary MoE checkpoint partitioning.
+rotation, durable leases, replicated registry state and controller election remain
+hardening tasks.
 
 ## Next gates
-Pin and benchmark llama.cpp RPC end-to-end; add live replica routing and health checks;
-integrate a real MoE checkpoint through an expert-aware runtime; verify shard hashes
-and resumable transfer using MatrixFlow content-addressed storage; replace reference
-kernels only after correctness and performance qualification; harden TLS, leases,
-reconnect and failover.
+Pin and benchmark llama.cpp RPC end-to-end; add a real expert-aware checkpoint adapter;
+load transferred checkpoint shards in the runtime; compare single-worker and distributed
+capacity/latency; replace reference kernels only after numerical and performance
+qualification; harden TLS, leases, reconnect and failover.
