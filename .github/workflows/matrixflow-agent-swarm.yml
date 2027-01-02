@@ -1,13 +1,8 @@
 name: MatrixFlow Eight-Agent CPU Swarm
 
 on:
-  push:
-    branches: [matrixflow-project-assistant-v1]
-    paths:
-      - "experiments/agent_assistant/terminal.py"
-      - "experiments/agent_assistant/swarm_worker.py"
-      - "experiments/agent_assistant/swarm_aggregate.py"
-      - ".github/workflows/matrixflow-agent-swarm.yml"
+  # Run the eight-runner cohort deliberately; code pushes must not launch
+  # surprise cohorts or consume runner minutes.
   workflow_dispatch:
     inputs:
       task:
