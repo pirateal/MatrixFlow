@@ -160,6 +160,14 @@ jobs:
           cat "$RUNNER_TEMP/assistant-health.json"
           grep -q '"public_access":true' "$RUNNER_TEMP/assistant-health.json"
 
+          # Exercise the real model-backed HTTP flow before exposing the dashboard:
+          # task plan, follow-up chat reply, project generation, and preview fetch.
+          echo "Running live model/chat/build qualification against local Ollama."
+          MATRIXFLOW_ASSISTANT_URL=http://127.0.0.1:8080 \
+            MATRIXFLOW_LIVE_TEST_TIMEOUT=600 \
+            PYTHONPATH=experiments/agent_assistant:experiments/agent_network \
+            python experiments/agent_assistant/test_live_e2e.py
+
           "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
             > "$RUNNER_TEMP/assistant-tunnel.log" 2>&1 &
           TUNNEL_PID=$!
