@@ -1,13 +1,13 @@
-# HyperCloud Meet
+# HyperCloud Meet — Open Guest Mode
 
-Mobile-first multi-user meeting lobby and WebRTC video rooms for MatrixFlow HyperCloud.
+A mobile-first public meeting lobby and browser WebRTC video rooms. Visitors open the website and are admitted as temporary guests automatically: no accounts, passwords, email addresses or registration.
 
-## Implemented
-- Account registration/login; PBKDF2-SHA256 password hashing and opaque server-side sessions.
-- SQLite persistence (WAL) for users, sessions and rooms.
-- Lobby, room creation, online presence, room chat and WebSocket signalling.
-- Browser peer-to-peer WebRTC audio/video, mute and camera controls.
-- Responsive phone/desktop interface and Docker Compose deployment.
+## Guest experience
+- Opening the website creates a random guest identity and immediately enters the Main lobby.
+- Share the website URL; anyone with it can enter the same open lobby.
+- Camera and microphone remain off until each visitor enables them.
+- Participants can create/join rooms, chat, and use browser peer-to-peer WebRTC.
+- Guest sessions expire after 12 hours. The app generates names automatically.
 
 ## Local run
 ```bash
@@ -17,19 +17,15 @@ python -m venv .venv
 pip install -r requirements.txt
 COOKIE_SECURE=false uvicorn app:app --host 0.0.0.0 --port 8080
 ```
-Open http://localhost:8080. Phone camera/microphone access requires HTTPS.
+Open http://localhost:8080. Camera/microphone access requires HTTPS on phones.
+
+## Networking and limits
+The initial build uses public STUN only. Some mobile carrier/NAT combinations require TURN; configure TURN_URLS and TURN_SHARED_SECRET for short-lived relay credentials. Rooms are capped at eight peers and use a peer-to-peer mesh, so bandwidth/CPU grows with each participant. Larger rooms need an SFU.
+
+## Public-access warning
+This is an open public lobby: anyone who knows the URL can join, see participant presence, send room chat, and attempt to join calls. Do not discuss confidential matters. There is no account-based identity, invite restriction, moderation, recording, or abuse reporting yet. Add rate limits, moderation, room controls and TURN before treating it as a public production service.
 
 ## HyperCloud deployment
-Deploy on a persistent Ubuntu x86-64 or ARM64 host with Docker Compose and durable disk:
-```bash
-docker compose up -d --build
-```
-Put a TLS reverse proxy in front of port 8080, preserve WebSocket upgrade headers, set COOKIE_SECURE=true, and retain the /data volume. Back up the SQLite database.
-
-## Video networking
-The initial browser mesh uses public STUN only. This is a development baseline, not reliable for every mobile carrier/NAT. Production requires a TURN relay (e.g. coturn) with short-lived credentials injected into ICE configuration. Mesh bandwidth/CPU grows with participants; rooms are capped at eight. Use an SFU for larger rooms.
-
-## Production hardening still required
-Add rate limiting, invite/email verification, password reset, abuse protections, room ownership/access control, moderation, TURN credentials and rotation, monitoring, and tested backups. Consider PostgreSQL before multi-instance deployment. Chat/signalling use authenticated TLS/WebSockets; WebRTC media uses DTLS-SRTP. No recording or verified end-to-end identity is implemented.
+A persistent Ubuntu x86-64 or ARM64 host with Docker Compose and durable storage is required for a stable service. The current GitHub Actions Quick Tunnel is temporary; its address and in-memory presence disappear when the runner ends, and its demo database is ephemeral. Use TLS, WebSocket upgrade support, a durable /data volume and backups for a persistent deployment.
 
 Health: GET /api/health.
