@@ -1,0 +1,47 @@
+name: MatrixFlow Remote Worker Pool Tests
+
+on:
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - "experiments/agent_assistant/server.py"
+      - "experiments/agent_assistant/worker_pool.py"
+      - "experiments/agent_assistant/worker_daemon.py"
+      - "experiments/agent_assistant/test_worker_*.py"
+      - "docs/assistant/index.html"
+      - ".github/workflows/matrixflow-worker-pool-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: experiments/agent_assistant:experiments/agent_network
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile controller and worker modules
+        run: |
+          python -m py_compile experiments/agent_assistant/server.py
+          python -m py_compile experiments/agent_assistant/worker_pool.py
+          python -m py_compile experiments/agent_assistant/worker_daemon.py
+      - name: Test leases, streaming and HTTP worker API
+        run: python -m unittest experiments.agent_assistant.test_worker_pool experiments.agent_assistant.test_worker_api experiments.agent_assistant.test_worker_daemon -v
+      - name: Validate dashboard JavaScript
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/dashboard.js"
+          from pathlib import Path
+          import re
+          page=Path("docs/assistant/index.html").read_text(encoding="utf-8")
+          assert "Remote agent terminal" in page
+          assert "/api/v1/agents/jobs" in page
+          scripts=re.findall(r"<script>(.*?)</script>",page,re.S)
+          assert len(scripts)==1
+          print(scripts[0])
+          PY
+          node --check "$RUNNER_TEMP/dashboard.js"

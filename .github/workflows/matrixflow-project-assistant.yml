@@ -1,0 +1,374 @@
+name: MatrixFlow Project Assistant — Open 30-Minute CPU Session
+
+on:
+  # Launching a live public session is normally explicit. A single dedicated
+  # sentinel path is also used for this one-time end-to-end swarm launch.
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - "experiments/agent_assistant/launch/EIGHT_AGENT_SESSION"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Ollama model tag to run on the CPU runner"
+        required: true
+        default: "deepseek-coder:1.3b"
+        type: string
+      duration_minutes:
+        description: "Open public dashboard lifetime (5-35 minutes)"
+        required: true
+        default: "30"
+        type: string
+      enable_swarm:
+        description: "Automatically launch eight specialist CPU workers"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: matrixflow-project-assistant-session
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile assistant and agent modules
+        env:
+          PYTHONPATH: experiments/agent_assistant:experiments/agent_network
+        run: |
+          python -m py_compile experiments/agent_assistant/server.py
+          python -m py_compile experiments/agent_assistant/worker_pool.py
+          python -m py_compile experiments/agent_assistant/worker_daemon.py
+          python -m py_compile experiments/agent_assistant/workspace.py
+          python -m py_compile experiments/agent_network/protocol.py
+          python -m py_compile experiments/agent_network/tool_calls.py
+          python -m py_compile experiments/agent_network/tool_catalog.py
+          python -m py_compile experiments/agent_network/public_tools.py
+      - name: Run assistant task, policy, rate-limit and API tests
+        env:
+          PYTHONPATH: experiments/agent_assistant:experiments/agent_network
+        run: python -m unittest discover -s experiments/agent_assistant -p 'test_*.py' -v
+      - name: Validate dashboard JavaScript
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/assistant.js"
+          from pathlib import Path
+          import re
+          page = Path("docs/assistant/index.html").read_text(encoding="utf-8")
+          assert "OPEN PUBLIC TEST SESSION" in page
+          assert "SpeechRecognition" in page and "speechSynthesis" in page
+          assert "accessToken" not in page
+          scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+          assert len(scripts) == 1
+          print(scripts[0])
+          PY
+          node --check "$RUNNER_TEMP/assistant.js"
+
+  launch:
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    steps:
+      - name: Checkout MatrixFlow
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate session configuration
+        env:
+          MODEL_INPUT: ${{ inputs.model }}
+          DURATION_INPUT: ${{ inputs.duration_minutes }}
+        run: |
+          set -euo pipefail
+          MODEL="${MODEL_INPUT:-deepseek-coder:1.3b}"
+          DURATION="${DURATION_INPUT:-30}"
+          [[ "$MODEL" =~ ^[A-Za-z0-9._:-]+$ ]] || { echo "Invalid model tag"; exit 1; }
+          [[ "$DURATION" =~ ^[0-9]+$ ]] || { echo "Duration must be numeric"; exit 1; }
+          (( DURATION >= 5 && DURATION <= 35 )) || { echo "Duration must be between 5 and 35 minutes"; exit 1; }
+          echo "MATRIXFLOW_MODEL=$MODEL" >> "$GITHUB_ENV"
+          echo "MATRIXFLOW_SESSION_MINUTES=$DURATION" >> "$GITHUB_ENV"
+
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama --version
+
+      - name: Start local CPU-only model runtime
+        env:
+          CUDA_VISIBLE_DEVICES: "-1"
+          HIP_VISIBLE_DEVICES: "-1"
+          ROCR_VISIBLE_DEVICES: "-1"
+          OLLAMA_HOST: "127.0.0.1:11434"
+          OLLAMA_NUM_PARALLEL: "1"
+          OLLAMA_MAX_LOADED_MODELS: "1"
+          OLLAMA_KEEP_ALIVE: "15m"
+        run: |
+          set -euo pipefail
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/ollama.pid"
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          echo "Pulling CPU model: $MATRIXFLOW_MODEL"
+          ollama pull "$MATRIXFLOW_MODEL"
+          curl -fsS http://127.0.0.1:11434/api/chat \
+            -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$MATRIXFLOW_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly CPU_READY\"}],\"stream\":false}" \
+            > "$RUNNER_TEMP/model-warmup.json"
+          cat "$RUNNER_TEMP/model-warmup.json" | python -c 'import json,sys; d=json.load(sys.stdin); print("MODEL_WARMUP_OK", d.get("message",{}).get("content","")[:80])'
+          echo "Ollama is running with GPU visibility disabled."
+
+      - name: Install Cloudflare Tunnel client
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o "$RUNNER_TEMP/cloudflared"
+          chmod +x "$RUNNER_TEMP/cloudflared"
+          "$RUNNER_TEMP/cloudflared" --version
+
+      - name: Start open MatrixFlow assistant and Cloudflare Quick Tunnel
+        env:
+          OLLAMA_HOST: "http://127.0.0.1:11434"
+          MATRIXFLOW_ASSISTANT_PUBLIC_MODE: "1"
+          PYTHONPATH: experiments/agent_assistant:experiments/agent_network
+        shell: bash
+        run: |
+          set -euo pipefail
+          WORKER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(36))')"
+          echo "::add-mask::$WORKER_TOKEN"
+          MATRIXFLOW_WORKER_TOKEN="$WORKER_TOKEN" \
+            MATRIXFLOW_ASSISTANT_PUBLIC_MODE=1 \
+            OLLAMA_HOST="$OLLAMA_HOST" \
+            MATRIXFLOW_MODEL="$MATRIXFLOW_MODEL" \
+            python experiments/agent_assistant/server.py \
+              --host 127.0.0.1 --port 8080 \
+              --database "$RUNNER_TEMP/matrixflow-assistant.sqlite3" \
+              > "$RUNNER_TEMP/assistant-server.log" 2>&1 &
+          ASSISTANT_PID=$!
+          echo "$ASSISTANT_PID" > "$RUNNER_TEMP/assistant.pid"
+
+          READY=0
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8080/api/v1/health > "$RUNNER_TEMP/assistant-health.json"; then READY=1; break; fi
+            sleep 1
+          done
+          if [ "$READY" != "1" ]; then cat "$RUNNER_TEMP/assistant-server.log"; exit 1; fi
+          cat "$RUNNER_TEMP/assistant-health.json"
+          grep -q '"public_access":true' "$RUNNER_TEMP/assistant-health.json"
+
+          # Exercise the real model-backed HTTP flow before exposing the dashboard:
+          # task plan, follow-up chat reply, project generation, and preview fetch.
+          echo "Running live model/chat/build qualification against local Ollama."
+          MATRIXFLOW_ASSISTANT_URL=http://127.0.0.1:8080 \
+            MATRIXFLOW_LIVE_TEST_TIMEOUT=600 \
+            PYTHONPATH=experiments/agent_assistant:experiments/agent_network \
+            python experiments/agent_assistant/test_live_e2e.py
+
+          "$RUNNER_TEMP/cloudflared" tunnel --url http://127.0.0.1:8080 --no-autoupdate \
+            > "$RUNNER_TEMP/assistant-tunnel.log" 2>&1 &
+          TUNNEL_PID=$!
+          echo "$TUNNEL_PID" > "$RUNNER_TEMP/tunnel.pid"
+
+          DASH_URL=""
+          for attempt in $(seq 1 90); do
+            DASH_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.trycloudflare\.com' "$RUNNER_TEMP/assistant-tunnel.log" | head -n 1 || true)"
+            if [ -n "$DASH_URL" ]; then break; fi
+            sleep 1
+          done
+          if [ -z "$DASH_URL" ]; then cat "$RUNNER_TEMP/assistant-tunnel.log"; exit 1; fi
+
+          # Do not publish a Quick Tunnel hostname until the public Cloudflare edge
+          # can reach the local assistant and return the dashboard successfully.
+          PUBLIC_READY=0
+          for attempt in $(seq 1 60); do
+            if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/api/v1/health" > "$RUNNER_TEMP/public-health.json"; then
+              if grep -q '"public_access":true' "$RUNNER_TEMP/public-health.json"; then
+                if curl --connect-timeout 5 --max-time 10 -fsS "$DASH_URL/" -o "$RUNNER_TEMP/public-dashboard.html" &&
+                   grep -q 'MatrixFlow' "$RUNNER_TEMP/public-dashboard.html"; then
+                  PUBLIC_READY=1
+                  break
+                fi
+              fi
+            fi
+            sleep 2
+          done
+          if [ "$PUBLIC_READY" != "1" ]; then
+            echo "Cloudflare tunnel hostname was allocated but public health verification failed."
+            echo "--- Assistant server log ---"
+            cat "$RUNNER_TEMP/assistant-server.log"
+            echo "--- Cloudflare tunnel log ---"
+            cat "$RUNNER_TEMP/assistant-tunnel.log"
+            exit 1
+          fi
+          echo "PUBLIC_DASHBOARD_HEALTH_CHECK_PASSED $DASH_URL"
+
+          {
+            echo "## MatrixFlow Project Assistant is live — no login"
+            echo ""
+            echo "**OPEN DASHBOARD:** $DASH_URL"
+            echo ""
+            echo "- Access: public, no login, no token."
+            echo "- Runner: GitHub-hosted Ubuntu 24.04."
+            echo "- Model: $MATRIXFLOW_MODEL (Ollama, GPU visibility disabled)."
+            echo "- Session: $MATRIXFLOW_SESSION_MINUTES minutes."
+            echo "- Safety: bounded static HTML/CSS/JS workspace; no shell, outbound preview network or GitHub writes."
+            echo "- Limits: per-IP rate caps; maximum four task creations per 10 minutes and three queued/planning tasks globally."
+            echo "- Privacy: anyone with the link can read and submit tasks. Do not enter secrets or private project data."
+            echo "- This temporary Cloudflare Quick Tunnel expires when the runner ends."
+            echo ""
+            echo "### Remote worker pool"
+            echo "- Worker workflow: `.github/workflows/matrixflow-remote-workers.yml` (Run workflow)."
+            echo "- Controller URL input: $DASH_URL"
+            echo "- Worker enrolment token (copy into the worker workflow input): `$WORKER_TOKEN`"
+            echo "- The token is masked from runner logs. Treat it as a temporary credential; anyone holding it can attach workers."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          GH_TOKEN="${{ github.token }}" gh pr comment 594 --repo "$GITHUB_REPOSITORY" --body "OPEN DASHBOARD (no login): $DASH_URL | Run: $GITHUB_RUN_ID | Model: $MATRIXFLOW_MODEL (CPU only) | Duration: $MATRIXFLOW_SESSION_MINUTES minutes. Public link: anyone who has it can view and submit tasks; do not enter secrets/private data. Includes bounded static project builder; no shell or GitHub writes."
+          python - "$RUNNER_TEMP/matrixflow-worker-connection.json" "$DASH_URL" "$WORKER_TOKEN" <<'PY'
+          import json,os,sys,time
+          path,url,token=sys.argv[1:]
+          duration=int(os.environ.get("MATRIXFLOW_SESSION_MINUTES","30"))
+          with open(path,"w",encoding="utf-8") as f:
+              json.dump({"controller_url":url,"worker_token":token,"created_at":time.time(),
+                         "expires_at":time.time()+duration*60},f)
+          PY
+          echo "MATRIXFLOW_ASSISTANT_DASHBOARD_READY $DASH_URL"
+
+      - name: Publish temporary worker connection artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/matrixflow-worker-connection.json
+          retention-days: 1
+
+      - name: Keep controller session alive
+        env:
+          SESSION_MINUTES: ${{ inputs.duration_minutes }}
+        run: |
+          DURATION="${SESSION_MINUTES:-30}"
+          sleep "$((DURATION * 60))"
+
+      - name: Stop local services
+        if: always()
+        run: |
+          for f in "$RUNNER_TEMP/assistant.pid" "$RUNNER_TEMP/tunnel.pid" "$RUNNER_TEMP/ollama.pid"; do
+            if [ -f "$f" ]; then kill "$(cat "$f")" 2>/dev/null || true; fi
+          done
+
+  worker:
+    name: "Remote ${{ matrix.agent.id }} · ${{ matrix.agent.role }}"
+    if: ${{ github.event_name == 'push' || inputs.enable_swarm == true }}
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        agent:
+          - { id: "agent-01", role: "systems architect", model: "deepseek-coder:1.3b" }
+          - { id: "agent-02", role: "performance engineer", model: "deepseek-coder:1.3b" }
+          - { id: "agent-03", role: "Python implementation specialist", model: "phi3:mini" }
+          - { id: "agent-04", role: "distributed systems specialist", model: "llama3.2:3b" }
+          - { id: "agent-05", role: "security reviewer", model: "granite3.1-dense:2b" }
+          - { id: "agent-06", role: "testing and QA engineer", model: "qwen2.5:1.5b" }
+          - { id: "agent-07", role: "user interface engineer", model: "gemma2:2b" }
+          - { id: "agent-08", role: "independent critic", model: "smollm2:1.7b" }
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      HIP_VISIBLE_DEVICES: "-1"
+      ROCR_VISIBLE_DEVICES: "-1"
+      OLLAMA_HOST: "http://127.0.0.1:11434"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "15m"
+      MATRIXFLOW_WORKER_ID: ${{ matrix.agent.id }}
+      MATRIXFLOW_WORKER_ROLE: ${{ matrix.agent.role }}
+      SWARM_MODEL: ${{ matrix.agent.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and warm the CPU-only specialist model
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull "$SWARM_MODEL"
+          curl -fsS http://127.0.0.1:11434/api/chat -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$SWARM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply CPU_READY\"}],\"stream\":false}" >/dev/null
+      - name: Wait for the live controller connection artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPOSITORY: ${{ github.repository }}
+          GH_RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,os,time,urllib.request
+          url="https://api.github.com/repos/%s/actions/runs/%s/artifacts"%(os.environ["GH_REPOSITORY"],os.environ["GH_RUN_ID"])
+          headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json"}
+          for attempt in range(180):
+              req=urllib.request.Request(url,headers=headers)
+              with urllib.request.urlopen(req,timeout=15) as response: data=json.load(response)
+              found=next((a for a in data.get("artifacts",[]) if a.get("name")=="matrixflow-controller-worker-connection" and not a.get("expired")),None)
+              if found:
+                  print("MATRIXFLOW_CONTROLLER_ARTIFACT_READY",found["id"])
+                  break
+              time.sleep(5)
+          else:
+              raise SystemExit("Controller connection artifact did not appear within 15 minutes.")
+          PY
+      - name: Download the temporary controller connection
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/matrixflow-controller-connection
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Configure authenticated worker connection
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/matrixflow-controller-connection/matrixflow-worker-connection.json" <<'PY'
+          import json,os,sys,time
+          with open(sys.argv[1],encoding="utf-8") as f: data=json.load(f)
+          token=data["worker_token"]; url=data["controller_url"]
+          remaining=int((float(data["expires_at"])-time.time())/60)
+          if remaining<1: raise SystemExit("Controller session has already expired.")
+          print("::add-mask::"+token)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write("MATRIXFLOW_CONTROLLER_URL="+url+"\n")
+              f.write("MATRIXFLOW_WORKER_TOKEN="+token+"\n")
+              f.write("WORKER_MINUTES="+str(min(35,remaining))+"\n")
+          print("WORKER_CONNECTION_CONFIGURED",{"controller":url,"remaining_minutes":remaining})
+          PY
+      - name: Register and serve remote jobs over authenticated HTTPS
+        run: |
+          set -euo pipefail
+          python experiments/agent_assistant/worker_daemon.py \
+            --url "$MATRIXFLOW_CONTROLLER_URL" \
+            --worker-id "$MATRIXFLOW_WORKER_ID" \
+            --role "$MATRIXFLOW_WORKER_ROLE" \
+            --model "$SWARM_MODEL" \
+            --minutes "$WORKER_MINUTES"

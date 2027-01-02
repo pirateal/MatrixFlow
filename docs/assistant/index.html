@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07121d">
+<title>MatrixFlow · Project Assistant</title>
+<style>
+:root{color-scheme:dark;--bg:#07121d;--panel:#0d1d2a;--panel2:#102638;--line:#214257;--ink:#e9f5fc;--muted:#91aabb;--cyan:#4de0ec;--green:#65e6a4;--amber:#ffd078;--red:#ff7886;--violet:#b8a0ff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 55% -20%,#17415a 0,transparent 48%),var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}button,input,textarea,select{font:inherit}button{cursor:pointer}.top{position:sticky;top:0;z-index:8;background:#07121deb;backdrop-filter:blur(16px);border-bottom:1px solid var(--line);padding:12px 18px;display:flex;justify-content:space-between;align-items:center;gap:12px}.brand{font-weight:850;letter-spacing:.12em;font-size:13px}.tag{color:var(--muted);font-size:11px}.status{border:1px solid var(--line);border-radius:99px;padding:5px 10px;color:var(--amber);font-size:10px;white-space:nowrap}.shell{max-width:1560px;margin:auto;padding:16px 18px 60px}.hero{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin:9px 0 15px}.hero h1{font-size:clamp(24px,4vw,34px);line-height:1.1;margin:3px 0 7px}.eyebrow{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--cyan);font-weight:750}.muted{color:var(--muted)}.warn{color:var(--amber)}.ok{color:var(--green)}.bad{color:var(--red)}.grid{display:grid;gap:12px}.resources{grid-template-columns:repeat(5,minmax(0,1fr));margin:13px 0}.layout{grid-template-columns:270px minmax(380px,1fr) 330px;align-items:start}.card{background:linear-gradient(145deg,#102637,#0a1926);border:1px solid var(--line);border-radius:15px;padding:14px;min-width:0}.card h2{font-size:14px;margin:0 0 10px}.metric{font-size:clamp(20px,3vw,28px);font-weight:850;letter-spacing:-.04em;margin:4px 0}.label{color:var(--muted);font-size:10px;letter-spacing:.12em;text-transform:uppercase}.btn{background:#12364a;color:var(--ink);border:1px solid #2b627a;border-radius:10px;padding:9px 12px}.btn.primary{background:#0c5361;border-color:#2b9aa7}.btn.ghost{background:transparent;border-color:var(--line)}.btn.danger{background:#381d29;border-color:#71404a}.btn:disabled{opacity:.45;cursor:not-allowed}.field{width:100%;background:#071722;border:1px solid var(--line);border-radius:10px;color:var(--ink);padding:11px;outline:none}.field:focus{border-color:var(--cyan)}textarea.field{min-height:98px;resize:vertical}.stack{display:grid;gap:9px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1;min-width:0}.chip{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:3px 8px;font-size:10px;color:var(--muted);margin:1px}.tasklist{display:grid;gap:7px;max-height:530px;overflow:auto}.taskitem{width:100%;text-align:left;background:#081925;border:1px solid var(--line);border-radius:10px;padding:10px;color:var(--ink)}.taskitem.active{border-color:var(--cyan);background:#103143}.taskitem strong{display:block;font-size:12px;line-height:1.35}.taskitem small{color:var(--muted);font-size:10px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);margin-right:6px}.dot.good{background:var(--green)}.dot.fail{background:var(--red)}.conversation{height:320px;overflow:auto;border:1px solid var(--line);border-radius:11px;background:#06131d;padding:10px}.bubble{padding:9px 11px;border-radius:10px;margin:7px 0;max-width:95%;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.user{background:#123e4b;margin-left:auto}.bubble.assistant{background:#102a3b}.bubble.system{background:#211f34;color:#d4c9ff;font-size:11px}.plan{display:grid;gap:10px}.subtask{padding:11px;border:1px solid var(--line);border-radius:11px;background:#091b29}.subtask h3{margin:0 0 5px;font-size:13px}.subtask ul{margin:6px 0 2px 17px;padding:0;color:#c7dae6;font-size:12px}.subtask li{margin:3px 0}.section{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}.timeline{display:grid;gap:8px;max-height:570px;overflow:auto}.event{border-left:2px solid #2c6178;padding:2px 0 4px 10px}.event.error{border-left-color:var(--red)}.event.warning{border-left-color:var(--amber)}.event strong{font-size:11px}.event time{color:var(--muted);font-size:10px;float:right}.event pre{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:10px/1.5 ui-monospace,monospace;color:#b5d1e0;max-height:150px;overflow:auto}.bar{height:6px;background:#193445;border-radius:9px;overflow:hidden;margin-top:5px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--green));width:0}.gate{max-width:510px;margin:12vh auto;padding:20px}.notice{border:1px solid #66512c;background:#292313;color:#f6d99b;padding:10px;border-radius:10px;font-size:11px}.notice.good{border-color:#1d654a;background:#0c2b24;color:#a4f2c7}.hidden{display:none!important}.tiny{font-size:10px}.mono{font-family:ui-monospace,monospace}.pill{border:1px solid var(--line);padding:3px 7px;border-radius:7px;font-size:10px;color:var(--muted)}.foot{text-align:center;color:var(--muted);font-size:10px;padding:18px}.voice{display:flex;gap:7px;align-items:center}.toggle{accent-color:#4de0ec}.toolresult{padding:9px;background:#061722;border:1px solid var(--line);border-radius:9px;margin:7px 0}.toolresult pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;font:10px/1.5 ui-monospace,monospace}.agent-terminal{display:grid;grid-template-columns:minmax(180px,250px) 1fr;gap:12px}.terminal-output{height:300px;overflow:auto;background:#04111a;border:1px solid var(--line);border-radius:10px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 ui-monospace,monospace;color:#c5f3e3}.agent-list{display:grid;gap:6px}.agent-row{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:6px 0;font-size:11px}@media(max-width:700px){.agent-terminal{grid-template-columns:1fr}}
+@media(max-width:1120px){.layout{grid-template-columns:240px minmax(320px,1fr)}.rightcol{grid-column:1/-1}.timeline{max-height:260px}.resources{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:700px){.shell{padding:10px}.top{padding:10px}.layout{grid-template-columns:1fr}.leftcol,.rightcol{grid-column:auto}.resources{grid-template-columns:repeat(2,minmax(0,1fr))}.hero{flex-direction:column}.conversation{height:270px}.tasklist{max-height:260px}.metric{font-size:23px}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div><div class="brand">◈ MATRIXFLOW / PROJECT ASSISTANT</div><div class="tag">CPU-first agent · transparent task planning · observable tools</div></div>
+ <div class="row"><span id="runnerStatus" class="status">CONNECTING</span><span id="agentStatus" class="status">AGENT UNKNOWN</span></div>
+</header>
+<main id="app" class="shell">
+ <div class="hero">
+  <div><div class="eyebrow">Live agent interview and workbench</div><h1>Give it a task. Watch how it thinks.</h1><div class="muted">Every model request, planned step, public lookup and result is recorded below. The assistant can plan tasks and generate bounded static web projects. It cannot run shell commands or modify GitHub.</div></div>
+  <div class="row"><span class="chip">Ollama · CPU only</span><span class="chip">No hidden shell access</span><button id="refreshBtn" class="btn ghost">↻ Refresh</button></div>
+ </div>
+ <div class="notice" style="margin:12px 0 14px"><b>OPEN PUBLIC TEST SESSION — NO LOGIN.</b> Anyone with this web address can view tasks and submit prompts while the runner is online. Remote-agent terminal prompts and replies are also visible to dashboard visitors. Do not enter passwords, API keys, personal information, private source code or confidential project details. Project generation is limited to static HTML/CSS/JS files in an isolated temporary workspace. No shell commands or GitHub writes are available. The link is temporary and the session ends automatically.</div>
+ <div class="grid resources">
+  <div class="card"><div class="label">Runner CPU</div><div class="metric" id="cpuCount">—</div><div class="muted tiny" id="cpuLoad">Load average —</div></div>
+  <div class="card"><div class="label">Memory</div><div class="metric" id="memoryUsed">—</div><div class="muted tiny" id="memoryTotal">—</div><div class="bar"><i id="memoryBar"></i></div></div>
+  <div class="card"><div class="label">Disk free</div><div class="metric" id="diskFree">—</div><div class="muted tiny" id="diskTotal">—</div></div>
+  <div class="card"><div class="label">Local model</div><div class="metric" style="font-size:16px" id="modelName">—</div><div class="muted tiny" id="modelReachable">Checking runtime</div></div>
+  <div class="card"><div class="label">Active tasks</div><div class="metric" id="taskCount">—</div><div class="muted tiny" id="runnerUptime">Runner uptime —</div></div>
+ </div>
+ <div class="grid layout">
+  <aside class="leftcol card stack">
+   <div class="row"><h2 class="grow">Your tasks</h2><button id="newTaskBtn" class="btn primary">+ New</button></div>
+   <div id="taskList" class="tasklist"><div class="muted tiny">Connect to load tasks.</div></div>
+   <div class="section stack">
+    <div class="label">New project task</div>
+    <textarea id="newPrompt" class="field" placeholder="Describe the project, problem or goal. The assistant will turn it into a plan and identify questions."></textarea>
+    <label class="tiny muted"><input id="allowPublicTools" class="toggle" type="checkbox"> Allow read-only public tools for this task (external queries)</label>
+    <button id="submitTask" class="btn primary">Send task to assistant</button>
+    <div class="muted tiny">Public tools are off by default. The agent plans first and will not execute project changes in this milestone.</div>
+   </div>
+  </aside>
+  <section class="maincol card stack">
+   <div class="row"><div class="grow"><div class="eyebrow">Interview room</div><h2 id="taskTitle" style="margin:2px 0">Select or create a task</h2><span id="taskState" class="chip">No task selected</span></div><div class="voice"><button id="micBtn" class="btn ghost" title="Speak your message">🎙 Speak</button><button id="stopVoiceBtn" class="btn ghost" title="Stop voice">■</button></div></div>
+   <div id="voiceNote" class="notice">Voice input requires browser microphone permission. Recognition support varies; some browsers send audio to a remote speech service. Text-to-speech uses your device's speech synthesis.</div>
+   <div class="row"><label class="tiny muted"><input id="ttsToggle" class="toggle" type="checkbox"> Speak assistant replies</label><span id="voiceState" class="tiny muted">Voice idle</span><span class="grow"></span><label class="tiny muted"><input id="verboseToggle" class="toggle" type="checkbox" checked> Verbose trace</label></div>
+   <div id="conversation" class="conversation"><div class="muted tiny">Create a task to begin the interview.</div></div>
+   <div class="row"><textarea id="chatInput" class="field grow" style="min-height:66px" placeholder="Ask a follow-up, challenge an assumption, or tell it how to revise its plan…" disabled></textarea><button id="sendChat" class="btn primary" disabled>Send</button></div>
+   <div id="planPanel" class="section hidden">
+    <div class="row"><h2 class="grow">Proposed task breakdown</h2><span id="planBadge" class="chip">Awaiting review</span></div>
+    <p class="muted tiny" id="planSummary"></p>
+    <div id="assumptions"></div>
+    <div id="subtasks" class="plan"></div>
+    <div id="questions"></div>
+    <div id="criteria"></div>
+    <div id="risks"></div>
+    <div id="toolResults"></div>
+    <div class="row"><button id="approvePlan" class="btn primary">Accept this breakdown</button><button id="cancelTask" class="btn danger">Cancel task</button></div>
+    <div class="notice">Accepting the breakdown records your approval only. Project generation is a separate bounded action below.</div>
+   </div>
+   <div id="workspacePanel" class="section">
+    <div class="row"><h2 class="grow">Project workspace</h2><span class="chip" id="workspaceState">Ready</span></div>
+    <p class="muted tiny">Generate a static website or browser demo. Files are confined to this task's temporary workspace. No shell commands, external network access, or GitHub writes.</p>
+    <textarea id="buildPrompt" class="field" placeholder="Describe what to build or regenerate, e.g. an interactive 3D solar system with orbiting planets, labels and controls…"></textarea>
+    <div class="row"><button id="buildProject" class="btn primary">Build / regenerate project</button><span class="tiny muted" id="buildHint">Up to 8 files · 256 KiB total</span></div>
+    <div class="label section">Generated files</div><div id="workspaceFiles" class="muted tiny">No project files yet.</div>
+    <div class="row section"><strong class="grow">Live preview</strong><a id="previewOpen" class="btn ghost" target="_blank" rel="noopener" href="#" style="pointer-events:none;opacity:.5">Open preview ↗</a></div>
+    <iframe id="projectPreview" title="Generated project preview" sandbox="allow-scripts" referrerpolicy="no-referrer" style="width:100%;height:440px;border:1px solid var(--line);border-radius:12px;background:#fff" src="about:blank"></iframe>
+   </div>
+  </section>
+  <aside class="rightcol card stack">
+   <div class="row"><h2 class="grow">Execution trace</h2><span id="eventCount" class="chip">0 events</span></div>
+   <div id="timeline" class="timeline"><div class="muted tiny">Events will appear here as the assistant works.</div></div>
+   <div class="section stack">
+    <h2>Runner identity</h2>
+    <div class="node"><span class="muted tiny">Host</span><b class="tiny" id="hostname">—</b></div>
+    <div class="node"><span class="muted tiny">Architecture</span><b class="tiny" id="architecture">—</b></div>
+    <div class="node"><span class="muted tiny">OS / Python</span><b class="tiny" id="osInfo">—</b></div>
+    <div class="node"><span class="muted tiny">Process RSS</span><b class="tiny" id="rss">—</b></div>
+   </div>
+   <div class="section">
+    <h2>Honesty boundaries</h2>
+    <div class="muted tiny">1. The model proposes; the dispatcher validates.</div>
+    <div class="muted tiny">2. Only allowlisted public read tools can run automatically.</div>
+    <div class="muted tiny">3. Every provider call is recorded with its inputs and result.</div>
+    <div class="muted tiny">4. Project writes are confined to static files under this task's workspace; no shell or GitHub-write tool exists.</div>
+    <div class="muted tiny">5. A plan is not evidence of implementation; inspect the generated preview and files.</div>
+   </div>
+  </aside>
+ </div>
+ <section class="card stack" style="margin-top:14px">
+  <div class="row"><h2 class="grow">Remote agent terminal</h2><span id="poolState" class="chip">Checking worker pool…</span><button id="refreshAgents" class="btn ghost">↻ Agents</button></div>
+  <p class="muted tiny">Choose one registered CPU worker and send it a prompt. Its tokens are relayed through the controller and appear here as they arrive. Workers connect outbound over authenticated HTTPS; they do not need inbound ports or Tailscale.</p>
+  <div class="agent-terminal">
+   <div class="stack">
+    <label class="label" for="agentSelect">Available agent</label>
+    <select id="agentSelect" class="field"><option value="">Waiting for workers…</option></select>
+    <div id="agentList" class="agent-list"><div class="muted tiny">No worker has registered yet.</div></div>
+    <div class="notice">This terminal is for model conversation only. It does not execute shell commands, access your local files, or write to GitHub.</div>
+   </div>
+   <div class="stack">
+    <pre id="agentOutput" class="terminal-output">Remote agent output will appear here. Start the worker workflow to connect agents.</pre>
+    <textarea id="agentPrompt" class="field" rows="3" placeholder="Ask the selected specialist agent a question…"></textarea>
+    <div class="row"><button id="sendAgentPrompt" class="btn primary">Send to agent</button><button id="clearAgentContext" class="btn ghost">Clear conversation</button><span id="agentJobState" class="tiny muted">Idle</span></div>
+   </div>
+  </div>
+ </section>
+ <div class="foot">MatrixFlow Project Assistant · temporary Cloudflare Quick Tunnel · SQLite WAL task/event history on this runner · session ends when the GitHub runner stops.</div>
+</main>
+<script>
+(() => {
+ const $ = id => document.getElementById(id);
+ let selectedTask = null;
+ let currentTask = null;
+ let lastSpokenMessageId = null;
+ let pollHandle = null;
+ let recognition = null;
+ let lastEventCount = 0;
+ let activeRemoteJob = null;
+ let remoteChunkCursor = 0;
+ let remotePollTimer = null;
+ let remoteJobBusy = false;
+ let activeRemoteWorker = null;
+ let activeRemotePrompt = "";
+ const remoteHistories = Object.create(null);
+ const remoteTranscripts = Object.create(null);
+ const api = async (path, options={}) => {
+  const headers = Object.assign({"Content-Type":"application/json"},options.headers||{});
+  const response = await fetch(path,Object.assign({},options,{headers,cache:"no-store"}));
+  const data = await response.json().catch(()=>({error:"Invalid server response"}));
+  if(!response.ok) throw new Error(data.error || ("HTTP "+response.status));
+  return data;
+ };
+ const fmtBytes = n => n==null ? "—" : (n/1024**3).toFixed(1)+" GB";
+ const fmtDuration = n => {n=Math.max(0,Number(n)||0);const h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=Math.floor(n%60);return h+"h "+m+"m "+s+"s"};
+ const el = (tag,cls,text) => {const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=String(text);return n};
+ function showApp(){ $("app").classList.remove("hidden"); }
+ function clearChildren(node){while(node.firstChild)node.removeChild(node.firstChild)}
+ function renderResources(s){
+  const r=s.runner||{},m=r.memory||{},d=r.disk||{},model=s.model||{};
+  $("cpuCount").textContent=r.logical_cpus??"—";
+  $("cpuLoad").textContent="Load average "+(r.load_average_1_5_15||["—"]).map(x=>Number(x).toFixed(2)).join(" / ");
+  $("memoryUsed").textContent=fmtBytes(m.used_bytes);
+  $("memoryTotal").textContent="of "+fmtBytes(m.total_bytes);
+  $("memoryBar").style.width=m.total_bytes?Math.min(100,(m.used_bytes/m.total_bytes)*100)+"%":"0%";
+  $("diskFree").textContent=fmtBytes(d.free_bytes);
+  $("diskTotal").textContent="of "+fmtBytes(d.total_bytes);
+  $("modelName").textContent=model.name||"—";
+  $("modelReachable").textContent=model.reachable?"Ollama reachable · CPU-only":"Ollama not reachable";
+  $("modelReachable").className="muted tiny "+(model.reachable?"ok":"warn");
+  $("taskCount").textContent=Object.values(s.tasks||{}).reduce((a,b)=>a+b,0);
+  $("runnerUptime").textContent="Uptime "+fmtDuration(r.uptime_seconds);
+  $("hostname").textContent=r.hostname||"—";
+  $("architecture").textContent=r.architecture||"—";
+  $("osInfo").textContent=(r.os||"—")+" · Python "+(r.python||"—");
+  $("rss").textContent=fmtBytes(r.process_rss_bytes);
+  $("runnerStatus").textContent="RUNNER ONLINE";
+  $("runnerStatus").className="status ok";
+  $("agentStatus").textContent=model.reachable?"LOCAL MODEL READY":"MODEL OFFLINE";
+  $("agentStatus").className="status "+(model.reachable?"ok":"warn");
+ }
+ function renderTaskList(tasks){
+  const list=$("taskList");clearChildren(list);
+  if(!tasks.length){list.append(el("div","muted tiny","No tasks yet. Create one to start the interview."));return;}
+  for(const task of tasks){
+   const b=el("button","taskitem"+(task.id===selectedTask?" active":""));
+   const title=el("strong","",task.title);
+   const meta=el("small","",task.status+" · public tools "+(task.allow_public_tools?"on":"off")+" · "+new Date(task.updated_at).toLocaleString());
+   b.append(title,meta);b.onclick=()=>selectTask(task.id);list.append(b);
+  }
+ }
+ function renderMessages(messages){
+  const box=$("conversation");clearChildren(box);
+  if(!messages.length){box.append(el("div","muted tiny","No conversation messages yet."));return;}
+  for(const msg of messages){
+   const bubble=el("div","bubble "+(msg.role==="user"?"user":"assistant"));
+   bubble.textContent=(msg.role==="user"?"YOU":"ASSISTANT")+" · "+new Date(msg.created_at).toLocaleTimeString()+"\n"+msg.content;
+   box.append(bubble);
+  }
+  box.scrollTop=box.scrollHeight;
+ }
+ function addSection(container,title,items){
+  if(!items||!items.length)return;
+  const block=el("div","section");block.append(el("div","label",title));
+  const ul=el("ul","");for(const item of items)ul.append(el("li","",item));
+  block.append(ul);container.append(block);
+ }
+ function renderPlan(task){
+  const plan=task.plan;
+  $("planPanel").classList.toggle("hidden",!plan);
+  if(!plan)return;
+  $("planSummary").textContent=plan.summary||"";
+  $("planBadge").textContent=task.status==="approved"?"Accepted":task.status==="awaiting_approval"?"Awaiting your review":task.status;
+  $("approvePlan").disabled=task.status!=="awaiting_approval";
+  clearChildren($("subtasks"));
+  (plan.subtasks||[]).forEach((sub,i)=>{
+   const card=el("div","subtask");
+   const header=el("div","row");header.append(el("h3","grow",(i+1)+". "+sub.title),el("span","chip","Risk: "+sub.risk));card.append(header);
+   card.append(el("p","muted tiny",sub.purpose));
+   const s=el("div","label","Steps");card.append(s);
+   const ul=el("ul","");(sub.steps||[]).forEach(x=>ul.append(el("li","",x)));card.append(ul);
+   const criteria=el("div","label","Acceptance criteria");card.append(criteria);
+   const cl=el("ul","");(sub.acceptance_criteria||[]).forEach(x=>cl.append(el("li","",x)));card.append(cl);
+   $("subtasks").append(card);
+  });
+  clearChildren($("assumptions"));addSection($("assumptions"),"Assumptions",plan.assumptions);
+  clearChildren($("questions"));addSection($("questions"),"Questions for you",plan.questions);
+  clearChildren($("criteria"));addSection($("criteria"),"Overall done when",plan.acceptance_criteria);
+  clearChildren($("risks"));addSection($("risks"),"Risks",plan.risks);
+  const tools=$("toolResults");clearChildren(tools);
+  if((plan.tool_results||[]).length){
+   tools.append(el("div","label section","Read-only public tool results"));
+   (plan.tool_results||[]).forEach(result=>{
+    const card=el("div","toolresult");card.append(el("strong","tiny",(result.status||"")+" · "+result.name));
+    const pre=el("pre","",JSON.stringify(result.output||result.error,null,2));card.append(pre);tools.append(card);
+   });
+  }
+ }
+ function renderEvents(events){
+  const box=$("timeline");clearChildren(box);
+  $("eventCount").textContent=events.length+" events";
+  if(!events.length){box.append(el("div","muted tiny","No events recorded."));return;}
+  for(const event of events.slice().reverse()){
+   const item=el("div","event "+(event.level==="error"?"error":event.level==="warning"?"warning":""));
+   const head=el("div","");
+   head.append(el("strong","",event.event));
+   const time=el("time","",new Date(event.created_at).toLocaleTimeString());head.append(time);item.append(head);
+   if($("verboseToggle").checked){
+    const pre=el("pre","",JSON.stringify(event.details,null,2));item.append(pre);
+   }
+   box.append(item);
+  }
+ }
+ async function refreshAgents(){
+  try{
+   const data=await api("/api/v1/agents");
+   const agents=data.agents||[];
+   const online=agents.filter(a=>a.status==="online");
+   $("poolState").textContent=data.worker_pool_enabled?(online.length+" / "+agents.length+" online"):"Worker pool disabled";
+   const select=$("agentSelect"),previous=select.value;clearChildren(select);
+   for(const agent of online){const option=el("option","",agent.worker_id+" · "+agent.model);option.value=agent.worker_id;select.append(option);}
+   if(previous&&online.some(a=>a.worker_id===previous))select.value=previous;
+   if(!online.length){const option=el("option","","No online agents");option.value="";select.append(option);}
+   const list=$("agentList");clearChildren(list);
+   if(!agents.length)list.append(el("div","muted tiny","No worker has registered yet."));
+   for(const agent of agents){
+    const row=el("div","agent-row");
+    row.append(el("span","",agent.worker_id+" · "+agent.role));
+    row.append(el("span",agent.status==="online"?"ok":"muted",agent.status+" · "+agent.model));
+    list.append(row);
+   }
+  }catch(e){$("poolState").textContent="Pool unavailable";$("agentList").textContent=e.message;}
+ }
+ async function sendAgentPrompt(){
+  if(remoteJobBusy)return;
+  const prompt=$("agentPrompt").value.trim(),worker_id=$("agentSelect").value;
+  if(!prompt){$("agentJobState").textContent="Enter a prompt first.";return;}
+  if(!worker_id){$("agentJobState").textContent="No online worker selected.";return;}
+  remoteJobBusy=true;$("sendAgentPrompt").disabled=true;$("clearAgentContext").disabled=true;$("agentJobState").textContent="Queuing…";
+  activeRemoteWorker=worker_id;activeRemotePrompt=prompt;
+  remoteTranscripts[worker_id]=(remoteTranscripts[worker_id]||"")+"\n\nyou> "+prompt+"\nagent> ";
+  $("agentOutput").textContent=remoteTranscripts[worker_id];
+  const history=remoteHistories[worker_id]||[];
+  try{
+   const result=await api("/api/v1/agents/jobs",{method:"POST",body:JSON.stringify({prompt,worker_id,history})});
+   activeRemoteJob=result.job.job_id;remoteChunkCursor=0;$("agentPrompt").value="";
+   $("agentJobState").textContent="Queued on "+worker_id;
+   pollRemoteJob();
+  }catch(e){$("agentJobState").textContent="Failed: "+e.message;remoteJobBusy=false;$("sendAgentPrompt").disabled=false;$("clearAgentContext").disabled=false;}
+ }
+ async function pollRemoteJob(){
+  if(!activeRemoteJob)return;
+  try{
+   const data=await api("/api/v1/agents/jobs/"+activeRemoteJob+"?after="+remoteChunkCursor);
+   const job=data.job;
+   for(const chunk of job.chunks||[]){
+    if(activeRemoteWorker)remoteTranscripts[activeRemoteWorker]=(remoteTranscripts[activeRemoteWorker]||"")+chunk.content;
+    if($("agentSelect").value===activeRemoteWorker)$("agentOutput").textContent=remoteTranscripts[activeRemoteWorker];
+    remoteChunkCursor=chunk.id;
+   }
+   $("agentOutput").scrollTop=$("agentOutput").scrollHeight;
+   const m=job.metrics||{};
+   const speed=m.tokens_per_second?" · "+m.tokens_per_second+" tok/s":"";
+   const ttft=m.time_to_first_token_ms?" · first token "+m.time_to_first_token_ms+" ms":"";
+   $("agentJobState").textContent=job.status+(m.model?" · "+m.model:"")+speed+ttft+(job.error?" · "+job.error:"");
+   if(job.status==="complete"||job.status==="failed"){
+    if(job.status==="complete"&&activeRemoteWorker){
+     const history=remoteHistories[activeRemoteWorker]||[];
+     history.push({role:"user",content:activeRemotePrompt},{role:"assistant",content:job.response||""});
+     remoteHistories[activeRemoteWorker]=history.slice(-8);
+    }
+    if(activeRemoteWorker)remoteTranscripts[activeRemoteWorker]=(remoteTranscripts[activeRemoteWorker]||"")+"\n";
+    if($("agentSelect").value===activeRemoteWorker)$("agentOutput").textContent=remoteTranscripts[activeRemoteWorker];
+    remoteJobBusy=false;$("sendAgentPrompt").disabled=false;$("clearAgentContext").disabled=false;
+    activeRemoteJob=null;activeRemotePrompt="";activeRemoteWorker=null;refreshAgents();return;
+   }
+   remotePollTimer=setTimeout(pollRemoteJob,500);
+  }catch(e){
+   $("agentJobState").textContent="Relay polling error: "+e.message;
+   remotePollTimer=setTimeout(pollRemoteJob,1500);
+  }
+ }
+ async function refreshAll(){
+  try{
+   const [status,tasks]=await Promise.all([api("/api/v1/status"),api("/api/v1/tasks")]);
+   renderResources(status);renderTaskList(tasks.tasks||[]);
+   refreshAgents();
+   if(selectedTask)await loadTask(selectedTask);
+   else if(tasks.tasks?.length)await selectTask(tasks.tasks[0].id);
+  }catch(e){
+   $("runnerStatus").textContent="CONNECTION ERROR";
+   $("runnerStatus").className="status bad";
+  }
+ }
+ async function selectTask(id){selectedTask=id;await loadTask(id);const tasklist=await api("/api/v1/tasks");renderTaskList(tasklist.tasks||[])}
+ async function loadTask(id){
+  const data=await api("/api/v1/tasks/"+id);currentTask=data.task;
+  $("taskTitle").textContent=currentTask.title;
+  $("taskState").textContent=currentTask.status;
+  $("chatInput").disabled=false;$("sendChat").disabled=false;
+  renderMessages(data.messages||[]);renderPlan(currentTask);renderEvents(data.events||[]);
+  renderWorkspace(data);
+  const latestAssistant=(data.messages||[]).slice().reverse().find(m=>m.role==="assistant"&&m.status==="complete");
+  if(latestAssistant&&$("ttsToggle").checked&&latestAssistant.id!==lastSpokenMessageId){
+   lastSpokenMessageId=latestAssistant.id;say(latestAssistant.content);
+  }
+ }
+ function renderWorkspace(data){
+  const files=data.files||[];
+  const box=$("workspaceFiles");clearChildren(box);
+  if(!files.length)box.append(el("div","muted tiny","No project files yet. Ask the assistant to build something."));
+  for(const file of files){const row=el("div","node");row.append(el("b","tiny",file.path),el("span","tiny muted",file.bytes+" bytes"));box.append(row);}
+  const url=data.preview_url||"";
+  if(files.some(f=>f.path==="index.html")){
+   $("previewOpen").href=url;$("previewOpen").style.pointerEvents="auto";$("previewOpen").style.opacity="1";
+   $("projectPreview").src=url+"?v="+Date.now();
+   $("workspaceState").textContent=files.length+" files ready";
+  }else{
+   $("previewOpen").href="#";$("previewOpen").style.pointerEvents="none";$("previewOpen").style.opacity=".5";
+   $("projectPreview").src="about:blank";$("workspaceState").textContent="Ready";
+  }
+ }
+ async function buildProject(){
+  if(!selectedTask)return;
+  const prompt=$("buildPrompt").value.trim();
+  if(!prompt){alert("Describe what you want built first.");return;}
+  $("buildProject").disabled=true;$("workspaceState").textContent="Building…";
+  $("buildHint").textContent="The local CPU model is generating files. This can take a few minutes.";
+  try{
+   await api("/api/v1/tasks/"+selectedTask+"/build",{method:"POST",body:JSON.stringify({prompt})});
+   $("buildPrompt").value="";
+   $("workspaceState").textContent="Build queued";
+   setTimeout(()=>loadTask(selectedTask).catch(()=>{}),1200);
+  }catch(e){$("workspaceState").textContent="Build failed";alert("Project build failed: "+e.message);}
+  finally{$("buildProject").disabled=false;$("buildHint").textContent="Up to 8 files · 256 KiB total";}
+ }
+ async function createTask(){
+  const prompt=$("newPrompt").value.trim();if(!prompt)return;
+  $("submitTask").disabled=true;
+  try{const r=await api("/api/v1/tasks",{method:"POST",body:JSON.stringify({prompt,allow_public_tools:$("allowPublicTools").checked})});$("newPrompt").value="";selectedTask=r.task.id;await refreshAll();}
+  catch(e){alert("Task submission failed: "+e.message)}
+  finally{$("submitTask").disabled=false}
+ }
+ async function sendMessage(){
+  if(!selectedTask)return;const content=$("chatInput").value.trim();if(!content)return;
+  $("sendChat").disabled=true;
+  try{await api("/api/v1/tasks/"+selectedTask+"/messages",{method:"POST",body:JSON.stringify({content})});$("chatInput").value="";await loadTask(selectedTask)}
+  catch(e){alert("Message failed: "+e.message)}
+  finally{$("sendChat").disabled=false}
+ }
+ async function approvePlan(){
+  if(!selectedTask)return;
+  try{await api("/api/v1/tasks/"+selectedTask+"/approve",{method:"POST",body:"{}"});await refreshAll();}
+  catch(e){alert(e.message)}
+ }
+ async function cancelTask(){
+  if(!selectedTask)return;
+  try{await api("/api/v1/tasks/"+selectedTask+"/cancel",{method:"POST",body:"{}"});await refreshAll();}
+  catch(e){alert(e.message)}
+ }
+ function say(text){
+  if(!("speechSynthesis" in window)){ $("voiceState").textContent="Text-to-speech unavailable";return;}
+  window.speechSynthesis.cancel();
+  const utterance=new SpeechSynthesisUtterance(text.slice(0,5000));utterance.lang="en-AU";utterance.rate=1.0;
+  utterance.onstart=()=>{$("voiceState").textContent="Speaking"};
+  utterance.onend=()=>{$("voiceState").textContent="Voice idle"};
+  utterance.onerror=()=>{$("voiceState").textContent="Speech synthesis error"};
+  window.speechSynthesis.speak(utterance);
+ }
+ function startMic(){
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){$("voiceState").textContent="Speech recognition not supported in this browser. Type instead.";return;}
+  if(recognition){try{recognition.stop()}catch{}}
+  recognition=new SR();recognition.lang="en-AU";recognition.interimResults=true;recognition.continuous=false;
+  recognition.onstart=()=>{$("voiceState").textContent="Listening…"};
+  const target=selectedTask?$("chatInput"):$("newPrompt");
+  recognition.onresult=event=>{
+   let text="";
+   for(let i=0;i<event.results.length;i++)text+=event.results[i][0].transcript;
+   target.value=text;
+  };
+  recognition.onerror=event=>{$("voiceState").textContent="Mic error: "+event.error};
+  recognition.onend=()=>{$("voiceState").textContent="Voice idle"};
+  try{recognition.start()}catch(e){$("voiceState").textContent=e.message}
+ }
+ $("refreshBtn").onclick=refreshAll;
+ $("refreshAgents").onclick=refreshAgents;
+ $("agentSelect").onchange=()=>{
+  const worker_id=$("agentSelect").value;
+  $("agentOutput").textContent=remoteTranscripts[worker_id]||"No conversation yet for "+(worker_id||"this agent")+".";
+ };
+ $("sendAgentPrompt").onclick=sendAgentPrompt;
+ $("clearAgentContext").onclick=()=>{
+  if(remoteJobBusy)return;
+  const worker_id=$("agentSelect").value;
+  if(worker_id){delete remoteHistories[worker_id];delete remoteTranscripts[worker_id];}
+  $("agentOutput").textContent="Conversation context cleared for "+(worker_id||"selected agent")+".";
+  $("agentJobState").textContent="Context cleared";
+ };
+ $("agentPrompt").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendAgentPrompt()}});
+ $("submitTask").onclick=createTask;
+ $("newTaskBtn").onclick=()=>$("newPrompt").focus();
+ $("sendChat").onclick=sendMessage;
+ $("chatInput").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage()}});
+ $("approvePlan").onclick=approvePlan;
+ $("buildProject").onclick=buildProject;
+ $("cancelTask").onclick=cancelTask;
+ $("micBtn").onclick=startMic;
+ $("stopVoiceBtn").onclick=()=>{if(recognition)recognition.stop();if("speechSynthesis"in window)window.speechSynthesis.cancel();$("voiceState").textContent="Voice stopped"};
+ $("ttsToggle").onchange=()=>{if(!$("ttsToggle").checked&&"speechSynthesis"in window)window.speechSynthesis.cancel()};
+ $("verboseToggle").onchange=()=>{if(selectedTask)loadTask(selectedTask)};
+ showApp();
+ refreshAll();
+ pollHandle=setInterval(refreshAll,2500);
+})();
+</script>
+</body>
+</html>

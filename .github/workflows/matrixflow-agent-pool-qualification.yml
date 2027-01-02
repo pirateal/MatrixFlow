@@ -1,0 +1,195 @@
+name: MatrixFlow Agent Pool Qualification
+
+on:
+  push:
+    branches: [matrixflow-project-assistant-v1]
+    paths:
+      - "experiments/agent_assistant/server.py"
+      - "experiments/agent_assistant/worker_pool.py"
+      - "experiments/agent_assistant/worker_daemon.py"
+      - "experiments/agent_assistant/test_worker_*.py"
+      - "docs/assistant/index.html"
+      - ".github/workflows/matrixflow-agent-pool-qualification.yml"
+      - ".github/workflows/matrixflow-project-assistant.yml"
+      - ".github/workflows/matrixflow-remote-workers.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: experiments/agent_assistant:experiments/agent_network
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile controller and worker modules
+        run: |
+          python -m py_compile experiments/agent_assistant/server.py
+          python -m py_compile experiments/agent_assistant/worker_pool.py
+          python -m py_compile experiments/agent_assistant/worker_daemon.py
+      - name: Test worker leases, streaming and HTTP API
+        run: python -m unittest experiments.agent_assistant.test_worker_pool experiments.agent_assistant.test_worker_api experiments.agent_assistant.test_worker_daemon -v
+      - name: Test full assistant regression suite
+        run: python -m unittest discover -s experiments/agent_assistant -p 'test_*.py' -v
+      - name: Parse controller and worker workflow YAML
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |f| YAML.parse_file(f); puts "YAML_OK #{f}" }' \
+            .github/workflows/matrixflow-project-assistant.yml \
+            .github/workflows/matrixflow-remote-workers.yml \
+            .github/workflows/matrixflow-live-worker-qualification.yml
+      - name: Validate remote terminal dashboard JavaScript
+        run: |
+          python - <<'PY' > "$RUNNER_TEMP/dashboard.js"
+          from pathlib import Path
+          import re
+          page=Path("docs/assistant/index.html").read_text(encoding="utf-8")
+          assert "Remote agent terminal" in page
+          assert "/api/v1/agents/jobs" in page
+          assert "SpeechRecognition" in page and "speechSynthesis" in page
+          scripts=re.findall(r"<script>(.*?)</script>",page,re.S)
+          assert len(scripts)==1
+          print(scripts[0])
+          PY
+          node --check "$RUNNER_TEMP/dashboard.js"
+
+  reattach:
+    name: "Reattach ${{ matrix.agent.id }} · ${{ matrix.agent.role }}"
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Reattach eight workers with curl user agent' }}
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        agent:
+          - { id: "agent-01", role: "systems architect", model: "qwen2.5-coder:3b" }
+          - { id: "agent-02", role: "performance engineer", model: "deepseek-coder:1.3b" }
+          - { id: "agent-03", role: "Python implementation specialist", model: "phi3:mini" }
+          - { id: "agent-04", role: "distributed systems specialist", model: "llama3.2:3b" }
+          - { id: "agent-05", role: "security reviewer", model: "granite3.1-dense:2b" }
+          - { id: "agent-06", role: "testing and QA engineer", model: "qwen2.5:1.5b" }
+          - { id: "agent-07", role: "user interface engineer", model: "gemma2:2b" }
+          - { id: "agent-08", role: "independent critic", model: "smollm2:1.7b" }
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      HIP_VISIBLE_DEVICES: "-1"
+      ROCR_VISIBLE_DEVICES: "-1"
+      OLLAMA_HOST: "http://127.0.0.1:11434"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "15m"
+      MATRIXFLOW_WORKER_ID: ${{ matrix.agent.id }}
+      MATRIXFLOW_WORKER_ROLE: ${{ matrix.agent.role }}
+      SWARM_MODEL: ${{ matrix.agent.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install and warm the CPU-only specialist model
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull "$SWARM_MODEL"
+      - name: Download active controller connection
+        uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/controller
+          run-id: 53255316406
+          github-token: ${{ github.token }}
+      - name: Configure worker session
+        run: |
+          set -euo pipefail
+          python - "$RUNNER_TEMP/controller/matrixflow-worker-connection.json" <<'PY'
+          import json,os,sys,time
+          with open(sys.argv[1],encoding="utf-8") as f: data=json.load(f)
+          token=data["worker_token"]; remaining=int((data["expires_at"]-time.time())/60)
+          if remaining<1: raise SystemExit("Controller session expired.")
+          print("::add-mask::"+token)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as f:
+              f.write("MATRIXFLOW_CONTROLLER_URL="+data["controller_url"]+"\n")
+              f.write("MATRIXFLOW_WORKER_TOKEN="+token+"\n")
+              f.write("WORKER_MINUTES="+str(min(35,remaining))+"\n")
+          PY
+      - name: Register and serve jobs through live controller
+        run: |
+          set -euo pipefail
+          python experiments/agent_assistant/worker_daemon.py \
+            --url "$MATRIXFLOW_CONTROLLER_URL" \
+            --worker-id "$MATRIXFLOW_WORKER_ID" \
+            --role "$MATRIXFLOW_WORKER_ROLE" \
+            --model "$SWARM_MODEL" \
+            --minutes "$WORKER_MINUTES"
+
+  terminal-smoke:
+    name: Live remote agent terminal round trip
+    if: ${{ github.event_name == 'push' && github.event.head_commit.message == 'Verify live remote terminal round trip' }}
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: matrixflow-controller-worker-connection
+          path: ${{ runner.temp }}/controller
+          run-id: 53255316406
+          github-token: ${{ github.token }}
+      - name: Submit and verify a real remote worker response
+        env:
+          CONTROLLER_FILE: ${{ runner.temp }}/controller/matrixflow-worker-connection.json
+        run: |
+          python - <<'PY'
+          import json,os,time,urllib.request,urllib.error
+          with open(os.environ["CONTROLLER_FILE"],encoding="utf-8") as f: c=json.load(f)
+          base=c["controller_url"].rstrip("/")
+          headers={"Accept":"application/json","User-Agent":"curl/8.5.0"}
+          def call(path,method="GET",body=None):
+              raw=json.dumps(body).encode() if body is not None else None
+              h=dict(headers)
+              if raw is not None: h["Content-Type"]="application/json"
+              req=urllib.request.Request(base+path,data=raw,method=method,headers=h)
+              with urllib.request.urlopen(req,timeout=20) as response:return json.load(response)
+          agents=call("/api/v1/agents")["agents"]
+          expected={"agent-01","agent-02","agent-03","agent-04","agent-05","agent-06","agent-07","agent-08"}
+          live={a["worker_id"]:a for a in agents if a.get("worker_id") in expected}
+          print("ONLINE_WORKERS",[(k,live[k]["model"],live[k]["status"]) for k in sorted(live)])
+          if set(live)!=expected or any(live[k]["status"]!="online" for k in expected):
+              raise SystemExit("Not all eight specialist workers are online.")
+          job=call("/api/v1/agents/jobs","POST",{
+              "worker_id":"agent-02",
+              "prompt":"Reply with exactly MATRIXFLOW_REMOTE_SWARM_OK and nothing else.",
+              "history":[]})
+          job_id=job["job"]["job_id"]; cursor=0; deadline=time.monotonic()+150; snapshot=None
+          while time.monotonic()<deadline:
+              snapshot=call("/api/v1/agents/jobs/"+job_id+"?after="+str(cursor))["job"]
+              for chunk in snapshot.get("chunks",[]): cursor=chunk["id"]
+              if snapshot["status"] in ("complete","failed"): break
+              time.sleep(1)
+          if not snapshot or snapshot["status"]!="complete":
+              raise SystemExit("Remote agent job did not complete: "+str(snapshot and snapshot.get("error")))
+          if "MATRIXFLOW_REMOTE_SWARM_OK" not in snapshot["response"]:
+              raise SystemExit("Worker response did not contain expected marker: "+snapshot["response"][:500])
+          print("MATRIXFLOW_EIGHT_AGENT_TERMINAL_LIVE_PASS",json.dumps({
+              "worker_id":snapshot["worker_id"],"metrics":snapshot.get("metrics"),
+              "response_chars":len(snapshot["response"])}))
+          PY

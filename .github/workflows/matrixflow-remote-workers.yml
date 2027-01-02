@@ -1,0 +1,95 @@
+name: MatrixFlow Persistent Remote CPU Workers
+
+on:
+  workflow_dispatch:
+    inputs:
+      controller_url:
+        description: "HTTPS URL of the live MatrixFlow controller (Cloudflare Quick Tunnel)"
+        required: true
+        type: string
+      worker_token:
+        description: "Worker enrolment token shown in the controller workflow summary"
+        required: true
+        type: string
+      duration_minutes:
+        description: "Worker session lifetime (5-35 minutes)"
+        required: true
+        default: "25"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  worker:
+    name: "Remote ${{ matrix.agent.id }} · ${{ matrix.agent.role }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        agent:
+          - { id: "agent-01", role: "systems architect", model: "qwen2.5-coder:3b" }
+          - { id: "agent-02", role: "performance engineer", model: "deepseek-coder:1.3b" }
+          - { id: "agent-03", role: "Python implementation specialist", model: "phi3:mini" }
+          - { id: "agent-04", role: "distributed systems specialist", model: "llama3.2:3b" }
+          - { id: "agent-05", role: "security reviewer", model: "granite3.1-dense:2b" }
+          - { id: "agent-06", role: "testing and QA engineer", model: "qwen2.5:1.5b" }
+          - { id: "agent-07", role: "user interface engineer", model: "gemma2:2b" }
+          - { id: "agent-08", role: "independent critic", model: "smollm2:1.7b" }
+    env:
+      CUDA_VISIBLE_DEVICES: "-1"
+      HIP_VISIBLE_DEVICES: "-1"
+      ROCR_VISIBLE_DEVICES: "-1"
+      OLLAMA_HOST: "http://127.0.0.1:11434"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: "15m"
+      MATRIXFLOW_CONTROLLER_URL: ${{ inputs.controller_url }}
+      MATRIXFLOW_WORKER_ID: ${{ matrix.agent.id }}
+      MATRIXFLOW_WORKER_ROLE: ${{ matrix.agent.role }}
+      SWARM_MODEL: ${{ matrix.agent.model }}
+      WORKER_MINUTES: ${{ inputs.duration_minutes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate relay configuration
+        env:
+          MATRIXFLOW_WORKER_TOKEN: ${{ inputs.worker_token }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$MATRIXFLOW_WORKER_TOKEN"
+          python - <<'PY'
+          import os, urllib.parse
+          u=urllib.parse.urlsplit(os.environ["MATRIXFLOW_CONTROLLER_URL"])
+          assert u.scheme=="https" and u.netloc and not u.query and not u.fragment, "controller must be an HTTPS origin"
+          assert len(os.environ["MATRIXFLOW_WORKER_TOKEN"])>=32, "worker token too short"
+          assert os.environ["WORKER_MINUTES"].isdigit() and 5<=int(os.environ["WORKER_MINUTES"])<=35
+          PY
+      - name: Install and start CPU-only Ollama
+        run: |
+          set -euo pipefail
+          curl -fsSL https://ollama.com/install.sh | sh
+          ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 2
+          done
+          ollama pull "$SWARM_MODEL"
+          curl -fsS http://127.0.0.1:11434/api/chat -H 'Content-Type: application/json' \
+            -d "{\"model\":\"$SWARM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply CPU_READY\"}],\"stream\":false}" >/dev/null
+      - name: Register and serve jobs over authenticated outbound relay
+        env:
+          MATRIXFLOW_WORKER_TOKEN: ${{ inputs.worker_token }}
+        run: |
+          set -euo pipefail
+          python -m py_compile experiments/agent_assistant/worker_daemon.py
+          python experiments/agent_assistant/worker_daemon.py \
+            --url "$MATRIXFLOW_CONTROLLER_URL" \
+            --worker-id "$MATRIXFLOW_WORKER_ID" \
+            --role "$MATRIXFLOW_WORKER_ROLE" \
+            --model "$SWARM_MODEL" \
+            --minutes "$WORKER_MINUTES"
