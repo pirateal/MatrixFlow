@@ -70,3 +70,8 @@ needs evidence that its connectivity and reuse pattern justify tile scheduling.
 3. Build larger interconnected circuit motifs with fanout and shared
    intermediates, where fusion can eliminate real memory traffic.
 4. Repeat on ARM and collect cache-miss counters where permitted.
+
+
+## CI portability correction
+
+The first GitHub Actions compile exposed that strict C11 builds require the POSIX feature-test macro before including headers to expose `clock_gettime` and `CLOCK_MONOTONIC`. `cache_layout_bench.c` now defines `_POSIX_C_SOURCE 200809L` before its includes. The initial workflow attempt therefore failed at benchmark compilation; the Python suite and native fabric C11 tests had already passed. A subsequent run is needed to confirm the corrected benchmark build on both Python matrix jobs.
