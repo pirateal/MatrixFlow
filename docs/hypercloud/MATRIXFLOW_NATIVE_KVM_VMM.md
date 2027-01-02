@@ -205,3 +205,8 @@ The workflow support is implemented, but physical hardware qualification remains
 The ABI's `VCPU_CREATE`, `VCPU_RUN`, and `VCPU_STOP` commands are now implemented by the C service and Python client. Each VM supports vCPU IDs 0–15. Creation requires guest RAM registered in slot 0, installs the fixed architecture-specific demo program and initializes its CPU state. Run executes at most eight KVM exits, validates x86-64 PIO value 42 followed by HLT or ARM64 64-bit MMIO value 42, and marks the vCPU complete. A second run returns `-EALREADY`. Stop unmaps the per-vCPU `kvm_run` area and closes its descriptor. VM destruction also cleans up any vCPUs left active before closing the VM and releasing RAM.
 
 The mock control suite creates two independent vCPUs in one VM, executes each, checks duplicate IDs and repeated-run rejection, stops both, then verifies VM destruction cleans up a third active vCPU without an explicit STOP. The Python client has dedicated wire-encoding tests. These are deterministic mocked KVM paths; real hardware qualification remains pending.
+
+
+## Latest two-architecture CI — 2027-01-02
+
+[Run 53251327944](https://github.com/pirateal/MatrixFlow/actions/runs/53251327944) passed on both Ubuntu x86-64 and ARM64 after the multi-vCPU control API, vCPU teardown tests, audit events and deterministic randomized protocol-header test were added. Each architecture passed strict compilation, native KVM mock tests, ASan/UBSan control mocks, 11 Python control/client tests, the capability-gated E2E test and three HyperCloud worker tests. The hosted runners still report KVM unavailable, and the optional self-hosted hardware jobs were skipped because no KVM-labeled self-hosted hosts were registered. This is software-path qualification only.
