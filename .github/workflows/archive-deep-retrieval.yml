@@ -1,0 +1,116 @@
+name: Archive deep retrieval probe
+
+on:
+  push:
+    branches:
+      - matrixflow-archive-access-probe-20270102
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deep-retrieval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Retrieve actual records and sample content
+        run: |
+          python - <<'PY'
+          import json, time, urllib.parse, urllib.request, urllib.error
+          from pathlib import Path
+
+          UA = "MatrixFlow-ArchiveProbe/1.1 (research access test)"
+          def get(url, timeout=35, retries=2, limit=2_000_000):
+              last = None
+              for attempt in range(retries + 1):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept":"application/json, text/plain, */*"})
+                      with urllib.request.urlopen(req, timeout=timeout) as r:
+                          return r.status, r.headers.get("Content-Type"), r.read(limit)
+                  except Exception as e:
+                      last = e
+                      if attempt < retries:
+                          time.sleep(2 ** attempt)
+              raise last
+
+          out = {"test":"MatrixFlow archive deep retrieval", "utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()), "results":[]}
+          def record(name, url, fn):
+              x={"service":name,"url":url}
+              try:
+                  status, ctype, raw = get(url)
+                  x.update(http_status=status, content_type=ctype, bytes_read=len(raw))
+                  fn(x, raw)
+              except urllib.error.HTTPError as e:
+                  x.update(http_status=e.code,error=str(e),body_preview=e.read(250).decode("utf-8","replace"))
+              except Exception as e:
+                  x["error"]=repr(e)
+              out["results"].append(x)
+              print(json.dumps(x,ensure_ascii=False))
+
+          ia_url="https://archive.org/advancedsearch.php?"+urllib.parse.urlencode({"q":'title:"The Adventures of Tom Sawyer"',"fl[]":["identifier","title"],"rows":2,"output":"json"},doseq=True)
+          def ia(x,raw):
+              d=json.loads(raw); docs=d["response"]["docs"]; x["records_found"]=d["response"]["numFound"]; x["sample_titles"]=[z.get("title") for z in docs]
+              ident=docs[0]["identifier"]
+              _,_,mr=get("https://archive.org/metadata/"+urllib.parse.quote(ident),limit=4_000_000)
+              md=json.loads(mr); files=md.get("files",[])
+              x["metadata_identifier"]=md.get("metadata",{}).get("identifier")
+              candidates=[f for f in files if f.get("name","").lower().endswith((".txt",".djvu.txt")) and int(f.get("size",0) or 0)<20_000_000]
+              if candidates:
+                  name=candidates[0]["name"]
+                  _,_,body=get("https://archive.org/download/"+urllib.parse.quote(ident,safe="")+"/"+urllib.parse.quote(name,safe="/"),timeout=45,limit=120_000)
+                  x["content_file"]=name; x["content_bytes_sampled"]=len(body); x["content_preview"]=body[:500].decode("utf-8","replace")
+              else: x["content_retrieval"]="No small plain-text file listed for selected record"
+          record("internet_archive_search_and_content",ia_url,ia)
+
+          wiki_url="https://en.wikipedia.org/w/api.php?"+urllib.parse.urlencode({"action":"query","list":"search","srsearch":"Internet Archive","srlimit":1,"format":"json"})
+          def wiki(x,raw):
+              d=json.loads(raw); hits=d["query"]["search"]; x["titles"]=[h["title"] for h in hits]
+              if hits:
+                  pageid=hits[0]["pageid"]
+                  u="https://en.wikipedia.org/w/api.php?"+urllib.parse.urlencode({"action":"query","pageids":pageid,"prop":"extracts","explaintext":1,"exintro":1,"format":"json"})
+                  _,_,b=get(u); pages=json.loads(b)["query"]["pages"]; page=next(iter(pages.values()))
+                  x["article_extract"]=page.get("extract","")[:1200]
+          record("wikipedia_search_and_article_extract",wiki_url,wiki)
+
+          wd_url="https://www.wikidata.org/w/api.php?"+urllib.parse.urlencode({"action":"wbsearchentities","search":"Internet Archive","language":"en","format":"json","limit":1})
+          def wd(x,raw):
+              hits=json.loads(raw).get("search",[]); x["entities"]=hits
+              if hits:
+                  eid=hits[0]["id"]
+                  u="https://www.wikidata.org/w/api.php?"+urllib.parse.urlencode({"action":"wbgetentities","ids":eid,"props":"labels|descriptions","languages":"en","format":"json"})
+                  _,_,b=get(u); x["entity_record"]=json.loads(b).get("entities",{}).get(eid,{})
+          record("wikidata_entity_retrieval",wd_url,wd)
+
+          ol_url="https://openlibrary.org/search.json?"+urllib.parse.urlencode({"title":"The Adventures of Tom Sawyer","fields":"key,title,author_name,first_publish_year","limit":2})
+          def ol(x,raw):
+              d=json.loads(raw); docs=d.get("docs",[]); x["records_found"]=d.get("numFound"); x["books"]=docs
+              if docs and docs[0].get("key"):
+                  _,_,b=get("https://openlibrary.org"+docs[0]["key"]+".json")
+                  x["work_record"]=json.loads(b)
+          record("open_library_search_and_work_record",ol_url,ol)
+
+          guten_url="https://gutendex.com/books/?"+urllib.parse.urlencode({"search":"Tom Sawyer"})
+          def guten(x,raw):
+              d=json.loads(raw); hits=d.get("results",[]); x["records_found"]=d.get("count"); x["books"]=[{"id":b.get("id"),"title":b.get("title"),"authors":b.get("authors")} for b in hits[:3]]
+          record("gutendex_catalogue_search",guten_url,guten)
+          # Independent official Project Gutenberg text retrieval, so a slow catalogue API does not block content validation.
+          pg_url="https://www.gutenberg.org/cache/epub/74/pg74.txt"
+          def pg(x,raw):
+              x["text_bytes_sampled"]=len(raw); x["text_preview"]=raw[:900].decode("utf-8","replace")
+          record("project_gutenberg_plain_text",pg_url,pg)
+
+          gb_url="https://www.googleapis.com/books/v1/volumes?"+urllib.parse.urlencode({"q":"intitle:The Adventures of Tom Sawyer","maxResults":2})
+          def gb(x,raw):
+              d=json.loads(raw); x["total_items"]=d.get("totalItems"); x["books"]=[i.get("volumeInfo",{}).get("title") for i in d.get("items",[])]
+          record("google_books_search",gb_url,gb)
+
+          Path("archive_deep_results.json").write_text(json.dumps(out,indent=2,ensure_ascii=False),encoding="utf-8")
+          PY
+      - name: Upload deep retrieval results
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-archive-deep-results
+          path: archive_deep_results.json
+          if-no-files-found: error
+          retention-days: 14
