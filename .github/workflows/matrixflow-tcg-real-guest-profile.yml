@@ -216,6 +216,14 @@ jobs:
           original_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest | awk '$3 == "aarch64_hot_prefix" {print $1}')
           fallback_fn=$(aarch64-linux-gnu-nm -n tcg-profile-results/matrixflow-aarch64-guest-fallback | awk '$3 == "aarch64_hot_prefix" {print $1}')
           test -n "$original_fn" && test "$original_fn" = "$fallback_fn"
+          ORIGINAL_FN="$original_fn" python3 - <<'PY'
+          import os, re
+          config = open("tcg-profile-results/matrixflow_qemu_dispatch_config.h", encoding="utf-8").read()
+          start = int(re.search(r"MF_QEMU_MATRIXFLOW_START_PC UINT64_C\\((0x[0-9a-f]+)\\)", config).group(1), 0)
+          function = int(os.environ["ORIGINAL_FN"], 16)
+          assert function + 4 == start, (hex(function), hex(start))
+          print(f"PASS: byte-mismatch variant uses same dispatch PC {hex(start)}")
+          PY
           tcg-profile-results/qemu/$GUEST_QEMU \
             tcg-profile-results/matrixflow-aarch64-guest-fallback \
             | tee tcg-profile-results/fallback-baseline.stdout
