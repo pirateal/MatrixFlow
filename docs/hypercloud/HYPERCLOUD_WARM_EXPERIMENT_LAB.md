@@ -20,7 +20,7 @@ Each persistent worker has:
 - one or more named inference runtime slots (for example \`small-chat\`, \`qwen-7b\`, \`moe-capacity\`);
 - a local SQLite runtime inventory and per-slot logs;
 - an authenticated private MuxTunnel route to the existing HyperCloud control plane;
-- the existing replica gateway/proxy path, kept resident independently of model processes.
+- the existing replica-gateway adapter, with a resident OpenAI-compatible proxy daemon to be added as a separate service integration.
 
 The existing QEMU microVM manager supplies the guest lifecycle. The warm lab is intended to run inside a long-lived guest or on a worker host under the same authenticated worker lease. It does not bypass VM ownership, execution leases, or worker fencing. A guest or host environment is only considered persistent when its backing disk/cache is on storage that survives the worker/job lifecycle.
 
@@ -34,7 +34,7 @@ The existing QEMU microVM manager supplies the guest lifecycle. The warm lab is 
 | Model files | Yes, on disk | SHA-256 content-addressed cache; immutable after verification |
 | Model weights in RAM | Selectively | Keep only the chosen hot models loaded within each worker's RAM budget |
 | Inference server processes | Yes | Named slots; leave healthy servers running between tests |
-| Private proxy/gateway | Yes | Long-lived service; routes update independently of model process lifecycle |
+| Inference proxy | Yes (planned) | Wrap the existing replica-gateway adapter as a long-lived service; update routes independently of model process lifecycle |
 | Experiment state and logs | Yes | Durable SQLite records and bounded per-slot logs |
 | Failed experiment | Preserve evidence | Stop or quarantine only the failed slot; retain verified model files and healthy services |
 
@@ -83,7 +83,7 @@ python -m hypercloud.warm_lab status
 python -m hypercloud.warm_lab stop --slot small-chat
 \`\`\`
 
-For a remote worker, bind the runtime to its assigned private MatrixFlow overlay address instead of loopback, and allow the route only through the existing authenticated service-port policy. Never expose llama.cpp RPC or model servers directly to the public internet. The existing gateway remains the client-facing proxy.
+For a remote worker, bind the runtime to its assigned private MatrixFlow overlay address instead of loopback, and allow the route only through the existing authenticated service-port policy. Never expose llama.cpp RPC or model servers directly to the public internet. The existing `ReplicaGateway` is currently a library adapter, not yet a resident HTTP proxy daemon; that daemon must be integrated with the existing control plane before this becomes a complete client-facing service.
 
 ## Experiment workflow after warm-pool qualification
 
@@ -98,6 +98,7 @@ For a remote worker, bind the runtime to its assigned private MatrixFlow overlay
 ## Integration work still required
 
 - A worker-side warm-lab service under systemd, supervised by the existing host lease supervisor.
+- A resident OpenAI-compatible proxy daemon that wraps the existing `ReplicaGateway` and reads current replica observations/endpoints from the existing control plane (no second worker registry).
 - Durable worker-local model caches on real persistent disks; GitHub Actions temporary disks are not sufficient.
 - Model acquisition by immutable repository revision and safe resumable download, followed by manifest digest verification.
 - Model distribution through the existing blob store and verified replica mechanism.
