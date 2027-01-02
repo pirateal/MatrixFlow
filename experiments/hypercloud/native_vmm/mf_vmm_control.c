@@ -21,6 +21,7 @@
 #include "mf_vmm_abi.h"
 
 #define MAX_MANAGED_VMS 64u
+#define MAX_TOTAL_GUEST_RAM (UINT64_C(1024) * 1024u * 1024u)
 struct managed_backing { uint64_t token; uint64_t size; void *address; };
 struct managed_slot { bool active; uint32_t slot; uint64_t gpa; uint64_t size; uint64_t token; };
 struct managed_vm {
@@ -33,6 +34,7 @@ struct managed_vm {
 static struct managed_vm managed_vms[MAX_MANAGED_VMS];
 static uint64_t next_vm_id = 1;
 static uint64_t next_backing_token = 1;
+static uint64_t total_guest_ram = 0;
 static volatile sig_atomic_t stop_requested = 0;
 
 static struct managed_vm *find_vm(uint64_t id) {
@@ -80,14 +82,18 @@ static int vm_destroy(uint64_t id) {
     close(vm->vm_fd);
     close(vm->kvm_fd);
     for (size_t i = 0; i < MF_VMM_ABI_MAX_BACKINGS; ++i)
-        if (vm->backings[i].address != NULL)
+        if (vm->backings[i].address != NULL) {
             (void)munmap(vm->backings[i].address, (size_t)vm->backings[i].size);
+            if (vm->backings[i].size <= total_guest_ram)
+                total_guest_ram -= vm->backings[i].size;
+        }
     memset(vm, 0, sizeof(*vm));
     return 0;
 }
 static int ram_alloc(struct managed_vm *vm, uint64_t size, uint64_t *token_out) {
     if (size == 0 || size > MF_VMM_ABI_MAX_GUEST_RAM_PER_VM || size > SIZE_MAX)
         return -EINVAL;
+    if (total_guest_ram > MAX_TOTAL_GUEST_RAM - size) return -ENOMEM;
     long page_value = sysconf(_SC_PAGESIZE);
     if (page_value <= 0) return -EINVAL;
     uint64_t page = (uint64_t)page_value;
@@ -112,6 +118,7 @@ static int ram_alloc(struct managed_vm *vm, uint64_t size, uint64_t *token_out) 
     vm->backings[index].token = token;
     vm->backings[index].size = size;
     vm->backings[index].address = memory;
+    total_guest_ram += size;
     *token_out = token;
     return 0;
 }
@@ -121,6 +128,7 @@ static int ram_free(struct managed_vm *vm, uint64_t token) {
     for (size_t i = 0; i < MF_VMM_ABI_MAX_MEMORY_SLOTS; ++i)
         if (vm->slots[i].active && vm->slots[i].token == token) return -EBUSY;
     if (munmap(backing->address, (size_t)backing->size) < 0) return -errno;
+    if (backing->size <= total_guest_ram) total_guest_ram -= backing->size;
     memset(backing, 0, sizeof(*backing));
     return 0;
 }
