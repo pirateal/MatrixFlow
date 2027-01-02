@@ -48,5 +48,14 @@ jobs:
           db.executescript(open("cloudflare/hypercloud/migrations/0001_init.sql").read())
           names={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           assert {"identities","tasks"} <= names
-          print("D1_SCHEMA_RESULT=PASS")
+          db.execute("INSERT INTO identities(identity,token_sha256,scopes_json) VALUES('test-agent','digest','[]')")
+          statement = ("INSERT INTO tasks(task_id,identity,task_type,architecture,payload_json,state) "
+                       "SELECT ?,?,?,?,?, 'queued' WHERE (SELECT COUNT(*) FROM tasks "
+                       "WHERE identity=? AND state IN ('queued','running')) < 3")
+          for i in range(3):
+              cur=db.execute(statement,(f"task-{i}","test-agent","matrixflow.health_check","x86_64","{}", "test-agent"))
+              assert cur.rowcount == 1
+          cur=db.execute(statement,("task-overflow","test-agent","matrixflow.health_check","x86_64","{}", "test-agent"))
+          assert cur.rowcount == 0
+          print("D1_SCHEMA_AND_CONCURRENCY_RESULT=PASS")
           PY
