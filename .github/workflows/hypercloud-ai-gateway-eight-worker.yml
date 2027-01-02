@@ -52,7 +52,7 @@ jobs:
             exit 1
           fi
           API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-          printf '%s\\n' "$API_TOKEN" > "$RUNNER_TEMP/hypercloud/private/api-token.txt"
+          printf '%s\n' "$API_TOKEN" > "$RUNNER_TEMP/hypercloud/private/api-token.txt"
           chmod 600 "$RUNNER_TEMP/hypercloud/private/api-token.txt"
           export MATRIXFLOW_HYPERCLOUD_API_TOKEN="$API_TOKEN"
           {
