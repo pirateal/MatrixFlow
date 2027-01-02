@@ -97,3 +97,10 @@ The mocked KVM harness now verifies both registrations, including slot number, g
 The mock harness now runs both valid and deliberately malformed guest-exit cases. On x86-64 it changes the expected PIO port and verifies the VMM rejects the exit. On ARM64 it changes the MMIO payload from 42 to 43 and verifies the VMM rejects the write. Both cases also assert that the two discontiguous memory slots were registered with the expected guest addresses, page size and aligned host backing. The memory-region self-test covers the slot limit, page alignment, zero-sized regions and guest/host address overflow.
 
 **Run:** [53245569116](https://github.com/pirateal/MatrixFlow/actions/runs/53245569116) — both architecture jobs passed, including the expected rejection cases. Hardware KVM remained unavailable in the runner environment.
+
+
+## Run-mapping and malformed-exit hardening — 2027-01-02
+
+The x86-64 PIO handler now validates the KVM-provided I/O data offset against the mapped `kvm_run` length before dereferencing it. Both architecture backends reject a vCPU run mapping smaller than `struct kvm_run` before attempting `KVM_RUN`. The mock suite injects a PIO data offset of `UINT64_MAX` on x86-64, an invalid MMIO width on ARM64, and a too-small run mapping on both architectures; all must be rejected without running the vCPU or reading outside the mapping.
+
+**Run:** [53245983871](https://github.com/pirateal/MatrixFlow/actions/runs/53245983871) — strict builds and deterministic tests passed on x86-64 and ARM64. Actual hardware KVM remains unavailable in these hosted jobs.
