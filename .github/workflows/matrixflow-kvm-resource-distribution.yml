@@ -1,0 +1,170 @@
+name: MatrixFlow KVM four-server resource distribution
+on:
+  push:
+    branches: [matrixflow-kvm-resource-distribution-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-resource-distribution.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  four-server-distribution:
+    name: Four one-vCPU KVM inference workers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Provision four isolated KVM guests
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          echo "=== HOST CAPACITY ==="
+          lscpu
+          free -h
+          df -h "$RUNNER_TEMP"
+          ROOT="$RUNNER_TEMP/mf-four-server"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 4 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          PUBKEY="$(cat guest_key.pub)"
+          sudo ip link add br-mf type bridge
+          sudo ip address add 10.204.0.1/24 dev br-mf
+          sudo ip link set br-mf up
+          cleanup() {
+            for n in 0 1 2 3; do
+              [[ -s "$ROOT/qemu-$n.pid" ]] && kill "$(cat "$ROOT/qemu-$n.pid")" 2>/dev/null || true
+              sudo ip link del "tap-mf$n" 2>/dev/null || true
+            done
+            sudo ip link del br-mf 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for n in 0 1 2 3; do
+            ip="10.204.0.$((20+n))"
+            mac=$(printf '52:54:00:20:40:%02x' "$n")
+            sudo ip tuntap add dev "tap-mf$n" mode tap user "$USER"
+            sudo ip link set "tap-mf$n" master br-mf
+            sudo ip link set "tap-mf$n" up
+            qemu-img create -q -f qcow2 -F qcow2 -b base.img "guest-$n.qcow2" 12G
+            cat > "user-$n.yaml" <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys: [$PUBKEY]
+          ssh_pwauth: false
+          packages: [python3, curl, ca-certificates]
+          runcmd:
+            - [ bash, -lc, "curl -fsSL https://ollama.com/install.sh | sh" ]
+            - [ bash, -lc, "systemctl enable --now ollama" ]
+            - [ bash, -lc, "ollama pull qwen2.5:0.5b" ]
+            - [ bash, -lc, "touch /var/tmp/mf-ready" ]
+          EOF
+            cat > "network-$n.yaml" <<EOF
+          version: 2
+          ethernets:
+            mf0:
+              match: {macaddress: "$mac"}
+              set-name: mf0
+              addresses: ["$ip/24"]
+              nameservers: {addresses: [1.1.1.1]}
+          EOF
+            cat > "meta-$n.yaml" <<EOF
+          instance-id: mf-four-server-$n
+          local-hostname: matrixflow-inference-$n
+          EOF
+            cloud-localds --network-config="network-$n.yaml" "seed-$n.iso" "user-$n.yaml" "meta-$n.yaml"
+            echo "Starting guest $n on host CPU $n (one vCPU, 2048 MiB RAM)"
+            taskset -c "$n" qemu-system-x86_64 \
+              -name "matrixflow-inference-$n" -machine q35,accel=kvm -cpu host \
+              -smp 1,sockets=1,cores=1,threads=1 -m 2048 \
+              -drive "file=guest-$n.qcow2,if=virtio,format=qcow2,cache=none" \
+              -drive "file=seed-$n.iso,if=virtio,format=raw,readonly=on" \
+              -netdev "tap,id=net0,ifname=tap-mf$n,script=no,downscript=no" \
+              -device "virtio-net-pci,netdev=net0,mac=$mac" \
+              -display none -serial "file:$ROOT/serial-$n.log" -monitor none \
+              -daemonize -pidfile "$ROOT/qemu-$n.pid"
+          done
+          SSH=(ssh -i "$ROOT/guest_key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=4)
+          echo "Waiting for four guests, Ollama installation and model download..."
+          for n in 0 1 2 3; do
+            ip="10.204.0.$((20+n))"
+            ready=0
+            for attempt in $(seq 1 540); do
+              if "${SSH[@]}" "ubuntu@$ip" "test -f /var/tmp/mf-ready && curl -fsS http://127.0.0.1:11434/api/tags >/dev/null" >/dev/null 2>&1; then ready=1; break; fi
+              sleep 5
+            done
+            if [[ "$ready" != 1 ]]; then
+              echo "Guest $n failed readiness"
+              tail -n 120 "$ROOT/serial-$n.log" || true
+              "${SSH[@]}" "ubuntu@$ip" "sudo journalctl -u ollama --no-pager -n 100" || true
+              exit 1
+            fi
+            echo "MATRIXFLOW_GUEST_READY node=$n ip=$ip"
+            "${SSH[@]}" "ubuntu@$ip" "nproc; free -h; ollama list; ollama ps"
+          done
+          echo "=== PARALLEL INFERENCE: four independent workers ==="
+          ROOT="$ROOT" python3 - <<'PY' | tee "$ROOT/inference-results.json"
+          import concurrent.futures, json, os, subprocess, time, urllib.request
+          root=os.environ["ROOT"]
+          key=root+"/guest_key"
+          hosts=[f"10.204.0.{20+i}" for i in range(4)]
+          prompt=("Explain how a distributed CPU scheduler assigns independent tasks to worker nodes. "
+                  "Discuss CPU affinity, memory limits, network overhead, and fault recovery.")
+          def request(item):
+              i,host=item
+              payload=json.dumps({"model":"qwen2.5:0.5b","prompt":prompt,
+                  "stream":False,"keep_alive":"5m",
+                  "options":{"num_thread":1,"num_ctx":1024,"num_predict":96,"temperature":0,"seed":42}}).encode()
+              req=urllib.request.Request(f"http://{host}:11434/api/generate",data=payload,
+                    headers={"Content-Type":"application/json"})
+              start=time.monotonic()
+              with urllib.request.urlopen(req,timeout=240) as r: data=json.load(r)
+              wall=time.monotonic()-start
+              count=data.get("eval_count",0)
+              duration=data.get("eval_duration",0)/1e9
+              return {"worker":i,"host":host,"eval_count":count,"eval_seconds":duration,
+                      "tokens_per_second":count/duration if duration else 0,"wall_seconds":wall,
+                      "done":bool(data.get("done")),"response_chars":len(data.get("response",""))}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              rows=list(pool.map(request,enumerate(hosts)))
+          result={"model":"qwen2.5:0.5b","workers":rows,
+                  "total_generated_tokens":sum(x["eval_count"] for x in rows),
+                  "aggregate_generation_tokens_per_second":sum(x["eval_count"] for x in rows)/max(x["wall_seconds"] for x in rows),
+                  "all_completed":all(x["done"] and x["eval_count"]>0 for x in rows)}
+          print(json.dumps(result,indent=2))
+          if not result["all_completed"]: raise SystemExit(1)
+          PY
+          echo "=== HOST QEMU CPU ACCOUNTING ==="
+          ROOT="$ROOT" python3 - <<'PY' | tee "$ROOT/host-cpu-accounting.json"
+          import json, os, time
+          root=os.environ["ROOT"]
+          hz=os.sysconf(os.sysconf_names["SC_CLK_TCK"])
+          rows=[]
+          for n in range(4):
+              pid=int(open(f"{root}/qemu-{n}.pid").read())
+              fields=open(f"/proc/{pid}/stat").read().split()
+              ticks=int(fields[13])+int(fields[14])
+              rows.append({"worker":n,"qemu_pid":pid,"host_cpu_seconds":ticks/hz,
+                           "cpu_affinity":sorted(os.sched_getaffinity(pid))})
+          print(json.dumps({"qemu_processes":rows},indent=2))
+          PY
+          echo "MATRIXFLOW_KVM_FOUR_SERVER_INFERENCE_PASS guests=4 vcpus=1 affinity=pinned model=qwen2.5:0.5b"
+          mkdir -p "$GITHUB_WORKSPACE/matrixflow-kvm-four-server-results"
+          cp "$ROOT"/*.json "$GITHUB_WORKSPACE/matrixflow-kvm-four-server-results/"
+          cp "$ROOT"/serial-*.log "$GITHUB_WORKSPACE/matrixflow-kvm-four-server-results/" || true
+      - name: Upload four-server evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-kvm-four-server-inference
+          path: matrixflow-kvm-four-server-results/
+          if-no-files-found: warn
+          retention-days: 30
