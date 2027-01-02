@@ -30,6 +30,31 @@ The preflight is read-only. It reports CPU architecture, `/dev/kvm` permissions,
 
 A usable host must expose a readable and writable `/dev/kvm` to the VMM service identity. Initial native guest qualification is x86-64; AArch64 follows with its separate Linux boot protocol and device-tree path.
 
+## Implemented preparation work
+
+The branch now contains a deterministic `newc` initramfs builder under
+`experiments/hypercloud/native_vmm/guest_initramfs/`. It packages a supplied
+static BusyBox binary, a minimal `/init`, required applet symlinks, and the
+standard initramfs directories. The init script prints a unique
+`INITRAMFS_BOOT_OK` marker, reads `mf.role=a|b` from the kernel command line,
+and configures the first Ethernet interface with the corresponding isolated
+lab address.
+
+Build and unit-test it on an Ubuntu host with the static BusyBox package:
+
+```bash
+sudo apt-get install -y busybox-static
+cd experiments/hypercloud/native_vmm
+make guest-initramfs-test
+make guest-initramfs BUSYBOX=/bin/busybox
+```
+
+The CI workflow now runs the builder's unit tests and creates the initramfs
+artifact on both x86-64 and ARM64 hosted runners. This validates archive
+construction only. It does **not** mean the native VMM has loaded a kernel,
+executed `/init`, or provided a NIC. The guest initramfs remains a preparation
+artifact until native kernel boot and device emulation are implemented.
+
 ## Architecture and implementation order
 
 1. **Host qualification:** trusted remote Linux host, accessible `/dev/kvm`, KVM API version, architecture and CPU capabilities. Save preflight output and kernel/host metadata.
