@@ -197,12 +197,14 @@ static void slot_init(struct mf_vmm_abi_memory_slot *s, uint32_t command,
 static int send_request(struct mf_vmm_abi_request *request, int32_t expected) {
     struct mf_vmm_abi_result response;
     if (exchange(request, sizeof(*request), &response) != 0) return 1;
-    return response.status == expected ? 0 : 1;
+    if (response.status != expected) { fprintf(stderr, "request command=%u expected=%d got=%d\n", request->header.command, expected, response.status); return 1; }
+    return 0;
 }
 static int send_slot(struct mf_vmm_abi_memory_slot *slot, int32_t expected) {
     struct mf_vmm_abi_result response;
     if (exchange(slot, sizeof(*slot), &response) != 0) return 1;
-    return response.status == expected ? 0 : 1;
+    if (response.status != expected) { fprintf(stderr, "slot command=%u slot=%u expected=%d got=%d\n", slot->header.command, slot->slot, expected, response.status); return 1; }
+    return 0;
 }
 int main(void) {
     const uint64_t page = 4096;
@@ -245,7 +247,7 @@ int main(void) {
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0) return 1;
     if (bad_region || set_region_calls != 1 || remove_region_calls != 1 ||
-        unmap_calls != 2 || close_calls != 2) return 1;
+        unmap_calls != 2 || close_calls != 2) { fprintf(stderr, "phase1 bad=%d set=%u remove=%u unmap=%u close=%u total=%llu\n", bad_region, set_region_calls, remove_region_calls, unmap_calls, close_calls, (unsigned long long)total_guest_ram); return 1; }
 
     /* A VM destroyed with a still-registered slot must close the VM fd before
        unmapping the backing, allowing the kernel to drop its reference first. */
@@ -260,7 +262,7 @@ int main(void) {
     if (send_slot(&slot, 0) != 0) return 1;
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
     if (send_request(&request, 0) != 0) return 1;
-    if (!vm_fd_closed || unmap_calls != 3 || bad_region) return 1;
+    if (!vm_fd_closed || unmap_calls != 3 || bad_region) { fprintf(stderr, "phase2 vm_closed=%d unmap=%u bad=%d total=%llu\n", vm_fd_closed, unmap_calls, bad_region, (unsigned long long)total_guest_ram); return 1; }
 
     /* Exercise the complete control-managed vCPU path with deterministic KVM
        responses: fixed guest, expected PIO/HLT or ARM64 MMIO exit, cleanup. */
@@ -279,7 +281,7 @@ int main(void) {
     if (response.value1 != 1 || mock_run_count != 1) return 1;
 #endif
     request_init(&request, MF_VMM_ABI_CMD_VM_DESTROY, vm_id, 0, 0);
-    if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region || total_guest_ram != 0) return 1;
+    if (send_request(&request, 0) != 0 || mock_run_area != NULL || bad_region || total_guest_ram != 0) { fprintf(stderr, "phase3 run_area=%p bad=%d total=%llu\n", (void *)mock_run_area, bad_region, (unsigned long long)total_guest_ram); return 1; }
 
     puts("MATRIXFLOW_NATIVE_VMM_CONTROL_MOCK_PASS ram_alloc=ok slot_set_remove=ok overlap=rejected backing_alias=rejected busy_free=rejected vm_teardown=ordered control_guest=42 vcpu_cleanup=ok");
     return 0;
