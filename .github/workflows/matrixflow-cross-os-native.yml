@@ -1,0 +1,104 @@
+name: MatrixFlow Cross-OS Native Runtime Qualification
+
+on:
+  push:
+    branches: [matrixflow-multi-os-kvm-qualification-v1]
+    paths:
+      - "experiments/hardware_pool/**"
+      - "experiments/cache_circuits/fp4_logic_fabric.c"
+      - ".github/workflows/matrixflow-cross-os-native.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-os:
+    name: "Native runtime / ${{ matrix.target }}"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macOS 26 Apple Silicon
+            runner: macos-26
+            native_c: true
+          - target: macOS 26 Intel
+            runner: macos-26-intel
+            native_c: true
+          - target: Windows Server 2025
+            runner: windows-2025
+            native_c: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record native operating system and hardware
+        shell: bash
+        run: |
+          mkdir -p cross-os-output
+          uname -a | tee cross-os-output/uname.txt
+          python --version | tee cross-os-output/python-version.txt
+          python -c "import json,platform,sys; print(json.dumps({'system':platform.system(),'release':platform.release(),'version':platform.version(),'machine':platform.machine(),'processor':platform.processor(),'python':sys.version},indent=2))" | tee cross-os-output/platform.json
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            sw_vers | tee cross-os-output/os-version.txt
+            sysctl -n machdep.cpu.brand_string 2>/dev/null | tee cross-os-output/cpu-model.txt || true
+            sysctl -n hw.ncpu | tee cross-os-output/logical-cpus.txt
+            sysctl -n hw.memsize | tee cross-os-output/memory-bytes.txt
+          else
+            systeminfo | findstr /B /C:"OS Name" /C:"OS Version" /C:"System Type" /C:"Processor(s)" > cross-os-output/os-version.txt
+          fi
+      - name: Run MatrixFlow worker and distributed-compute tests
+        shell: bash
+        env:
+          PYTHONPATH: experiments/hardware_pool
+        run: |
+          python -m unittest experiments/hardware_pool/test_runtime.py experiments/hardware_pool/test_compute_benchmarks.py -v 2>&1 | tee cross-os-output/python-tests.log
+          python experiments/hardware_pool/worker.py --inventory-only | tee cross-os-output/inventory.json
+      - name: Compile and qualify native FP4 C fabric on macOS
+        if: matrix.native_c
+        shell: bash
+        run: |
+          clang -O2 -std=c11 -Wall -Wextra -Werror experiments/cache_circuits/fp4_logic_fabric.c -o cross-os-output/fp4_logic_fabric
+          cross-os-output/fp4_logic_fabric --target-ms 5 --repeats 3 > cross-os-output/fp4-native-report.jsonl
+          python - <<'PY'
+          import json
+          records=[json.loads(line) for line in open("cross-os-output/fp4-native-report.jsonl",encoding="utf-8") if line.startswith("{")]
+          checks=[x for x in records if x.get("type")=="correctness"]
+          cpu=[x for x in records if x.get("type")=="cpu"]
+          bench=[x for x in records if x.get("type")=="bench"]
+          assert len(checks)==1 and checks[0].get("status")=="PASS", checks
+          assert len(cpu)==1 and cpu[0].get("status")=="PASS", cpu
+          assert len(bench)==12, len(bench)
+          by_size={}
+          for item in bench:
+              by_size.setdefault(item["logical_input_bytes"],{})[item["backend"]]=item["checksum"]
+          assert all(len(v)==2 and len(set(v.values()))==1 for v in by_size.values()), by_size
+          print("MATRIXFLOW_NATIVE_FP4_C_QUALIFICATION_PASS")
+          print("MATRIXFLOW_NATIVE_FP4_CHECKSUMS",json.dumps(by_size,sort_keys=True))
+          PY
+      - name: Two-worker FP4 dispatch smoke test
+        shell: bash
+        env:
+          PYTHONPATH: experiments/hardware_pool
+        run: |
+          python - <<'PY' | tee cross-os-output/pool-smoke.json
+          import json
+          from pool import HardwarePool
+          from worker import WorkerRuntime
+          pool=HardwarePool()
+          pool.register(WorkerRuntime("worker-primary"))
+          pool.register(WorkerRuntime("worker-secondary"))
+          result=pool.dispatch({"task_id":"cross-os-smoke","capability":"fp4.vector_add","payload":{"a":[0,1,2,15,8],"b":[1,2,3,1,8]}})
+          assert result["status"]=="success",result
+          assert result["output"]["values"]==[1,3,5,0,0],result
+          assert pool.health()["worker_count"]==2
+          print(json.dumps({"marker":"MATRIXFLOW_CROSS_OS_POOL_SMOKE_PASS","result":result},indent=2))
+          PY
+      - name: Upload cross-OS qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-cross-os-${{ matrix.runner }}
+          path: cross-os-output/
+          if-no-files-found: warn
+          retention-days: 30
