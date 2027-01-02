@@ -314,7 +314,7 @@ int main(void) {
             hash ^= guest_lanes[lane].regs[2];
             hash *= UINT64_C(1099511628211);
         }
-        printf("MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=%016" PRIx64 "\\n", hash);
+        printf("MATRIXFLOW_GUEST_STATE_GUEST_HASH hash=%016" PRIx64 "\n", hash);
     }
     puts("MATRIXFLOW_GUEST_STATE_TXN_PASS commit=atomic reject=rollback flags=preserved immediate=checked");
     puts("MATRIXFLOW_GUEST_STATE_FP4_BATCH_PASS lanes=64 differential=scalar exact=state");
