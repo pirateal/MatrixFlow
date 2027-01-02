@@ -17,6 +17,7 @@ on:
       - 'experiments/network_node/tun_mux_overlay_test.py'
       - 'experiments/network_node/tun_mux_overlay_integration_test.py'
       - 'experiments/network_node/reverse_tcp_bridge.py'
+      - 'experiments/network_node/reverse_tcp_bridge_resilience_test.py'
       - 'experiments/network_node/tcp_mux.py'
       - 'experiments/network_node/secure_tls_stream.py'
       - '.github/workflows/matrixflow-hypercloud-four-worker-demo.yml'
