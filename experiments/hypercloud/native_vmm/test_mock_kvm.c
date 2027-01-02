@@ -101,7 +101,9 @@ static int mock_ioctl(int fd, unsigned long request, ...) {
             mock_run_area->io.count = 1;
             mock_run_area->io.data_offset = mock_bad_exit == 2u ?
                 UINT64_MAX : sizeof(struct kvm_run);
-            *((uint8_t *)mock_run_area + mock_run_area->io.data_offset) = 0x2au;
+            if (mock_run_area->io.data_offset < 8192u) {
+                *((uint8_t *)mock_run_area + mock_run_area->io.data_offset) = 0x2au;
+            }
         } else {
             mock_run_area->exit_reason = KVM_EXIT_HLT;
         }
