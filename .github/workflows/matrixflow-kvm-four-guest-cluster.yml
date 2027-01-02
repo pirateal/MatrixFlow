@@ -176,35 +176,47 @@ jobs:
           import json, subprocess, os
           root = os.environ["ROOT"]
           key = root + "/guest_key"
-          workers = [("worker-1", "10.203.0.11", 341, 1701),
-                     ("worker-2", "10.203.0.12", 341, 1702),
-                     ("worker-3", "10.203.0.13", 342, 1703)]
+          workers = [("worker-1", "10.203.0.11", 0, 341, 1701),
+                     ("worker-2", "10.203.0.12", 341 * 1024, 341, 1702),
+                     ("worker-3", "10.203.0.13", 682 * 1024, 342, 1703)]
           ssh = ["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
                  "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=5"]
+          def sample(index, seed, salt):
+              x = (index & 0xffffffff) ^ ((index >> 32) & 0xffffffff) ^ seed ^ salt
+              x ^= x >> 16
+              x = (x * 0x7feb352d) & 0xffffffff
+              x ^= x >> 15
+              x = (x * 0x846ca68b) & 0xffffffff
+              x ^= x >> 16
+              return x & 0xffffffff
           rows = []
-          for name, host, tile_rows, seed in workers:
+          for name, host, start, tile_rows, seed in workers:
               cells = tile_rows * 1024
-              raw = subprocess.check_output(ssh + [f"ubuntu@{host}", f"/home/ubuntu/fp4_native_tile {cells} {seed}"], text=True, timeout=120).strip()
+              raw = subprocess.check_output(ssh + [f"ubuntu@{host}", f"/home/ubuntu/fp4_native_tile {start} {cells} {seed}"], text=True, timeout=120).strip()
               got = json.loads(raw)
               h = 1469598103934665603
               total = carries = 0
-              pending = None
               for i in range(cells):
-                  a = (i * 17 + seed * 3 + (i >> 4)) & 15
-                  b = (i * 29 + seed * 7 + (i >> 3)) & 15
-                  v = (a + b) & 15
-                  total += v
-                  carries += int(a + b > 15)
-                  if i % 2 == 0: pending = v << 4
-                  else:
-                      h ^= pending | v
-                      h = (h * 1099511628211) & ((1 << 64) - 1)
-              if cells % 2:
-                  h ^= pending
+                  index = start + i
+                  a = sample(index, seed, 0x243f6a88) & 15
+                  b = sample(index, seed, 0x85a308d3) & 15
+                  op = sample(index, seed, 0x13198a2e) & 3
+                  if op == 0: value = (a + b) & 15
+                  elif op == 1: value = a ^ b
+                  elif op == 2: value = a & b
+                  else: value = a | b
+                  total += value
+                  carries += int(op == 0 and a + b > 15)
+                  h ^= value
                   h = (h * 1099511628211) & ((1 << 64) - 1)
-              expected = {"cells": cells, "seed": seed, "sum": total, "carry_count": carries, "packed_fnv1a64": f"{h:016x}"}
-              rows.append({"worker": name, "host": host, "rows": tile_rows, "cells": cells,
-                           "native_result": got, "reference": expected, "passed": got == expected})
+              expected = {"start": start, "cells": cells, "seed": seed,
+                          "sum": total, "carry_count": carries,
+                          "fnv1a64": f"{h:016x}", "fabric_checks": True,
+                          "cpu_model_checks": True, "reference_match": True}
+              matched = all(got.get(k) == v for k, v in expected.items())
+              rows.append({"worker": name, "host": host, "start": start,
+                           "rows": tile_rows, "cells": cells, "native_result": got,
+                           "reference": expected, "passed": matched})
           report = {"test": "distributed native C FP4 LUT2 fabric tile execution",
                     "source": "experiments/cache_circuits/fp4_logic_fabric.c",
                     "workers": rows, "total_cells": sum(x["cells"] for x in rows),
