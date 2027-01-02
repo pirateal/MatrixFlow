@@ -40,6 +40,18 @@ jobs:
       - name: HyperCloud worker executor tests
         working-directory: experiments/hypercloud
         run: python -m unittest -v test_runner_task
+      - name: Generate 3D voxel visualization
+        run: |
+          mkdir -p artifacts
+          python experiments/3d_cellular_automaton/ca3d.py \
+            --size 32 --steps 12 --partitions 2x2x2 --verify \
+            --export-vti artifacts/matrixflow-ca3d-32.vti
+      - name: Upload 3D voxel visualization
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-3d-cellular-automaton-vti
+          path: artifacts/matrixflow-ca3d-32.vti
+          retention-days: 7
       - name: Serial versus partitioned exact verification
         run: |
           set -euo pipefail
