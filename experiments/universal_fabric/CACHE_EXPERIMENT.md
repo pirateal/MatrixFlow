@@ -75,3 +75,21 @@ needs evidence that its connectivity and reuse pattern justify tile scheduling.
 ## CI portability correction
 
 The first GitHub Actions compile exposed that strict C11 builds require the POSIX feature-test macro before including headers to expose `clock_gettime` and `CLOCK_MONOTONIC`. `cache_layout_bench.c` now defines `_POSIX_C_SOURCE 200809L` before its includes. The initial workflow attempt therefore failed at benchmark compilation; the Python suite and native fabric C11 tests had already passed. A subsequent run is needed to confirm the corrected benchmark build on both Python matrix jobs.
+
+
+## Representative paired timing sample
+
+One exploratory run on the host above produced the following row-major /
+8x8-wavefront ratios (values above 1 favour the tiled schedule):
+
+| Grid | LUT nodes | Row-major / 8x8 wavefront |
+|---|---:|---:|
+| 256 x 256 | 65,536 | 1.10x |
+| 512 x 512 | 262,144 | 1.16x |
+| 1,024 x 1,024 | 1,048,576 | 1.24x |
+| 4,096 x 4,096 | 16,777,216 | 0.50x |
+
+The small-grid gains did not persist at the largest size. Repeated runs showed
+some variation, so these are observations from one run, not stable performance
+claims. The important result is the crossover: tile scheduling overhead and
+memory traversal can overwhelm locality benefits as the grid grows.
