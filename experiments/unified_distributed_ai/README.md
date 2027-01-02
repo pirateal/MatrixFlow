@@ -75,8 +75,12 @@ assigned workers; the plan does not yet inject arbitrary shards into a model run
 
 ## Existing inference engines and native kernels
 Ollama and OpenAI-compatible adapters route requests to existing CPU model servers.
-The llama.cpp RPC profile provides a launch configuration for dense model partitioning;
-validate exact flags against the pinned build. Keep RPC private.
+The llama.cpp RPC profile emits the ggml-rpc-server worker command and llama-cli client
+command used by the existing four-worker CPU overlay experiment. The repository also
+contains .github/workflows/matrixflow-hypercloud-distributed-gemma3.yml and
+experiments/distributed_llm/run_comparison.py for that dense-model backend. Run that
+workflow manually when qualifying model capacity across several runners. Keep RPC
+inside the authenticated private overlay; do not expose its worker ports publicly.
 
 The built-in FP4 kernel implements MatrixFlow's 4-bit node domain (unsigned values
 0..15), packed two nibbles per byte, modulo-16 addition and widened integer matrix
