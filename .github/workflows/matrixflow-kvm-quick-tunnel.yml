@@ -96,7 +96,8 @@ jobs:
               cat "$ROOT/ttyd.log"
               exit 1
             fi
-            if curl -fsS "http://127.0.0.1:$WEB_PORT/" >/dev/null; then
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$WEB_PORT/" || true)"
+            if [[ "$code" == "200" || "$code" == "401" ]]; then
               web_ready=1
               break
             fi
