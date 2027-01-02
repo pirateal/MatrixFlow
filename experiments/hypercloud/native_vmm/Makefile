@@ -1,14 +1,19 @@
 CC ?= cc
+PYTHON ?= python3
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -pedantic
 TARGET := build/mf-vmm
+CONTROL_TARGET := build/mf-vmm-control
 MOCK_TARGET := build/test-mock-kvm
 ABI_TARGET := build/test-abi
 SANITIZED_MOCK_TARGET := build/test-mock-kvm-sanitized
-.PHONY: all test probe mock-test abi-test sanitized-test kvm-smoke clean
-all: $(TARGET)
+.PHONY: all test probe mock-test abi-test sanitized-test control-test kvm-smoke clean
+all: $(TARGET) $(CONTROL_TARGET)
 $(TARGET): mf_vmm.c
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $<
+$(CONTROL_TARGET): mf_vmm_control.c mf_vmm_abi.h
+	mkdir -p build
+	$(CC) $(CFLAGS) -o $@ mf_vmm_control.c
 $(MOCK_TARGET): test_mock_kvm.c mf_vmm.c
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ test_mock_kvm.c
@@ -24,7 +29,9 @@ abi-test: $(ABI_TARGET)
 	./$(ABI_TARGET)
 sanitized-test: $(SANITIZED_MOCK_TARGET)
 	ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 ./$(SANITIZED_MOCK_TARGET)
-test: $(TARGET) mock-test abi-test sanitized-test
+control-test: $(CONTROL_TARGET)
+	$(PYTHON) -m unittest -v test_native_vmm_control.py
+test: $(TARGET) $(CONTROL_TARGET) mock-test abi-test sanitized-test control-test
 	./$(TARGET) --self-test
 	@./$(TARGET) --probe
 probe: $(TARGET)
