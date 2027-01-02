@@ -78,7 +78,7 @@ class QemuMicroVmTests(unittest.TestCase):
         argv = build_command({**self.spec, "network": profile},
                              qemu_binary="/usr/bin/qemu-system-x86_64",
                              host_architecture="x86_64")
-        self.assertIn("hostfwd=tcp:127.0.0.1:29191-:19391", argv)
+        self.assertIn("user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:29191-:19391", argv)
         self.assertIn("virtio-net-pci,netdev=net0", argv)
 
     def test_rejects_resource_oversubscription(self):
