@@ -105,7 +105,7 @@ jobs:
           echo $! > "$ROOT/cloudflared.pid"
           URL=""
           for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\\.com' "$ROOT/cloudflared.log" | head -n 1 || true)"
+            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$ROOT/cloudflared.log" | head -n 1 || true)"
             if [[ -n "$URL" ]]; then break; fi
             if ! kill -0 "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null; then
               cat "$ROOT/cloudflared.log"
