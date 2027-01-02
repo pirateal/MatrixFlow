@@ -74,8 +74,7 @@ def main():
         pc == MF_QEMU_MATRIXFLOW_START_PC &&
         matrixflow_a64_code_matches(s, env, pc, insn)) {
         gen_helper_matrixflow_a64_prefix(tcg_env);
-        tcg_gen_movi_i64(cpu_pc, MF_QEMU_MATRIXFLOW_RESUME_PC);
-        s->pc_save = MF_QEMU_MATRIXFLOW_RESUME_PC;
+        gen_a64_set_pc(s, tcg_constant_i64(MF_QEMU_MATRIXFLOW_RESUME_PC));
         s->pc_curr = MF_QEMU_MATRIXFLOW_RESUME_PC;
         s->base.pc_next = MF_QEMU_MATRIXFLOW_RESUME_PC;
         s->base.is_jmp = DISAS_JUMP;
