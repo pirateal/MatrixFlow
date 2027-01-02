@@ -80,7 +80,7 @@ def main() -> int:
     aggregates = []
     for dimension in (1024, 4096):
         for topology in ("2d", "3d", "4d", "6d"):
-            for method in ("global_phase", "axis_local"):
+            for method in ("global_phase", "axis_local", "axis_local_feedback"):
                 items = [
                     item for report in reports for item in report["results"]
                     if item["dimension"] == dimension
