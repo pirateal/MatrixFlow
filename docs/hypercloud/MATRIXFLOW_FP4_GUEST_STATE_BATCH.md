@@ -28,7 +28,7 @@ The batch test also compares every register, PC, flags field, ISA and register-c
 
 This is real execution through the existing MatrixFlow FP4 bit-sliced adapter for a typed AArch64 guest-operation stream, and a real AArch64 guest instruction sequence has been independently executed under QEMU TCG and native ARM64 for differential validation.
 
-It is still not a QEMU translated-block dispatcher. The stream is authored as typed test operations; it is not yet decoded from QEMU's TCG IR or guest instruction bytes. The tested state model omits memory, condition-code computation, branch targets, exception delivery, privileged state, syscalls, vector registers, and device effects. x86-64 arithmetic remains rejected because RFLAGS semantics are not implemented.
+It is still not a QEMU translated-block dispatcher. The four-instruction test stream is now decoded from a Capstone-style disassembly fixture into a generated C typed-op array before the FP4 batch test. The fixture is kept in lockstep with the real guest assembly and its output matches QEMU/native guest execution. The stream is not yet extracted from QEMU's live translated-block IR or decoded from instruction bytes. The tested state model omits memory, condition-code computation, branch targets, exception delivery, privileged state, syscalls, vector registers, and device effects. x86-64 arithmetic remains rejected because RFLAGS semantics are not implemented.
 
 ## Next gates
 
