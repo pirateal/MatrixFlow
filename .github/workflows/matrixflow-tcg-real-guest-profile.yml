@@ -1,0 +1,93 @@
+name: MatrixFlow real-guest TCG profiling
+on:
+  push:
+    branches: [matrixflow-native-kvm-vmm-v1]
+    paths:
+      - "experiments/hypercloud/tcg_profile/**"
+      - ".github/workflows/matrixflow-tcg-real-guest-profile.yml"
+      - "docs/hypercloud/MATRIXFLOW_EXECUTION_FABRIC_EXPLORATION.md"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU TCG and opposite-architecture cross compiler
+        run: |
+          sudo apt-get update
+          if [ "$(uname -m)" = x86_64 ]; then
+            CROSS=gcc-aarch64-linux-gnu
+            GUEST=qemu-aarch64
+          elif [ "$(uname -m)" = aarch64 ]; then
+            CROSS=gcc-x86-64-linux-gnu
+            GUEST=qemu-x86_64
+          else
+            echo "Unsupported host architecture: $(uname -m)" >&2
+            exit 1
+          fi
+          sudo apt-get install -y qemu-user "${CROSS}" libglib2.0-dev curl
+          echo "GUEST_QEMU=${GUEST}" >> "$GITHUB_ENV"
+          echo "CROSS_COMPILER=${CROSS}" >> "$GITHUB_ENV"
+      - name: Fetch pinned QEMU plugin API header
+        run: |
+          mkdir -p tcg-profile-results/include
+          curl --fail --silent --show-error --location \
+            https://raw.githubusercontent.com/qemu/qemu/v8.2.2/include/qemu/qemu-plugin.h \
+            -o tcg-profile-results/include/qemu-plugin.h
+          test -s tcg-profile-results/include/qemu-plugin.h
+      - name: Compile host plugin and static guest workload
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror -fPIC -shared -pthread \
+            -I tcg-profile-results/include \
+            $(pkg-config --cflags glib-2.0) \
+            experiments/hypercloud/tcg_profile/matrixflow_tcg_profile.c \
+            -o tcg-profile-results/matrixflow-tcg-profile.so
+          if [ "$(uname -m)" = x86_64 ]; then
+            aarch64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
+              experiments/hypercloud/tcg_profile/guest_workload.c \
+              -o tcg-profile-results/guest-workload
+          else
+            x86_64-linux-gnu-gcc -O2 -static -std=c11 -Wall -Wextra -Werror \
+              experiments/hypercloud/tcg_profile/guest_workload.c \
+              -o tcg-profile-results/guest-workload
+          fi
+          file tcg-profile-results/matrixflow-tcg-profile.so tcg-profile-results/guest-workload
+      - name: Run opposite-architecture guest through QEMU TCG plugin
+        run: |
+          export MATRIXFLOW_TCG_PROFILE_OUT="$PWD/tcg-profile-results/profile.jsonl"
+          "$GUEST_QEMU" -plugin "$PWD/tcg-profile-results/matrixflow-tcg-profile.so" \
+            "$PWD/tcg-profile-results/guest-workload" \
+            | tee tcg-profile-results/guest.stdout
+          grep -q '^MATRIXFLOW_GUEST_OK rounds=4000000 checksum=' tcg-profile-results/guest.stdout
+          python3 - <<'PY'
+          import json
+          path = "tcg-profile-results/profile.jsonl"
+          rows = [json.loads(line) for line in open(path) if line.strip()]
+          tb = [row for row in rows if row.get("type") == "tb"]
+          summary = [row for row in rows if row.get("type") == "summary"]
+          assert tb, "No translated blocks were recorded"
+          assert len(summary) == 1, summary
+          s = summary[0]
+          assert s["translated_blocks"] == len(tb), (s, len(tb))
+          assert s["block_executions"] > 0, s
+          assert s["guest_instruction_estimate"] > 0, s
+          assert all(x["guest_insns"] > 0 and x["executions"] > 0 for x in tb), "Unexpected empty TB record"
+          print("PASS: opposite-architecture guest executed under QEMU TCG.")
+          print(json.dumps(s, sort_keys=True))
+          print("Top 10 hot translated blocks:")
+          for row in sorted(tb, key=lambda x: x["executions"], reverse=True)[:10]:
+              print(json.dumps(row, sort_keys=True))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-tcg-profile-${{ matrix.runner }}
+          path: tcg-profile-results/
+          retention-days: 30
