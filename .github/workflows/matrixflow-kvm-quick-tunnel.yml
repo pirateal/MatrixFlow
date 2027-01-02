@@ -1,4 +1,4 @@
-name: MatrixFlow temporary KVM browser SSH (Cloudflare Quick Tunnel)
+name: MatrixFlow temporary KVM hosted test page (Cloudflare Quick Tunnel)
 
 on:
   push:
@@ -18,11 +18,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
-      - name: Install KVM, browser terminal and Cloudflare connector
+      - name: Install KVM, web server and Cloudflare connector
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl openssh-client sshpass ttyd
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils curl openssh-client sshpass
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
@@ -56,15 +56,41 @@ jobs:
           package_update: true
           packages:
             - openssh-server
+            - nginx
+          write_files:
+            - path: /var/www/html/index.html
+              permissions: '0644'
+              content: |
+                <!doctype html>
+                <html lang="en">
+                <head>
+                  <meta charset="utf-8">
+                  <meta name="viewport" content="width=device-width, initial-scale=1">
+                  <title>MatrixFlow KVM test page</title>
+                  <style>
+                    body { font: 18px system-ui, sans-serif; max-width: 760px; margin: 12vh auto; padding: 0 24px; color: #182230; }
+                    main { border: 1px solid #d6dde5; border-radius: 16px; padding: 32px; }
+                    .ok { color: #16834a; font-weight: 700; }
+                    code { background: #eef2f6; padding: 3px 7px; border-radius: 5px; }
+                  </style>
+                </head>
+                <body><main>
+                  <h1>MatrixFlow KVM guest is online</h1>
+                  <p class="ok">Web server response: OK</p>
+                  <p>This page is being served by nginx inside an Ubuntu 24.04 virtual machine running under KVM.</p>
+                  <p>Test: <code>guest → QEMU port forwarding → Cloudflare Quick Tunnel → browser</code></p>
+                  <p>Temporary test instance. No login or personal data is enabled on this page.</p>
+                </main></body>
+                </html>
           runcmd:
-            - [ bash, -lc, "sed -i 's/^#\\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config; systemctl enable --now ssh" ]
+            - [ bash, -lc, "sed -i 's/^#\\?PasswordAuthentication .*/PasswordAuthentication yes/' /etc/ssh/sshd_config; systemctl enable --now ssh; systemctl enable --now nginx" ]
           EOF
           cat > meta-data.yaml <<'EOF'
           instance-id: matrixflow-kvm-quick-test
           local-hostname: matrixflow-kvm-test
           EOF
           cloud-localds seed.iso user-data.yaml meta-data.yaml
-          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
+          qemu-system-x86_64 -name matrixflow-kvm-quick -machine q35,accel=kvm -cpu host -smp 2,sockets=1,cores=2,threads=1 -m 2048 -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none -drive file=seed.iso,if=virtio,format=raw,readonly=on -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80 -device virtio-net-pci,netdev=net0 -display none -serial "file:$ROOT/serial.log" -monitor none -daemonize -pidfile "$ROOT/qemu.pid"
           echo "$ROOT" > "$RUNNER_TEMP/matrixflow-kvm-quick-root"
           ready=0
           for attempt in $(seq 1 180); do
@@ -81,38 +107,31 @@ jobs:
           fi
           echo "KVM_GUEST_SSH_AUTHENTICATION=PASS"
 
-      - name: Publish temporary browser terminal through Cloudflare Quick Tunnel
+      - name: Publish KVM guest web page through Cloudflare Quick Tunnel
         run: |
           set -Eeuo pipefail
           ROOT="$(cat "$RUNNER_TEMP/matrixflow-kvm-quick-root")"
-          # Use a high, dedicated loopback port: the runner's default ttyd port 7681 is already occupied.
-          WEB_PORT=18781
-          ttyd --interface 127.0.0.1 --port "$WEB_PORT" --writable --credential 'matrixflow:MatrixFlowWeb27!' sshpass -p 'MatrixFlowTest27!' ssh -tt -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p 2222 matrixflow@127.0.0.1 > "$ROOT/ttyd.log" 2>&1 &
-          echo $! > "$ROOT/ttyd.pid"
-          web_ready=0
-          for attempt in $(seq 1 45); do
-            if ! kill -0 "$(cat "$ROOT/ttyd.pid")" 2>/dev/null; then
-              echo "::error::ttyd exited before the browser terminal became available."
-              cat "$ROOT/ttyd.log"
-              exit 1
-            fi
-            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$WEB_PORT/" || true)"
-            if [[ "$code" == "200" || "$code" == "401" ]]; then
-              web_ready=1
+          # Wait for nginx inside the guest via QEMU's host-only port forward.
+          local_ready=0
+          for attempt in $(seq 1 120); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:18080/ || true)"
+            if [[ "$code" == "200" ]]; then
+              local_ready=1
               break
             fi
-            sleep 1
+            sleep 2
           done
-          if [[ "$web_ready" != 1 ]]; then
-            echo "::error::ttyd did not bind and answer on port $WEB_PORT."
-            cat "$ROOT/ttyd.log"
+          if [[ "$local_ready" != 1 ]]; then
+            echo "::error::The KVM guest web server did not return HTTP 200 on forwarded port 18080."
+            tail -n 100 "$ROOT/serial.log" || true
             exit 1
           fi
-          cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$WEB_PORT" > "$ROOT/cloudflared.log" 2>&1 &
+          echo "KVM_GUEST_WEB_SERVER_HTTP_CHECK=PASS"
+          cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:18080" > "$ROOT/cloudflared.log" 2>&1 &
           echo $! > "$ROOT/cloudflared.pid"
           URL=""
           for attempt in $(seq 1 90); do
-            URL="$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' "$ROOT/cloudflared.log" | head -n 1 || true)"
+            URL="$(grep -Eo 'https://[a-z0-9-]+\\.trycloudflare\\.com' "$ROOT/cloudflared.log" | head -n 1 || true)"
             if [[ -n "$URL" ]]; then break; fi
             if ! kill -0 "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null; then
               cat "$ROOT/cloudflared.log"
@@ -125,31 +144,26 @@ jobs:
             cat "$ROOT/cloudflared.log"
             exit 1
           fi
-          echo "=============================================="
-          echo "MATRIXFLOW_KVM_PUBLIC_BROWSER_TERMINAL=$URL"
-          echo "WEB_USERNAME=matrixflow"
-          echo "WEB_PASSWORD=MatrixFlowWeb27!"
-          echo "GUEST_LINUX_USERNAME=matrixflow"
-          echo "GUEST_LINUX_PASSWORD=MatrixFlowTest27!"
-          echo "This is a temporary public test endpoint. Anyone with the URL and credentials can access it."
-          echo "The endpoint expires when this GitHub Actions job ends (maximum 40 minutes)."
-          echo "=============================================="
-          # Verify the actual public HTTP endpoint, not just local ttyd or the tunnel process.
           public_ready=0
           for attempt in $(seq 1 60); do
-            code="$(curl -L -sS -o /dev/null -w '%{http_code}' --max-time 10 "$URL/" || true)"
-            if [[ "$code" == "401" || "$code" == "200" ]]; then
+            code="$(curl -sS -o "$ROOT/public-page.html" -w '%{http_code}' --max-time 10 "$URL/" || true)"
+            if [[ "$code" == "200" ]] && grep -q "MatrixFlow KVM guest is online" "$ROOT/public-page.html"; then
               public_ready=1
               break
             fi
             sleep 2
           done
           if [[ "$public_ready" != 1 ]]; then
-            echo "::error::Quick Tunnel URL was issued but public HTTP reachability was not verified."
+            echo "::error::The public tunnel did not return the expected KVM test page."
             tail -n 100 "$ROOT/cloudflared.log" || true
             exit 1
           fi
-          echo "PUBLIC_BROWSER_ENDPOINT_HTTP_CHECK=PASS"
+          echo "=============================================="
+          echo "MATRIXFLOW_KVM_PUBLIC_TEST_PAGE=$URL"
+          echo "PUBLIC_PAGE_CONTENT_CHECK=PASS"
+          echo "The page is served by nginx inside the KVM guest."
+          echo "The temporary URL expires when this GitHub Actions job ends."
+          echo "=============================================="
           for attempt in $(seq 1 1200); do
             if ! kill -0 "$(cat "$ROOT/cloudflared.pid")" 2>/dev/null; then
               echo "::error::Cloudflare tunnel process exited."
