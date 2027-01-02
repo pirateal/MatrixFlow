@@ -1,0 +1,180 @@
+name: MatrixFlow GitHub Runner Capability Matrix Probe
+
+on:
+  push:
+    branches:
+      - matrixflow-runner-capability-probe-2027-01-02
+    paths:
+      - .github/workflows/matrixflow-runner-matrix-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrixflow-runner-matrix-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: "${{ matrix.arch }} runner capability + FP4 matrix"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            expected: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            expected: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - name: Checkout exact probe revision
+        uses: actions/checkout@v4
+
+      - name: Inventory host, toolchain, storage and virtualization
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p runner-probe-output
+          {
+            echo "run_id=$GITHUB_RUN_ID"
+            echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+            echo "runner_name=$RUNNER_NAME"
+            echo "runner_os=$RUNNER_OS"
+            echo "runner_arch=$RUNNER_ARCH"
+            echo "expected_arch=${{ matrix.expected }}"
+            echo "uname=$(uname -a)"
+            echo "machine=$(uname -m)"
+            echo "logical_cpus=$(getconf _NPROCESSORS_ONLN)"
+            echo "python=$(python3 --version 2>&1)"
+            echo "gcc=$(gcc --version | head -n1)"
+            echo "clang=$(clang --version | head -n1 || true)"
+            echo "cmake=$(cmake --version | head -n1 || true)"
+            echo "ninja=$(ninja --version 2>/dev/null || true)"
+            echo "git=$(git --version)"
+            echo "docker=$(docker --version 2>/dev/null || echo unavailable)"
+            echo "disk=$(df -h / | tail -n1)"
+            echo "memory=$(awk '/MemTotal/ {print $2 " KiB"}' /proc/meminfo)"
+            echo "tun_device=$([ -c /dev/net/tun ] && echo present || echo absent)"
+            echo "kvm_device=$([ -c /dev/kvm ] && echo present || echo absent)"
+            echo "cpu_flags=$(grep -m1 '^flags\|^Features' /proc/cpuinfo | cut -c1-500)"
+          } | tee runner-probe-output/inventory.txt
+          test "$(uname -m)" = "${{ matrix.expected }}"
+
+      - name: Verify outbound DNS, HTTPS and local TCP sockets
+        shell: bash
+        run: |
+          set -euo pipefail
+          getent ahosts github.com | head -n 3
+          curl --fail --silent --show-error --max-time 15 https://api.github.com/rate_limit -o runner-probe-output/github-rate-limit.json
+          python3 - <<'PY'
+          import socket
+          s=socket.socket()
+          s.bind(("127.0.0.1",0))
+          port=s.getsockname()[1]
+          s.listen(1)
+          assert port > 0
+          print("LOCAL_TCP_BIND_LISTEN=PASS", port)
+          s.close()
+          print("DNS_HTTPS=PASS")
+          PY
+
+      - name: Compile and execute native C11 workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/mf_runner_probe.c <<'C'
+          #include <stdint.h>
+          #include <stdio.h>
+          int main(void) {
+            uint64_t x = UINT64_C(0x0123456789abcdef);
+            for (unsigned i = 0; i < 100000; ++i)
+              x = (x ^ (x << 7)) + (x >> 3) + UINT64_C(0x9e3779b97f4a7c15);
+            printf("C11_CHECKSUM=%016llx\\n", (unsigned long long)x);
+            return x == 0 ? 1 : 0;
+          }
+          C
+          gcc -std=c11 -O2 -Wall -Wextra -Werror /tmp/mf_runner_probe.c -o /tmp/mf_runner_probe
+          /tmp/mf_runner_probe | tee runner-probe-output/native-c.txt
+
+      - name: Run MatrixFlow FP4 logic fabric and GF2 lattice probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, platform, time
+          started=time.perf_counter()
+          # FP4 descriptor: each 4-bit value encodes one 2-input Boolean function.
+          cases=0
+          for descriptor in range(16):
+              for a in range(2):
+                  for b in range(2):
+                      index=(a<<1)|b
+                      out=(descriptor>>index)&1
+                      assert out in (0,1)
+                      cases+=1
+          assert cases == 64
+          # Exhaustively verify named gates and a one-bit full-adder composition.
+          for a in range(2):
+              for b in range(2):
+                  xor=((0b0110 >> ((a<<1)|b))&1)
+                  and_=(a&b)
+                  or_=a|b
+                  assert xor == (a^b)
+                  assert and_ == (a&b)
+                  assert or_ == (a|b)
+                  for carry_in in range(2):
+                      sum_bit=a^b^carry_in
+                      carry_out=(a&b)|(a&carry_in)|(b&carry_in)
+                      value=a+b+carry_in
+                      assert sum_bit == (value&1)
+                      assert carry_out == (value>>1)
+          # Deterministic 8x8 GF(2) lattice transform, all arithmetic modulo 2.
+          matrix=[[(1 if ((r*7+c*3+r*c)%5)<2 else 0) for c in range(8)] for r in range(8)]
+          vector=[(i*3+1)&1 for i in range(8)]
+          result=[sum(matrix[r][c]*vector[c] for c in range(8))&1 for r in range(8)]
+          assert len(result)==8 and all(v in (0,1) for v in result)
+          checksum=sum(bit<<i for i,bit in enumerate(result))
+          report={
+            "architecture":platform.machine(),
+            "fp4_boolean_descriptors":16,
+            "fp4_exhaustive_truth_cases":cases,
+            "full_adder_cases":8,
+            "gf2_lattice":"8x8",
+            "gf2_result_bits":result,
+            "gf2_checksum":checksum,
+            "elapsed_seconds":round(time.perf_counter()-started,6),
+            "status":"PASS"
+          }
+          with open("runner-probe-output/matrixflow-fp4-report.json","w") as f:
+              json.dump(report,f,indent=2)
+          print(json.dumps(report,indent=2))
+          PY
+
+      - name: Verify runner cache restore/save path
+        uses: actions/cache@v4
+        with:
+          path: runner-probe-cache
+          key: matrixflow-runner-probe-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Verify writable workspace and temporary storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p runner-probe-cache
+          dd if=/dev/urandom of=runner-probe-cache/io-test.bin bs=1M count=8 status=none
+          test "$(stat -c %s runner-probe-cache/io-test.bin)" -eq 8388608
+          sha256sum runner-probe-cache/io-test.bin | tee runner-probe-output/storage-sha256.txt
+          rm runner-probe-cache/io-test.bin
+          echo "WORKSPACE_TEMP_STORAGE=PASS"
+
+      - name: Upload complete per-runner capability report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-runner-probe-${{ matrix.arch }}-${{ github.run_id }}
+          path: runner-probe-output/
+          if-no-files-found: warn
+          retention-days: 7
