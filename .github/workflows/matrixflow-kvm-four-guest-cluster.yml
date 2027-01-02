@@ -26,7 +26,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client gcc
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm
@@ -160,14 +160,17 @@ jobs:
             octet=$((10+n))
             "${SSH[@]}" "ubuntu@10.203.0.$octet" "tail -n 20 /home/ubuntu/worker.log" || true
           done
+          gcc -O2 -std=c11 -Wall -Wextra -Wno-unused-function -Werror \
+            -I "$GITHUB_WORKSPACE/experiments/cache_circuits" \
+            "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/fp4_native_tile.c" \
+            -o "$ROOT/fp4_native_tile"
+          file "$ROOT/fp4_native_tile"
           for n in 1 2 3; do
             octet=$((10+n))
             ip="10.203.0.$octet"
             scp -i "$ROOT/guest_key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-              "$GITHUB_WORKSPACE/experiments/cache_circuits/fp4_logic_fabric.c" \
-              "$GITHUB_WORKSPACE/experiments/hypercloud/native_vmm/fp4_native_tile.c" \
-              "ubuntu@$ip:/home/ubuntu/"
-            "${SSH[@]}" "ubuntu@$ip" "sudo apt-get update && sudo apt-get install -y gcc && gcc -O2 -std=c11 -Wall -Wextra -Wno-unused-function -Werror -o /home/ubuntu/fp4_native_tile /home/ubuntu/fp4_native_tile.c"
+              "$ROOT/fp4_native_tile" "ubuntu@$ip:/home/ubuntu/fp4_native_tile"
+            "${SSH[@]}" "ubuntu@$ip" "chmod +x /home/ubuntu/fp4_native_tile && file /home/ubuntu/fp4_native_tile"
           done
           ROOT="$ROOT" python3 - <<'PY' | tee "$ROOT/native-fp4-report.json"
           import json, subprocess, os
