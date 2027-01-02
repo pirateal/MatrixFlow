@@ -90,6 +90,12 @@ jobs:
           server_pid="$(sudo pgrep -u matrixflow-vmm -x mf-vmm-control | head -n1 || true)"
           if [[ -z "$server_pid" ]]; then cat "$log_path"; exit 1; fi
           sudo -u matrixflow-vmm -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=b""; d+=s.recv(48-len(d)); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0 and r[10]==32 and r[9] & 64; print("MATRIXFLOW_VMM_DEDICATED_ACCOUNT_RUNTIME_PASS")' "$socket_path"
+          # Temporarily open the socket so the kernel peer-credential check,
+          # rather than filesystem permissions alone, must reject another UID.
+          sudo chmod 0666 "$socket_path"
+          sudo -u nobody -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); assert s.recv(48)==b""; print("MATRIXFLOW_VMM_PEER_UID_REJECTION_PASS")' "$socket_path"
+          sudo chmod 0600 "$socket_path"
+          sudo -u matrixflow-vmm -- python3 -c 'import socket,struct,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); s.connect(sys.argv[1]); s.sendall(struct.pack("=IHHIIIIQQQ",0x4d46564d,2,24,48,9,0,0,0,0,0)); d=s.recv(48); r=struct.unpack("=IHHIIIIIIQQ",d); assert r[7]==0; print("MATRIXFLOW_VMM_SERVICE_RECOVERS_AFTER_PEER_REJECTION")' "$socket_path"
           sudo kill -TERM "$server_pid"
           for _ in $(seq 1 100); do
             [[ ! -e "$socket_path" ]] && break
