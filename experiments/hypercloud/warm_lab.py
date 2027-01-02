@@ -248,8 +248,8 @@ class WarmRuntimeManager:
         if binary.name != "llama-server" or not binary.is_file() or not os.access(binary, os.X_OK):
             raise WarmLabError("executable must be an executable named llama-server")
         manifest = validate_manifest(raw_manifest)
-        if manifest["runtime"] != "llama.cpp":
-            raise WarmLabError("this warm runtime adapter supports llama.cpp only")
+        if manifest["runtime"] != "llama.cpp" or manifest["model_format"] != "gguf":
+            raise WarmLabError("this warm runtime adapter supports llama.cpp GGUF models only")
         machine = platform.machine().lower()
         local_arch = "aarch64" if machine in {"aarch64", "arm64"} else "x86_64" if machine in {"x86_64", "amd64"} else None
         if local_arch is None or local_arch not in manifest["architectures"]:
