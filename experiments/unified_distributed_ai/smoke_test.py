@@ -21,9 +21,11 @@ class MockHandler(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type","application/json"); self.send_header("Content-Length",str(len(out))); self.end_headers(); self.wfile.write(out)
 def run():
     cp,p1,p2,mp=free_port(),free_port(),free_port(),free_port()
-    c=ControllerServer(("127.0.0.1",cp),KEY); mock=MockOllama(("127.0.0.1",mp),MockHandler)
+    mock=MockOllama(("127.0.0.1",mp),MockHandler)
     tls=os.environ.get("MF_TEST_TLS")=="1"; scheme="https" if tls else "http"
     with tempfile.TemporaryDirectory() as storage:
+        state_db=str(Path(storage)/"controller.sqlite3")
+        c=ControllerServer(("127.0.0.1",cp),KEY,state_db=state_db)
         workers=[
             WorkerServer(("127.0.0.1",p1),KEY,"node-a",storage_dir=str(Path(storage)/"a")),
             WorkerServer(("127.0.0.1",p2),KEY,"node-b",inference_backend="ollama",
@@ -43,6 +45,9 @@ def run():
                 info["free_memory_bytes"]=8*1024**3; info["total_memory_bytes"]=16*1024**3
                 request_json(base+"/v1/register",info,key=KEY); worker_records.append(info)
             assert len(request_json(base+"/v1/workers")["workers"])==2
+            restored=ControllerServer(("127.0.0.1",free_port()),KEY,state_db=state_db)
+            assert len(restored.snapshot())==2
+            restored.server_close()
             packed_a=pack_nibbles([15,1,7,8,2]); packed_b=pack_nibbles([1,2,10,9,14])
             assert unpack_nibbles(add_packed(packed_a,packed_b,5),5)==[0,3,1,1,0]
             assert fp4_matmul([[1,2],[3,4]],[[5,6],[7,8]])==[[19,22],[43,50]]
@@ -86,7 +91,7 @@ def run():
                 raise AssertionError("unsigned request accepted")
             except urllib.error.HTTPError as exc:
                 assert exc.code==401
-            checks=["registration","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel",
+            checks=["registration","durable_registry_restart","authenticated_dispatch","fp4_vector","packed_fp4","fp4_matrix_kernel",
                     "cross_worker_pipeline","top_k_expert_routing","cache_aware_placement","replica_inference_route",
                     "distributed_weight_placement","content_addressed_shard_transfer","remote_sha256_verification",
                     "mutual_tls" if tls else "hmac_authentication","unsigned_request_rejected"]
