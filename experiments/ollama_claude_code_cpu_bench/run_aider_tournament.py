@@ -126,7 +126,7 @@ def main():
             cmd=["aider","--model","ollama_chat/"+model,"--edit-format","diff",
                  "--yes","--no-auto-commits","--no-git","--no-check-update",
                  "--no-show-model-warnings","--map-tokens","0",
-                 "--message-file",str(prompt)]
+                 "--message-file","task_prompt.txt"]
             for f in task["files"]:
                 cmd.extend(["--file",f])
             print("TASK START "+model+" / "+task["id"],flush=True)
