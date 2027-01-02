@@ -1,120 +1,152 @@
-# Hypercloud public AI access — deployment design
+# HyperCloud public AI access — GitHub runner architecture
 
-Status: design/preflight only. This document does not claim that a public endpoint,
-SSH account, Cloudflare Tunnel, DNS record, or persistent host has been deployed.
+Status: runner preflight workflow added; public gateway and tunnel are not deployed.
+No public endpoint, Cloudflare Tunnel, DNS route, AI credential, or SSH account has
+been created.
+
+## Operating model
+
+This deployment uses only:
+- GitHub-hosted Actions runners as **ephemeral compute sessions**;
+- Cloudflare Free services for the public edge and tunnel connectivity;
+- MatrixFlow code in this repository for orchestration and policy.
+
+There is no persistent VM or always-on origin in this design. GitHub-hosted
+runners are disposable and each job has a hard execution limit. A runner's local
+workspace and processes disappear when its job ends. Therefore HyperCloud is
+available only while a requested runner session is active; reconnecting requires
+a new session. Do not describe this as a persistent server.
+
+The new workflow
+`.github/workflows/matrixflow-hypercloud-runner-preflight.yml` inventories
+Ubuntu 24.04 x86-64 and ARM64 runner hardware. It is manual-only, read-only,
+has `contents: read`, does not receive secrets, and does not open a tunnel.
+Run this qualification before adding any public connectivity.
+
+## Public topology — target, not yet deployed
+
+- The AI client connects to a named public HTTPS API hostname through Cloudflare.
+- Cloudflare Tunnel connector runs outbound from the active Actions job; no
+  inbound runner ports are opened.
+- A small AI gateway authenticates each AI identity independently, enforces
+  scopes/quotas, and forwards only approved MatrixFlow task requests.
+- An SSH hostname, if enabled, terminates inside a per-session restricted
+  workspace, never on the GitHub runner host itself.
+- When the job expires or is cancelled, the tunnel and session are torn down.
+  The AI must request a new session to continue.
+
+Cloudflare Tunnel supports publishing HTTP and SSH/TCP services. SSH clients
+need the appropriate client-side Cloudflare tooling and policy. Verify the
+current Cloudflare Free plan limits and Access service-token behavior before
+choosing the headless AI authentication method; do not assume a browser login
+flow works for an unattended agent.
 
 ## Security boundary
 
 Do not expose `experiments/hypercloud/server.py` directly to the public Internet.
-In the current implementation, GET routes `/`, `/api/status`, and `/api/vms`
-are unauthenticated. VM POST routes use one shared bearer token. That is not a
-multi-AI identity or authorization model.
+Its current GET routes `/`, `/api/status`, and `/api/vms` are unauthenticated;
+VM POST routes use one shared bearer token. This is not a multi-AI identity or
+authorization model.
 
-Do not use a GitHub-hosted Actions runner as the public Hypercloud host. Hosted
-runners are disposable jobs; the current QEMU TCG qualification is not a
-persistent VM service. A persistent Ubuntu x86-64 or ARM64 host is required.
+Do not give an external AI GitHub credentials, Actions write permission, a
+Cloudflare account token, a tunnel-management token, or repository secrets.
+The external AI must not be able to dispatch arbitrary workflows, choose a
+runner shell command, modify workflow files, or access another AI's workspace.
 
-## Target public topology
+A public repository workflow must never execute untrusted pull-request code in
+a job that has secrets. Keep privileged session orchestration separate from
+untrusted build/test jobs, use least-privilege workflow permissions, and pin
+third-party Actions to reviewed commit SHAs.
 
-- `api.<owned-domain>`: public HTTPS hostname routed through a named Cloudflare
-  Tunnel to a local-only Hypercloud API gateway.
-- `console.<owned-domain>`: operator dashboard protected by Cloudflare Access
-  identity policy; never anonymous.
-- `ssh.<owned-domain>`: SSH over Cloudflare Tunnel, protected by Cloudflare
-  Access and per-AI SSH public keys.
-- The origin listens only on loopback/private interfaces. No inbound SSH/API
-  firewall ports are opened. The host initiates the tunnel outbound.
+## Identity and capability model
 
-Cloudflare Tunnel supports HTTP and SSH/TCP published routes. Non-HTTP clients
-need `cloudflared` on the client side. Configure a catch-all deny route and
-protect each published hostname with an Access application/policy.
+Create one independent identity per AI integration. Each identity receives:
+- a unique API credential, stored as a hash and displayed only once;
+- explicit scopes, expiry, rate/concurrency limits, and immediate revocation;
+- a separate SSH public key if SSH is enabled;
+- an isolated per-session workspace and resource budget;
+- audit records attributed to that identity.
 
-## Identity model
+API and SSH credentials are separate. Never share the human administrator
+identity, a global SSH private key, or the existing VM control token.
 
-Create one independent identity per AI integration, for example `agent-a` and
-`agent-b`. Never share the human administrator account, root, a global SSH
-private key, or the existing VM control token.
-
-Each AI identity must have:
-- its own API credential, stored hashed at rest and shown only once at creation;
-- explicitly assigned scopes and revocation;
-- an individual Linux account and SSH public key if shell access is enabled;
-- a private workspace, no sudo, no root login, and no access to other AI homes;
-- CPU, memory, process-count, storage, and concurrency quotas;
-- audit records identifying the AI identity for submitted work.
-
-API and SSH credentials are separate. Rotate/revoke them independently.
-
-## API capability boundary
-
-The AI-facing API should expose a versioned, authenticated capability interface,
-not an arbitrary shell endpoint. Initial scopes should be:
+The initial AI API should expose only:
 - `status:read`
 - `nodes:read`
 - `services:read`
+- `sessions:request`
 - `tasks:submit`
 - `tasks:read`
 
-Task submission must map only to the existing `HypercloudControlPlane.SERVICE_CATALOG`
-and validate payload sizes, task identifiers, requested architecture, and
-resource requirements. Do not expose generic command execution, host filesystem
-access, worker registration, raw database access, or VM create/stop/restore to
-ordinary AI credentials. VM administration remains a separate operator-only
-scope and credential.
+Task submission must map to an explicit allowlist of MatrixFlow service/task
+types and validate payload size, architecture, resource budget, and time limit.
+Do not expose arbitrary shell execution, runner-host filesystem access, Docker
+socket access, sudo, raw database access, worker registration, or VM
+administration to ordinary AI identities.
 
-The gateway must fail closed when the key file is missing, malformed, world
-readable, or contains duplicate identities. Use constant-time token hash
-comparison, bounded request bodies, per-identity rate/concurrency limits,
-request timeouts, and audit logs that never record bearer tokens.
+## SSH isolation requirements
 
-## Host hardening
+SSH is an optional convenience, not a route to the runner host. If implemented,
+it must enter a separate restricted environment with:
+- no sudo, no root login, no password authentication;
+- no Docker/container runtime socket or host process namespace;
+- no host mounts other than that identity's dedicated workspace;
+- no agent, TCP, or X11 forwarding;
+- per-session host keys and per-AI authorized public keys;
+- CPU, memory, process, disk, and session-time limits.
 
-- Ubuntu LTS, supported updates, non-root service account.
-- SSH: public-key only, no root login, no password auth, no agent forwarding,
-  no TCP forwarding, no X11 forwarding; allow only the dedicated AI group.
-- Use systemd service/slice controls for CPU, memory, tasks, and filesystem
-  access. Set explicit disk quotas/workspace limits.
-- Bind the gateway and existing dashboard to loopback only.
-- Keep secrets in root-owned files with mode 0600 or a secret manager.
-- Firewall inbound deny-by-default. Permit only required outbound tunnel,
-  package, and MatrixFlow worker connectivity.
-- Back up the durable pool database and workspace data. Do not assume a runner
-  filesystem survives a runner recycle.
-- Test revocation, expired credentials, malformed requests, cross-user file
-  isolation, resource exhaustion, and host restart recovery before onboarding.
+A normal container on a shared GitHub-hosted runner is not automatically a
+strong security boundary against hostile code. Before enabling interactive SSH
+for an external, untrusted AI, qualify a stronger isolation mechanism or limit
+the AI to the scoped task API. Never expose a general-purpose shell on the
+runner host.
 
-## Deployment inputs required
+## Session lifecycle
 
-The following are not present in the repository and cannot be inferred:
-1. A persistent Ubuntu host/VM and a way to administer it (SSH or provider
-   console). It must not be a temporary GitHub Actions runner.
-2. An owned domain active in Cloudflare DNS, plus the intended public hostname.
-3. A Cloudflare Tunnel token or permission to create a tunnel and Access
-   applications/policies.
-4. The AI client's SSH public key (never its private key) if SSH access is wanted.
-5. Per-AI CPU/RAM/storage/concurrency limits.
+1. An operator-approved controller validates the AI identity and requested
+   architecture/session budget.
+2. The controller starts a fixed, reviewed workflow/job; the AI cannot supply
+   workflow YAML, shell commands, or arbitrary Actions inputs.
+3. The runner establishes an outbound Cloudflare Tunnel using a secret supplied
+   only to that trusted job.
+4. The gateway registers the short-lived session and issues a narrowly scoped,
+   expiring session credential to the requesting AI through a protected channel.
+5. The AI submits allowlisted work or connects to its isolated workspace.
+6. Job timeout, cancellation, quota exhaustion, or revocation closes the tunnel
+   and destroys the ephemeral workspace.
 
-Do not paste private keys, API tokens, passwords, or Cloudflare tunnel tokens
-into GitHub, chat, source files, or issue comments. Enter secrets directly on
-the host or in the relevant provider secret manager.
+The session controller must not log secrets. Missing or malformed credentials,
+unknown identities, expired sessions, duplicate identity records, and quota
+violations must fail closed.
 
 ## Rollout sequence
 
-1. Implement and test the scoped AI API gateway and per-identity credential
-   manager on the isolated Hypercloud branch.
-2. Provision the persistent host and isolated Linux accounts; keep services
-   bound to loopback.
-3. Create Cloudflare Tunnel routes and Access policies for API, console, and
-   SSH. Keep the origin ports closed to inbound Internet traffic.
-4. Verify API calls with a service identity and SSH with a dedicated public key.
-5. Verify quota enforcement, audit attribution, credential revocation, and
-   fail-closed behavior.
-6. Only then give the other AI its own hostname, username, public key workflow,
-   API key, scopes, and quota summary.
+1. Run the two-architecture preflight workflow and record actual runner CPU,
+   memory, architecture, and image details.
+2. Implement the scoped gateway, identity store, session registry, and audit
+   tests on this isolated branch.
+3. Verify Cloudflare Free plan capabilities and choose a headless per-AI
+   authentication design before creating any public route.
+4. Add an operator-only session launcher with fixed workflow inputs and
+   explicit allowlists; do not expose workflow dispatch to AI identities.
+5. Add an outbound tunnel only after authentication and lifecycle tests pass.
+6. Qualify API access from an external client, then separately assess whether
+   SSH can be safely confined to a restricted per-session workspace.
+7. Test revocation, expiry, cross-identity isolation, quota enforcement,
+   runner cancellation, tunnel teardown, and reconnect behavior.
+
+## Important limits
+
+GitHub-hosted runners are temporary and job execution is time-limited. This
+design is suitable for on-demand compute sessions, not continuous availability,
+persistent user data, or a permanent SSH server. Persist required task outputs
+to a separately secured artifact/object-storage mechanism; never rely on the
+runner filesystem surviving a job.
 
 ## Upstream references
 
+- GitHub Actions runner reference: https://docs.github.com/en/actions/reference/runners/github-hosted-runners
+- GitHub Actions usage limits: https://docs.github.com/en/actions/learn-github-actions/usage-limits-billing-and-administration
 - Cloudflare Tunnel setup: https://developers.cloudflare.com/tunnel/get-started/
 - Tunnel routing and SSH/TCP: https://developers.cloudflare.com/tunnel/concepts/routing/
 - SSH with client-side cloudflared: https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/use-cases/ssh/ssh-cloudflared-authentication/
-- Cloudflare Tunnel fundamentals: https://developers.cloudflare.com/tunnel/concepts/
