@@ -1,0 +1,100 @@
+name: MatrixFlow PIL-006 Native C11 Projection Tile Kernel
+on:
+  push:
+    branches: [matrixflow-projection-intelligence-pil006-v1]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL006.md
+      - .github/workflows/matrixflow-projection-native.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - experiments/projection_intelligence/**
+      - docs/PROJECTION_INTELLIGENCE_PIL006.md
+      - .github/workflows/matrixflow-projection-native.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-worker:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 0
+          - runner: ubuntu-24.04
+            arch: x86_64
+            shard: 1
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 0
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            shard: 1
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - name: Verify runner architecture and compiler
+        shell: bash
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          cc --version
+      - name: Compile native C11 kernel
+        shell: bash
+        run: |
+          mkdir -p build
+          cc -O3 -std=c11 -fPIC -shared -Wall -Wextra -Werror \
+            experiments/projection_intelligence/projection_tile_native.c \
+            -o build/libprojection_tile.so
+      - name: Run native C kernel correctness tests
+        run: >-
+          python experiments/projection_intelligence/test_projection_native_lab.py
+          --library build/libprojection_tile.so
+      - name: Execute native tile performance sweep
+        run: >-
+          python experiments/projection_intelligence/projection_native_lab.py
+          --shard-index ${{ matrix.shard }}
+          --arch ${{ matrix.arch }}
+          --library build/libprojection_tile.so
+          --output-dir native-results
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.arch }}-${{ matrix.shard }}
+          path: native-results/*.json
+          if-no-files-found: error
+          retention-days: 14
+  aggregate:
+    needs: native-worker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU numerical dependency
+        run: python -m pip install --disable-pip-version-check numpy==2.2.6
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: native-results
+          merge-multiple: true
+      - name: Validate parity and aggregate native timings
+        run: >-
+          python experiments/projection_intelligence/aggregate_native_reports.py
+          --input-dir native-results
+          --output-dir native-summary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matrixflow-projection-native-summary
+          path: native-summary/*
+          if-no-files-found: error
+          retention-days: 30
