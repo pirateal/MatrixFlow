@@ -122,3 +122,5 @@ jobs:
           retention-days: 30
 
 # Trigger validation run after initial workflow publication.
+
+# Retry after correcting upstream image locations.
