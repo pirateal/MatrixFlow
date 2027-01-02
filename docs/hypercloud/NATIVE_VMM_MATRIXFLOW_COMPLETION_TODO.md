@@ -146,4 +146,7 @@ A release candidate is complete when:
 - [ ] Replace the fixture-fed disassembly input with actual instruction bytes or QEMU TCG IR extracted from the profiled guest, and add a QEMU-side state handoff/rollback path.
 
 - [x] Add FP4 bit-sliced semantics for AArch64 shifted-register EOR (LSL/LSR/ASR), including 32/64-bit width handling and differential coverage.
-- [ ] Qualify the live profile's first pure AArch64 arithmetic prefix (expected 8 instructions) in run `53265913378`; keep the remainder of the mixed memory/control-flow TB on TCG.
+- [x] Qualify the live profile's first pure AArch64 arithmetic prefix: the x86-64 host/AArch64 guest profile found 8 decoded instructions at the start of hot TB `0x400670`; the complete 17-instruction mixed TB remains ineligible and falls back to TCG (run `53265913378`).
+
+- [x] Add and pass `test_matrixflow_profile_stream.py` on x86-64 and ARM64; it verifies complete safe-window extraction and generated C typed-op headers (run `53266458026`).
+- [ ] Run the new live-profile-to-FP4 integration step that extracts the exact eight operations from a separately profiled AArch64 guest binary, generates the C header from live QEMU plugin data, and compares FP4 output with guest execution (run `53266427934` pending).
