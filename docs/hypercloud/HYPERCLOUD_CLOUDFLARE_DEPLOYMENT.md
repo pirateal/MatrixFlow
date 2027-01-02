@@ -43,6 +43,24 @@ Re-running the script reuses the configured D1 database and refreshes secrets;
 do not rerun casually after provisioning AI identities because it rotates the
 admin and callback credentials.
 
+## Guided deployment script
+
+After the dedicated GitHub App has been created and installed on
+`pirateal/MatrixFlow`, run this from a trusted machine with Node.js/npm:
+
+```bash
+bash scripts/hypercloud/deploy-cloudflare.sh
+```
+
+The script uses Wrangler's interactive Cloudflare OAuth login, creates the D1
+database in the Asia-Pacific region, updates the local Wrangler config with the
+database ID, applies the checked-in migrations, prompts for the GitHub App
+identifiers and private key path, sets Worker secrets through Wrangler, and
+deploys the Worker. It does not write secret values into Git. Review the script
+before running it; it creates remote resources in the Cloudflare account you
+authorize. If the D1 database already exists, use the manual steps below rather
+than blindly rerunning the create step.
+
 ## GitHub App (operator setup)
 
 Create a dedicated GitHub App for MatrixFlow HyperCloud. Install it only on
