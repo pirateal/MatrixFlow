@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import errno
 import pathlib
 import socket
 import struct
@@ -12,6 +13,7 @@ import unittest
 from native_vmm_client import NativeVmmClient, NativeVmmError
 
 ROOT = pathlib.Path(__file__).resolve().parent
+HEADER = struct.Struct("=IHHIIII")
 REQUEST = struct.Struct("=IHHIIIIQQQ")
 RESULT = struct.Struct("=IHHIIIIIIQQ")
 MEMORY_SLOT = struct.Struct("=IHHIIIIQIIQQQ")
@@ -207,13 +209,13 @@ class NativeVmmControlTests(unittest.TestCase):
                 raw = exchange_raw(bad_magic)
                 self.assertEqual(len(raw), RESULT.size)
                 fields = RESULT.unpack(raw)
-                self.assertEqual(fields[7], (-71) & 0xffffffff)  # -EPROTO
+                self.assertEqual(fields[7], (-errno.EPROTO) & 0xffffffff)
 
                 # Unknown commands are rejected, and the daemon remains live.
                 unknown = REQUEST.pack(MAGIC, VERSION, HEADER.size, REQUEST.size,
                                        0x7fffffff, 0, 0, 0, 0, 0)
                 fields = RESULT.unpack(exchange_raw(unknown))
-                self.assertEqual(fields[7], (-95) & 0xffffffff)  # -ENOTSUP
+                self.assertEqual(fields[7], (-errno.ENOTSUP) & 0xffffffff)
 
                 self.assertEqual(NativeVmmClient(str(path)).query()["max_memory_slots"], 32)
             finally:
