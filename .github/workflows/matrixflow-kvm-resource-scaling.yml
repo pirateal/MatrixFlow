@@ -1,0 +1,152 @@
+name: MatrixFlow KVM vCPU scaling and memory bandwidth
+
+on:
+  push:
+    branches: [matrixflow-kvm-resource-scaling-v1]
+    paths:
+      - ".github/workflows/matrixflow-kvm-resource-scaling.yml"
+      - "docs/hypercloud/MATRIXFLOW_KVM_RESOURCE_SCALING.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kvm-scale:
+    name: "${{ matrix.vcpus }} vCPU / 8 GiB guest"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        vcpus: [4, 8, 12, 16]
+    steps:
+      - name: Inspect host capacity and enable KVM
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          echo "=== HOST CPU ==="
+          lscpu
+          echo "=== HOST MEMORY ==="
+          free -h
+          echo "=== CGROUP CPU LIMIT ==="
+          cat /sys/fs/cgroup/cpu.max || true
+          echo "=== CGROUP MEMORY LIMIT ==="
+          cat /sys/fs/cgroup/memory.max || true
+          echo "=== KVM DEVICE ==="
+          ls -l /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils cloud-image-utils openssh-client
+
+      - name: Boot ${{ matrix.vcpus }}-vCPU guest and measure effective capacity
+        shell: bash
+        env:
+          GUEST_VCPUS: ${{ matrix.vcpus }}
+        run: |
+          set -Eeuo pipefail
+          ROOT="$RUNNER_TEMP/mf-kvm-scale"
+          mkdir -p "$ROOT"
+          cd "$ROOT"
+          curl -fL --retry 3 https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o base.img
+          qemu-img create -q -f qcow2 -F qcow2 -b base.img guest.qcow2 24G
+          ssh-keygen -q -t ed25519 -N "" -f guest_key
+          cat > user-data <<EOF
+          #cloud-config
+          users:
+            - name: ubuntu
+              groups: [sudo]
+              sudo: ALL=(ALL) NOPASSWD:ALL
+              shell: /bin/bash
+              ssh_authorized_keys:
+                - $(cat guest_key.pub)
+          ssh_pwauth: false
+          package_update: true
+          packages:
+            - python3
+          runcmd:
+            - [ bash, -lc, "touch /var/tmp/mf-kvm-scale-ready" ]
+          EOF
+          cat > meta-data <<EOF
+          instance-id: matrixflow-kvm-scale-$GUEST_VCPUS
+          local-hostname: matrixflow-kvm-scale
+          EOF
+          cloud-localds seed.iso user-data meta-data
+          qemu-system-x86_64 \
+            -name matrixflow-kvm-scale-$GUEST_VCPUS \
+            -machine q35,accel=kvm -cpu host \
+            -smp $GUEST_VCPUS,sockets=1,cores=$GUEST_VCPUS,threads=1 -m 8192 \
+            -drive file=guest.qcow2,if=virtio,format=qcow2,cache=none \
+            -drive file=seed.iso,if=virtio,format=raw,readonly=on \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 \
+            -device virtio-net-pci,netdev=net0 \
+            -display none -serial file:serial.log -monitor none \
+            -daemonize -pidfile qemu.pid
+          cleanup() {
+            if [[ -s qemu.pid ]]; then kill "$(cat qemu.pid)" 2>/dev/null || true; fi
+          }
+          trap cleanup EXIT
+          SSH=(ssh -i "$ROOT/guest_key" -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3)
+          ready=0
+          for attempt in $(seq 1 180); do
+            if "${SSH[@]}" ubuntu@127.0.0.1 "test -f /var/tmp/mf-kvm-scale-ready" >/dev/null 2>&1; then ready=1; break; fi
+            sleep 2
+          done
+          if [[ "$ready" != 1 ]]; then
+            echo "Guest did not become ready"
+            tail -n 160 serial.log || true
+            exit 1
+          fi
+
+          echo "=== GUEST INVENTORY ==="
+          "${SSH[@]}" ubuntu@127.0.0.1 "lscpu; free -h; grep -E 'MemTotal|MemAvailable' /proc/meminfo; nproc"
+          echo "=== CPU SATURATION: ONE WORKER PER CONFIGURED VCPU ==="
+          "${SSH[@]}" ubuntu@127.0.0.1 "GUEST_VCPUS=$GUEST_VCPUS python3 - <<'PY'
+          import multiprocessing as mp, os, time, json
+          workers=int(os.environ['GUEST_VCPUS'])
+          duration=12.0
+          def burn(seconds):
+              start=time.monotonic()
+              cpu_start=time.process_time()
+              x=0x12345678
+              while time.monotonic()-start < seconds:
+                  x=(x*1664525+1013904223)&0xffffffff
+              return {'cpu_seconds':time.process_time()-cpu_start,'iterations':x}
+          wall_start=time.monotonic()
+          with mp.Pool(workers) as pool:
+              results=pool.map(burn,[duration]*workers)
+          wall=time.monotonic()-wall_start
+          cpu=sum(x['cpu_seconds'] for x in results)
+          report={'configured_workers':workers,'guest_cpu_count':os.cpu_count(),'worker_count_completed':len(results),'wall_seconds':round(wall,3),'aggregate_process_cpu_seconds':round(cpu,3),'effective_host_cores_used':round(cpu/wall,2),'iterations_checksum':sum(x['iterations'] for x in results)}
+          print(json.dumps(report,sort_keys=True))
+          assert os.cpu_count() >= workers and len(results)==workers
+          assert cpu > 0
+          PY"
+
+          echo "=== 1-GiB TMPFS WRITE/READ BANDWIDTH ==="
+          "${SSH[@]}" ubuntu@127.0.0.1 "python3 - <<'PY'
+          import os, subprocess, time, json
+          path='/dev/shm/mf-kvm-bandwidth.bin'
+          size=1024**3
+          def run(args):
+              start=time.monotonic()
+              subprocess.run(args,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              return time.monotonic()-start
+          write=run(['dd','if=/dev/zero',f'of={path}','bs=16M','count=64','conv=fdatasync'])
+          read=run(['dd',f'if={path}','of=/dev/null','bs=16M'])
+          assert os.path.getsize(path)==size
+          print(json.dumps({'bytes':size,'write_seconds':round(write,3),'write_MiB_s':round(size/1048576/write,1),'read_seconds':round(read,3),'read_MiB_s':round(size/1048576/read,1)}))
+          os.unlink(path)
+          PY"
+          echo "MATRIXFLOW_KVM_SCALE_PASS vcpus=$GUEST_VCPUS ram_gib=8"
+
+          cp serial.log "$GITHUB_WORKSPACE/kvm-guest-serial-$GUEST_VCPUS.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matrixflow-kvm-scale-${{ matrix.vcpus }}-vcpu
+          path: kvm-guest-serial-${{ matrix.vcpus }}.log
+          if-no-files-found: warn
+          retention-days: 30
