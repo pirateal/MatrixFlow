@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compile strict C11 independent-lane harness
         run: |
-          cc -O2 -std=c11 -Wall -Wextra -Werror -pedantic \
+          cc -O2 -march=native -std=c11 -Wall -Wextra -Werror -pedantic \
             experiments/hypercloud/tcg_profile/matrixflow_64_lane_benchmark.c \
             -o /tmp/matrixflow-64-lane
       - name: Verify 64 independent lanes and benchmark
