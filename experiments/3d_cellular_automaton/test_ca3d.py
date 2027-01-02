@@ -1,8 +1,11 @@
 import unittest
+from pathlib import Path
+import sys
 
 from ca3d import (
     initialize, run_partitioned, step_reference, split_blocks,
     step_partitioned, assemble_blocks, pack_fp4 as runner_pack_fp4, unpack_fp4,
+    build_worker_payload, worker_result_to_block,
 )
 
 
@@ -47,6 +50,19 @@ class CellularAutomaton3DTests(unittest.TestCase):
             runner_pack_fp4(bytearray([16]))
         with self.assertRaises(ValueError):
             unpack_fp4(bytearray([0xF1]), 1)
+
+    def test_hypercloud_worker_task_matches_local_partition(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hypercloud"))
+        import runner_task
+        dims, grid = (8, 8, 8), (2, 2, 2)
+        initial = initialize(*dims, seed=2027)
+        blocks = split_blocks(initial, dims, grid)
+        local_next = step_partitioned(blocks, dims, grid)
+        for coord in sorted(blocks):
+            payload = build_worker_payload(blocks, dims, grid, coord)
+            result = runner_task.execute("matrixflow.ca3d.partition_step", payload)
+            observed = worker_result_to_block(coord, result, (4, 4, 4))
+            self.assertEqual(observed.core, local_next[coord].core)
 
     def test_invalid_partition_grid_rejected(self):
         initial = initialize(8, 8, 8)
