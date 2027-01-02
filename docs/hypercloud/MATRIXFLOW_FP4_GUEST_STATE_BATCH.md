@@ -37,3 +37,10 @@ It is still not a QEMU translated-block dispatcher. The eight-instruction test s
 3. Design the QEMU integration boundary and state snapshot/commit/rollback contract; no QEMU hot path is patched yet.
 4. Add memory/flags/branch handling only with dedicated semantic tests.
 5. Benchmark full packing, FP4 execution, unpacking, dispatch and fallback overhead against QEMU TCG and scalar C.
+
+
+## Live QEMU profile extraction
+
+The profile workflow now records raw instruction bytes alongside disassembly, selects the same eight-op prefix from a live AArch64 translated block, and emits both the typed MatrixFlow stream and a byte-verified QEMU dispatch config. The live profile-to-FP4 comparison passed in run `53268258935`: TB `0x4008b0`, prefix start `0x4008b4`, TCG resume `0x4008d4`, 64 lanes, hash `749148c5fb084bec`.
+
+This establishes that the typed stream can be generated from a real QEMU profile rather than only from a checked-in fixture. It still does not by itself prove QEMU invokes MatrixFlow; the separate translator patch must pass its guest-level dispatch test before that claim is made.
