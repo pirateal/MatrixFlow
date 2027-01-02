@@ -55,7 +55,8 @@ def test_global_and_local_relation_operators_are_distinct_and_finite() -> None:
     subject = dataset["entities"][0]
     global_key = relation_key(
         subject, 0, "global_phase",
-        dataset["global_relations"], dataset["local_kernels"]
+        dataset["global_relations"], dataset["local_kernels"],
+        dataset["local_feedback_masks"]
     )
     local_key = relation_key(
         subject, 0, "axis_local",
@@ -73,17 +74,32 @@ def test_single_fact_is_retrieved_by_both_operator_types() -> None:
     original_facts = dataset["facts"]
     dataset["facts"] = [(subject, relation, target)]
     candidates = np.asarray([item.ravel() for item in dataset["entities"]], dtype=np.complex64)
-    for method in ("global_phase", "axis_local"):
+    for method in ("global_phase", "axis_local", "axis_local_feedback"):
         memory, _ = build_memory(dataset, method)
         key = relation_key(
             dataset["entities"][subject], relation, method,
-            dataset["global_relations"], dataset["local_kernels"]
+            dataset["global_relations"], dataset["local_kernels"],
+            dataset["local_feedback_masks"]
         )
         predicted, best, margin = retrieve(memory, key, candidates)
         assert predicted == target
         assert best > 0.999
         assert margin > 0.9
     dataset["facts"] = original_facts
+
+
+def test_heterogeneous_local_feedback_is_finite_and_phase_projected() -> None:
+    from projection_structure_lab import axis_local_feedback
+    rng = np.random.default_rng(305)
+    shape = (8, 8, 4, 4)
+    field = phase_code(rng, shape)
+    dataset = build_dataset(rng, shape)
+    masks = dataset["local_feedback_masks"][2]
+    output = axis_local_feedback(field, masks, axis=2, iterations=3)
+    spectrum = np.fft.fftn(output)
+    assert np.isfinite(output).all()
+    assert np.allclose(np.abs(spectrum), 1.0, atol=1e-5)
+    assert abs(np.linalg.norm(output) - 1.0) < 1e-5
 
 
 if __name__ == "__main__":
