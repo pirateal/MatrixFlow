@@ -42,9 +42,9 @@ function der(tag, body) {
   return Uint8Array.of(tag, ...derLength(body.length), ...body);
 }
 function pemBytes(pem) {
-  const match = pem.match(/-----BEGIN ([A-Z ]+)-----([\\s\\S]+?)-----END \\1-----/);
+  const match = pem.match(/-----BEGIN ([A-Z ]+)-----([\s\S]+?)-----END \1-----/);
   if (!match) throw new Error("github_app_private_key_pem_invalid");
-  const body = match[2].replace(/\\s/g, "");
+  const body = match[2].replace(/\s/g, "");
   const key = Uint8Array.from(atob(body), c => c.charCodeAt(0));
   if (match[1] === "PRIVATE KEY") return key;
   if (match[1] !== "RSA PRIVATE KEY") throw new Error("github_app_private_key_type_unsupported");
