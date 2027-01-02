@@ -67,7 +67,7 @@ int main(int argc,char **argv) {
     uint64_t fused_values[LANES];
     unpack64(&fused_in,fused_values);
     for(unsigned i=0;i<LANES;i++) if(fused_values[i]!=actual[i]) {
-        fprintf(stderr,"FUSED_DIFF_FAIL lane=%u\\n",i); return 1;
+        fprintf(stderr,"FUSED_DIFF_FAIL lane=%u\n",i); return 1;
     }
     /* Independent scalar reference from the same initial lane values. */
     for(unsigned i=0;i<LANES;i++) scalar[i]=input[i];
@@ -78,7 +78,7 @@ int main(int argc,char **argv) {
         fprintf(stderr,"LANE_DIFF_FAIL lane=%u got=%016" PRIx64 " expected=%016" PRIx64 "\n",i,actual[i],scalar[i]); return 1;
     }
     printf("MATRIXFLOW_64_LANE_INDEPENDENT_PASS lanes=%u rounds=%u hash=%016" PRIx64 "\n",LANES,rounds,hash_words(actual));
-    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\\n",
+    printf("MATRIXFLOW_64_LANE_TIMING scalar_ns=%" PRIu64 " generic_bit_sliced_ns=%" PRIu64 " fused_bit_sliced_ns=%" PRIu64 " generic_ratio=%.4f fused_ratio=%.4f fusion_gain=%.4f\n",
       scalar_ns,fabric_ns,fused_ns,(double)scalar_ns/(double)fabric_ns,
       (double)scalar_ns/(double)fused_ns,(double)fabric_ns/(double)fused_ns);
     printf("MATRIXFLOW_64_LANE_SCOPE independent_inputs=yes independent_outputs=yes os_threads=1 cpu_parallelism=not_claimed\n");
