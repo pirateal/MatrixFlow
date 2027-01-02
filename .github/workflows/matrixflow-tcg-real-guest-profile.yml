@@ -173,6 +173,37 @@ jobs:
           assert int(h.group(3), 16) == int(p.group(2), 16), (h.group(3), p.group(2))
           print(f"MATRIXFLOW_LIVE_PROFILE_FP4_MATCH lanes=64 hash={g.group(1)} start_pc=0x{p.group(1)} resume_pc=0x{p.group(2)}")
           PY
+      - name: Apply byte-verified MatrixFlow dispatch to QEMU AArch64 translator
+        if: ${{ env.GUEST_ARCH == 'aarch64' }}
+        run: |
+          python3 experiments/hypercloud/tcg_profile/apply_matrixflow_qemu_patch.py \
+            --qemu-src qemu-src \
+            --matrixflow-root "$GITHUB_WORKSPACE" \
+            --op-header tcg-profile-results/matrixflow_guest_decoded_stream.h \
+            --dispatch-config tcg-profile-results/matrixflow_qemu_dispatch_config.h
+          cd qemu-build
+          ../qemu-src/configure --target-list="$QEMU_TARGET" --enable-plugins \
+            --disable-system --disable-tools --disable-docs --disable-guest-agent \
+            --enable-capstone --disable-werror
+          ninja -j2
+          install -D "$GUEST_QEMU" \
+            "$GITHUB_WORKSPACE/tcg-profile-results/qemu/qemu-aarch64-matrixflow"
+          cd "$GITHUB_WORKSPACE"
+          tcg-profile-results/qemu/qemu-aarch64-matrixflow \
+            tcg-profile-results/matrixflow-aarch64-guest \
+            2>&1 | tee tcg-profile-results/matrixflow-qemu-dispatch.stdout
+          grep -q '^MATRIXFLOW_QEMU_FP4_DISPATCH ' tcg-profile-results/matrixflow-qemu-dispatch.stdout
+          python3 - <<'PY'
+          import re
+          baseline = open("tcg-profile-results/hot-prefix-guest.stdout", encoding="utf-8").read()
+          dispatched = open("tcg-profile-results/matrixflow-qemu-dispatch.stdout", encoding="utf-8").read()
+          b = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", baseline)
+          d = re.search(r"MATRIXFLOW_AARCH64_ASM_PASS lanes=64 hash=([0-9a-f]+)", dispatched)
+          marker = re.search(r"MATRIXFLOW_QEMU_FP4_DISPATCH start_pc=0x([0-9a-f]+) resume_pc=0x([0-9a-f]+) ops=(\\d+) lanes=(\\d+)", dispatched)
+          assert b and d and b.group(1) == d.group(1), (baseline, dispatched)
+          assert marker and marker.group(3) == "8" and marker.group(4) == "64", dispatched
+          print(f"MATRIXFLOW_QEMU_MIDTB_DISPATCH_PASS hash={d.group(1)} start_pc=0x{marker.group(1)} resume_pc=0x{marker.group(2)}")
+          PY
       - name: Exercise explicit no-KVM QEMU TCG user-mode fallback
         run: |
           python3 experiments/hypercloud/tcg_profile/test_matrixflow_guest_runner.py
