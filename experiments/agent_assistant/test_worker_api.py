@@ -34,11 +34,13 @@ class WorkerApiTests(unittest.TestCase):
         status,registered=self.call("POST","/api/v1/worker/register",
           {"worker_id":"agent-01","role":"reviewer","model":"qwen2.5:1.5b"},TOKEN)
         self.assertEqual(status,201)
+        history=[{"role":"user","content":"Keep the response concise."}]
         status,created=self.call("POST","/api/v1/agents/jobs",
-          {"worker_id":"agent-01","prompt":"Review a cache-local design"})
+          {"worker_id":"agent-01","prompt":"Review a cache-local design","history":history})
         self.assertEqual(status,202);job_id=created["job"]["job_id"]
         status,claimed=self.call("GET","/api/v1/worker/claim?worker_id=agent-01",token=TOKEN)
         self.assertEqual(claimed["job"]["job_id"],job_id)
+        self.assertEqual(claimed["job"]["history"],history)
         self.call("POST","/api/v1/worker/chunk",
           {"worker_id":"agent-01","job_id":job_id,"content":"Streaming answer"},TOKEN)
         status,snapshot=self.call("GET","/api/v1/agents/jobs/"+job_id)
