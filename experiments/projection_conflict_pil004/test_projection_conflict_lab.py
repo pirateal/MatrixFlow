@@ -39,8 +39,12 @@ def test_keyed_local_binding_round_trips_one_value() -> None:
 
 
 def test_2d_and_6d_layouts_have_equal_sample_counts_for_every_graph_size() -> None:
-    for size, layouts in TOPOLOGIES.items():
-        assert int(np.prod(layouts["2d"])) == int(np.prod(layouts["6d"])), (size, layouts)
+    for size in (128, 512, 2048):
+        shape_2d = TOPOLOGIES["2d"][size]
+        shape_6d = TOPOLOGIES["6d"][size]
+        assert int(np.prod(shape_2d)) == int(np.prod(shape_6d)), (
+            size, shape_2d, shape_6d
+        )
 
 
 
