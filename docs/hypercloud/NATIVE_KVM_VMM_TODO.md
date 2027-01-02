@@ -53,7 +53,8 @@ Isolation rule: keep `main` unchanged; do not open or merge a PR without approva
    - [x] Structured audit events for command success/failure, malformed sizes/truncated frames, peer rejection and accept errors (no guest payloads or backing tokens logged).
    - [x] Adversarial protocol tests for oversized declared lengths, invalid magic, unknown commands and post-rejection daemon recovery.
    - [ ] Add broader coverage-guided protocol fuzzing and explicit vCPU wall-clock cancellation.
-   - [ ] Add seccomp and a dedicated unprivileged worker process before accepting dynamic guest content.
+   - [x] Added optional systemd service profile using dedicated `matrixflow-vmm` account, `kvm` supplementary group, `/dev/kvm`-only device access, AF_UNIX-only sockets, systemd seccomp syscall filtering, and filesystem/process hardening; four static profile tests are part of `make test`.
+   - [ ] Install and validate the service profile on real target hosts; it has not been deployed by CI. Do not accept arbitrary guest content until deployment and security review are complete.
    - Document that this prototype is not a production hypervisor and does not support untrusted guest images.
 
 ## Exit criteria for “end-to-end working”
@@ -101,7 +102,8 @@ The backing allocator now enforces a 1 GiB process-wide guest RAM cap in additio
 - [x] Optional `workflow_dispatch` hardware jobs added for trusted self-hosted x86-64 and ARM64 KVM hosts; they require an accessible `/dev/kvm` and run both standalone and control-service guest execution.
 - [x] VM-scoped multi-vCPU create/run/stop/destroy API for the fixed demo guest (up to 16 vCPUs).
 - [ ] Physical hardware runs on both architectures, including the two-vCPU control E2E.
-- [ ] Seccomp profile and isolated unprivileged VMM worker process.
+- [x] Optional dedicated unprivileged systemd VMM service and seccomp profile supplied with static tests.
+- [ ] Install and validate that service profile on real x86-64 and ARM64 hosts.
 
 
 ## Managed vCPU API — implementation completed, hardware pending
@@ -126,3 +128,10 @@ The latest code path now includes independently managed vCPUs in addition to the
 
 
 The managed-vCPU boundary test now explicitly verifies that ID 16 is rejected (the valid range is 0–15). The latest run [53251491502](https://github.com/pirateal/MatrixFlow/actions/runs/53251491502) passed on both architectures with this test included.
+
+
+## Unprivileged service and seccomp profile
+
+- [x] Added `matrixflow-native-vmm.service` with dedicated `matrixflow-vmm` account, `kvm` group access, device cgroup allowlist for `/dev/kvm`, AF_UNIX-only networking, `NoNewPrivileges`, and systemd seccomp `SystemCallFilter`.
+- [x] Added static tests for account, device, syscall and filesystem restrictions; wired into `make test`.
+- [ ] Install/validate against actual systemd on both target architectures. This profile is not activated by CI and does not replace a security review.
