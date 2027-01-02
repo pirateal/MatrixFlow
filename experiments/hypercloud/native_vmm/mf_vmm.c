@@ -345,10 +345,10 @@ int main(int argc, char **argv) {
         return probe();
     }
     if (strcmp(argv[1], "--run") == 0) {
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__aarch64__)
         return run_guest();
 #else
-        fprintf(stderr, "KVM_RUN_BACKEND_UNAVAILABLE: native vCPU backend currently x86_64 only\n");
+        fprintf(stderr, "KVM_RUN_BACKEND_UNAVAILABLE: unsupported host architecture\n");
         return 77;
 #endif
     }
