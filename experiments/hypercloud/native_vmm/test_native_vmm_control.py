@@ -180,6 +180,45 @@ class NativeVmmControlTests(unittest.TestCase):
             self.stop_server(proc)
             self.assertEqual(path.read_text(), "replacement belongs to another process")
 
+    def test_protocol_rejects_malformed_frames_and_recovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "vmm.sock"
+            proc = self.start_server(path)
+            try:
+                def exchange_raw(payload):
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                        sock.settimeout(2)
+                        sock.connect(str(path))
+                        sock.sendall(payload)
+                        sock.shutdown(socket.SHUT_WR)
+                        return sock.recv(RESULT.size)
+
+                # Header declares a body size different from every supported
+                # fixed-size command. The server must close without allocating
+                # or waiting for attacker-controlled bytes.
+                bad_size = HEADER.pack(MAGIC, VERSION, HEADER.size, 0xffffffff,
+                                       9, 0, 0)
+                self.assertEqual(exchange_raw(bad_size), b"")
+
+                # Correct frame size but invalid magic receives a structured
+                # protocol error instead of reaching any KVM operation.
+                bad_magic = REQUEST.pack(0, VERSION, HEADER.size, REQUEST.size,
+                                         9, 0, 0, 0, 0, 0)
+                raw = exchange_raw(bad_magic)
+                self.assertEqual(len(raw), RESULT.size)
+                fields = RESULT.unpack(raw)
+                self.assertEqual(fields[7], (-71) & 0xffffffff)  # -EPROTO
+
+                # Unknown commands are rejected, and the daemon remains live.
+                unknown = REQUEST.pack(MAGIC, VERSION, HEADER.size, REQUEST.size,
+                                       0x7fffffff, 0, 0, 0, 0, 0)
+                fields = RESULT.unpack(exchange_raw(unknown))
+                self.assertEqual(fields[7], (-95) & 0xffffffff)  # -ENOTSUP
+
+                self.assertEqual(NativeVmmClient(str(path)).query()["max_memory_slots"], 32)
+            finally:
+                self.stop_server(proc)
+
     def test_missing_socket_fails_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises((OSError, NativeVmmError)):
