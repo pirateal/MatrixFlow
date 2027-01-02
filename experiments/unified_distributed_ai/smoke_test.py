@@ -47,6 +47,7 @@ def run():
                 source=Path(source_dir)/"weights.bin"; source.write_bytes(b"matrixflow-distributed-weight-shard-test")
                 transfer_manifest=build_manifest("tiny-weight-test",[source],shard_bytes=8)
                 transfer_placement=__import__("experiments.unified_distributed_ai.scheduler",fromlist=["plan_model"]).plan_model(transfer_manifest,request_json(base+"/v1/workers")["workers"])
+                assert len({x["worker_id"] for x in transfer_placement["placements"]})==2
                 by_id={x["worker_id"]:x for x in worker_records}
                 moved=transfer_plan(transfer_manifest,transfer_placement,by_id,{source.name:source},KEY)
                 assert moved["transferred_shards"]==len(transfer_manifest["shards"])
