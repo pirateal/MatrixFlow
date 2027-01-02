@@ -809,11 +809,11 @@ class BridgeController:
             count = metadata.get("bytes")
             if not isinstance(digest, str) or len(digest) != 64:
                 raise ValueError("invalid result digest")
-            if not isinstance(count, int) or count <= 0 or count > 1 << 20:
+            if not isinstance(count, int) or count <= 0 or count > 4 << 20:
                 raise ValueError("invalid result byte count")
             request_count = metadata.get("request_bytes", count)
             elapsed_ms = metadata.get("elapsed_ms")
-            if not isinstance(request_count, int) or request_count <= 0 or request_count > 1 << 20:
+            if not isinstance(request_count, int) or request_count <= 0 or request_count > 4 << 20:
                 raise ValueError("invalid request byte count")
             if elapsed_ms is not None and (
                 type(elapsed_ms) is not int or not 1 <= elapsed_ms <= 60000
@@ -935,7 +935,7 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
 
             def transfer_one(index):
                 payload = (b"MatrixFlow-remote-route:" + node_id.encode() +
-                           b":" + str(index).encode() + b":" + bytes(range(256)) * 1024)
+                           b":" + str(index).encode() + b":" + bytes(range(256)) * 4096)
                 expected = payload.upper()
                 transfer_started = time.monotonic()
                 stream = mux.open_stream(
@@ -954,7 +954,7 @@ def run_worker_session(url, github_token, repo, run_id, node_id, role,
                             break
                         parts.append(chunk)
                         total += len(chunk)
-                        if total > 1 << 20:
+                        if total > 4 << 20:
                             raise ValueError("response exceeds 1 MiB")
                     actual = b"".join(parts)
                     digest = hashlib.sha256(actual).hexdigest()
