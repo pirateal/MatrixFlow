@@ -49,12 +49,22 @@ jobs:
           fi
       - name: Build native VMM
         run: make -C experiments/hypercloud/native_vmm all
-      - name: Execute real KVM API probe
+      - name: Probe KVM and run a real guest when available
         shell: bash
         run: |
-          set +e
-          experiments/hypercloud/native_vmm/build/mf-vmm --probe
-          rc=$?
-          set -e
-          echo "KVM_PROBE_EXIT_CODE=$rc"
-          if [ "$rc" -eq 0 ]; then echo "KVM_PROBE_RESULT=PASS"; else echo "KVM_PROBE_RESULT=UNAVAILABLE"; echo "Hosted runner does not currently provide usable KVM to this job."; fi
+          set -euo pipefail
+          binary=experiments/hypercloud/native_vmm/build/mf-vmm
+          echo "=== UNPRIVILEGED PROBE ==="
+          "$binary" --probe
+          echo "=== PRIVILEGED PROBE ==="
+          probe="$(sudo -n "$binary" --probe)"
+          echo "$probe"
+          if echo "$probe" | python3 -c 'import json,sys; raise SystemExit(0 if json.load(sys.stdin).get("usable") is True else 1)'; then
+            echo "KVM_DEVICE_USABLE_AS_ROOT=true"
+            echo "=== REAL GUEST EXECUTION ==="
+            sudo -n "$binary" --run
+            echo "REAL_KVM_GUEST_RESULT=PASS"
+          else
+            echo "KVM_DEVICE_USABLE_AS_ROOT=false"
+            echo "REAL_KVM_GUEST_RESULT=UNAVAILABLE"
+          fi
